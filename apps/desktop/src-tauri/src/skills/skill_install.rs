@@ -636,7 +636,7 @@ pub(crate) async fn add_skill_with_runtime(
 }
 
 /// The GitHub-facing pair both add commands run with: the real `gh`-backed
-/// implementations, or ones that fail with "Run Check now first" when `gh`
+/// implementations, or ones that fail with "Run Check for updates first" when `gh`
 /// isn't resolvable. Moved from `skill_add.rs`, unchanged.
 pub(crate) fn resolve_fetch_and_lookup(app: &tauri::AppHandle) -> Result<GithubTools, String> {
     use tauri::Manager;
@@ -654,7 +654,7 @@ pub(crate) fn resolve_fetch_and_lookup(app: &tauri::AppHandle) -> Result<GithubT
                 Box::new(super::skill_update_check::GhCommitLookup { gh_bin }),
             )
         } else {
-            let message = "Run Check now first".to_string();
+            let message = "Run Check for updates first".to_string();
             (
                 Box::new(Unavailable(message.clone())),
                 Box::new(Unavailable(message)),

@@ -1141,7 +1141,7 @@ mod tests {
         }
         // "wildcard" has an agents.lock row but no `[[skills]]` manifest row
         // (has_manifest_row == false). "pinned" is declared with a `ref`
-        // (needs a `latest_commit` from "Check now" before it can update).
+        // (needs a `latest_commit` from "Check for updates" before it can update).
         std::fs::write(
             agents_dir.join("agents.toml"),
             "[[skills]]\nname = \"declared\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"pinned\"\nsource = \"o/r\"\nref = \"deadbeef\"\n\n[[skills]]\nname = \"adopted\"\nsource = \"path:skills/adopted\"\n",
@@ -1226,7 +1226,7 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("local folder"), "{err}");
 
-        // 3. Pinned entry needs "Check now": no update-check store entry
+        // 3. Pinned entry needs "Check for updates": no update-check store entry
         // yet, so there is no `latest_commit` to pin the update to.
         let pinned = installed_skill_fixture("pinned");
         let err = build_update_request(
@@ -1236,7 +1236,7 @@ mod tests {
             &dotagents_deployment_for("pinned"),
         )
         .unwrap_err();
-        assert!(err.contains("Check now"), "{err}");
+        assert!(err.contains("Check for updates"), "{err}");
 
         // 4. Accepted: a `SkillsSh`-owned deployment never touches the
         // ledger or the update-check store, so it always builds a request.
@@ -2025,7 +2025,7 @@ pub(super) fn build_update_request(
                         .and_then(|state| state.latest_commit.clone());
                 Some(latest.ok_or_else(|| {
                     format!(
-                        "Update is not available yet: run \"Check now\" to find {}'s latest commit first",
+                        "Update is not available yet: run \"Check for updates\" to find {}'s latest commit first",
                         skill.name
                     )
                 })?)

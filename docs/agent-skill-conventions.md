@@ -264,7 +264,7 @@ index in memory.
 
 `src-tauri/src/skills/skill_update_check.rs` compares each global-scope,
 GitHub-backed skill's installed commit against the newest commit `gh api`
-reports for its path, on a 6-hour timer plus a manual "Check now" (Issues
+reports for its path, on a 6-hour timer plus a manual "Check for updates" (Issues
 view). For a dotagents skill the installed commit comes straight from
 `agents.lock`; for a skills.sh skill it's the newest commit at or before the
 lock entry's `updatedAt` (cached until `updatedAt` changes, so a lock entry

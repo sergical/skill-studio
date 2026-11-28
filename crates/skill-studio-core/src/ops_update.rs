@@ -661,8 +661,14 @@ fn update_write(
     destination: &Path,
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<&DotagentsPlan>,
+    siblings: &[PathBuf],
 ) -> Result<Option<serde_json::Value>, CoreError> {
     let fs = rt.ports.fs.as_ref();
+    // The folders are listed and compared once more at the last moment
+    // before they are replaced: the backup took time, and it does not hold
+    // an edit saved since.
+    let refuse_changed =
+        || refuse_changed_folders(rt, req, &replaced_folders(rt, req, destination, siblings));
     match req.method {
         InstallMethod::Copy => {
             update_copy(
@@ -672,7 +678,7 @@ fn update_write(
                 universal_root,
                 &req.skill,
                 &req.files,
-                |_| Ok(()),
+                |_| refuse_changed(),
             )?;
             let content_hash = crate::ops::skill_content_hash(fs, ctx, destination)?;
             let read = copy_registry.ok_or_else(|| {
@@ -684,6 +690,7 @@ fn update_write(
             write_copy_registry(session, fs, rt, req, destination, read, content_hash)
         }
         InstallMethod::Dotagents | InstallMethod::SkillsSh => {
+            refuse_changed()?;
             if let Some(plan) = dotagents {
                 if let Some(text) = &plan.edited_config {
                     // `plan.config` is already the file a link resolves to,
@@ -781,11 +788,13 @@ fn update_then_release(
     })
 }
 
-/// Every folder an update of `req` replaces: `destination`; for a CLI
-/// method, the skill's real folder in each agent's own skills folder of the
-/// scope (the CLI rewrites a copy it made there, while a link there shows
-/// `destination`'s own files); and for `Dotagents`, `siblings`, since one
-/// `dotagents install` rewrites every declared skill of its scope.
+/// Every folder an update of `req` replaces, as it is on disk now:
+/// `destination`; for a CLI method, the skill's real folder in an agent's
+/// skills folder of the scope (the CLI rewrites a copy it made there, while
+/// a link there shows `destination`'s own files), in each agent Skill Studio
+/// knows and, for `SkillsSh`, each agent the skills CLI knows; and for
+/// `Dotagents`, `siblings`, since one `dotagents install` rewrites every
+/// declared skill of its scope.
 fn replaced_folders(
     rt: &Runtime,
     req: &UpdateRequest,
@@ -795,8 +804,20 @@ fn replaced_folders(
     let mut folders = vec![destination.to_path_buf()];
     if req.method != InstallMethod::Copy {
         let fs = rt.ports.fs.as_ref();
-        for dir in crate::ops::harness_own_skill_roots(rt, &req.scope) {
-            let entry = dir.join(&req.skill.0);
+        let known = crate::ops::harness_own_skill_roots(rt, &req.scope)
+            .into_iter()
+            .map(|dir| dir.join(&req.skill.0));
+        let cli = if req.method == InstallMethod::SkillsSh {
+            crate::skills_cli_agents::cli_removal_targets(
+                &rt.scope.home.lexical,
+                &rt.scope.codex_home,
+                &req.scope,
+                &crate::ops_remove::cli_sanitize_name(&req.skill.0),
+            )
+        } else {
+            Vec::new()
+        };
+        for entry in known.chain(cli) {
             let is_real_folder = fs
                 .symlink_metadata(&entry)
                 .is_ok_and(|facts| facts.kind != FileKind::Symlink);
@@ -870,6 +891,22 @@ fn refuse_changed_folders(
         .at(folder));
     }
     Ok(())
+}
+
+/// Records what an update of `req` just left in the folders it replaced.
+fn record_batch_writes(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    batch_wrote: &mut BTreeMap<PathBuf, String>,
+) {
+    if req.expected_folders.is_none() {
+        return;
+    }
+    for folder in update_replaced_folders(rt, req) {
+        if let Ok(hash) = crate::tree_hash::tree_hash_ignoring_junk(rt.ports.fs.as_ref(), &folder) {
+            batch_wrote.insert(folder, hash);
+        }
+    }
 }
 
 /// `req` as a later request of a batch must see it: a folder an earlier
@@ -972,21 +1009,18 @@ fn update_body(
 
     let step_start = clock.monotonic();
     let mut prepared = prepare_update(rt, &mut session, req, from_source, on_stage)?;
-    // Again right before the write: the backup above took time, and it does
-    // not hold an edit saved since.
-    let written = refuse_changed_folders(rt, req, &prepared.replaced).and_then(|()| {
-        update_write(
-            rt,
-            ctx,
-            &mut session,
-            req,
-            from_source,
-            &prepared.universal_root,
-            &prepared.destination,
-            prepared.copy_registry.take(),
-            prepared.dotagents.as_ref(),
-        )
-    });
+    let written = update_write(
+        rt,
+        ctx,
+        &mut session,
+        req,
+        from_source,
+        &prepared.universal_root,
+        &prepared.destination,
+        prepared.copy_registry.take(),
+        prepared.dotagents.as_ref(),
+        &prepared.siblings,
+    );
     let outcome = finish_update(rt, &mut session, req, prepared, written)?;
     on_stage(UpdateStage::Written);
     session.finish(rt, ctx);
@@ -1012,8 +1046,8 @@ struct PreparedUpdate {
     folders_before: Vec<String>,
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<DotagentsPlan>,
-    /// The folders this update replaces, checked again right before the write.
-    replaced: Vec<PathBuf>,
+    /// The other skill folders a `Dotagents` install rewrites.
+    siblings: Vec<PathBuf>,
 }
 
 /// Checks `req` under the held lease and records its journal row - the
@@ -1119,8 +1153,7 @@ fn prepare_update(
         folders_before = skill_folder_names(fs, &universal_root)?;
     }
     // Before the backup row, so a refusal writes nothing.
-    let replaced = replaced_folders(rt, req, &destination, &siblings);
-    refuse_changed_folders(rt, req, &replaced)?;
+    refuse_changed_folders(rt, req, &replaced_folders(rt, req, &destination, &siblings))?;
     let manifest = session
         .store
         .backup_paths(&session.guard, &id, &backup_targets)?;
@@ -1173,7 +1206,7 @@ fn prepare_update(
         folders_before,
         copy_registry,
         dotagents,
-        replaced,
+        siblings,
     })
 }
 
@@ -1892,7 +1925,13 @@ fn update_skills_sh_group(
     // time, and a skill's backup does not hold an edit saved since.
     let mut ready = Vec::with_capacity(prepared.len());
     for (index, prepared_skill, held_before) in prepared {
-        match refuse_changed_folders(rt, batch[index], &prepared_skill.replaced) {
+        let listed_now = replaced_folders(
+            rt,
+            batch[index],
+            &prepared_skill.destination,
+            &prepared_skill.siblings,
+        );
+        match refuse_changed_folders(rt, batch[index], &listed_now) {
             Ok(()) => ready.push((index, prepared_skill, held_before)),
             Err(changed) => {
                 results[index] = Some(finish_update(
@@ -2015,10 +2054,14 @@ fn update_all_body(
         };
         if run > 1 {
             let members = &requests[index..index + run];
-            for (slot, outcome) in batched[index..index + run]
+            for ((slot, outcome), member) in batched[index..index + run]
                 .iter_mut()
                 .zip(update_skills_sh_run(rt, ctx, members))
+                .zip(members)
             {
+                if outcome.is_ok() {
+                    record_batch_writes(rt, member, &mut batch_wrote);
+                }
                 *slot = Some(outcome);
             }
         }
@@ -2049,13 +2092,17 @@ fn update_all_body(
                         &plan.declared,
                     );
                 }
-                UpdateStage::Written if is_dotagents => {
-                    snapshot = Some((
-                        hash_after_install(rt, &req.scope, &hashes_before),
-                        read_dotagents_files(rt, &req.scope),
-                    ));
+                // Under the lease, right after the write: a request that
+                // reuses this install later writes nothing and records nothing.
+                UpdateStage::Written => {
+                    record_batch_writes(rt, req, &mut batch_wrote);
+                    if is_dotagents {
+                        snapshot = Some((
+                            hash_after_install(rt, &req.scope, &hashes_before),
+                            read_dotagents_files(rt, &req.scope),
+                        ));
+                    }
                 }
-                UpdateStage::Written => {}
             });
             // Any other write in the scope (another method, a failed or pinned
             // install) may have changed what the cached install left behind.
@@ -2072,15 +2119,6 @@ fn update_all_body(
             result
         };
         on_outcome(index, &result);
-        if result.is_ok() && req.expected_folders.is_some() {
-            for folder in update_replaced_folders(rt, req) {
-                if let Ok(hash) =
-                    crate::tree_hash::tree_hash_ignoring_junk(rt.ports.fs.as_ref(), &folder)
-                {
-                    batch_wrote.insert(folder, hash);
-                }
-            }
-        }
         match result {
             Ok(outcome) => items.push(UpdateAllItem {
                 skill: req.skill.clone(),

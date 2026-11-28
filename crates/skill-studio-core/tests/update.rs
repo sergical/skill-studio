@@ -3200,9 +3200,10 @@ fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> Update
 }
 
 /// Flow: the user confirms an update of a skills.sh skill that also has a
-/// real copy in Claude Code's folder, then something changes before the
-/// update runs: an edit saved to the skill, an edit saved to the agent's
-/// copy, or the skill's folder removed. Expectation: the update is refused
+/// real copy in Claude Code's folder and one in Windsurf's (an agent only
+/// the skills CLI knows), then something changes before the update runs: an
+/// edit saved to the skill, an edit saved to either agent's copy, or the
+/// skill's folder removed. Expectation: the update is refused
 /// with `stale_proposal`, the CLI never runs, no journal row is written and
 /// the edit is still on disk; the same request with nothing changed updates.
 /// Failure: the update replaces content the user never saw.
@@ -3211,6 +3212,7 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
     for change in [
         "skill edited",
         "agent copy edited",
+        "cli-only agent copy edited",
         "skill removed",
         "nothing",
     ] {
@@ -3218,8 +3220,11 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
         std::fs::create_dir_all(&home).unwrap();
         seed_installed_skill(&home, "delta", "v1");
         let agent_copy = home.join(".claude/skills/delta");
-        std::fs::create_dir_all(&agent_copy).unwrap();
-        std::fs::write(agent_copy.join("SKILL.md"), "the agent's copy").unwrap();
+        let cli_only_copy = home.join(".codeium/windsurf/skills/delta");
+        for copy in [&agent_copy, &cli_only_copy] {
+            std::fs::create_dir_all(copy).unwrap();
+            std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();
+        }
         let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
         let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
         let req = confirmed_request(&rt, "delta", InstallMethod::SkillsSh);
@@ -3227,6 +3232,7 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
         let edited = match change {
             "skill edited" => Some(skill_md.clone()),
             "agent copy edited" => Some(agent_copy.join("SKILL.md")),
+            "cli-only agent copy edited" => Some(cli_only_copy.join("SKILL.md")),
             _ => None,
         };
         if let Some(file) = &edited {
@@ -3358,17 +3364,80 @@ fn update_all_does_not_refuse_a_later_install_over_what_its_own_earlier_install_
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Hands out ids like `FakeIds`, and saves an edit to `file` when the second
-/// one is asked for: the moment Update all starts preparing its second skill.
-struct EditWhenTheSecondSkillIsPrepared {
+/// Flow: Update all on three dotagents skills of one scope. The first
+/// install rewrites all three, the second skill reuses it, and the third is
+/// pinned so it runs its own install. The user edits the first skill right
+/// after its install. Expectation: the third install does not run, and the
+/// edit stays. Failure: the second skill, which wrote nothing, records the
+/// edit as the batch's own write, and the third install replaces it.
+#[test]
+fn update_all_does_not_take_an_edit_made_during_the_batch_for_its_own_write() {
+    let home = unique_temp_dir("update_all_confirmed_edit_between_installs");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["first", "second", "third"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(
+        &home,
+        "version = 1\n\n[[skills]]\nname = \"first\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"second\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"third\"\nsource = \"o/r\"\nref = \"aaa\"\n",
+    );
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let pinned = UpdateRequest {
+        ref_pin: Some("bbb".to_string()),
+        ..confirmed_request(&rt, "third", InstallMethod::Dotagents)
+    };
+    let requests = [
+        confirmed_request(&rt, "first", InstallMethod::Dotagents),
+        confirmed_request(&rt, "second", InstallMethod::Dotagents),
+        pinned,
+    ];
+    let edited = dir_of(&home, "first").join("SKILL.md");
+
+    let outcome = ops::update_all(&rt, &ctx(), &requests, |skill, _| {
+        if skill.0 == "first" {
+            std::fs::write(&edited, "my edit").unwrap();
+        }
+    })
+    .unwrap();
+
+    assert_eq!(
+        outcome.errors.keys().collect::<Vec<_>>(),
+        ["third"],
+        "{:?}",
+        outcome.errors
+    );
+    assert_eq!(
+        spawner.recorded.lock().unwrap().len(),
+        1,
+        "only the first install ran"
+    );
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Hands out ids like `FakeIds`, and writes `file` when the second one is
+/// asked for: after an update's first check, and before its write.
+struct WriteOnTheSecondId {
     ids: FakeIds,
     asked: std::sync::atomic::AtomicUsize,
     file: PathBuf,
 }
 
-impl skill_studio_core::ports::IdSource for EditWhenTheSecondSkillIsPrepared {
+impl WriteOnTheSecondId {
+    fn port(file: &std::path::Path) -> Arc<Self> {
+        Arc::new(WriteOnTheSecondId {
+            ids: FakeIds::default(),
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            file: file.to_path_buf(),
+        })
+    }
+}
+
+impl skill_studio_core::ports::IdSource for WriteOnTheSecondId {
     fn next_event_id(&self) -> skill_studio_core::identity::EventId {
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            std::fs::create_dir_all(self.file.parent().unwrap()).unwrap();
             std::fs::write(&self.file, "my edit").unwrap();
         }
         self.ids.next_event_id()
@@ -3376,44 +3445,73 @@ impl skill_studio_core::ports::IdSource for EditWhenTheSecondSkillIsPrepared {
 }
 
 /// Flow: Update all on two skills.sh skills, which share one `npx skills
-/// update`. The user saves an edit to the first while the second is still
-/// being backed up. Expectation: the first is left out of the command and
-/// keeps the edit; the second updates. Failure: the first was checked too
-/// early, so the command replaces an edit its backup does not hold.
+/// update`. While the second is still being backed up, the user saves an
+/// edit to the first, or makes a copy of it in Claude Code's folder.
+/// Expectation: the first is left out of the command and what the user
+/// wrote stays; the second updates. Failure: the first was checked too
+/// early, or against an old list of folders, so the command replaces
+/// something its backup does not hold.
 #[test]
-fn update_all_leaves_out_a_skill_edited_while_the_rest_of_the_batch_was_prepared() {
-    let home = unique_temp_dir("update_all_confirmed_late_edit");
+fn update_all_leaves_out_a_skill_changed_while_the_rest_of_the_batch_was_prepared() {
+    for written in [".agents/skills/one/SKILL.md", ".claude/skills/one/SKILL.md"] {
+        let home = unique_temp_dir("update_all_confirmed_late_change");
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "one", "v1");
+        seed_installed_skill(&home, "two", "v1");
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let requests =
+            ["one", "two"].map(|skill| confirmed_request(&rt, skill, InstallMethod::SkillsSh));
+        let file = home.join(written);
+        rt.ports.ids = WriteOnTheSecondId::port(&file);
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert_eq!(
+            outcome.errors.keys().collect::<Vec<_>>(),
+            ["one"],
+            "{written}: {:?}",
+            outcome.errors
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "my edit",
+            "{written}"
+        );
+        let two = std::fs::read_to_string(dir_of(&home, "two").join("SKILL.md")).unwrap();
+        assert!(two.contains("Body at v2"), "{written}: {two}");
+        let commands = spawner.recorded.lock().unwrap();
+        assert_eq!(commands.len(), 1, "{written}");
+        assert!(
+            !commands[0].0.contains(&"one".to_string()),
+            "{written}: {:?}",
+            commands[0].0
+        );
+        drop(commands);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a confirmed update that Skill Studio writes itself (`Copy`): the
+/// new files are staged, then swapped in. The user saves an edit while they
+/// are staged. Expectation: no swap; the edit stays. Failure: the folder
+/// was last checked before staging, so the swap replaces the edit.
+#[test]
+fn a_copy_update_does_not_swap_over_an_edit_saved_while_its_files_were_staged() {
+    let home = unique_temp_dir("update_copy_confirmed_late_edit");
     std::fs::create_dir_all(&home).unwrap();
-    seed_installed_skill(&home, "one", "v1");
-    seed_installed_skill(&home, "two", "v1");
-    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
-    let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
-    let requests =
-        ["one", "two"].map(|skill| confirmed_request(&rt, skill, InstallMethod::SkillsSh));
-    let edited = dir_of(&home, "one").join("SKILL.md");
-    rt.ports.ids = Arc::new(EditWhenTheSecondSkillIsPrepared {
-        ids: FakeIds::default(),
-        asked: std::sync::atomic::AtomicUsize::new(0),
-        file: edited.clone(),
-    });
+    seed_installed_skill(&home, "delta", "v1");
+    let mut rt = runtime_for(&home, "v2");
+    let request = UpdateRequest {
+        expected_folders: confirmed_request(&rt, "delta", InstallMethod::Copy).expected_folders,
+        ..copy_request("delta", "v2")
+    };
+    let edited = dir_of(&home, "delta").join("SKILL.md");
+    rt.ports.ids = WriteOnTheSecondId::port(&edited);
 
-    let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+    let error = ops::update(&rt, &ctx(), &request).unwrap_err();
 
-    assert_eq!(
-        outcome.errors.keys().collect::<Vec<_>>(),
-        ["one"],
-        "{:?}",
-        outcome.errors
-    );
+    assert_eq!(error.code, ErrorCode::StaleProposal);
     assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
-    let two = std::fs::read_to_string(dir_of(&home, "two").join("SKILL.md")).unwrap();
-    assert!(two.contains("Body at v2"), "{two}");
-    let commands = spawner.recorded.lock().unwrap();
-    assert_eq!(commands.len(), 1);
-    assert!(
-        !commands[0].0.contains(&"one".to_string()),
-        "{:?}",
-        commands[0].0
-    );
     std::fs::remove_dir_all(&home).ok();
 }

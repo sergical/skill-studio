@@ -110,7 +110,7 @@ fn remove_cli_args_and_cwd(
 const CLI_PROJECT_EXTRA_SKILL_DIRS: [&str; 3] = ["skills", "agent/skills", "data/skills"];
 
 /// The CLI's `sanitizeName` (1.7.0, `dist/cli.mjs`): the folder name it deletes for a skill.
-fn cli_sanitize_name(name: &str) -> String {
+pub(crate) fn cli_sanitize_name(name: &str) -> String {
     let mut out = String::new();
     let mut in_run = false;
     for ch in name.to_lowercase().chars() {

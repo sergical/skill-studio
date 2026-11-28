@@ -443,13 +443,13 @@ export function installMockTauri(
   });
   const expectedFolders = z.array(z.object({ path: z.string(), tree_hash: z.string() }));
 
-  /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it. */
+  /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
+   * copy, or for an owner its canonical copy before any other. */
   function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
-    return currentSnapshot.skills
-      .find((s) => s.name === name)
-      ?.deployments.find((d) =>
-        target.deployment_id ? d.id === target.deployment_id : d.owner_id === target.owner_id,
-      );
+    const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
+    if (target.deployment_id) return copies.find((d) => d.id === target.deployment_id);
+    const owned = copies.filter((d) => d.owner_id === target.owner_id);
+    return owned.find((d) => d.backing.kind === "canonical") ?? owned[0];
   }
 
   /** `path`'s folder as the edit check reports it; its SKILL.md stands in for the tree hash. */
@@ -1276,6 +1276,7 @@ export function installMockTauri(
             method: string | undefined;
             scope: string;
             path: string;
+            copy: Deployment;
           }
           const items: { skill: string; outcome: Record<string, string> | null }[] = [];
           const errors: Record<string, string> = {};
@@ -1311,6 +1312,7 @@ export function installMockTauri(
               method,
               scope: copy.project_path ?? "global",
               path: copy.path,
+              copy,
             });
           }
           // One command per run, as the real updater sends: consecutive skills.sh owners of one
@@ -1337,7 +1339,26 @@ export function installMockTauri(
               notRun.push(run.name);
               continue;
             }
-            const command = commandFrom(index, done);
+            // Checked again right before the command, as the core does: a copy that changed
+            // since is left out, and a dotagents install does not run at all.
+            const planned = commandFrom(index, done);
+            const changed = planned.flatMap((run) => {
+              const why = changedSinceChecked(run.name, run.copy, approved);
+              return why ? [{ run, why }] : [];
+            });
+            const refused =
+              changed.length > 0 && run.method === "dotagents"
+                ? planned.map((member) => ({ run: member, why: changed[0].why }))
+                : changed;
+            for (const { run: left, why } of refused) {
+              done.add(left);
+              errors[left.name] = why;
+              items.push({ skill: left.name, outcome: null });
+              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in order, as the real op does
+              await progress(left.name);
+            }
+            const command = planned.filter((member) => !done.has(member));
+            if (command.length === 0) continue;
             updateCommandsStarted += 1;
             // Each command takes one answer's latency, so a running batch stays on screen.
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- fixture runs each command in turn, mirroring the real op's loop
