@@ -12,7 +12,7 @@ import { plural } from "./home-asks";
 import { HomeTip, HomeTipScope } from "./HomeTip";
 import { isClipped } from "./is-clipped";
 
-/** A ref for the row to return to: React calls it once, when the row gets it. */
+/** The ref of the row to return to after its skill's page closes. */
 const focusRow = (row: HTMLElement | null) => row?.focus();
 
 interface Days {

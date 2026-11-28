@@ -151,8 +151,8 @@ skill. A row opens its skill's page.
 With nothing broken, Home says so once. With no count and nothing to copy,
 the card is one line: "Nothing needs you". With something to copy and no skill
 to name (unused skills, or a skill list that cuts skills), the footer says
-"Nothing broken, no warnings, no updates", and leaves out "no updates" until
-an update check has come back. When a cut skill list is the only thing to hand
+"Nothing broken, no warnings". It never says "no updates": a check that came
+back can still have failed to resolve one skill. When a cut skill list is the only thing to hand
 over, the headline names it ("Codex lists 2 skills by name only"), so the
 prompt never stands beside a line that says nothing is wrong. With no uses
 this week, Most used is not drawn: no empty list, no repeat of "No readable

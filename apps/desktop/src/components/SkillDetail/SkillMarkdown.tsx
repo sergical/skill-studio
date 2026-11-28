@@ -77,13 +77,18 @@ export function SkillMarkdown({ content, className }: SkillMarkdownProps) {
             // The Rust new-window handler sends web links to the browser. Any
             // other href (relative, `#anchor`, `mailto:`) would navigate the
             // app's own window and could strand it on a blank page, so those
-            // render as plain text with the target in a tooltip.
+            // render as plain text with the target in a tooltip. The text
+            // takes keyboard focus, so Tab reaches the target too.
             if (!href?.startsWith("http://") && !href?.startsWith("https://")) {
-              const text = <span className="text-accent">{children}</span>;
               return href ? (
-                <TooltipControl content={[{ text: href, mono: true }]}>{text}</TooltipControl>
+                <TooltipControl content={[{ text: href, mono: true }]}>
+                  {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the tooltip that names the link's target */}
+                  <span className="text-accent" tabIndex={0}>
+                    {children}
+                  </span>
+                </TooltipControl>
               ) : (
-                text
+                <span className="text-accent">{children}</span>
               );
             }
             return (

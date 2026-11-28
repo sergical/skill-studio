@@ -3618,6 +3618,13 @@ fn update_all_updates_a_skills_sh_skill_that_dotagents_also_declares_and_the_dot
             "dotagents first: {dotagents_first}: {:?}",
             outcome.errors
         );
+        for skill in ["one", "two", "other"] {
+            let body = std::fs::read_to_string(dir_of(&home, skill).join("SKILL.md")).unwrap();
+            assert!(
+                body.contains("Body at v2"),
+                "dotagents first: {dotagents_first}: {skill}: {body}"
+            );
+        }
         std::fs::remove_dir_all(&home).ok();
     }
 }

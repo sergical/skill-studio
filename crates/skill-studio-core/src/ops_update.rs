@@ -2125,15 +2125,20 @@ fn update_all_body(
                 }
                 // First thing after the tool returns, under the lease. A
                 // request that reuses this install later writes nothing and
-                // records nothing.
-                UpdateStage::ToolReturned => record_batch_writes(rt, req, &mut batch_wrote),
+                // records nothing. A `Copy` update does more work between
+                // its swap and this point, so it records nothing either: a
+                // later request that names its folder is compared with what
+                // the user confirmed, and can only be refused.
+                UpdateStage::ToolReturned if req.method != InstallMethod::Copy => {
+                    record_batch_writes(rt, req, &mut batch_wrote);
+                }
                 UpdateStage::Written if is_dotagents => {
                     snapshot = Some((
                         hash_after_install(rt, &req.scope, &hashes_before),
                         read_dotagents_files(rt, &req.scope),
                     ));
                 }
-                UpdateStage::Written => {}
+                UpdateStage::ToolReturned | UpdateStage::Written => {}
             });
             // Any other write in the scope (another method, a failed or pinned
             // install) may have changed what the cached install left behind.

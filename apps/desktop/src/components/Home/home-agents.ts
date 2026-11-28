@@ -39,8 +39,13 @@ export function homeAgent(
 ): HomeAgent {
   const estimated = listing !== undefined && hasBudgetEstimate(listing);
   const offered = (listing?.entries ?? []).filter((e) => e.state !== "hidden");
-  // Not listed skills are out of the list; without an estimate, the count is what its folders hold.
-  const sees = !listing ? null : estimated ? listedEntries(listing).length : offered.length;
+  // Not listed skills are out of the list; without an estimate, the count is what its folders
+  // hold, so an entry known only from a recorded session is left out.
+  const sees = !listing
+    ? null
+    : estimated
+      ? listedEntries(listing).length
+      : offered.filter((e) => e.scanned).length;
   return {
     id: agent.id,
     label: agent.label,

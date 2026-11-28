@@ -40,7 +40,7 @@ const STATE_MARK = {
   update: { Icon: CircleArrowDown, tone: "text-text-tertiary" },
 } satisfies Record<AttentionCategory, { Icon: typeof CircleAlert; tone: string }>;
 
-/** A ref for the row to return to: React calls it once, when the row gets it. */
+/** The ref of the row to return to after its skill's page closes. */
 const focusRow = (row: HTMLElement | null) => row?.focus();
 
 /** Copies text and says so in place for 1.5s; a refused clipboard says so in a toast. */
@@ -137,10 +137,8 @@ export function HomeNeeds({
   const many = tasks.length > 1;
   const named = needs.slice(0, ROWS);
   const more = needs.length - named.length;
-  // "No updates" is a fact only once a check came back.
-  const nothingBroken = updateCheck.known
-    ? "Nothing broken, no warnings, no updates"
-    : "Nothing broken, no warnings";
+  // Not "no updates": a check that came back can still have failed to resolve one skill.
+  const nothingBroken = "Nothing broken, no warnings";
 
   // The check sits in the footer; a card with nothing to copy and no rows is one line, and the
   // check ends that line.

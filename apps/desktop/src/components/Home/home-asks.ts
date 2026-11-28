@@ -63,7 +63,7 @@ export function homeCounts(
   const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
   const why: Record<string, IssueBrief> = {};
   for (const issue of [...broken, ...warnings]) why[issue.skill.name] ??= issueBrief(issue);
-  for (const skill of updates) why[skill.name] ??= updateBrief(skill);
+  for (const skill of updates) why[skill.name] ??= updateBrief();
   return {
     broken: skillNames(broken),
     warnings: skillNames(warnings),

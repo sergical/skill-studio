@@ -10,7 +10,7 @@ import { driftReference, driftingCopies, locationSummary } from "./skill-coverag
 import { isBlockingSpecViolation, isSpecWarning } from "./skill-health";
 import type { HealthIssue } from "./skill-health";
 import { homeRelativePath } from "./skill-path-format";
-import type { Deployment, InstalledSkill } from "./skill-types";
+import type { Deployment } from "./skill-types";
 import { describeSpecViolationImpact } from "./skill-violation-text";
 
 /** One line of a tooltip: a few words that may wrap, a name kept on one line, or a path kept on
@@ -102,10 +102,8 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
   }
 }
 
-/** The short form of "an update is available". */
-export function updateBrief(skill: Pick<InstalledSkill, "source">): IssueBrief {
-  return {
-    text: skill.source ? `New version from ${skill.source}` : "New version available",
-    more: [],
-  };
+/** The short form of "an update is available". It names no source: a skill can have several
+ * copies from different sources, and the update can belong to any of them. */
+export function updateBrief(): IssueBrief {
+  return { text: "New version available", more: [] };
 }

@@ -34,14 +34,18 @@ it("counts only the skills an agent's list holds, and says No estimate for an ag
   expect(cutLine(cursor)).toBeNull();
 });
 
-it("makes no cut claim or park advice when Claude's model window is unknown", () => {
+it("makes no cut claim or park advice when Claude's model window is unknown, and counts only skills found in its folders", () => {
   const claude = listing("claude-code");
   const cell = homeAgent(
     { id: "claude-code", label: "Claude Code" },
     {
       ...claude,
       uses_default_context_window: true,
-      entries: entries(claude, ["described", "name_only", "omitted"]),
+      entries: [
+        ...entries(claude, ["described", "name_only", "omitted"]),
+        // Known only from a recorded session: it is in no folder.
+        { ...claude.entries[0], name: "bundled", path: null, scanned: false, state: "described" },
+      ],
     },
     [],
     undefined,
