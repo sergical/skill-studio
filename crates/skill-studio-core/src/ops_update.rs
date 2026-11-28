@@ -2062,8 +2062,10 @@ fn update_all_body(
     let mut not_run = Vec::new();
     let mut batched: Vec<Option<Result<UpdateOutcome, CoreError>>> =
         requests.iter().map(|_| None).collect();
-    // What this batch's own updates left in the folders they replaced, so a
-    // later request is not refused over a change the batch itself made.
+    // What this batch's own dotagents installs left in the folders they
+    // replaced, so a later install in the same scope is not refused over a
+    // change the batch itself made. Only an install rewrites folders that
+    // other requests of the batch also name.
     let mut batch_wrote: BTreeMap<PathBuf, String> = BTreeMap::new();
     for (index, original) in requests.iter().enumerate() {
         let req = &*with_batch_writes(original, &batch_wrote);
@@ -2077,14 +2079,10 @@ fn update_all_body(
         };
         if run > 1 {
             let members = &requests[index..index + run];
-            for ((slot, outcome), member) in batched[index..index + run]
+            for (slot, outcome) in batched[index..index + run]
                 .iter_mut()
                 .zip(update_skills_sh_run(rt, ctx, members))
-                .zip(members)
             {
-                if outcome.is_ok() {
-                    record_batch_writes(rt, member, &mut batch_wrote);
-                }
                 *slot = Some(outcome);
             }
         }
@@ -2115,17 +2113,19 @@ fn update_all_body(
                         &plan.declared,
                     );
                 }
-                // First thing after the tool returns, under the lease. A
+                // First thing after the install returns, under the lease. A
                 // request that reuses this install later writes nothing and
                 // records nothing.
-                UpdateStage::ToolReturned => record_batch_writes(rt, req, &mut batch_wrote),
+                UpdateStage::ToolReturned if is_dotagents => {
+                    record_batch_writes(rt, req, &mut batch_wrote);
+                }
                 UpdateStage::Written if is_dotagents => {
                     snapshot = Some((
                         hash_after_install(rt, &req.scope, &hashes_before),
                         read_dotagents_files(rt, &req.scope),
                     ));
                 }
-                UpdateStage::Written => {}
+                UpdateStage::ToolReturned | UpdateStage::Written => {}
             });
             // Any other write in the scope (another method, a failed or pinned
             // install) may have changed what the cached install left behind.
