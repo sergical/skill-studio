@@ -55,6 +55,14 @@
             "null"
           ],
           "default": null
+        },
+        "expected_folders": {
+          "description": "Folders this update replaces, each as the caller last saw it. The\nupdate refuses with `stale_proposal`, before any backup or write,\nwhen one differs or cannot be read. Empty: nothing is compared.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExpectedFolder"
+          },
+          "default": []
         }
       },
       "required": [
@@ -160,6 +168,24 @@
       "required": [
         "relative_path",
         "contents"
+      ]
+    },
+    "ExpectedFolder": {
+      "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The folder, as an absolute path.",
+          "type": "string"
+        },
+        "tree_hash": {
+          "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "tree_hash"
       ]
     }
   }
