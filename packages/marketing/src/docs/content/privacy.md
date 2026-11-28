@@ -15,7 +15,7 @@ Skill Studio reads skill folders, local install records, agent settings and proj
 
 ## Turn off desktop telemetry
 
-On the welcome screen, **Send crash reports, timings, and screen performance to Skill Studio** starts on. Switch it off before you select **Continue**. Later, open **Settings → Telemetry** and turn off **Send crash and performance data**. The switch shows the saved setting. Turn it on again in Settings to resume sending reports.
+On the welcome screen, **Send crash reports and performance timings** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports.
 
 With telemetry enabled, the app sends reports to Sentry. Crash and app-interface error reports carry the app release, error type, code location and scrubbed stack frames. Rust crash reports can also include OS, CPU and runtime details. Performance reports carry timestamps and durations for named app operations, commands and views, along with step timings, status and error codes. Background refresh timings are sampled.
 

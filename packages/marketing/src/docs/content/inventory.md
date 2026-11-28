@@ -4,7 +4,7 @@ You'll have a list of installed skills with their scope, source, agents and copi
 
 ## Desktop
 
-Open **Skills**. Pick **Global** or a project to narrow the list. Select a skill to see **Location**, **Agents** and **Source**. Look at its locations to find a shared folder, links to that folder and independent copies. A link points to the same files. Independent copies can have different content.
+Open **Skills**. Pick **Global** or a project to narrow the list. Select a skill to see its source under the name, then **Agents** and **Locations**. Look at **Locations** to find a shared folder, links to that folder and independent copies. A link points to the same files. Independent copies can have different content.
 
 ## CLI
 

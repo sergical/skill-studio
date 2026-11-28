@@ -10,7 +10,7 @@ Copy this prompt into your agent. It adds the server, checks your skills without
 
 <!-- setup-prompt -->
 
-The Skill Studio app can do this too: open **Settings**, then **Connect your agents**.
+The Skill Studio app can do this too. Open **Settings** and select **Connect** in your agent's row. Cursor's row says **Add to Cursor**.
 
 ## Add it yourself
 

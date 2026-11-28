@@ -6,7 +6,7 @@ You need readable agent history and installed skills to match against it. A skil
 
 ## Desktop
 
-Open **Home** and look at **Recently used** or **Not used in the last 30 days**. Open **Sessions** to inspect recent sessions and see the evidence by agent.
+Open **Home**. **This week** shows the uses of the last seven days and the skills used most. The unused count in the top card opens **Skills** filtered to **Not used in 30 days**. Open **Agents**, then **What it used**, and pick an agent to inspect its recent sessions and the evidence.
 
 | Agent       | Local evidence                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------------- |
