@@ -435,6 +435,44 @@ export function installMockTauri(
     return harnessSkillContent.get(path) ?? fallbackSkillContent(name);
   }
 
+  /** SKILL.md paths written through `writeSkillMd`: edits made outside the app, so local edits. */
+  const editedOutsideApp = new Set<string>();
+  const lifecycleTarget = z.object({
+    deployment_id: z.string().nullish(),
+    owner_id: z.string().nullish(),
+  });
+  const expectedFolders = z.array(z.object({ path: z.string(), tree_hash: z.string() }));
+
+  /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it. */
+  function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
+    return currentSnapshot.skills
+      .find((s) => s.name === name)
+      ?.deployments.find((d) =>
+        target.deployment_id ? d.id === target.deployment_id : d.owner_id === target.owner_id,
+      );
+  }
+
+  /** `path`'s folder as the edit check reports it; its SKILL.md stands in for the tree hash. */
+  function checkedFolder(path: string) {
+    return { path, tree_hash: skillMdOnDisk(`${path}/SKILL.md`) };
+  }
+
+  /**
+   * Why Update leaves `path` alone, or null: the caller's edit check did not report it, or it
+   * changed since (core `refuse_changed_folders`, commands.rs `approved_update_folders`).
+   */
+  function changedSinceChecked(
+    name: string,
+    path: string,
+    approved: z.infer<typeof expectedFolders>,
+  ): string | null {
+    const seen = approved.find((folder) => folder.path === path);
+    if (!seen) return `${name} was not checked for local edits at ${path}, so it was left as it is`;
+    return seen.tree_hash === checkedFolder(path).tree_hash
+      ? null
+      : `${name} changed after the update was confirmed, so it was left as it is`;
+  }
+
   function updateSkill(
     name: string,
     transform: (item: InstalledSkill) => InstalledSkill,
@@ -1103,8 +1141,21 @@ export function installMockTauri(
           return targets.map(() => ({ error: null }));
         }
         case "skill_local_edits": {
-          const targets = z.array(z.unknown()).parse(payload.targets);
-          return targets.map(() => ({ edited: false, checked: true }));
+          // Only a Global skills.sh copy can be compared with what was installed, as in
+          // skill_local_edits.rs; every copy still reports its folder.
+          return z
+            .array(lifecycleTarget)
+            .parse(payload.targets)
+            .map((target) => {
+              const copy = updateCopy(target, skillNameForTarget(target));
+              if (!copy) return { edited: false, checked: false, folders: [] };
+              const checked = copy.owner_kind === "skills-sh" && copy.scope === "global";
+              return {
+                edited: checked && editedOutsideApp.has(`${copy.path}/SKILL.md`),
+                checked,
+                folders: [checkedFolder(copy.path)],
+              };
+            });
         }
         case "park_skills":
         case "unpark_skills": {
@@ -1153,11 +1204,14 @@ export function installMockTauri(
           } satisfies RemoveOutcome;
         }
         case "update_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
+          const target = lifecycleTarget.parse(payload.target);
+          const approved = expectedFolders.parse(payload.approvedFolders);
           const name = skillNameForTarget(target);
-          const deployment = currentSnapshot.skills.find((s) => s.name === name)?.deployments[0];
+          const deployment =
+            updateCopy(target, name) ??
+            currentSnapshot.skills.find((s) => s.name === name)?.deployments[0];
+          const changed = deployment && changedSinceChecked(name, deployment.path, approved);
+          if (changed) throw new Error(changed);
           await updateSkill(name, (item) => ({
             ...item,
             has_update: false,
@@ -1175,11 +1229,8 @@ export function installMockTauri(
           };
         }
         case "update_all_skills": {
-          const targets = z
-            .array(
-              z.object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() }),
-            )
-            .parse(payload.targets);
+          const targets = z.array(lifecycleTarget).parse(payload.targets);
+          const approved = expectedFolders.parse(payload.approvedFolders);
           const batchId = z.string().nullish().parse(payload.batchId);
           const skillsByName = new Map(currentSnapshot.skills.map((s) => [s.name, s]));
           // One run per target owner, as the real updater resolves each target to its owner's
@@ -1207,11 +1258,12 @@ export function installMockTauri(
           for (const target of targets) {
             const name = skillNameForTarget(target);
             const skillItem = skillsByName.get(name);
-            const copy = skillItem?.deployments.find((d) =>
-              target.deployment_id ? d.id === target.deployment_id : d.owner_id === target.owner_id,
-            );
+            const copy = skillItem && updateCopy(target, name);
             const method = copy?.owner_kind;
-            const refusal = copy && updateTargetRefusal(copy, name, target.owner_id);
+            const refusal =
+              copy &&
+              (updateTargetRefusal(copy, name, target.owner_id) ??
+                changedSinceChecked(name, copy.path, approved));
             if (!copy || refusal || (method !== "skills-sh" && method !== "dotagents")) {
               errors[name] = !copy
                 ? `Update refused: no copy of ${name} matches ${JSON.stringify(target)}`
@@ -1534,6 +1586,7 @@ export function installMockTauri(
     },
     writeSkillMd: (path, content) => {
       harnessSkillContent.set(path, content);
+      editedOutsideApp.add(path);
     },
     setLatency: (ms) => {
       latency = ms;

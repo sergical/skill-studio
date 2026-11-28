@@ -16,7 +16,7 @@ import { setUpdateAllRunning } from "../lib/skill-busy-message";
 import type { PluginUpdateTarget } from "../lib/skill-lifecycle-target";
 import { updateAllOutdatedSkills } from "./update-all";
 import { runBulkUpdate } from "../components/SkillList/skill-bulk-actions";
-import type { InstalledSkill } from "@skill-studio/lib";
+import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
 
 /** Runs `claude plugin update` for one install and resolves to the CLI's outcome and message. */
 export function updatePluginInstall(target: PluginUpdateTarget): Promise<PluginUpdateResult> {
@@ -66,9 +66,10 @@ export function requestUpdateAllStop(control: UpdateAllControl): Promise<void> {
   return sent;
 }
 
-/** The Updates group's "Update all"; `forkNames` are the edited skills to fork and merge instead of overwrite. `onProgress`'s third argument names the skill that starts next. */
+/** The Updates group's "Update all"; `checkedFolders` are the folders its edit check saw, `forkNames` the edited skills to fork and merge instead of overwrite. `onProgress`'s third argument names the skill that starts next. */
 export async function runUpdateAll(
   updates: InstalledSkill[],
+  checkedFolders: ExpectedFolder[],
   onProgress: (done: number, total: number, current: string | null) => void,
   forkNames?: ReadonlySet<string>,
   control?: UpdateAllControl,
@@ -81,6 +82,7 @@ export async function runUpdateAll(
       (targets, onOwnerDone) =>
         updateAllSkillsWithProgress(
           targets,
+          checkedFolders,
           ({ done, skill_name }) => onOwnerDone(done, skill_name),
           control?.batchId,
         ),
@@ -128,13 +130,18 @@ export function useActiveUpdateAll(): ActiveUpdateAll | null {
  * tally, or null when it refused. Two batches would write the same skills, and
  * the second one's id could not stop the first.
  */
-export async function startUpdateAll(updates: InstalledSkill[], forkNames?: ReadonlySet<string>) {
+export async function startUpdateAll(
+  updates: InstalledSkill[],
+  checkedFolders: ExpectedFolder[],
+  forkNames?: ReadonlySet<string>,
+) {
   if (activeBatch) return null;
   const control = newUpdateAllControl();
   setActiveBatch({ control, progress: { done: 0, total: 0, current: null }, isStopping: false });
   try {
     return await runUpdateAll(
       updates,
+      checkedFolders,
       (done, total, current) =>
         activeBatch?.control === control &&
         setActiveBatch({ ...activeBatch, progress: { done, total, current } }),
@@ -162,9 +169,10 @@ export async function stopUpdateAll(): Promise<void> {
   }
 }
 
-/** The list's bulk Update; `forkNames` as for `runUpdateAll`. */
+/** The list's bulk Update; `checkedFolders` and `forkNames` as for `runUpdateAll`. */
 export function runListUpdate(
   skills: InstalledSkill[],
+  checkedFolders: ExpectedFolder[],
   forkNames: ReadonlySet<string>,
   onProgress: (done: number, total: number) => void,
 ) {
@@ -175,7 +183,9 @@ export function runListUpdate(
       fork: forkSkill,
       pullFork: pullForkUpstream,
       updateAll: (targets, onUpdateProgress) =>
-        updateAllSkillsWithProgress(targets, ({ done, total }) => onUpdateProgress(done, total)),
+        updateAllSkillsWithProgress(targets, checkedFolders, ({ done, total }) =>
+          onUpdateProgress(done, total),
+        ),
       updatePluginInstall: pluginBatchUpdater(),
     },
     onProgress,

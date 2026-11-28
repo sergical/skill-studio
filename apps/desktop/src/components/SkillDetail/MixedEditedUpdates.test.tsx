@@ -92,8 +92,8 @@ it.each(
     mockIPC((command, args) => {
       if (command === "skill_local_edits")
         return [
-          { checked: true, edited: true },
-          { checked: true, edited: true },
+          { checked: true, edited: true, folders: [] },
+          { checked: true, edited: true, folders: [] },
         ];
       if (command === "fork_skill") {
         forkTargets.push(args);
@@ -170,7 +170,7 @@ function SingleUpdate() {
 it("single_copy_update_keeps_edits_on_cancel_and_requires_overwrite_or_fork_loses_them", async () => {
   const writes: string[] = [];
   mockIPC((command) => {
-    if (command === "skill_local_edits") return [{ checked: true, edited: true }];
+    if (command === "skill_local_edits") return [{ checked: true, edited: true, folders: [] }];
     if (command === "update_skill") {
       writes.push(command);
       return { success: true };

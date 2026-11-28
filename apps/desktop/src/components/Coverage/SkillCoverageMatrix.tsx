@@ -1,6 +1,7 @@
 // ============================================================================
 // SkillCoverageMatrix - Rows = skills, columns = shared root + agents, cell =
-// effective visibility (own folder, via the shared root, or none)
+// effective visibility (own folder, via the shared root or another agent's
+// folder, or none)
 // ============================================================================
 
 import { Button } from "@skill-studio/ui";
@@ -20,6 +21,7 @@ interface SkillCoverageMatrixProps {
 const CELL_TITLE_BY_STATE = {
   own: "In the agent's folder",
   shared: "Via the Universal folder",
+  cross: "Via another agent's folder",
   plugin: "From a plugin",
   none: "Not deployed",
 } satisfies Record<AgentMatrixCell["state"], string>;
@@ -43,6 +45,7 @@ const MARKER_BY_STATE = {
   own: "bg-accent",
   shared:
     "border-[1.5px] border-accent/60 after:absolute after:top-1/2 after:left-1/2 after:size-[3px] after:-translate-x-1/2 after:-translate-y-1/2 after:rounded-full after:bg-accent/60 after:content-['']",
+  cross: "border-[1.5px] border-accent/60",
   plugin: "bg-accent/60",
   none: "border border-border-subtle",
 } satisfies Record<AgentMatrixCell["state"], string>;

@@ -2321,6 +2321,30 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "expected_folders": {
+          "default": [],
+          "description": "Folders this update replaces, each as the caller last saw it. The\nupdate refuses with `stale_proposal`, before any backup or write,\nwhen one differs or cannot be read. Empty: nothing is compared.",
+          "items": {
+            "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked: `tree_hash::tree_hash_ignoring_junk` of the folder.",
+            "properties": {
+              "path": {
+                "description": "The folder.",
+                "type": "string",
+                "x-untrusted": true
+              },
+              "tree_hash": {
+                "description": "Its tree hash at that time.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "tree_hash"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "files": {
           "default": [],
           "description": "`Copy` only: the fresh files to stage and swap in.",
@@ -2457,6 +2481,30 @@
           "items": {
             "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
             "properties": {
+              "expected_folders": {
+                "default": [],
+                "description": "Folders this update replaces, each as the caller last saw it. The\nupdate refuses with `stale_proposal`, before any backup or write,\nwhen one differs or cannot be read. Empty: nothing is compared.",
+                "items": {
+                  "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked: `tree_hash::tree_hash_ignoring_junk` of the folder.",
+                  "properties": {
+                    "path": {
+                      "description": "The folder.",
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "tree_hash": {
+                      "description": "Its tree hash at that time.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "tree_hash"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "files": {
                 "default": [],
                 "description": "`Copy` only: the fresh files to stage and swap in.",

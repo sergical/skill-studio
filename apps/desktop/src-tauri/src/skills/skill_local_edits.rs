@@ -9,10 +9,15 @@
 // `skills-lock.json` records a different `computedHash`, and the dotagents
 // `agents.lock` records a commit (`resolved_commit`), not a folder hash, so
 // those report `checked: false` and the UI updates without a warning.
+//
+// Every verdict also lists the folders the update replaces with their tree
+// hashes. Update takes that list back and refuses a folder that changed
+// since, whatever its owner, so nothing is replaced that the user did not see.
 // ============================================================================
 
 use std::path::Path;
 
+use skill_studio_core::dto::ExpectedFolder;
 use skill_studio_core::lock_file::{self, LocalEdits, SkillLockFile};
 use skill_studio_core::ports::ScopeFs;
 use tauri::Manager;
@@ -25,44 +30,45 @@ use super::skill_refresh::SkillRefreshState;
 const NOT_CHECKED: LocalEditsDto = LocalEditsDto {
     edited: false,
     checked: false,
+    folders: Vec::new(),
 };
 
+/// `(edited, checked)` for one folder.
 fn folder_local_edits(
     fs: &dyn ScopeFs,
     lock: Option<&SkillLockFile>,
     skill_name: &str,
     path: &Path,
-) -> LocalEditsDto {
+) -> (bool, bool) {
     let Some(lock) = lock else {
-        return NOT_CHECKED;
+        return (false, false);
     };
     match lock_file::local_edits(fs, lock, skill_name, path) {
-        LocalEdits::Unedited => LocalEditsDto {
-            edited: false,
-            checked: true,
-        },
-        LocalEdits::Edited => LocalEditsDto {
-            edited: true,
-            checked: true,
-        },
+        LocalEdits::Unedited => (false, true),
+        LocalEdits::Edited => (true, true),
         LocalEdits::Unknown => {
             eprintln!("[local-edits] {skill_name}: no comparable lock hash");
-            NOT_CHECKED
+            (false, false)
         }
     }
 }
 
-fn update_local_edits(
-    fs: &dyn ScopeFs,
-    lock: Option<&SkillLockFile>,
-    skill_name: &str,
-    deployment: &Deployment,
-    deployments: &[Deployment],
-) -> LocalEditsDto {
-    if deployment.owner_kind != LifecycleOwnerKind::SkillsSh || deployment.scope != "global" {
-        return NOT_CHECKED;
+/// Whether the lock records a hash an installed folder can be compared with.
+fn comparable(deployment: &Deployment) -> bool {
+    deployment.owner_kind == LifecycleOwnerKind::SkillsSh && deployment.scope == "global"
+}
+
+/// The folders an update of `deployment` replaces: its own and, for a Global
+/// skills.sh owner, the real per-agent folders the skills CLI rewrites with
+/// it. The edit check and Update both ask this, so they cover the same set.
+pub(super) fn update_folders<'a>(
+    deployment: &'a Deployment,
+    deployments: &'a [Deployment],
+) -> Vec<&'a str> {
+    let mut folders = vec![deployment.path.as_str()];
+    if !comparable(deployment) {
+        return folders;
     }
-    let mut verdict = folder_local_edits(fs, lock, skill_name, Path::new(&deployment.path));
     for copy in deployments {
         if copy.path == deployment.path
             || copy.scope != "global"
@@ -85,11 +91,61 @@ fn update_local_edits(
         if !same_owner && !unclaimed_agent_copy {
             continue;
         }
-        let checked = folder_local_edits(fs, lock, skill_name, Path::new(&copy.path));
-        verdict.edited |= checked.edited;
-        verdict.checked |= checked.checked;
+        folders.push(copy.path.as_str());
+    }
+    folders
+}
+
+fn update_local_edits(
+    fs: &dyn ScopeFs,
+    lock: Option<&SkillLockFile>,
+    skill_name: &str,
+    deployment: &Deployment,
+    deployments: &[Deployment],
+) -> LocalEditsDto {
+    let mut verdict = NOT_CHECKED;
+    for path in update_folders(deployment, deployments) {
+        let path = Path::new(path);
+        // A folder that cannot be hashed gets no entry, so Update refuses it.
+        if let Ok(tree_hash) = skill_studio_core::tree_hash::tree_hash_ignoring_junk(fs, path) {
+            verdict.folders.push(ExpectedFolder {
+                path: path.to_path_buf(),
+                tree_hash,
+            });
+        }
+        if comparable(deployment) {
+            let (edited, checked) = folder_local_edits(fs, lock, skill_name, path);
+            verdict.edited |= edited;
+            verdict.checked |= checked;
+        }
     }
     verdict
+}
+
+/// The folders an update of `deployment` replaces now, each with the hash the
+/// user's edit check reported in `approved`. A folder the check did not
+/// report (a copy added since, or one it could not read) is an error: the
+/// user never saw it, so Update must not replace it.
+pub(super) fn approved_update_folders(
+    skill_name: &str,
+    deployment: &Deployment,
+    deployments: &[Deployment],
+    approved: &[ExpectedFolder],
+) -> Result<Vec<ExpectedFolder>, String> {
+    update_folders(deployment, deployments)
+        .into_iter()
+        .map(|path| {
+            approved
+                .iter()
+                .find(|folder| folder.path == Path::new(path))
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "{skill_name} was not checked for local edits at {path}, so it was left as it is"
+                    )
+                })
+        })
+        .collect()
 }
 
 /// One verdict per target, in the order sent. A target that no longer
@@ -227,6 +283,15 @@ mod tests {
             "the edited per-agent folder was not checked: {:?}, {:?}",
             copy.owner_kind,
             copy.owner_id
+        );
+        // Update takes the checked folders back: both are covered, and a
+        // folder the check never reported is refused.
+        let folders = [canonical.clone(), copy.clone()];
+        let approved = approved_update_folders("sample", &canonical, &folders, &verdict.folders);
+        assert_eq!(approved.map(|found| found.len()), Ok(2));
+        assert!(
+            approved_update_folders("sample", &canonical, &folders, &verdict.folders[..1]).is_err(),
+            "the per-agent folder was never checked, so Update must refuse it"
         );
         fs::write(copy_path.join("SKILL.md"), b"original skill").unwrap();
         let foreign = Deployment {

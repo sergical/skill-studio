@@ -73,7 +73,7 @@ function ipc(afterHash: string, popularSkills: unknown[] = [LISTED_SAMPLE]) {
           skill_md: "Installed sample content",
         };
       }
-      if (command === "skill_local_edits") return [{ edited: false, checked: true }];
+      if (command === "skill_local_edits") return [{ edited: false, checked: true, folders: [] }];
       if (command === "update_plugin") return { outcome: "up_to_date", message: null };
       if (command === "update_skill")
         return {

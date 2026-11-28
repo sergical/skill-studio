@@ -3168,6 +3168,27 @@ export interface LocalEditsDto {
    * dotagents or other owner, an unreadable folder); `edited` is then false.
    */
   checked: boolean;
+  /**
+   * The folders an update of this target replaces, as they are now. Update
+   * takes them back as its `approved_folders` and refuses a folder that is
+   * not among them or differs by then.
+   */
+  folders: ExpectedFolder[];
+}
+/**
+ * One folder an update replaces, with the tree hash it had when the caller
+ * looked.
+ */
+export interface ExpectedFolder {
+  /**
+   * The folder, as an absolute path.
+   */
+  path: string;
+  /**
+   * Its git tree SHA-1 at that time, as `git write-tree` gives for the
+   * folder without OS and install litter such as `.DS_Store`.
+   */
+  tree_hash: string;
 }
 /**
  * One SKILL.md a batch invocation change should write.
@@ -3196,6 +3217,7 @@ export const HARNESS_CATALOG = [
       project: ".claude/skills",
     },
     readsSharedFolder: false,
+    readsFoldersOf: [],
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -3221,6 +3243,7 @@ export const HARNESS_CATALOG = [
       project: ".codex/skills",
     },
     readsSharedFolder: true,
+    readsFoldersOf: [],
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3245,6 +3268,7 @@ export const HARNESS_CATALOG = [
       project: ".opencode/skills",
     },
     readsSharedFolder: true,
+    readsFoldersOf: ["claude-code"],
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3269,6 +3293,7 @@ export const HARNESS_CATALOG = [
       project: ".pi/skills",
     },
     readsSharedFolder: true,
+    readsFoldersOf: [],
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -3291,6 +3316,7 @@ export const HARNESS_CATALOG = [
       project: ".cursor/skills",
     },
     readsSharedFolder: true,
+    readsFoldersOf: ["claude-code", "codex"],
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3316,6 +3342,7 @@ export const HARNESS_CATALOG = [
       project: ".grok/skills",
     },
     readsSharedFolder: true,
+    readsFoldersOf: ["claude-code"],
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,

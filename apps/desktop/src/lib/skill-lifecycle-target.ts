@@ -12,6 +12,7 @@ import type {
   LifecycleTarget,
   ForkRecord,
   LocalEditsDto,
+  ExpectedFolder,
   OwnerUpdateInfo,
   PullResult,
   Toast,
@@ -559,41 +560,85 @@ function updateCanReplaceEdits(
   return copies.length === 0 || copies.some((deployment) => deployment.owner_kind === "skills-sh");
 }
 
-/** The entries whose target the backend says has local edits; a failed check reads as none. */
-async function entriesWithLocalEdits<E extends { target: LifecycleTarget }>(
+type EditCheck = (targets: LifecycleTarget[]) => Promise<LocalEditsDto[]>;
+
+/** An update flow's edit check, with the folders it reported. */
+export interface CheckedFolders {
+  /** The edit check, remembering the folders each verdict lists. */
+  check: EditCheck;
+  /** Every folder checked so far, as it was then: what the updates that follow may replace. */
+  folders: () => ExpectedFolder[];
+}
+
+/**
+ * Wraps the edit check of one update flow so its updates can send back the folders it saw. The
+ * backend updates only a folder that is among them and unchanged, so an edit made after the check,
+ * such as while the edits dialog is open, is never replaced.
+ */
+export function recordCheckedFolders(checkEdits: EditCheck): CheckedFolders {
+  const seen = new Map<string, ExpectedFolder>();
+  return {
+    check: async (targets) => {
+      const verdicts = await checkEdits(targets);
+      for (const verdict of verdicts) {
+        for (const folder of verdict.folders) seen.set(folder.path, folder);
+      }
+      return verdicts;
+    },
+    folders: () => [...seen.values()],
+  };
+}
+
+/**
+ * The edit check failed, so nothing was checked and nothing may be updated. The check helpers'
+ * callers turn a rejection into this with `.catch(editCheckFailed)` and tell the user.
+ */
+export class EditCheckFailed {
+  readonly reason: string;
+  constructor(cause: unknown) {
+    this.reason = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+export const editCheckFailed = (cause: unknown) => new EditCheckFailed(cause);
+
+/**
+ * Checks every entry's target, so each has its folders on record, and returns the entries that
+ * can lose edits and have them. Rejects when the check fails: nothing was checked, so the caller
+ * must not update.
+ */
+async function entriesWithLocalEdits<E extends { target: LifecycleTarget; canLoseEdits: boolean }>(
   entries: E[],
-  checkEdits: (targets: LifecycleTarget[]) => Promise<LocalEditsDto[]>,
+  checkEdits: EditCheck,
 ): Promise<E[]> {
   if (entries.length === 0) return [];
-  let verdicts: LocalEditsDto[];
-  try {
-    verdicts = await checkEdits(entries.map((entry) => entry.target));
-  } catch {
-    return [];
-  }
-  return entries.filter((_, index) => verdicts[index]?.checked && verdicts[index]?.edited);
+  const verdicts = await checkEdits(entries.map((entry) => entry.target));
+  return entries.filter(
+    (entry, index) => entry.canLoseEdits && verdicts[index]?.checked && verdicts[index]?.edited,
+  );
 }
 
 /**
  * The skills among `skills` whose update would replace local edits: a
  * skills.sh copy, of a skill that is not a fork, whose installed folder no
- * longer matches what the install recorded. A check that cannot run
- * (`checked: false`) or throws counts as not edited, so Update keeps working
- * exactly as before. `targetsOf` narrows the check to the owners an update
- * will actually replace.
+ * longer matches what the install recorded. A check that cannot compare a
+ * copy (`checked: false`) counts as not edited; a check that fails rejects.
+ * `targetsOf` narrows the check to the owners an update will actually replace.
  */
 export async function skillsWithLocalEdits<
   T extends Pick<InstalledSkill, "source_kind" | "update_owner_ids" | "update_owners"> &
     Partial<Pick<InstalledSkill, "deployments">>,
 >(
   skills: T[],
-  checkEdits: (targets: LifecycleTarget[]) => Promise<LocalEditsDto[]>,
+  checkEdits: EditCheck,
   targetsOf: (skill: T) => LifecycleTarget[] = skillUpdateOwnerTargets,
 ): Promise<T[]> {
   const entries = skills.flatMap((skill) =>
-    targetsOf(skill).flatMap((target) =>
-      updateCanReplaceEdits(skill, target) ? [{ skill, target }] : [],
-    ),
+    targetsOf(skill).map((target) => ({
+      skill,
+      target,
+      canLoseEdits: updateCanReplaceEdits(skill, target),
+    })),
   );
   const edited = new Set((await entriesWithLocalEdits(entries, checkEdits)).map((e) => e.skill));
   return skills.filter((skill) => edited.has(skill));
@@ -665,16 +710,19 @@ export async function editedUpdateCopies<
   T extends UpdateCopyView &
     Pick<InstalledSkill, "source_kind"> &
     Partial<Pick<InstalledSkill, "deployments">>,
->(
-  skills: readonly T[],
-  checkEdits: (targets: LifecycleTarget[]) => Promise<LocalEditsDto[]>,
-): Promise<Set<string>> {
+>(skills: readonly T[], checkEdits: EditCheck): Promise<Set<string>> {
   const entries = skills.flatMap((skill) => {
     const runnable = new Set(skillUpdateOwnerTargets(skill).map((target) => target.owner_id));
     return updateCopiesOf(skill).flatMap((update) => {
       const target = { owner_id: update.owner_id };
-      return runnable.has(update.owner_id) && updateCanReplaceEdits(skill, target)
-        ? [{ key: updateCopyKey(skill.name, update), target }]
+      return runnable.has(update.owner_id)
+        ? [
+            {
+              key: updateCopyKey(skill.name, update),
+              target,
+              canLoseEdits: updateCanReplaceEdits(skill, target),
+            },
+          ]
         : [];
     });
   });

@@ -237,23 +237,38 @@ function isSharedRootDeployment(skill: InstalledSkill, reader: AgentId): boolean
   );
 }
 
+/** The agents whose own folder each agent reads too: Cursor reads Claude Code's and Codex's. */
+const FOLDERS_ALSO_READ = new Map<AgentId, readonly AgentId[]>(
+  HARNESS_CATALOG.map((row) => [row.id, row.readsFoldersOf]),
+);
+
+/**
+ * The agent whose folder gives `reader` its copy of `skill`, when `reader` has none of its own
+ * and none in the shared root: Cursor reads a skill that sits only in Claude Code's folder.
+ */
+export function folderOwnerReadBy(skill: InstalledSkill, reader: AgentId): AgentId | undefined {
+  return (FOLDERS_ALSO_READ.get(reader) ?? []).find((owner) => isOwnDirDeployment(skill, owner));
+}
+
 /**
  * Whether `agent` can actually see `skill`: "own" via a deployment in the
  * agent's own directory, "shared" via the shared root (only for agents that
- * read it), or "none". This is effective visibility only - it says nothing
- * about whether the agent's *own* deployment is a healthy link; a broken own
- * deployment with a healthy shared fallback still reports "shared" here.
- * `cellForAgent` layers that local-link health back on for the matrix.
+ * read it), "cross" via another agent's folder that it also reads
+ * (`folderOwnerReadBy` names that agent), or "none". This is effective
+ * visibility only - it says nothing about whether the agent's *own*
+ * deployment is a healthy link; a broken own deployment with a healthy
+ * shared fallback still reports "shared" here. `cellForAgent` layers that
+ * local-link health back on for the matrix.
  */
 export function skillVisibleToAgent(
   skill: InstalledSkill,
   agent: AgentId,
-): "own" | "shared" | "none" {
+): "own" | "shared" | "cross" | "none" {
   if (isOwnDirDeployment(skill, agent)) return "own";
   if (AGENTS_READING_SHARED_ROOT.includes(agent) && isSharedRootDeployment(skill, agent)) {
     return "shared";
   }
-  return "none";
+  return folderOwnerReadBy(skill, agent) ? "cross" : "none";
 }
 
 /** A live plugin copy in `agent`'s own plugin cache. `skillVisibleToAgent` counts only the skill's
@@ -276,7 +291,7 @@ function readsThroughPlugin(skill: InstalledSkill, agent: AgentId): boolean {
 export function skillReadByAgent(
   skill: InstalledSkill,
   agent: AgentId,
-): "own" | "shared" | "plugin" | "none" {
+): "own" | "shared" | "cross" | "plugin" | "none" {
   const visible = skillVisibleToAgent(skill, agent);
   if (visible !== "none") return visible;
   return readsThroughPlugin(skill, agent) ? "plugin" : "none";
@@ -300,7 +315,7 @@ export type AgentMatrixLabel = (typeof AGENT_MATRIX_LABELS)[number];
  * the matrix keeps showing the local breakage worth fixing.
  */
 export interface AgentMatrixCell {
-  state: "own" | "shared" | "plugin" | "none";
+  state: "own" | "shared" | "cross" | "plugin" | "none";
   isSymlink: boolean;
   isBroken: boolean;
 }
@@ -333,6 +348,13 @@ function cellForAgent(skill: InstalledSkill, agent: AgentId): AgentMatrixCell {
     return EMPTY_CELL;
   }
   if (state === "plugin") return { state, isSymlink: false, isBroken: false };
+  if (state === "cross") {
+    return {
+      state,
+      isSymlink: false,
+      isBroken: ownDeployment !== undefined && isUnresolvedDeployment(ownDeployment),
+    };
+  }
 
   const deployment = state === "own" ? ownDeployment : own.find((d) => d.agent === SHARED_AGENT_ID);
 

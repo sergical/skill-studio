@@ -127,6 +127,14 @@ fn main() {
                 "id": id, "label": agent.display_name(),
                 "folder": { "global": format!("~/{}", agent.global_path()), "project": agent.project_path() },
                 "readsSharedFolder": row.facts().reads_universal_root.is_yes(),
+                // The agents whose own global folder this agent reads too.
+                "readsFoldersOf": row.facts().roots.iter()
+                    .filter(|root| root.role == skill_studio_core::harness::RootRole::CrossHarness
+                        && root.level == skill_studio_core::harness::ScopeLevel::Global)
+                    .filter_map(|root| skill_studio_core::harness::BUILTIN_HARNESSES.iter()
+                        .find(|owner| owner.agent.global_path() == root.relative_path)
+                        .map(|owner| owner.agent.cli_name()))
+                    .collect::<Vec<_>>(),
                 "supportsInstall": row.supports_install(),
                 "linksIntoOwnFolder": row.links_into_own_folder(),
                 "usageReader": skill_studio_host::has_usage_reader(id),

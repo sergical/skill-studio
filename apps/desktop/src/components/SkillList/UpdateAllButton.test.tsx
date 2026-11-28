@@ -44,8 +44,8 @@ it("Update all overwrites only the edited skills the user confirmed, not one tha
   mockIPC((command, args) => {
     if (command === "skill_local_edits")
       return [
-        { checked: true, edited: true },
-        { checked: true, edited: true },
+        { checked: true, edited: true, folders: [] },
+        { checked: true, edited: true, folders: [] },
       ];
     if (command === "update_all_skills") {
       if (args && "targets" in args && Array.isArray(args.targets))
@@ -89,7 +89,7 @@ function mockEditsAndUpdates(edited: Set<string>) {
   mockIPC((command, args) => {
     const { targets } = TARGETS.parse(args);
     if (command === "skill_local_edits")
-      return targets.map(({ owner_id }) => ({ checked: true, edited: edited.has(owner_id) }));
+      return targets.map(({ owner_id }) => ({ checked: true, edited: edited.has(owner_id), folders: [] }));
     if (command === "update_all_skills") {
       updateTargets.push(...targets);
       return { items: [], errors: {}, not_run: [] };

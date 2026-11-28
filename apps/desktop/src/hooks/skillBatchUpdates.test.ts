@@ -133,6 +133,7 @@ describe("Update all cancel", () => {
 
     const tally = await runUpdateAll(
       [outdated("forked", "fork"), outdated("alpha", "skills-sh"), outdated("beta", "skills-sh")],
+      [],
       () => {},
       undefined,
       control,
@@ -158,6 +159,7 @@ describe("Update all cancel", () => {
 
     const tally = await runUpdateAll(
       [outdated("forked", "fork"), outdated("alpha", "skills-sh")],
+      [],
       () => {},
       undefined,
       newUpdateAllControl(),
@@ -180,6 +182,7 @@ describe("Update all cancel", () => {
 
     const tally = await runUpdateAll(
       ["alpha", "beta", "gamma"].map((name) => outdated(name, "skills-sh")),
+      [],
       () => {},
     );
 
@@ -194,7 +197,7 @@ describe("Update all cancel", () => {
     });
 
     await requestUpdateAllStop(control);
-    await runUpdateAll([outdated("alpha", "skills-sh")], () => {}, undefined, control);
+    await runUpdateAll([outdated("alpha", "skills-sh")], [], () => {}, undefined, control);
 
     const cancel = payloads.find((call) => call.command === "cancel_update_all");
     expect(cancel?.payload).toMatchObject({ batchId: control.batchId });
@@ -212,7 +215,10 @@ describe("Update all cancel", () => {
       return null;
     });
 
-    const running = startUpdateAll([outdated("forked", "fork"), outdated("alpha", "skills-sh")]);
+    const running = startUpdateAll(
+      [outdated("forked", "fork"), outdated("alpha", "skills-sh")],
+      [],
+    );
     const batchId = getActiveUpdateAll()?.control.batchId;
     // A remounted group knows nothing but the store, so it stops through the store.
     await stopUpdateAll();
@@ -238,8 +244,8 @@ describe("Update all cancel", () => {
     });
     const updates = [outdated("forked", "fork")];
 
-    const first = startUpdateAll(updates);
-    const second = await startUpdateAll(updates);
+    const first = startUpdateAll(updates, []);
+    const second = await startUpdateAll(updates, []);
     releaseFork();
     await first;
 
@@ -266,7 +272,10 @@ describe("Update all cancel", () => {
       return null;
     });
 
-    const running = startUpdateAll([outdated("forked", "fork"), outdated("alpha", "skills-sh")]);
+    const running = startUpdateAll(
+      [outdated("forked", "fork"), outdated("alpha", "skills-sh")],
+      [],
+    );
     await expect(stopUpdateAll()).rejects.toThrow();
     expect(getActiveUpdateAll()?.isStopping).toBe(false);
     releaseFork();
@@ -301,7 +310,10 @@ describe("Update all cancel", () => {
       return null;
     });
 
-    const running = startUpdateAll([outdated("forked", "fork"), outdated("alpha", "skills-sh")]);
+    const running = startUpdateAll(
+      [outdated("forked", "fork"), outdated("alpha", "skills-sh")],
+      [],
+    );
     const stopping = stopUpdateAll();
     releaseFork();
     await new Promise((resolve) => setTimeout(resolve, 0));

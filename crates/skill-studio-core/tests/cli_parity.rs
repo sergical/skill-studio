@@ -791,6 +791,7 @@ fn cli_update_newer_source_matches_the_recorded_trace_or_names_the_diverging_fie
         files: Vec::new(),
         source: Some("/does/not/matter/for/a/fake/spawner".to_string()),
         ref_pin: None,
+        expected_folders: Vec::new(),
     };
     ops::update(&tc.rt, &ctx(), &req).unwrap();
     tc.assert_argv_matches(trace_name);
@@ -815,6 +816,7 @@ fn cli_update_already_current_matches_the_recorded_trace_or_names_the_diverging_
         files: Vec::new(),
         source: Some("/does/not/matter/for/a/fake/spawner".to_string()),
         ref_pin: None,
+        expected_folders: Vec::new(),
     };
     ops::update(&tc.rt, &ctx(), &req).unwrap();
     tc.assert_argv_matches(trace_name);

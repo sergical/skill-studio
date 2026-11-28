@@ -9098,6 +9098,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: Vec::new(),
                 },
                 crate::dto::UpdateRequest {
                     skill: SkillName("skill-b".into()),
@@ -9106,6 +9107,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: Vec::new(),
                 },
             ];
             crate::ops_update::update_all(&rt, &ctx, &requests, |_, _| {}).unwrap();

@@ -14,8 +14,9 @@ import type { HarnessReach } from "./skill-row-state";
 export { HarnessIcon as HarnessGlyph } from "../ui/HarnessIcon";
 
 function harnessMarkAriaLabel(reach: HarnessReach): string {
-  const how =
-    reach.how === "linked"
+  const how = reach.viaFolderOf
+    ? `reads ${reach.viaFolderOf}'s folder`
+    : reach.how === "linked"
       ? "link to the Universal folder"
       : reach.how === "broken"
         ? "broken link"
@@ -30,8 +31,9 @@ function harnessMarkAriaLabel(reach: HarnessReach): string {
  * source / own copy) always shows; a broken link replaces it in the error
  * tone, and disabled follows it in the warning tone. */
 function harnessMarkTooltip(reach: HarnessReach) {
-  const how =
-    reach.how === "broken"
+  const how = reach.viaFolderOf
+    ? { text: `reads ${reach.viaFolderOf}'s folder`, tone: "text-text-tertiary" }
+    : reach.how === "broken"
       ? { text: "link broken", tone: "text-error" }
       : reach.how === "linked"
         ? { text: "linked to Universal folder", tone: "text-text-tertiary" }

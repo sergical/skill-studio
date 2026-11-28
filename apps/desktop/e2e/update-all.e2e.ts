@@ -129,3 +129,86 @@ test("Stop while Update all runs lets the running command finish and starts no o
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - firstCommand);
 });
+
+/**
+ * Makes one outdated skill a global skills.sh copy, the only kind that can be compared with what
+ * was installed, and returns its name and a function that edits its SKILL.md outside the app.
+ */
+async function outdatedSkillsShSkill(page: Page) {
+  const { name, skillMd } = await page.evaluate(async () => {
+    const harness = window.__harness!;
+    const skill = harness
+      .snapshot()
+      .skills.find(
+        (item) =>
+          item.source_kind === "dotagents" &&
+          item.deployments.length === 1 &&
+          item.deployments[0].scope === "global" &&
+          item.update_owner_ids.includes(item.deployments[0].owner_id ?? ""),
+      )!;
+    await harness.updateSkill(skill.name, (item) => ({
+      ...item,
+      source_kind: "skills-sh",
+      deployments: item.deployments.map((copy) => ({ ...copy, owner_kind: "skills-sh" as const })),
+    }));
+    return { name: skill.name, skillMd: `${skill.deployments[0].path}/SKILL.md` };
+  });
+  const edit = (content: string) =>
+    page.evaluate(([path, text]) => window.__harness!.writeSkillMd(path, text), [
+      skillMd,
+      content,
+    ] as const);
+  return { name, edit };
+}
+
+// The backend takes back the folders the edit check saw and leaves alone one that changed since
+// (crates/skill-studio-core/tests/update.rs,
+// `update_refuses_a_folder_that_changed_after_it_was_confirmed_...`).
+test("Update all leaves alone a skill edited again while the edits dialog was open, and updates the rest", async ({
+  page,
+}) => {
+  const shown = await openUpdatesFromHome(page);
+  const { name, edit } = await outdatedSkillsShSkill(page);
+  await edit("an edit made before Update all");
+
+  await grid(page).getByRole("button", { name: "Update all" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  await edit("an edit saved while the dialog was open");
+  await dialog.getByRole("button", { name: "Overwrite all" }).click();
+
+  // Every other skill updated; the one that changed keeps its Update button.
+  await expect(grid(page).getByText("Updated", { exact: true })).toHaveCount(shown - 1);
+  await expect(rowUpdateButtons(page)).toHaveCount(1);
+  await expect(
+    grid(page)
+      .getByRole("row", { name: new RegExp(name) })
+      .getByRole("button", {
+        name: "Update",
+        exact: true,
+      }),
+  ).toBeVisible();
+});
+
+test("Update on one row leaves the skill alone when it is edited again while the edits dialog is open", async ({
+  page,
+}) => {
+  const shown = await openUpdatesFromHome(page);
+  const { name, edit } = await outdatedSkillsShSkill(page);
+  await edit("an edit made before Update");
+  const update = grid(page)
+    .getByRole("row", { name: new RegExp(name) })
+    .getByRole("button", { name: "Update", exact: true });
+
+  await update.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  await edit("an edit saved while the dialog was open");
+  await dialog.getByRole("button", { name: "Overwrite edits" }).click();
+
+  // The app says why, naming the skill.
+  const notice = page.getByRole("region", { name: /Notifications/ }).getByText(new RegExp(name));
+  await expect(notice.first()).toBeVisible();
+  await expect(update).toBeVisible();
+  await expect(rowUpdateButtons(page)).toHaveCount(shown);
+});

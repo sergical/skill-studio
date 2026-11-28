@@ -204,6 +204,24 @@ describe("unusedSkills", () => {
     ]);
   });
 
+  it("judges a skill by the history of an agent that reads it from another agent's folder", () => {
+    // Cursor also reads Codex's and Claude Code's folders, but not pi's.
+    const inCodexFolder = fixtureSkill({
+      name: "in-codex-folder",
+      deployments: [fixtureDeployment({ agent: "Codex", path: "/home/.codex/skills/x" })],
+    });
+    const inPiFolder = fixtureSkill({
+      name: "in-pi-folder",
+      deployments: [fixtureDeployment({ agent: "pi", path: "/home/.pi/agent/skills/x" })],
+    });
+    const cursorHistory = [
+      fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { cursor: 2 } }),
+    ];
+    expect(unusedSkills([inCodexFolder, inPiFolder], cursorHistory).map((s) => s.name)).toEqual([
+      "in-codex-folder",
+    ]);
+  });
+
   it("counts only the kept agents' history, so a turned-off agent's records add no unused skill", () => {
     const cursorOnly = fixtureSkill({
       name: "cursor-only",

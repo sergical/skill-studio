@@ -103,7 +103,7 @@ afterEach(() => {
 it("fork and update reports a failed pull and still updates the plugin instead of leaving the finish callback waiting", async () => {
   let pluginUpdates = 0;
   mockIPC((command) => {
-    if (command === "skill_local_edits") return [{ edited: true, checked: true }];
+    if (command === "skill_local_edits") return [{ edited: true, checked: true, folders: [] }];
     if (command === "fork_skill") return { deployment_id: "forked" };
     if (command === "pull_fork_upstream") throw new Error("network unavailable");
     if (command === "update_plugin") {
@@ -118,6 +118,20 @@ it("fork and update reports a failed pull and still updates the plugin instead o
   await user.click(await screen.findByRole("button", { name: "Fork and update" }));
   expect(await screen.findByText(/network unavailable/)).toBeTruthy();
   expect(pluginUpdates).toBe(1);
+});
+
+it("Update runs no update when the local-edits check fails, instead of replacing a copy nobody checked", async () => {
+  const ran: string[] = [];
+  mockIPC((command) => {
+    ran.push(command);
+    if (command === "skill_local_edits") throw new Error("lock file unreadable");
+    return null;
+  });
+  const user = userEvent.setup();
+  render(<Update />);
+  await user.click(screen.getByRole("button", { name: "Update" }));
+  expect(await screen.findByText(/lock file unreadable/)).toBeTruthy();
+  expect(ran).toEqual(["skill_local_edits"]);
 });
 
 it("Skills selection Update displays both plugin failures instead of discarding the second reason", async () => {
@@ -206,7 +220,7 @@ it("Skills selection Update refreshes a shared marketplace once instead of refre
 
 it("a second Pull latest while the edits dialog waits settles at once instead of taking over the first caller, which would leave its row spinning", async () => {
   mockIPC((command) => {
-    if (command === "skill_local_edits") return [{ edited: true, checked: true }];
+    if (command === "skill_local_edits") return [{ edited: true, checked: true, folders: [] }];
     throw new Error(`unexpected ${command}`);
   });
   const outcomes: string[] = [];
@@ -248,7 +262,7 @@ function PullOnce({ outcomes }: { outcomes: string[] }) {
 
 it("a Pull latest whose edits dialog is open settles false when its page closes, instead of leaving its row held", async () => {
   mockIPC((command) => {
-    if (command === "skill_local_edits") return [{ edited: true, checked: true }];
+    if (command === "skill_local_edits") return [{ edited: true, checked: true, folders: [] }];
     throw new Error(`unexpected ${command}`);
   });
   const outcomes: string[] = [];
@@ -261,7 +275,7 @@ it("a Pull latest whose edits dialog is open settles false when its page closes,
 });
 
 it("a Pull latest whose edits check is still running settles false when its page closes, instead of opening a dialog nobody sees", async () => {
-  let answer!: (edits: { edited: boolean; checked: boolean }[]) => void;
+  let answer!: (edits: { edited: boolean; checked: boolean; folders: never[] }[]) => void;
   mockIPC((command) => {
     if (command === "skill_local_edits") return new Promise((done) => (answer = done));
     throw new Error(`unexpected ${command}`);
@@ -272,6 +286,6 @@ it("a Pull latest whose edits check is still running settles false when its page
   await user.click(screen.getByRole("button", { name: "Pull" }));
   unmount();
   expect(outcomes).toEqual([]);
-  answer([{ edited: true, checked: true }]);
+  answer([{ edited: true, checked: true, folders: [] }]);
   await vi.waitFor(() => expect(outcomes).toEqual(["settled false"]));
 });

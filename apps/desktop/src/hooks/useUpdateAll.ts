@@ -6,12 +6,15 @@
 // ============================================================================
 
 import { useState } from "react";
-import type { InstalledSkill } from "@skill-studio/lib";
+import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
 import { skillLocalEdits } from "../lib/skill-api";
 import {
+  EditCheckFailed,
   conflictedSkillsNote,
+  editCheckFailed,
   editedUpdateCopies,
   partitionForkableSkills,
+  recordCheckedFolders,
   updateCopyKeys,
   withUpdateCopies,
 } from "../lib/skill-lifecycle-target";
@@ -25,18 +28,22 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
   /**
    * The batch the edits dialog is asking about, fixed when it opened: `copies`
    * are the update copies checked for edits (by `updateCopyKey`), `edited` the
-   * ones the dialog names. A confirm runs on no copy outside `copies`.
+   * ones the dialog names, `checkedFolders` the folders as they were then. A
+   * confirm runs on no copy outside `copies`, and the backend leaves alone a
+   * folder that changed since the dialog opened.
    */
   const [prompt, setPrompt] = useState<{
     copies: ReadonlySet<string>;
     edited: ReadonlySet<string>;
     skills: InstalledSkill[];
+    checkedFolders: ExpectedFolder[];
   } | null>(null);
   const [isCheckingEdits, setIsCheckingEdits] = useState(false);
   const activeBatch = useActiveUpdateAll();
 
   const runUpdateAll = async (
     targets: readonly InstalledSkill[],
+    checkedFolders: ExpectedFolder[],
     forkNames?: ReadonlySet<string>,
     skippedNames: ReadonlySet<string> = new Set(),
   ) => {
@@ -49,7 +56,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     const batch = targets.filter((skill) => held.has(skill.name));
     // `updateAllOutdatedSkills` catches every `pullFork`/`updateAllOwners`
     // rejection itself and folds it into `failures`, so this never throws.
-    const tally = await startUpdateAll(batch, forkNames);
+    const tally = await startUpdateAll(batch, checkedFolders, forkNames);
     if (!tally) {
       releaseSkills(names);
       return;
@@ -84,16 +91,28 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     }
   };
 
-  /** Checks `batch` copy by copy and runs it, or opens the dialog on the copies that have edits. */
+  /**
+   * Checks `batch` copy by copy and runs it, or opens the dialog on the copies that have edits.
+   * `confirmedFolders` are the folders as the dialog's own check saw them, when one was confirmed.
+   */
   const checkAndRun = async (
     batch: InstalledSkill[],
     approved: ReadonlySet<string>,
     choice: { fork?: ReadonlySet<string>; skip?: ReadonlySet<string> } = {},
+    confirmedFolders?: ExpectedFolder[],
   ) => {
     setIsCheckingEdits(true);
-    // `editedUpdateCopies` treats a failed check as "no edits", so it never rejects.
-    const edited = await editedUpdateCopies(batch, skillLocalEdits);
+    const checked = recordCheckedFolders(skillLocalEdits);
+    const edited = await editedUpdateCopies(batch, checked.check).catch(editCheckFailed);
     setIsCheckingEdits(false);
+    if (edited instanceof EditCheckFailed) {
+      addToast({
+        type: "error",
+        title: "Could not check for local edits, so nothing was updated",
+        message: edited.reason,
+      });
+      return;
+    }
     if ([...edited].some((key) => !approved.has(key))) {
       setPrompt({
         copies: updateCopyKeys(batch),
@@ -101,10 +120,11 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
         skills: batch.filter((skill) =>
           [...updateCopyKeys([skill])].some((key) => edited.has(key)),
         ),
+        checkedFolders: checked.folders(),
       });
       return;
     }
-    await runUpdateAll(batch, choice.fork, choice.skip);
+    await runUpdateAll(batch, confirmedFolders ?? checked.folders(), choice.fork, choice.skip);
   };
 
   const start = () => checkAndRun([...updates], new Set());
@@ -123,7 +143,12 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
   const confirm = async (choice: { fork?: ReadonlySet<string>; skip?: ReadonlySet<string> }) => {
     if (!prompt) return;
     closeEditsDialog();
-    await checkAndRun(withUpdateCopies(updates, prompt.copies), prompt.edited, choice);
+    await checkAndRun(
+      withUpdateCopies(updates, prompt.copies),
+      prompt.edited,
+      choice,
+      prompt.checkedFolders,
+    );
   };
 
   return {

@@ -212,6 +212,8 @@ export interface HarnessReach {
   how: How | null;
   disabled: boolean;
   entries: LocationEntry[];
+  /** The agent whose folder this one reads the skill from, when it has no copy of its own. */
+  viaFolderOf?: string;
 }
 
 interface WhereFacts {

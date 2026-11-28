@@ -226,6 +226,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: Vec::new(),
                 },
                 (
                     name,
@@ -1323,6 +1324,7 @@ mod tests {
             }],
             source: None,
             ref_pin: None,
+            expected_folders: Vec::new(),
         }
     }
 
@@ -2037,6 +2039,7 @@ fn build_update_request(
                 files: Vec::new(),
                 source: Some(entry.source.clone()),
                 ref_pin,
+                expected_folders: Vec::new(),
             })
         }
         super::skill_ownership::LifecycleOwnerKind::SkillsSh => Ok(UpdateRequest {
@@ -2046,6 +2049,7 @@ fn build_update_request(
             files: Vec::new(),
             source: None,
             ref_pin: None,
+            expected_folders: Vec::new(),
         }),
         super::skill_ownership::LifecycleOwnerKind::Fork => {
             Err("Forked skills update with Pull upstream".to_string())
@@ -2155,10 +2159,15 @@ fn clear_outdated_state_and_emit(
 /// longer shells out to `npx` itself, and `skill_lifecycle.rs`'s
 /// `skills_sh_update_args`/`dotagents_update_args` argv builders are gone -
 /// `ops_update::update_cli_args_and_cwd` owns that argv now.
+///
+/// `approved_folders` are the folders the caller's `skill_local_edits` check
+/// reported. A folder this update replaces that is not among them, or that
+/// changed since, is refused with `stale_proposal` and nothing is written.
 #[tauri::command]
 pub async fn update_skill(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
+    approved_folders: Vec<skill_studio_core::dto::ExpectedFolder>,
     app: tauri::AppHandle,
 ) -> Result<serde_json::Value, String> {
     let timing_app = app.clone();
@@ -2201,7 +2210,19 @@ pub async fn update_skill(
                 &deployment,
             );
         }
-        let req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
+        let mut req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
+        req.expected_folders = super::skill_local_edits::approved_update_folders(
+            &skill.name,
+            &deployment,
+            &skill.deployments,
+            &approved_folders,
+        )
+        .map_err(|message| {
+            crate::timing_log::CommandError::with_code(
+                skill_studio_core::error::ErrorCode::StaleProposal,
+                message,
+            )
+        })?;
         let result = skill_studio_core::ops::update(&rt, &ctx, &req);
         let outcome = super::core_runtime::finish_core_command(
             skill_studio_core::ops::Operation::Update,
@@ -2507,11 +2528,14 @@ pub fn cancel_update_all(batch_id: String, state: tauri::State<UpdateAllCancelSt
 /// (`run_update_all_batch`). Each finished target emits
 /// `UPDATE_ALL_PROGRESS_EVENT`. Only a succeeded item's owner has its badge
 /// cleared (N1, via `owners_to_clear`); a failed item's badge stays on so
-/// the row still reads as outdated.
+/// the row still reads as outdated. `approved_folders` as for
+/// [`update_skill`], for every target: a target with a folder outside them
+/// is one failed item.
 #[tauri::command]
 pub async fn update_all_skills(
     trace: crate::timing_log::IpcTrace,
     targets: Vec<LifecycleTarget>,
+    approved_folders: Vec<skill_studio_core::dto::ExpectedFolder>,
     batch_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<skill_studio_core::dto::UpdateAllOutcome, String> {
@@ -2533,16 +2557,21 @@ pub async fn update_all_skills(
         let (outcome, owners) = run_update_all_batch(
             &targets,
             |target| {
-                let (skill, deployment) = resolve_lifecycle_target(&snapshot, target, "Update")
-                    .map_err(|message| UnresolvedUpdateTarget {
-                        skill: unresolved_target_skill(&snapshot, target),
-                        message,
-                    })?;
-                let request = build_update_request(&app_data, &snapshot, &skill, &deployment)
-                    .map_err(|message| UnresolvedUpdateTarget {
-                        skill: unresolved_target_skill(&snapshot, target),
-                        message,
-                    })?;
+                let unresolved = |message| UnresolvedUpdateTarget {
+                    skill: unresolved_target_skill(&snapshot, target),
+                    message,
+                };
+                let (skill, deployment) =
+                    resolve_lifecycle_target(&snapshot, target, "Update").map_err(unresolved)?;
+                let mut request = build_update_request(&app_data, &snapshot, &skill, &deployment)
+                    .map_err(unresolved)?;
+                request.expected_folders = super::skill_local_edits::approved_update_folders(
+                    &skill.name,
+                    &deployment,
+                    &skill.deployments,
+                    &approved_folders,
+                )
+                .map_err(unresolved)?;
                 Ok((
                     request,
                     (

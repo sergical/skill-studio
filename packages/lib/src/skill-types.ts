@@ -113,6 +113,7 @@ export type {
   DoctorViolation,
   BulkTargetResult,
   LocalEditsDto,
+  ExpectedFolder,
   ParkCheck,
   InvocationTarget,
 } from "./skill-types.generated";

@@ -1216,6 +1216,22 @@ pub struct UpdateRequest {
     /// into that entry's `ref` before running `dotagents install`.
     #[serde(default)]
     pub ref_pin: Option<String>,
+    /// Folders this update replaces, each as the caller last saw it. The
+    /// update refuses with `stale_proposal`, before any backup or write,
+    /// when one differs or cannot be read. Empty: nothing is compared.
+    #[serde(default)]
+    pub expected_folders: Vec<ExpectedFolder>,
+}
+
+/// One folder an update replaces, with the tree hash it had when the caller
+/// looked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExpectedFolder {
+    /// The folder, as an absolute path.
+    pub path: PathBuf,
+    /// Its git tree SHA-1 at that time, as `git write-tree` gives for the
+    /// folder without OS and install litter such as `.DS_Store`.
+    pub tree_hash: String,
 }
 
 /// Result of `update`.

@@ -5,7 +5,7 @@
 // ============================================================================
 
 import type { ReactNode } from "react";
-import { skillReadByAgent } from "@skill-studio/lib";
+import { deploymentLabelFromAgentId, folderOwnerReadBy, skillReadByAgent } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { useClientIds } from "../../hooks/useClientRows";
 import { RichTooltip } from "../ui/RichTooltip";
@@ -52,8 +52,9 @@ function Disc({ first, children }: { first: boolean; children: ReactNode }) {
 }
 
 /** The agents that read `skill`, among the ones the app shows: an agent with a copy, link or live
- * plugin copy in its own folder keeps that deployment's how, and one that reads it only through
- * the Universal folder shows as reading the Universal folder's source. */
+ * plugin copy in its own folder keeps that deployment's how, one that reads it only through
+ * the Universal folder shows as reading the Universal folder's source, and one that reads it only
+ * from another agent's folder names that agent. */
 function readingHarnesses(
   skill: InstalledSkill,
   harnessList: HarnessListEntry[],
@@ -69,6 +70,18 @@ function readingHarnesses(
         return [reach];
       case "shared":
         return [{ ...reach, reached: true, how: "universal", disabled: false }];
+      case "cross": {
+        const owner = folderOwnerReadBy(skill, reach.harness);
+        return [
+          {
+            ...reach,
+            reached: true,
+            how: "own",
+            disabled: false,
+            viaFolderOf: owner && deploymentLabelFromAgentId(owner),
+          },
+        ];
+      }
       case "none":
         return [];
     }
