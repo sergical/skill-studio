@@ -195,6 +195,9 @@ async function addCursorHistory(page: Page): Promise<string> {
 test("with Cursor turned off, its history adds nothing to Home's unused count, the prompt or the Skills list", async ({
   page,
 }) => {
+  // Two app loads and a page change: twice the work of the other tests here, and CI runs each
+  // about ten times slower than a laptop.
+  test.slow();
   await catchClipboard(page);
   // Cursor kept: its history makes its one skill unused, ten to park.
   let home = await openHome(page, "claude-history-cursor-skill");
