@@ -11,6 +11,7 @@ export * from "./skill-update-progress-types";
 export * from "./skill-install-destination";
 export * from "./skill-coverage";
 export * from "./skill-health";
+export * from "./issue-brief";
 export * from "./home-summary";
 export * from "./listing-words";
 export * from "./skill-list-filter";

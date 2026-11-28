@@ -1,18 +1,27 @@
 // ============================================================================
 // home-asks - What needs the user on Home: the counts that open Skills
-// filtered to them, and one prompt line per item for an agent with the Skill
-// Studio MCP server. Counts and prompt come from the same lists, so they agree.
+// filtered to them, the skills named under them, and one prompt line per item
+// for an agent with the Skill Studio MCP server. Counts, names and prompt come
+// from the same lists, so they agree.
 // ============================================================================
 
 import {
   attentionGroups,
   collectDashboardIssues,
   formatCount,
+  issueBrief,
   ownSkillsView,
   skillsWithUpdates,
   unusedSkills,
+  updateBrief,
 } from "@skill-studio/lib";
-import type { HealthIssue, SkillListFilter, SkillSnapshot } from "@skill-studio/lib";
+import type {
+  AttentionCategory,
+  HealthIssue,
+  IssueBrief,
+  SkillListFilter,
+  SkillSnapshot,
+} from "@skill-studio/lib";
 import type { HomeAgent } from "./home-agents";
 
 export const plural = (n: number, one: string, many = `${one}s`) =>
@@ -31,6 +40,9 @@ export interface HomeCounts {
   warnings: string[];
   updates: string[];
   unused: string[];
+  /** What is wrong with a broken, warnings or updates skill, by name: its most serious issue in
+   * a few words, or that an update is available. */
+  why: Record<string, IssueBrief>;
 }
 
 /**
@@ -48,12 +60,47 @@ export function homeCounts(
   const { broken, warnings } = attentionGroups(liveIssues);
   // One skill with two broken links still counts once, as on Skills.
   const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
+  const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
+  const why: Record<string, IssueBrief> = {};
+  for (const issue of [...broken, ...warnings]) why[issue.skill.name] ??= issueBrief(issue);
+  for (const skill of updates) why[skill.name] ??= updateBrief(skill);
   return {
     broken: skillNames(broken),
     warnings: skillNames(warnings),
-    updates: skillsWithUpdates(snapshot).flatMap((skill) => (skill.parked ? [] : [skill.name])),
+    updates: updates.map((skill) => skill.name),
     unused: unusedSkills(live, snapshot.invocations, agents).map((skill) => skill.name),
+    why,
   };
+}
+
+/** One skill named under Needs attention. */
+export interface HomeNeed {
+  /** The most serious category the skill is in, the one Skills groups it under. */
+  category: AttentionCategory;
+  name: string;
+  /** What is wrong, in a few words, and the one fact that leaves out. */
+  why: IssueBrief;
+}
+
+/** The Skills filter that lists every skill `homeNeeds` names. */
+export const NEEDS_FILTER: Partial<SkillListFilter> = { attention: "any" };
+
+/** The skills behind the broken, warnings and updates counts, in that order, each once. Built
+ * from the counts' own names, so a count and its rows cannot disagree. */
+export function homeNeeds(counts: HomeCounts): HomeNeed[] {
+  const groups: [AttentionCategory, string[]][] = [
+    ["broken", counts.broken],
+    ["warning", counts.warnings],
+    ["update", counts.updates],
+  ];
+  const seen = new Set<string>();
+  return groups.flatMap(([category, list]) =>
+    list.flatMap((name) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      return [{ category, name, why: counts.why[name] ?? { text: "", more: [] } }];
+    }),
+  );
 }
 
 export interface HomeTask {
@@ -71,18 +118,35 @@ export interface HomeCount {
   filter: Partial<SkillListFilter>;
 }
 
-export function cutLine(agent: HomeAgent): string | null {
-  const parts = [
+/** What an agent's skill list cuts, as the end of a sentence about it: "lists 3 skills by name
+ * only and leaves 2 skills out". Empty when it cuts nothing or has no estimate. */
+function cutParts(agent: HomeAgent): string {
+  return [
     agent.nameOnly?.length ? `lists ${plural(agent.nameOnly.length, "skill")} by name only` : "",
     agent.notListed?.length ? `leaves ${plural(agent.notListed.length, "skill")} out` : "",
-  ].filter(Boolean);
-  if (!parts.length) return null;
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/** Home's headline when the only thing to hand over is a skill list that cuts skills: without
+ * it, the card would offer a prompt and not say what for. Null when no skill list cuts. */
+export function cutHeadline(agents: HomeAgent[]): string | null {
+  const cutting = agents.filter((agent) => cutParts(agent) !== "");
+  if (cutting.length === 0) return null;
+  if (cutting.length === 1) return `${cutting[0].label} ${cutParts(cutting[0])}`;
+  return `${formatCount(cutting.length)} agents cut skills from their skill lists`;
+}
+
+export function cutLine(agent: HomeAgent): string | null {
+  const parts = cutParts(agent);
+  if (!parts) return null;
   const cut = [...(agent.nameOnly ?? []), ...(agent.notListed ?? [])];
-  return `Make room in ${agent.label}'s skill list. It ${parts.join(" and ")}: ${names(cut)}. Suggest which skills I use least to park.`;
+  return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. Suggest which skills I use least to park.`;
 }
 
 /** The prompt lines and the counts, most harmful first. */
-export function homeAsks(counts: HomeCounts, agents: HomeAgent[]) {
+export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   const tasks: HomeTask[] = [];
   const chips: HomeCount[] = [];
   const { broken, warnings, updates, unused } = counts;

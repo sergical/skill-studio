@@ -6,7 +6,7 @@ import {
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
-import { homeAsks, homeCounts, names, promptFor } from "./home-asks";
+import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
 
 // Claude Code reads only its own folder, so its history covers these skills.
 const inClaude = (name: string, overrides: Partial<InstalledSkill> = {}) =>
@@ -131,6 +131,32 @@ describe("homeCounts", () => {
     const { tasks, chips } = homeAsks(counts, []);
     expect(chips.find((chip) => chip.id === "unused")?.count).toBe(1);
     expect(tasks.find((task) => task.id === "unused")?.line).toMatch(/: idle\.$/);
+  });
+});
+
+describe("homeNeeds", () => {
+  it("names each skill behind the broken, warnings and updates counts once, and no parked one: the skills its Skills filter lists", () => {
+    // The default estate has broken, warnings and updates skills. One broken skill and every
+    // parked skill also get an update here.
+    const base = buildHarnessSnapshot();
+    const [inTwoCounts] = homeCounts(base, undefined).broken;
+    const snapshot = {
+      ...base,
+      skills: base.skills.map((s) =>
+        s.parked || s.name === inTwoCounts ? { ...s, update_owner_ids: ["owner"] } : s,
+      ),
+    };
+    const counts = homeCounts(snapshot, undefined);
+    const needs = homeNeeds(counts);
+    const group = { broken: counts.broken, warning: counts.warnings, update: counts.updates };
+    expect(counts.updates).toContain(inTwoCounts);
+    for (const need of needs) expect(group[need.category]).toContain(need.name);
+    const listed = applySkillListFilter(ownSkillsWithPluginUpdates(snapshot.skills), {
+      ...defaultSkillListFilter(),
+      ...NEEDS_FILTER,
+    });
+    expect(needs.map((need) => need.name).sort()).toEqual(listed.map((s) => s.name).sort());
+    expect(needs.map((need) => need.name)).not.toContain(base.skills.find((s) => s.parked)?.name);
   });
 });
 

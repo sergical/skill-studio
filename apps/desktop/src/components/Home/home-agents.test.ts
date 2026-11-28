@@ -30,7 +30,7 @@ it("counts only the skills an agent's list holds, and says No estimate for an ag
   expect(cutLine(cell)).toMatch(/^Make room in Codex's skill list\. It leaves 3 skills out:/);
 
   const cursor = homeAgent({ id: "cursor", label: "Cursor" }, listing("cursor"), [], undefined);
-  expect(cursor).toMatchObject({ seesUnit: "found", noEstimate: true, nameOnly: null });
+  expect(cursor).toMatchObject({ seesUnit: "in its folders", noEstimate: true, nameOnly: null });
   expect(cutLine(cursor)).toBeNull();
 });
 

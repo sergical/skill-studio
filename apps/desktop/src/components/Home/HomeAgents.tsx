@@ -1,92 +1,109 @@
 // ============================================================================
-// HomeAgents - One tile per set-up agent: what it sees, what its skill list
+// HomeAgents - One row per set-up agent: what it sees, what its skill list
 // cuts and its uses this week; each opens its What it sees tab. The agents
 // not set up share one line.
 // ============================================================================
 
-import { ChevronRight } from "lucide-react";
-import { formatCount } from "@skill-studio/lib";
+import type { ReactNode } from "react";
+import { formatCount, joinNames } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
+import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon, harnessIdFromLabel } from "../ui/HarnessIcon";
 import type { HomeAgent } from "./home-agents";
-import { plural } from "./home-asks";
+import { HomeTip, HomeTipScope } from "./HomeTip";
 
 interface HomeAgentsProps {
   agents: HomeAgent[];
   missing: { id: string; label: string }[];
-  /** One agent's uses would repeat the week's total, so tiles show uses only for two or more. */
+  /** One agent's uses would repeat the week's total, so rows show uses only for two or more. */
   showUses: boolean;
+  /** Shown above the rows: why the agents' skill lists could not be read, with a way to retry. */
+  error?: ReactNode;
   open: (agent: string) => void;
 }
 
-export function HomeAgents({ agents, missing, showUses, open }: HomeAgentsProps) {
+export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgentsProps) {
   return (
-    <ul aria-label="Agents" className="-mx-3 flex flex-wrap gap-1">
-      {agents.map((agent) => {
-        const icon = harnessIdFromLabel(agent.label);
-        const cut = [
-          agent.nameOnly?.length ? `${formatCount(agent.nameOnly.length)} name only` : "",
-          agent.notListed?.length ? `${formatCount(agent.notListed.length)} not listed` : "",
-        ].filter(Boolean);
-        return (
-          <li key={agent.id} className="flex w-36">
-            <Button
-              variant="ghost"
-              className="h-auto min-w-0 flex-1 flex-col items-stretch justify-start gap-0.5 rounded-md px-3 py-2 text-left font-normal whitespace-normal"
-              onClick={() => open(agent.id)}
-            >
-              <span className="flex min-w-0 items-center gap-1.5 text-caption text-text-secondary">
-                {icon && <HarnessIcon harness={icon} size={12} />}
-                <span className="truncate">{agent.label}</span>
-                <ChevronRight
-                  aria-hidden
-                  className="-ml-0.5 size-3 shrink-0 opacity-40 group-hover/button:opacity-100 group-focus-visible/button:opacity-100"
-                />
-              </span>
-              <span className="text-caption text-text-tertiary tabular-nums">
-                <span className="text-body font-semibold text-text-primary">
-                  {agent.sees === null ? "–" : formatCount(agent.sees)}
-                </span>{" "}
-                {agent.seesUnit}
-              </span>
-              {agent.noEstimate && (
-                <span className="truncate text-caption text-text-tertiary">No estimate</span>
-              )}
-              {showUses && (
-                <span className="truncate text-caption text-text-tertiary tabular-nums">
-                  {agent.uses === null
-                    ? "No readable history"
-                    : `${plural(agent.uses, "use")} this week`}
-                </span>
-              )}
-              {cut.length > 0 && (
-                <span className="truncate text-caption text-warning tabular-nums">
-                  {cut.join(" · ")}
-                </span>
-              )}
-            </Button>
-          </li>
-        );
-      })}
-      {missing.length > 0 && (
-        <li
-          className="flex items-start gap-1.5 px-3 py-2 text-caption text-text-tertiary"
-          title={`Not set up: ${missing.map((row) => row.label).join(", ")}`}
+    <PageSection title="Agents" meta={showUses && agents.length > 0 ? "Uses this week" : undefined}>
+      {error}
+      <HomeTipScope place="row">
+        <ul
+          aria-label="Agents"
+          className="-mx-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-4 empty:hidden"
         >
-          {missing.map((row) => {
-            const icon = harnessIdFromLabel(row.label);
+          {agents.map((agent) => {
+            const icon = harnessIdFromLabel(agent.label);
+            const cut = [
+              agent.nameOnly?.length ? `${formatCount(agent.nameOnly.length)} name only` : "",
+              agent.notListed?.length ? `${formatCount(agent.notListed.length)} not listed` : "",
+            ].filter(Boolean);
+            const noHistory = showUses && agent.uses === null;
             return (
-              icon && (
-                <span key={row.id} className="opacity-50" aria-hidden>
-                  <HarnessIcon harness={icon} size={12} />
-                </span>
-              )
+              <li key={agent.id} className="col-span-3 grid grid-cols-subgrid">
+                {/* A row has no room to say twice per agent what could not be measured, so it
+                    shows what was counted and its tooltip names the rest. */}
+                <HomeTip
+                  lines={() => [
+                    ...(agent.noEstimate
+                      ? [{ text: "No estimate of what fits its skill list" }]
+                      : []),
+                    ...(noHistory ? [{ text: "No readable history" }] : []),
+                  ]}
+                >
+                  <Button
+                    variant="ghost"
+                    className="col-span-3 grid h-auto min-h-8 grid-cols-subgrid items-center justify-start gap-x-4 gap-y-0 px-2 py-1 text-left text-body font-normal whitespace-normal transition-none"
+                    onClick={() => open(agent.id)}
+                  >
+                    <span className="flex items-center gap-2 whitespace-nowrap">
+                      {icon && (
+                        <span className="flex text-text-secondary">
+                          <HarnessIcon harness={icon} size={14} />
+                        </span>
+                      )}
+                      {agent.label}
+                    </span>{" "}
+                    <span className="flex flex-wrap gap-x-3 text-small text-text-secondary tabular-nums">
+                      <span className="whitespace-nowrap">
+                        {agent.sees === null ? "–" : formatCount(agent.sees)} {agent.seesUnit}
+                        {agent.noEstimate && <span className="sr-only">. No estimate</span>}
+                      </span>
+                      {cut.map((part) => (
+                        <span key={part} className="whitespace-nowrap text-warning">
+                          <span className="sr-only">, </span>
+                          {part}
+                        </span>
+                      ))}
+                    </span>{" "}
+                    {showUses ? (
+                      <span className="text-right text-small text-text-secondary tabular-nums">
+                        {agent.uses === null ? (
+                          <>
+                            <span aria-hidden>–</span>
+                            <span className="sr-only">No readable history</span>
+                          </>
+                        ) : (
+                          <>
+                            {formatCount(agent.uses)}
+                            <span className="sr-only"> {agent.uses === 1 ? "use" : "uses"}</span>
+                          </>
+                        )}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                  </Button>
+                </HomeTip>
+              </li>
             );
           })}
-          <span className="whitespace-nowrap">{formatCount(missing.length)} not set up</span>
-          <span className="sr-only">: {missing.map((row) => row.label).join(", ")}</span>
-        </li>
+        </ul>
+      </HomeTipScope>
+      {missing.length > 0 && (
+        <p className="mt-2 text-caption text-pretty text-text-tertiary">
+          Not set up: {joinNames(missing.map((row) => row.label))}
+        </p>
       )}
-    </ul>
+    </PageSection>
   );
 }

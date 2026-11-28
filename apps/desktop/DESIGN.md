@@ -32,6 +32,27 @@ The state labels live in
 `LISTING_STATE_LABEL`, `SESSION_LISTED_LABEL` or `ATTENTION_LABEL`; never write
 a local map. Three local maps had drifted to three names for one state.
 
+`ATTENTION_LABEL` names a group of skills ("Warnings"). One row's state is
+singular: Broken, Warning, Update (`ATTENTION_ROW_LABEL` in the same file).
+
+### A problem in a few words
+
+Where a row has room for one short line, the text comes from `issueBrief` or
+`updateBrief` in [`issue-brief.ts`](../../packages/lib/src/issue-brief.ts), so
+the same problem reads the same in every short form. The rules it follows:
+
+- Say what is wrong, then where, joined by " · ": "Link points nowhere ·
+  OpenCode", "Copy differs · Universal folder".
+- Never repeat the state shown beside it: no "Broken link" next to a Broken
+  mark.
+- Never show an absolute path. A path goes in the row's tooltip, from the home
+  folder (`~/.claude/skills/commit`), in monospace.
+- Name where by agent, with the project first for a project copy. Leave out
+  "Global": most copies are global, so it says nothing.
+
+The long text (`HealthIssue.detail`) stays for the skill's own page, where
+there is room to explain.
+
 Broken means an agent does not load the skill. Which category a skill is in
 comes from [`skill-attention.ts`](../../packages/lib/src/skill-attention.ts),
 so Home's counts, the Skills groups and filter, and the command palette list
@@ -67,7 +88,26 @@ in the line under it ("Budget 300 characters · 0.01% of context").
   below; only the answer sits in the card.
 - Space says what belongs together: 12px from a title to its content and
   between items of one section, 32px between sections (`gap-8` on the page's
-  section column). Equal gaps everywhere erase the grouping.
+  section column). Equal gaps everywhere erase the grouping. Every gap is a
+  step of one scale: 4, 8, 12, 16, 32 and, between two columns, 48.
+- A page has one left edge and one right edge. A title, the first letter of a
+  row and a card's border start on the left edge; a column of numbers, a
+  trailing action and a card's border end on the right one. Text inside a card
+  starts 16px in, on one edge for the whole card.
+- A list of rows is one grid, and each row takes its columns from it
+  (`grid-cols-subgrid`), so every column starts on one edge down the list. A
+  row is 32px tall. A row that opens something is a ghost `Button` with
+  `-mx-2 px-2`: its text sits on the page edge and its hover fill reaches 8px
+  past it.
+- Numbers that are compared sit in one right-aligned column in
+  `tabular-nums`. Say the unit once, in the title row or the headline, not on
+  every row.
+- One block leads a page. It alone has a card and the `text-display` numbers;
+  the sections under it are bare. Four blocks of equal weight give the eye
+  nowhere to start.
+- A card that leads a page may hold the rows behind its numbers under a
+  hairline, and end with a footer for a quiet action. A card whose title would
+  repeat its own first line has no title; give it an `aria-label`.
 - A trailing ghost button on a title row or a row's right edge takes `-mr-2.5`
   (`-mr-2` for `px-2`), so its text, not its padding, ends on the right edge.
 - Section titles are `text-heading font-semibold`. A summary number is
@@ -85,8 +125,44 @@ tabs: What it sees (`kind: "listing"`) and What it used
 (`kind: "sessions"`); both keep the `harness` in the view, so a tab switch
 keeps the chosen agent. Home links to the page that answers in full: the week
 opens Activity, an agent opens its What it sees tab, a count opens Skills
-filtered to exactly those skills. Home's counts and its prompt come from the
-history of the agents the user keeps, so they agree with that filter.
+filtered to exactly those skills.
+
+Home says whether your skills need you, and which ones. It has three blocks:
+
+- **Needs attention**, the lead card. Its counts (broken, warnings, updates,
+  unused) are the largest text on the page, each opens Skills filtered to
+  exactly those skills, and Copy prompt hands all of it to an agent. Under
+  them it names at most six skills, Broken first, then Warnings, then
+  Updates, each once: its state as the Skills table's mark in that state's
+  color, its name, and what is wrong in a few words. The footer counts the
+  rest ("9 more") and opens Skills filtered to Needs attention; the update
+  check sits there too. Unused stays a count.
+- **This week**: the uses of the last seven days as one number and a bar per
+  day, then the six skills used most in those days, each with a bar of its
+  share and its count.
+- **Agents**: one row per agent the user keeps, with what it sees, what its
+  skill list cuts (in the warning color) and its uses this week.
+
+Counts, rows and the prompt read one source (`homeCounts`), from the history
+of the agents the user keeps, so a row never disagrees with a number and the
+numbers agree with the Skills filter. None of them counts or names a parked
+skill. A row opens its skill's page.
+
+With nothing broken, Home says so once. With no count and nothing to copy,
+the card is one line: "Nothing needs you". With something to copy and no skill
+to name (unused skills, or a skill list that cuts skills), the footer says
+"Nothing broken, no warnings, no updates", and leaves out "no updates" until
+an update check has come back. When a cut skill list is the only thing to hand
+over, the headline names it ("Codex lists 2 skills by name only"), so the
+prompt never stands beside a line that says nothing is wrong. With no uses
+this week, Most used is not drawn: no empty list, no repeat of "No readable
+history".
+
+The blocks share one grid. Narrow, they stack: card, week, agents. From 44rem
+the week and the agents share a row under the card. Home is at most 60rem
+wide: past that, a row's name and its number drift too far apart to read as
+one line.
+
 The command palette opens on Needs attention, in the Skills table's order; its
 Go to list shows the same places as the sidebar.
 
@@ -108,12 +184,37 @@ Go to list shows the same places as the sidebar.
   "Area: tokens · Brightness: uses".
 - Every mark is reachable: hover or focus shows the skill, click opens it.
 
+## Tooltips
+
+- The app has no browser tooltips. Never set `title` on an element; use
+  `TooltipControl`, `RichTooltip` or `ClippedTooltip`
+  ([RichTooltip.tsx](src/components/ui/RichTooltip.tsx)).
+- A tooltip says what its element does not, in a few words: the label of an
+  icon-only button, the text an ellipsis cut, one fact the row has no room
+  for (a path, what the problem causes). It never repeats the row.
+- Text that fits gets no tooltip.
+- Nothing is only in a tooltip that a person needs in order to act. The page
+  the row opens says it in full.
+- A row as wide as its list opens its tooltip under the row's start, beside
+  the text it is about. Centred above the row, it lands far from that text and
+  covers what sits over the list. A small mark (a day bar, an icon) opens its
+  tooltip centred above it.
+- Removing a `title` must not remove a name: an icon-only control keeps an
+  `aria-label`.
+
 ## Missing data
 
 An agent that is turned on but has no records Skill Studio could read says
 "No readable history", never "0 uses", "No uses" or "unused". "No uses" is
 only for an agent whose history was read and holds no use of that skill. An
 agent with no budget estimate says "No estimate", never "no limit".
+
+In a row of a list there is no room to say this once per agent: two rows of
+four reading "No estimate / No readable history" bury the rows that have
+numbers. The row shows what was counted ("32 in its folders" where there is no
+skill list to count) and a dash in the column it could not fill. The words go
+in the row's tooltip and in its text for screen readers. A page's own section
+about that agent says them in full.
 
 ## Action weight
 

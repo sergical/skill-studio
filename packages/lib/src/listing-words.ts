@@ -35,6 +35,13 @@ export const ATTENTION_LABEL = {
   update: "Updates",
 } satisfies Record<AttentionCategory, string>;
 
+/** One row's state, where `ATTENTION_LABEL` names a group of rows ("Warnings"). */
+export const ATTENTION_ROW_LABEL = {
+  broken: "Broken",
+  warning: "Warning",
+  update: "Update",
+} satisfies Record<AttentionCategory, string>;
+
 /** All three attention categories at once, in their order of priority. */
 export const ATTENTION_ANY_LABEL = "Needs attention";
 

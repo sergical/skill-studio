@@ -80,6 +80,50 @@ for (const { word, status } of [
   });
 }
 
+test("a skill named under Needs attention on Home opens that skill's page", async ({ page }) => {
+  const home = await openHome(page, "single-broken");
+  const broken = await page.evaluate(() => {
+    const harness = window.__harness;
+    if (!harness) throw new Error("dev harness missing");
+    return harness
+      .snapshot()
+      .skills.find((skill) => skill.deployments.some((d) => d.symlink_is_broken))?.name;
+  });
+  if (!broken) throw new Error("no broken skill");
+
+  await home
+    .getByRole("region", { name: "Needs attention" })
+    .getByRole("button", { name: new RegExp(`^${broken}\\b`) })
+    .click();
+  await expect(page.getByRole("heading", { name: broken, level: 1, exact: true })).toBeVisible();
+});
+
+test("Most used this week on Home lists the most used skill first, opens its page and takes focus back", async ({
+  page,
+}) => {
+  const home = await openHome(page, "one-dominant");
+  const top = await page.evaluate(() => {
+    const harness = window.__harness;
+    if (!harness) throw new Error("dev harness missing");
+    const [most] = [...harness.snapshot().invocations].sort(
+      (a, b) => b.last_7_days - a.last_7_days,
+    );
+    return most.skill;
+  });
+
+  const first = home
+    .getByRole("region", { name: "Most used this week" })
+    .getByRole("listitem")
+    .first();
+  await expect(first).toContainText(top);
+  await first.getByRole("button").click();
+  await expect(page.getByRole("heading", { name: top, level: 1, exact: true })).toBeVisible();
+
+  // Back on Home, the keyboard is on the row that was opened.
+  await page.getByRole("main").getByRole("button", { name: "Home", exact: true }).click();
+  await expect(first.getByRole("button")).toBeFocused();
+});
+
 test("an agent on Home opens What it sees for that agent", async ({ page }) => {
   const home = await openHome(page, "two-agents");
   await home
@@ -225,7 +269,7 @@ test("with Cursor turned off, an unused skill's row shows no uses Cursor made", 
     .locator('[role="row"][aria-selected]')
     .filter({ has: page.getByRole("gridcell", { name: idle, exact: true }) });
   await expect(row).toHaveCount(1);
-  await expect(row.getByTitle(/uses? in the last 30 days/)).toHaveCount(0);
+  await expect(row.getByText(/^[\d,]+ uses?$/)).toHaveCount(0);
 });
 
 // Code review round 5: Most used must rank by the kept agents' uses too. With Cursor turned off,
