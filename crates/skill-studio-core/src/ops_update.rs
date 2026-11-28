@@ -741,7 +741,7 @@ pub fn update(
     ctx: &OpContext,
     req: &UpdateRequest,
 ) -> Result<UpdateOutcome, CoreError> {
-    update_then_release(rt, ctx, req, None, &mut |_| Ok(()))
+    update_then_release(rt, ctx, req, None, &mut |_| {})
 }
 
 /// [`update`] for a `SkillsSh` skill, installing it from `from_source`
@@ -755,7 +755,7 @@ pub(crate) fn update_from_source(
     req: &UpdateRequest,
     from_source: &str,
 ) -> Result<UpdateOutcome, CoreError> {
-    update_then_release(rt, ctx, req, Some(from_source), &mut |_| Ok(()))
+    update_then_release(rt, ctx, req, Some(from_source), &mut |_| {})
 }
 
 /// A point inside [`update_body`] where the lease is held, for
@@ -767,18 +767,13 @@ enum UpdateStage<'a> {
     Written,
 }
 
-/// What a caller does at an [`UpdateStage`]. An `Err` at `DotagentsPlanned`
-/// refuses the update before anything is backed up or written; at `Written`
-/// the update is already done and the result is not read.
-type OnStage<'a> = dyn FnMut(UpdateStage<'_>) -> Result<(), CoreError> + 'a;
-
 /// [`update`], calling `on_stage` at each [`UpdateStage`].
 fn update_then_release(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut OnStage<'_>,
+    on_stage: &mut dyn FnMut(UpdateStage<'_>),
 ) -> Result<UpdateOutcome, CoreError> {
     rt.run(Operation::Update, ctx, || {
         refuse_parked(rt, req)?;
@@ -786,57 +781,127 @@ fn update_then_release(
     })
 }
 
-/// Refuses when a folder in `req.expected_folders` is not what the caller
-/// saw: the user agreed to replace that content, not what is there now. A
-/// folder that cannot be hashed is refused too. Called under the scope
-/// lease, before the backup row, so a refusal writes nothing.
-fn refuse_changed_folders(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreError> {
-    let fs = rt.ports.fs.as_ref();
-    for expected in &req.expected_folders {
-        let unchanged = crate::tree_hash::tree_hash_ignoring_junk(fs, &expected.path)
-            .is_ok_and(|now| now == expected.tree_hash);
-        if !unchanged {
-            return Err(CoreError::new(
-                ErrorCode::StaleProposal,
-                format!(
-                    "{} changed after the update was confirmed, so it was left as it is",
-                    req.skill.0
-                ),
-            )
-            .at(&expected.path));
+/// Every folder an update of `req` replaces: `destination`; for a CLI
+/// method, the skill's real folder in each agent's own skills folder of the
+/// scope (the CLI rewrites a copy it made there, while a link there shows
+/// `destination`'s own files); and for `Dotagents`, `siblings`, since one
+/// `dotagents install` rewrites every declared skill of its scope.
+fn replaced_folders(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    destination: &Path,
+    siblings: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut folders = vec![destination.to_path_buf()];
+    if req.method != InstallMethod::Copy {
+        let fs = rt.ports.fs.as_ref();
+        for dir in crate::ops::harness_own_skill_roots(rt, &req.scope) {
+            let entry = dir.join(&req.skill.0);
+            let is_real_folder = fs
+                .symlink_metadata(&entry)
+                .is_ok_and(|facts| facts.kind != FileKind::Symlink);
+            if is_real_folder && !folders.contains(&entry) {
+                folders.push(entry);
+            }
         }
+    }
+    for sibling in siblings {
+        if !folders.contains(sibling) {
+            folders.push(sibling.clone());
+        }
+    }
+    folders
+}
+
+/// The folders an update of `req` replaces, for a caller that shows them to
+/// the user before the update and sends them back as
+/// [`UpdateRequest::expected_folders`]. Reads only. A `Dotagents` request
+/// whose `agents.toml` cannot be read names its own folders alone; the
+/// update then fails on that file.
+pub fn update_replaced_folders(rt: &Runtime, req: &UpdateRequest) -> Vec<PathBuf> {
+    let fs = rt.ports.fs.as_ref();
+    let universal_root = ops_install::scope_root(rt, &req.scope).join(UNIVERSAL_ROOT_RELATIVE);
+    let destination = universal_root.join(&req.skill.0);
+    let siblings = match req.method {
+        InstallMethod::Dotagents => plan_dotagents_update(rt, fs, req)
+            .map(|plan| other_declared_folders(fs, &plan, &universal_root, &destination))
+            .unwrap_or_default(),
+        InstallMethod::Copy | InstallMethod::SkillsSh => Vec::new(),
+    };
+    replaced_folders(rt, req, &destination, &siblings)
+}
+
+/// Refuses when a folder this update replaces is not what the caller saw:
+/// the user agreed to replace that content, not what is there now. Each of
+/// `replaced` must be in `req.expected_folders` with the hash it has now. A
+/// folder that was not listed, or cannot be hashed, is refused too; one that
+/// is absent now and was not listed has nothing to lose and passes. Without
+/// `expected_folders` nothing is compared.
+fn refuse_changed_folders(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    replaced: &[PathBuf],
+) -> Result<(), CoreError> {
+    let Some(expected) = &req.expected_folders else {
+        return Ok(());
+    };
+    let fs = rt.ports.fs.as_ref();
+    for folder in replaced {
+        let seen = expected.iter().find(|seen| seen.path == *folder);
+        let now = crate::tree_hash::tree_hash_ignoring_junk(fs, folder);
+        let absent = fs
+            .symlink_metadata(folder)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        let why = match (seen, now) {
+            (Some(seen), Ok(now)) if now == seen.tree_hash => continue,
+            (None, _) if absent => continue,
+            (None, _) => "was not checked before the update was confirmed",
+            (Some(_), _) => "changed after the update was confirmed",
+        };
+        // Shown under the home as `~/...`: short, and still says which copy.
+        let shown = folder.strip_prefix(&rt.scope.home.lexical).map_or_else(
+            |_| folder.display().to_string(),
+            |under_home| format!("~/{}", under_home.display()),
+        );
+        return Err(CoreError::new(
+            ErrorCode::StaleProposal,
+            format!("{} was left as it is: {shown} {why}", req.skill.0),
+        )
+        .at(folder));
     }
     Ok(())
 }
 
-/// One `dotagents install` rewrites every declared skill in its scope. So
-/// before `req`'s install, refuses when another dotagents request of this
-/// batch in the same scope, not updated yet, changed since it was confirmed:
-/// the install would replace that folder too.
-fn refuse_changed_batch_folders(
-    rt: &Runtime,
-    requests: &[UpdateRequest],
-    updated: &[bool],
-    index: usize,
-) -> Result<(), CoreError> {
-    let req = &requests[index];
-    for (other_index, other) in requests.iter().enumerate() {
-        if other_index == index
-            || updated[other_index]
-            || other.method != InstallMethod::Dotagents
-            || other.scope != req.scope
-        {
-            continue;
-        }
-        refuse_changed_folders(rt, other).map_err(|changed| CoreError {
-            message: format!(
-                "{}; updating {} would replace it too, so {} was not updated",
-                changed.message, req.skill.0, req.skill.0
-            ),
-            ..changed
-        })?;
+/// `req` as a later request of a batch must see it: a folder an earlier
+/// update of this batch wrote is expected as that update left it, not as
+/// the user saw it before the batch.
+fn with_batch_writes<'a>(
+    req: &'a UpdateRequest,
+    batch_wrote: &BTreeMap<PathBuf, String>,
+) -> std::borrow::Cow<'a, UpdateRequest> {
+    let Some(expected) = &req.expected_folders else {
+        return std::borrow::Cow::Borrowed(req);
+    };
+    if batch_wrote.is_empty() {
+        return std::borrow::Cow::Borrowed(req);
     }
-    Ok(())
+    let mut folders: Vec<_> = expected
+        .iter()
+        .filter(|seen| !batch_wrote.contains_key(&seen.path))
+        .cloned()
+        .collect();
+    folders.extend(
+        batch_wrote
+            .iter()
+            .map(|(path, tree_hash)| crate::dto::ExpectedFolder {
+                path: path.clone(),
+                tree_hash: tree_hash.clone(),
+            }),
+    );
+    std::borrow::Cow::Owned(UpdateRequest {
+        expected_folders: Some(folders),
+        ..req.clone()
+    })
 }
 
 /// Refuses to update a skill whose Universal copy is parked: the skills CLI
@@ -894,7 +959,7 @@ fn update_body(
     ctx: &OpContext,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut OnStage<'_>,
+    on_stage: &mut dyn FnMut(UpdateStage<'_>),
 ) -> Result<UpdateOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -907,19 +972,23 @@ fn update_body(
 
     let step_start = clock.monotonic();
     let mut prepared = prepare_update(rt, &mut session, req, from_source, on_stage)?;
-    let written = update_write(
-        rt,
-        ctx,
-        &mut session,
-        req,
-        from_source,
-        &prepared.universal_root,
-        &prepared.destination,
-        prepared.copy_registry.take(),
-        prepared.dotagents.as_ref(),
-    );
+    // Again right before the write: the backup above took time, and it does
+    // not hold an edit saved since.
+    let written = refuse_changed_folders(rt, req, &prepared.replaced).and_then(|()| {
+        update_write(
+            rt,
+            ctx,
+            &mut session,
+            req,
+            from_source,
+            &prepared.universal_root,
+            &prepared.destination,
+            prepared.copy_registry.take(),
+            prepared.dotagents.as_ref(),
+        )
+    });
     let outcome = finish_update(rt, &mut session, req, prepared, written)?;
-    let _ = on_stage(UpdateStage::Written);
+    on_stage(UpdateStage::Written);
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "write", step_start);
     ctx.record_timing(crate::timing::op_timing(
@@ -943,6 +1012,8 @@ struct PreparedUpdate {
     folders_before: Vec<String>,
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<DotagentsPlan>,
+    /// The folders this update replaces, checked again right before the write.
+    replaced: Vec<PathBuf>,
 }
 
 /// Checks `req` under the held lease and records its journal row - the
@@ -953,7 +1024,7 @@ fn prepare_update(
     session: &mut MutationSession,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut OnStage<'_>,
+    on_stage: &mut dyn FnMut(UpdateStage<'_>),
 ) -> Result<PreparedUpdate, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let root = ops_install::scope_root(rt, &req.scope);
@@ -961,7 +1032,12 @@ fn prepare_update(
     let destination = universal_root.join(&req.skill.0);
     if fs.symlink_metadata(&destination).is_err() {
         return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
+            // A confirmed folder that is gone has changed since it was confirmed.
+            if req.expected_folders.is_some() {
+                ErrorCode::StaleProposal
+            } else {
+                ErrorCode::InvalidRequest
+            },
             if req.method == InstallMethod::Copy {
                 "update needs an existing shared copy; to update agent copies after a split, open this skill in Skill Studio and use Update"
             } else {
@@ -970,7 +1046,6 @@ fn prepare_update(
         )
         .at(&destination));
     }
-    refuse_changed_folders(rt, req)?;
     let tree_hash_before = crate::tree_hash::tree_hash(fs, &destination)?;
 
     // U5: both checks run before `backup_paths`, so a missing source or a
@@ -990,7 +1065,7 @@ fn prepare_update(
         InstallMethod::Copy | InstallMethod::SkillsSh => None,
     };
     if let Some(plan) = &dotagents {
-        on_stage(UpdateStage::DotagentsPlanned(plan))?;
+        on_stage(UpdateStage::DotagentsPlanned(plan));
     }
 
     let id = rt.ports.ids.next_event_id();
@@ -1023,10 +1098,11 @@ fn prepare_update(
     };
     let mut backup_targets = vec![destination.clone()];
     let mut folders_before = Vec::new();
+    let mut siblings = Vec::new();
     if let Some(plan) = &mut dotagents {
         backup_targets.push(plan.config.clone());
         backup_targets.push(plan.lock.clone());
-        let siblings = other_declared_folders(fs, plan, &universal_root, &destination);
+        siblings = other_declared_folders(fs, plan, &universal_root, &destination);
         plan.parked_folders_to_keep_absent = siblings
             .iter()
             .filter(|folder| {
@@ -1039,9 +1115,12 @@ fn prepare_update(
             })
             .cloned()
             .collect();
-        backup_targets.extend(siblings);
+        backup_targets.extend(siblings.iter().cloned());
         folders_before = skill_folder_names(fs, &universal_root)?;
     }
+    // Before the backup row, so a refusal writes nothing.
+    let replaced = replaced_folders(rt, req, &destination, &siblings);
+    refuse_changed_folders(rt, req, &replaced)?;
     let manifest = session
         .store
         .backup_paths(&session.guard, &id, &backup_targets)?;
@@ -1094,6 +1173,7 @@ fn prepare_update(
         folders_before,
         copy_registry,
         dotagents,
+        replaced,
     })
 }
 
@@ -1799,7 +1879,7 @@ fn update_skills_sh_group(
     let mut prepared: Vec<(usize, PreparedUpdate, Vec<PathBuf>)> = Vec::new();
     for (index, req) in batch.iter().enumerate() {
         let ready = refuse_parked(rt, req)
-            .and_then(|()| prepare_update(rt, &mut session, req, None, &mut |_| Ok(())));
+            .and_then(|()| prepare_update(rt, &mut session, req, None, &mut |_| {}));
         match ready {
             Ok(ready) => {
                 let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
@@ -1808,6 +1888,24 @@ fn update_skills_sh_group(
             Err(e) => results[index] = Some(Err(e)),
         }
     }
+    // Again right before the one CLI call: preparing the later skills took
+    // time, and a skill's backup does not hold an edit saved since.
+    let mut ready = Vec::with_capacity(prepared.len());
+    for (index, prepared_skill, held_before) in prepared {
+        match refuse_changed_folders(rt, batch[index], &prepared_skill.replaced) {
+            Ok(()) => ready.push((index, prepared_skill, held_before)),
+            Err(changed) => {
+                results[index] = Some(finish_update(
+                    rt,
+                    &mut session,
+                    batch[index],
+                    prepared_skill,
+                    Err(changed),
+                ));
+            }
+        }
+    }
+    let prepared = ready;
     if !prepared.is_empty() {
         let skills: Vec<SkillName> = prepared
             .iter()
@@ -1902,8 +2000,11 @@ fn update_all_body(
     let mut not_run = Vec::new();
     let mut batched: Vec<Option<Result<UpdateOutcome, CoreError>>> =
         requests.iter().map(|_| None).collect();
-    let mut updated = vec![false; requests.len()];
-    for (index, req) in requests.iter().enumerate() {
+    // What this batch's own updates left in the folders they replaced, so a
+    // later request is not refused over a change the batch itself made.
+    let mut batch_wrote: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for (index, original) in requests.iter().enumerate() {
+        let req = &*with_batch_writes(original, &batch_wrote);
         // A run of skills.sh requests starts here: one `npx skills update`
         // for the whole run, in request order. Its outcomes are reported as
         // the loop reaches them, before the next run or request starts.
@@ -1941,23 +2042,20 @@ fn update_all_body(
             let mut snapshot = None;
             let result = update_then_release(rt, ctx, req, None, &mut |stage| match stage {
                 UpdateStage::DotagentsPlanned(plan) => {
-                    refuse_changed_batch_folders(rt, requests, &updated, index)?;
                     hashes_before = hash_later_dotagents(
                         rt,
                         &requests[index + 1..],
                         &req.scope,
                         &plan.declared,
                     );
-                    Ok(())
                 }
                 UpdateStage::Written if is_dotagents => {
                     snapshot = Some((
                         hash_after_install(rt, &req.scope, &hashes_before),
                         read_dotagents_files(rt, &req.scope),
                     ));
-                    Ok(())
                 }
-                UpdateStage::Written => Ok(()),
+                UpdateStage::Written => {}
             });
             // Any other write in the scope (another method, a failed or pinned
             // install) may have changed what the cached install left behind.
@@ -1974,7 +2072,15 @@ fn update_all_body(
             result
         };
         on_outcome(index, &result);
-        updated[index] = result.is_ok();
+        if result.is_ok() && req.expected_folders.is_some() {
+            for folder in update_replaced_folders(rt, req) {
+                if let Ok(hash) =
+                    crate::tree_hash::tree_hash_ignoring_junk(rt.ports.fs.as_ref(), &folder)
+                {
+                    batch_wrote.insert(folder, hash);
+                }
+            }
+        }
         match result {
             Ok(outcome) => items.push(UpdateAllItem {
                 skill: req.skill.clone(),

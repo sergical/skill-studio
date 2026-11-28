@@ -57,12 +57,15 @@
           "default": null
         },
         "expected_folders": {
-          "description": "Folders this update replaces, each as the caller last saw it. The\nupdate refuses with `stale_proposal`, before any backup or write,\nwhen one differs or cannot be read. Empty: nothing is compared.",
-          "type": "array",
+          "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "$ref": "#/$defs/ExpectedFolder"
           },
-          "default": []
+          "default": null
         }
       },
       "required": [

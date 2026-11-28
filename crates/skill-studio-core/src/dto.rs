@@ -1216,11 +1216,15 @@ pub struct UpdateRequest {
     /// into that entry's `ref` before running `dotagents install`.
     #[serde(default)]
     pub ref_pin: Option<String>,
-    /// Folders this update replaces, each as the caller last saw it. The
-    /// update refuses with `stale_proposal`, before any backup or write,
-    /// when one differs or cannot be read. Empty: nothing is compared.
+    /// The folders the caller looked at before confirming this update, each
+    /// with its hash then. When set, every folder the update replaces must
+    /// be listed and unchanged, or the update refuses with `stale_proposal`
+    /// and writes nothing: the skill's own folder, a real copy of it in an
+    /// agent's folder, and for `Dotagents` every other declared skill of the
+    /// scope, since one install rewrites them all. Absent: nothing is
+    /// compared.
     #[serde(default)]
-    pub expected_folders: Vec<ExpectedFolder>,
+    pub expected_folders: Option<Vec<ExpectedFolder>>,
 }
 
 /// One folder an update replaces, with the tree hash it had when the caller

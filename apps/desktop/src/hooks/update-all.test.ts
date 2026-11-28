@@ -615,10 +615,10 @@ describe("updateAllOutdatedSkills with edited skills", () => {
     expect(calls).toEqual(["update owner:v1/project/edited"]);
   });
 
-  it("update_all_holds_an_edited_copy_chosen_for_a_fork_when_a_rescan_makes_it_unforkable", async () => {
+  it("update_all_holds_an_edited_copy_chosen_for_a_fork_when_a_rescan_makes_it_unforkable_and_still_updates_its_project_copy", async () => {
     const calls: string[] = [];
     const unforkable = {
-      ...edited,
+      ...twoOwners,
       deployments: [
         ...edited.deployments,
         {
@@ -651,7 +651,7 @@ describe("updateAllOutdatedSkills with edited skills", () => {
         },
       },
     );
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["update owner:v1/project/edited"]);
     expect(tally.failures).toBe(1);
     expect(tally.skillsSucceeded).toBe(0);
   });

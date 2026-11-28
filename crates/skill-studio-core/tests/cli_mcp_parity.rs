@@ -42,6 +42,12 @@ const EXCLUSIONS: &[Exclusion] = &[
                   skills calls `update_all`",
     },
     Exclusion {
+        name: "update_replaced_folders",
+        reason: "a read helper for a caller that shows the user what an update replaces before \
+                  they confirm it (the desktop's edit check); the CLI and MCP update in one \
+                  call, with no confirm step between",
+    },
+    Exclusion {
         name: "skill_content_hash",
         reason: "a hashing helper `scan`/`diagnose` call internally, not a request/outcome op",
     },

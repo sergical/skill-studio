@@ -34,6 +34,10 @@ async function backHome(page: Page) {
 }
 
 const grid = (page: Page) => page.getByRole("grid", { name: "Skills" });
+const skillRow = (page: Page, name: string) =>
+  grid(page)
+    .getByRole("row")
+    .filter({ has: page.getByRole("checkbox", { name: `Select ${name}`, exact: true }) });
 const rowUpdateButtons = (page: Page) =>
   grid(page).getByRole("row").getByRole("button", { name: "Update", exact: true });
 
@@ -177,16 +181,10 @@ test("Update all leaves alone a skill edited again while the edits dialog was op
   await edit("an edit saved while the dialog was open");
   await dialog.getByRole("button", { name: "Overwrite all" }).click();
 
-  // Every other skill updated; the one that changed keeps its Update button.
   await expect(grid(page).getByText("Updated", { exact: true })).toHaveCount(shown - 1);
   await expect(rowUpdateButtons(page)).toHaveCount(1);
   await expect(
-    grid(page)
-      .getByRole("row", { name: new RegExp(name) })
-      .getByRole("button", {
-        name: "Update",
-        exact: true,
-      }),
+    skillRow(page, name).getByRole("button", { name: "Update", exact: true }),
   ).toBeVisible();
 });
 
@@ -196,9 +194,7 @@ test("Update on one row leaves the skill alone when it is edited again while the
   const shown = await openUpdatesFromHome(page);
   const { name, edit } = await outdatedSkillsShSkill(page);
   await edit("an edit made before Update");
-  const update = grid(page)
-    .getByRole("row", { name: new RegExp(name) })
-    .getByRole("button", { name: "Update", exact: true });
+  const update = skillRow(page, name).getByRole("button", { name: "Update", exact: true });
 
   await update.click();
   const dialog = page.getByRole("alertdialog");
@@ -206,9 +202,46 @@ test("Update on one row leaves the skill alone when it is edited again while the
   await edit("an edit saved while the dialog was open");
   await dialog.getByRole("button", { name: "Overwrite edits" }).click();
 
-  // The app says why, naming the skill.
   const notice = page.getByRole("region", { name: /Notifications/ }).getByText(new RegExp(name));
   await expect(notice.first()).toBeVisible();
   await expect(update).toBeVisible();
   await expect(rowUpdateButtons(page)).toHaveCount(shown);
+});
+
+test("Update on a selection leaves alone the skill edited again while the edits dialog was open, and updates the other", async ({
+  page,
+}) => {
+  await openUpdatesFromHome(page);
+  const { name, edit } = await outdatedSkillsShSkill(page);
+  await edit("an edit made before Update");
+  const other = await page.evaluate(
+    (taken) =>
+      window
+        .__harness!.snapshot()
+        .skills.find(
+          (item) =>
+            item.name !== taken &&
+            item.source_kind === "dotagents" &&
+            item.deployments.length === 1 &&
+            item.deployments[0].scope === "global" &&
+            item.update_owner_ids.includes(item.deployments[0].owner_id ?? ""),
+        )!.name,
+    name,
+  );
+  for (const selected of [name, other]) {
+    await skillRow(page, selected).hover();
+    await page.getByRole("checkbox", { name: `Select ${selected}`, exact: true }).click();
+  }
+
+  await page.getByRole("button", { name: "Update 2", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  await edit("an edit saved while the dialog was open");
+  await dialog.getByRole("button", { name: "Overwrite all" }).click();
+
+  const updateOn = (skill: string) =>
+    skillRow(page, skill).getByRole("button", { name: "Update", exact: true });
+  await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
+  await expect(updateOn(other)).toHaveCount(0);
+  await expect(updateOn(name)).toBeVisible();
 });

@@ -193,10 +193,12 @@ export async function updateAllOutdatedSkills(
     skills.find((skill) =>
       pluginTargetsOf(skill).some((own) => pluginTargetKey(own) === pluginTargetKey(target)),
     )?.name ?? null;
-  // A skill whose fork failed keeps all its owners untouched, so its other copies are not updated either.
+  // A skill whose fork failed keeps all its owners untouched, so its other copies are not updated
+  // either. A held skill made no fork: only its held copy stays, and its other copies update.
+  const heldNames = new Set(held.map((skill) => skill.name));
   const ownerEntries = () =>
     skills.flatMap((skill) =>
-      failedSkillNames.has(skill.name)
+      failedSkillNames.has(skill.name) && !heldNames.has(skill.name)
         ? []
         : ownerTargetsOf(skill).map((target) => ({ name: skill.name, target })),
     );

@@ -226,7 +226,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
-                    expected_folders: Vec::new(),
+                    expected_folders: None,
                 },
                 (
                     name,
@@ -1324,7 +1324,7 @@ mod tests {
             }],
             source: None,
             ref_pin: None,
-            expected_folders: Vec::new(),
+            expected_folders: None,
         }
     }
 
@@ -1985,7 +1985,7 @@ pub fn set_preferred_editor(app_name: Option<String>) -> Result<(), String> {
 /// the only thing it ever needed off the handle - so a table test over the
 /// three desktop-owned preconditions below can call it without a running
 /// Tauri app.
-fn build_update_request(
+pub(super) fn build_update_request(
     app_data: &Path,
     snapshot: &skill_refresh::SkillSnapshot,
     skill: &InstalledSkill,
@@ -2039,7 +2039,7 @@ fn build_update_request(
                 files: Vec::new(),
                 source: Some(entry.source.clone()),
                 ref_pin,
-                expected_folders: Vec::new(),
+                expected_folders: None,
             })
         }
         super::skill_ownership::LifecycleOwnerKind::SkillsSh => Ok(UpdateRequest {
@@ -2049,7 +2049,7 @@ fn build_update_request(
             files: Vec::new(),
             source: None,
             ref_pin: None,
-            expected_folders: Vec::new(),
+            expected_folders: None,
         }),
         super::skill_ownership::LifecycleOwnerKind::Fork => {
             Err("Forked skills update with Pull upstream".to_string())
@@ -2161,8 +2161,9 @@ fn clear_outdated_state_and_emit(
 /// `ops_update::update_cli_args_and_cwd` owns that argv now.
 ///
 /// `approved_folders` are the folders the caller's `skill_local_edits` check
-/// reported. A folder this update replaces that is not among them, or that
-/// changed since, is refused with `stale_proposal` and nothing is written.
+/// reported, sent on as the request's `expected_folders`: the core refuses
+/// with `stale_proposal`, writing nothing, when a folder this update
+/// replaces is not among them or changed since.
 #[tauri::command]
 pub async fn update_skill(
     trace: crate::timing_log::IpcTrace,
@@ -2211,18 +2212,7 @@ pub async fn update_skill(
             );
         }
         let mut req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
-        req.expected_folders = super::skill_local_edits::approved_update_folders(
-            &skill.name,
-            &deployment,
-            &skill.deployments,
-            &approved_folders,
-        )
-        .map_err(|message| {
-            crate::timing_log::CommandError::with_code(
-                skill_studio_core::error::ErrorCode::StaleProposal,
-                message,
-            )
-        })?;
+        req.expected_folders = Some(approved_folders);
         let result = skill_studio_core::ops::update(&rt, &ctx, &req);
         let outcome = super::core_runtime::finish_core_command(
             skill_studio_core::ops::Operation::Update,
@@ -2565,13 +2555,7 @@ pub async fn update_all_skills(
                     resolve_lifecycle_target(&snapshot, target, "Update").map_err(unresolved)?;
                 let mut request = build_update_request(&app_data, &snapshot, &skill, &deployment)
                     .map_err(unresolved)?;
-                request.expected_folders = super::skill_local_edits::approved_update_folders(
-                    &skill.name,
-                    &deployment,
-                    &skill.deployments,
-                    &approved_folders,
-                )
-                .map_err(unresolved)?;
+                request.expected_folders = Some(approved_folders.clone());
                 Ok((
                     request,
                     (

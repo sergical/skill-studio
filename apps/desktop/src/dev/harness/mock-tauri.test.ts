@@ -22,6 +22,15 @@ afterEach(() => {
   clearMocks();
 });
 
+/** The folders the edit check reports for `targets`, as an update flow sends them back. */
+async function checkedFolders(targets: { owner_id: string }[]) {
+  const verdicts = await invoke<{ folders: { path: string; tree_hash: string }[] }[]>(
+    "skill_local_edits",
+    { targets },
+  );
+  return verdicts.flatMap((verdict) => verdict.folders);
+}
+
 it("parking commit's global and project copies keeps them apart, and unpark puts each back where it was", async () => {
   const harness = installMockTauri(buildHarnessSnapshot());
   const commit = () => harness.snapshot().skills.find((s) => s.name === "commit")!;
@@ -75,9 +84,10 @@ it("Update all of a skill installed globally and in a project runs each install 
   });
   const harness = installMockTauri({ ...base, skills: [...base.skills, sample] });
 
+  const targets = [{ owner_id: globalOwner }, { owner_id: projectOwner }];
   const outcome = await invoke<{ items: { outcome: { deployment_path: string } | null }[] }>(
     "update_all_skills",
-    { targets: [{ owner_id: globalOwner }, { owner_id: projectOwner }] },
+    { targets, approvedFolders: await checkedFolders(targets) },
   );
 
   expect(harness.updateCommandsStarted()).toBe(2);
@@ -140,10 +150,12 @@ it("Update all runs one command per package manager and scope, by each copy's ow
     ],
   });
 
+  const targets = [mixedOwners.global, mixedOwners.project, otherOwner].map((owner_id) => ({
+    owner_id,
+  }));
   const outcome = await invoke<{ items: { outcome: unknown }[] }>("update_all_skills", {
-    targets: [mixedOwners.global, mixedOwners.project, otherOwner].map((owner_id) => ({
-      owner_id,
-    })),
+    targets,
+    approvedFolders: await checkedFolders(targets),
   });
 
   expect(outcome.items.filter((item) => item.outcome !== null)).toHaveLength(3);
