@@ -16,7 +16,7 @@ import {
 import { formatTokens } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { CheckboxControl } from "../ui/CheckboxControl";
-import { RichTooltip } from "../ui/RichTooltip";
+import { ClippedTooltip, RichTooltip } from "../ui/RichTooltip";
 import type { RowLevel, RowState } from "./skill-row-state";
 
 const LEVEL_TEXT = {
@@ -188,34 +188,34 @@ export function RowMetric({
   }
   if (uses === 0) return null;
   return (
-    <span
-      className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary"
-      title={`${uses.toLocaleString()} ${uses === 1 ? "use" : "uses"} in the last 30 days`}
-    >
-      {uses.toLocaleString()}
-      <span className="text-text-tertiary"> {uses === 1 ? "use" : "uses"}</span>
-    </span>
+    <RichTooltip content="Last 30 days">
+      <span className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary">
+        {uses.toLocaleString()}
+        <span className="text-text-tertiary"> {uses === 1 ? "use" : "uses"}</span>
+      </span>
+    </RichTooltip>
   );
 }
 
 /** The row's note: why the row is here, then a number at the right edge - `metric` when given,
- * else the token pair. `title` shows a note the column cuts short. */
+ * else the token pair. `fullNote` is the whole note, shown when the column cuts it short. */
 export function NoteCell({
   skill,
   note,
-  title,
+  fullNote,
   metric,
 }: {
   skill: InstalledSkill;
   note?: ReactNode;
-  title?: string;
+  fullNote?: string;
   metric?: ReactNode;
 }) {
+  const noteText = (
+    <span className="min-w-0 truncate text-small text-text-secondary select-text">{note}</span>
+  );
   return (
     <span className="flex min-w-0 items-center justify-between gap-2">
-      <span className="min-w-0 truncate text-small text-text-secondary select-text" title={title}>
-        {note}
-      </span>
+      {fullNote ? <ClippedTooltip content={fullNote}>{noteText}</ClippedTooltip> : noteText}
       {metric === undefined ? <TokenPairCell skill={skill} /> : metric}
     </span>
   );

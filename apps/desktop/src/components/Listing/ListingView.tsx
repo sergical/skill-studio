@@ -21,7 +21,9 @@ import { CompareClients } from "./CompareClients";
 import { PageSection } from "../Shell/PageSection";
 import { PageShell } from "../Shell/PageShell";
 import { CopyTextButton } from "../ui/CopyTextButton";
+import { ClippedTooltip, RichTooltipScope } from "../ui/RichTooltip";
 import { SelectControl } from "../ui/SelectControl";
+import { TooltipControl } from "../ui/TooltipControl";
 import { ClientConfiguration } from "./ClientConfiguration";
 import {
   agentUses30Days,
@@ -117,11 +119,13 @@ function ClientReference({ harness }: { harness: string }) {
         <div key={reference.revision} className="mt-3 space-y-1 text-small">
           <p className="text-caption text-text-tertiary">
             Verified in {client.label}{" "}
-            <span title={reference.revision}>
-              {/^[a-f0-9]{40}$/.test(reference.revision)
-                ? `source revision ${reference.revision.slice(0, 8)}`
-                : reference.revision}
-            </span>
+            {/^[a-f0-9]{40}$/.test(reference.revision) ? (
+              <TooltipControl content={[{ text: reference.revision, mono: true }]}>
+                <span>source revision {reference.revision.slice(0, 8)}</span>
+              </TooltipControl>
+            ) : (
+              reference.revision
+            )}
           </p>
           <p>{reference.exposure}</p>
           {reference.savedListing && (
@@ -259,51 +263,67 @@ function EntryRow({
   onOpen?: () => void;
 }) {
   const changed = differs(entry, tried);
+  const name = (
+    <span className="min-w-0 truncate text-body text-text-primary">
+      {onOpen ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="max-w-full justify-start px-0"
+          onClick={onOpen}
+        >
+          {entry.name}
+        </Button>
+      ) : (
+        entry.name
+      )}
+      {(entry.plugin || !entry.scanned) && (
+        <span className="text-caption text-text-tertiary">
+          {" "}
+          · {entry.plugin ?? entrySource(entry)}
+        </span>
+      )}
+      {entry.hidden_reason && (
+        <span className="text-caption text-text-tertiary"> ({entry.hidden_reason})</span>
+      )}
+      {entry.invocation_mismatch && (
+        <TooltipControl content={entry.invocation_mismatch}>
+          <span className="text-caption text-destructive-text"> (manual-only in Claude Code)</span>
+        </TooltipControl>
+      )}
+    </span>
+  );
+  const pathAndSession = (
+    <span className="truncate text-caption text-text-secondary">
+      {showPath && entry.path && homeRelativePath(entry.path)}
+      {hasRecording && entry.observed && (
+        <span className="block">Last session · {LISTING_STATE_LABEL[entry.observed]}</span>
+      )}
+    </span>
+  );
   return (
     <li
       aria-label={entry.name}
       data-changed={changed || undefined}
       className={`grid min-h-8 items-center ${scanOnly ? "grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)] gap-3" : GRID} ${changed ? "bg-bg-hover" : ""}`}
     >
-      <span
-        className="min-w-0 truncate text-body text-text-primary"
-        title={entry.path ?? undefined}
-      >
-        {onOpen ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="max-w-full justify-start px-0"
-            onClick={onOpen}
-          >
-            {entry.name}
-          </Button>
-        ) : (
-          entry.name
-        )}
-        {(entry.plugin || !entry.scanned) && (
-          <span className="text-caption text-text-tertiary">
-            {" "}
-            · {entry.plugin ?? entrySource(entry)}
-          </span>
-        )}
-        {entry.hidden_reason && (
-          <span className="text-caption text-text-tertiary"> ({entry.hidden_reason})</span>
-        )}
-        {entry.invocation_mismatch && (
-          <span className="text-caption text-destructive-text" title={entry.invocation_mismatch}>
-            {" "}
-            (manual-only in Claude Code)
-          </span>
-        )}
-      </span>
+      {/* The scan-only row shows the path, or the summary names the one folder; the budget
+          preview has no room for it, so the name carries it there. */}
+      {!scanOnly && entry.path ? (
+        <TooltipControl content={[{ text: homeRelativePath(entry.path), mono: true }]}>
+          {name}
+        </TooltipControl>
+      ) : (
+        name
+      )}
       {scanOnly ? (
-        <span className="truncate text-caption text-text-secondary" title={entry.path ?? undefined}>
-          {showPath && entry.path && homeRelativePath(entry.path)}
-          {hasRecording && entry.observed && (
-            <span className="block">Last session · {LISTING_STATE_LABEL[entry.observed]}</span>
-          )}
-        </span>
+        showPath && entry.path ? (
+          <ClippedTooltip content={homeRelativePath(entry.path)} mono>
+            {pathAndSession}
+          </ClippedTooltip>
+        ) : (
+          pathAndSession
+        )
       ) : (
         <>
           <StateText state={entry.state} />
@@ -361,7 +381,6 @@ export function DontFit({
             className="-mr-2.5"
             label="Copy agent prompt"
             text={prompt}
-            title={prompt}
           />
         </>
       }
@@ -622,31 +641,33 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
           <span className="text-right">Characters</span>
         </div>
       )}
-      <ul aria-label="Skill list" className="m-0 list-none p-0">
-        {shown.slice(0, limit).map((entry) => {
-          const owner = entry.path && byPath.get(entry.path);
-          return (
-            <EntryRow
-              key={entryKey(entry)}
-              entry={entry}
-              tried={triedByKey.get(entryKey(entry))}
-              scanOnly={!preview}
-              showPath={manyFolders}
-              hasRecording={Boolean(row?.observed_session)}
-              onOpen={
-                owner && entry.path
-                  ? () =>
-                      openSkill(owner, entry.path ?? undefined, undefined, {
-                        kind: "listing",
-                        harness,
-                        scope,
-                      })
-                  : undefined
-              }
-            />
-          );
-        })}
-      </ul>
+      <RichTooltipScope>
+        <ul aria-label="Skill list" className="m-0 list-none p-0">
+          {shown.slice(0, limit).map((entry) => {
+            const owner = entry.path && byPath.get(entry.path);
+            return (
+              <EntryRow
+                key={entryKey(entry)}
+                entry={entry}
+                tried={triedByKey.get(entryKey(entry))}
+                scanOnly={!preview}
+                showPath={manyFolders}
+                hasRecording={Boolean(row?.observed_session)}
+                onOpen={
+                  owner && entry.path
+                    ? () =>
+                        openSkill(owner, entry.path ?? undefined, undefined, {
+                          kind: "listing",
+                          harness,
+                          scope,
+                        })
+                    : undefined
+                }
+              />
+            );
+          })}
+        </ul>
+      </RichTooltipScope>
       {!shown.length && <p className="my-2 text-small text-text-secondary">No matching entries.</p>}
       {shown.length > limit && (
         <Button

@@ -148,10 +148,7 @@ export function SkillRepairCard({ skill, deployment }: SkillRepairCardProps) {
           <TriangleAlert size={15} className="text-warning" />
           Repair this location
         </span>
-        <span
-          className="truncate text-caption font-normal text-text-tertiary"
-          title={deployment.path}
-        >
+        <span className="truncate text-caption font-normal text-text-tertiary">
           {deploymentLabel(deployment)}
         </span>
       </div>

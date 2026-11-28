@@ -159,7 +159,7 @@ it("tracking a project marks its skills installed and keeps the current search u
     useAppStore.getState().setTrackedProjects({ added: ["/project"], excluded: [] }),
   );
   const card = await screen.findByRole("button", { name: /git-guide/ });
-  expect(await within(card).findByTitle("Installed")).toBeTruthy();
+  expect(await within(card).findByRole("img", { name: "Installed" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Search skills.sh" })).toHaveProperty("value", "git");
   await user.clear(screen.getByRole("textbox", { name: "Search skills.sh" }));
   await act(() => vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS));

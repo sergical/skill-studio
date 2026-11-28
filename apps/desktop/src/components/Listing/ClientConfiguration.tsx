@@ -9,7 +9,9 @@ import {
 import type { HarnessListing } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
+import { ClippedTooltip } from "../ui/RichTooltip";
 import { SummaryCard, SummaryMetric } from "../ui/SummaryCard";
+import { TooltipControl } from "../ui/TooltipControl";
 import {
   budgetRule,
   folderCounts,
@@ -89,9 +91,16 @@ function SettingRow({
       </span>
       <span>
         <strong className="block text-small font-medium">{value}</strong>
-        <span title={setting.file} className="block break-all text-caption text-text-secondary">
-          {setting.current == null ? "Default" : homeRelativePath(setting.file)}
-        </span>
+        {setting.current == null ? (
+          // Not set in any file: the tooltip names the file that would hold it.
+          <TooltipControl content={[{ text: homeRelativePath(setting.file), mono: true }]}>
+            <span className="block w-fit text-caption text-text-secondary">Default</span>
+          </TooltipControl>
+        ) : (
+          <span className="block break-all text-caption text-text-secondary">
+            {homeRelativePath(setting.file)}
+          </span>
+        )}
       </span>
       {setting.edit_revision ? (
         <Button
@@ -108,18 +117,21 @@ function SettingRow({
           Edit
         </Button>
       ) : (
-        <Button
-          size="sm"
-          variant="ghost"
-          // -mr-2.5 cancels the ghost padding, so the icon ends on the section's right edge.
-          className="-mr-2.5"
-          onClick={() => void open()}
-          disabled={opening}
-          aria-label={`Open configuration source for ${setting.key}`}
-          title={homeRelativePath(setting.chezmoi_source ?? setting.file)}
+        <TooltipControl
+          content={[{ text: homeRelativePath(setting.chezmoi_source ?? setting.file), mono: true }]}
         >
-          {opening ? "Opening…" : "Open source"} <ExternalLink size={12} />
-        </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            // -mr-2.5 cancels the ghost padding, so the icon ends on the section's right edge.
+            className="-mr-2.5"
+            onClick={() => void open()}
+            disabled={opening}
+            aria-label={`Open configuration source for ${setting.key}`}
+          >
+            {opening ? "Opening…" : "Open source"} <ExternalLink size={12} />
+          </Button>
+        </TooltipControl>
       )}
       {draft !== null && (
         <form
@@ -269,9 +281,11 @@ export function ClientConfiguration({
             {folders.slice(0, 5).map(([folder, count]) => (
               <li key={folder} className="flex items-baseline gap-3">
                 <span className="w-8 text-right text-text-primary tabular-nums">{count}</span>
-                <span className="min-w-0 truncate text-text-secondary" title={folder}>
-                  {homeRelativePath(folder)}
-                </span>
+                <ClippedTooltip content={homeRelativePath(folder)} mono>
+                  <span className="min-w-0 truncate text-text-secondary">
+                    {homeRelativePath(folder)}
+                  </span>
+                </ClippedTooltip>
               </li>
             ))}
           </ul>

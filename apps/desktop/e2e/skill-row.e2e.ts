@@ -180,10 +180,9 @@ test("a skill with a personal Codex copy and a Claude Code plugin copy shows Cla
   const claudeColumn = await page
     .getByRole("columnheader", { name: "Claude Code" })
     .evaluate((header) => header.closest("th")!.cellIndex);
-  await expect(matrixRow.getByRole("cell").nth(claudeColumn)).toHaveAttribute(
-    "title",
-    "From a plugin",
-  );
+  await expect(
+    matrixRow.getByRole("cell").nth(claudeColumn).getByRole("img", { name: "From a plugin" }),
+  ).toBeVisible();
 });
 
 // Code review round 6: the Claude Code filter listed the row, but opening it showed the editable

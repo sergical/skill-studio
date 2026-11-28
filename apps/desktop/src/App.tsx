@@ -275,7 +275,7 @@ function App() {
 
   if (dataFolderStatusState.message != null) {
     return (
-      <TooltipProvider delay={400}>
+      <TooltipProvider>
         <div className="flex h-screen w-screen items-center justify-center bg-bg-secondary p-8">
           <p className="max-w-md text-center text-sm text-text-primary">
             {dataFolderStatusState.message}
@@ -287,14 +287,14 @@ function App() {
 
   if (!firstRunDone) {
     return (
-      <TooltipProvider delay={400}>
+      <TooltipProvider>
         <FirstRunGate onComplete={() => setFirstRunDone(true)} />
       </TooltipProvider>
     );
   }
 
   return (
-    <TooltipProvider delay={400}>
+    <TooltipProvider>
       <div className="flex h-screen overflow-hidden bg-bg-secondary">
         <Sidebar
           snapshot={snapshot}

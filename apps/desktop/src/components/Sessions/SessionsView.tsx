@@ -9,7 +9,11 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@skill-studio/ui";
-import { SESSION_LISTED_LABEL, deploymentLabelFromAgentId } from "@skill-studio/lib";
+import {
+  SESSION_LISTED_LABEL,
+  deploymentLabelFromAgentId,
+  homeRelativePath,
+} from "@skill-studio/lib";
 import type {
   AgentSessions,
   SessionSummary,
@@ -22,8 +26,10 @@ import { AgentTabs } from "../Listing/AgentTabs";
 import { AgentUses } from "./AgentUses";
 import { PageSection } from "../Shell/PageSection";
 import { PageShell } from "../Shell/PageShell";
+import { RichTooltipScope } from "../ui/RichTooltip";
 import { SelectControl } from "../ui/SelectControl";
 import { SummaryCard, SummaryMetric } from "../ui/SummaryCard";
+import { TooltipControl } from "../ui/TooltipControl";
 import { useSessionsReport } from "../../hooks/useStoreReports";
 import { useAppStore } from "../../store/appStore";
 
@@ -157,17 +163,20 @@ function SkillRow({ skill, findings }: { skill: SkillSessionRollup; findings: Fi
     skill.missed > 0 && `possibly missed in ${skill.missed}`,
   ].filter(Boolean);
   const flags = new Set(skill.flags);
+  const name = <span className="min-w-0 truncate text-body text-text-primary">{skill.name}</span>;
   return (
     <li
       aria-label={skill.name}
       className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-2"
     >
-      <span
-        className="min-w-0 truncate text-body text-text-primary"
-        title={skill.path ?? undefined}
-      >
-        {skill.name}
-      </span>
+      {/* Which copy the findings are about: the row has no room for its path. */}
+      {skill.path ? (
+        <TooltipControl content={[{ text: homeRelativePath(skill.path), mono: true }]}>
+          {name}
+        </TooltipControl>
+      ) : (
+        name
+      )}
       <span className="text-right text-small text-text-secondary">
         {findings
           .flatMap((finding) => (flags.has(finding.flag) ? [finding.label] : []))
@@ -199,14 +208,16 @@ function Findings({ findings, skills }: { findings: Finding[]; skills: SkillSess
   const shown = rows.slice(0, open ? 200 : 8);
   return (
     <PageSection title={`Findings · ${rows.length}`}>
-      <ul
-        aria-label="Skills with findings"
-        className="m-0 list-none divide-y divide-border-subtle border-y border-border-subtle p-0"
-      >
-        {shown.map((skill) => (
-          <SkillRow key={skill.name} skill={skill} findings={findings} />
-        ))}
-      </ul>
+      <RichTooltipScope>
+        <ul
+          aria-label="Skills with findings"
+          className="m-0 list-none divide-y divide-border-subtle border-y border-border-subtle p-0"
+        >
+          {shown.map((skill) => (
+            <SkillRow key={skill.name} skill={skill} findings={findings} />
+          ))}
+        </ul>
+      </RichTooltipScope>
       {open && rows.length > shown.length && (
         <p className="mt-2 text-caption text-text-tertiary">
           {rows.length - shown.length} more. Run skill-studio sessions to see every one.
@@ -300,6 +311,12 @@ function SessionRow({
     folder[folder.length - 4] === ".t3" && folder[folder.length - 3] === "worktrees"
       ? parent
       : (leaf ?? "Unknown folder");
+  const title = (
+    <strong className="block truncate text-body font-medium">
+      {projectName}
+      {session.agent_name && ` · ${session.agent_name}`}
+    </strong>
+  );
   return (
     <li>
       <details className="group border-b border-border-subtle">
@@ -313,13 +330,16 @@ function SessionRow({
             className="text-text-tertiary group-open:rotate-90"
           />
           <span className="min-w-0">
-            <strong
-              className="block truncate text-body font-medium"
-              title={session.project_path ?? undefined}
-            >
-              {projectName}
-              {session.agent_name && ` · ${session.agent_name}`}
-            </strong>
+            {/* The row names the project by its folder; the tooltip has the whole path. */}
+            {session.project_path ? (
+              <TooltipControl
+                content={[{ text: homeRelativePath(session.project_path), mono: true }]}
+              >
+                {title}
+              </TooltipControl>
+            ) : (
+              title
+            )}
             <span className="block truncate text-caption text-text-secondary">
               {guidance
                 ? (session.id ?? "Saved session")
@@ -530,16 +550,18 @@ export function SessionsView({
                         : "No sessions in the last 30 days."}
                   </p>
                 ) : (
-                  <ul className="m-0 list-none divide-y divide-border-subtle p-0">
-                    {shownSessions.map((session) => (
-                      <SessionRow
-                        key={JSON.stringify([session.transcript, session.id])}
-                        guidance={guidance}
-                        session={session}
-                        descriptions={agent.captured_descriptions ?? []}
-                      />
-                    ))}
-                  </ul>
+                  <RichTooltipScope>
+                    <ul className="m-0 list-none divide-y divide-border-subtle p-0">
+                      {shownSessions.map((session) => (
+                        <SessionRow
+                          key={JSON.stringify([session.transcript, session.id])}
+                          guidance={guidance}
+                          session={session}
+                          descriptions={agent.captured_descriptions ?? []}
+                        />
+                      ))}
+                    </ul>
+                  </RichTooltipScope>
                 )}
               </PageSection>
             )}

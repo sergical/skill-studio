@@ -24,6 +24,7 @@ import { useMcpConnections, type McpConnections } from "../../hooks/useMcpConnec
 import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { SwitchControl } from "../ui/SwitchControl";
+import { TooltipControl } from "../ui/TooltipControl";
 import { CopyTextButton } from "../ui/CopyTextButton";
 import { SettingsError } from "./SettingsCard";
 
@@ -155,7 +156,6 @@ function AgentRow({ row, shown, showDisabled, searched, onToggleSource, mcp }: A
           checked={shown}
           disabled={showDisabled}
           ariaLabel={`Show ${name} skills`}
-          title={`Show ${name}'s skills on every page`}
           onCheckedChange={(checked) => void changeHarnessEnabled(row.id, checked)}
         />
       </td>
@@ -163,12 +163,15 @@ function AgentRow({ row, shown, showDisabled, searched, onToggleSource, mcp }: A
         {/* History is read only from agents whose skills are shown (`activity_sources` in
             skill_refresh.rs), so an agent left out gets no switch. */}
         {shown && searched !== undefined && (
-          <SwitchControl
-            checked={searched}
-            ariaLabel={`Find projects in ${name} history`}
-            title={`Look for project folders in ${name}'s sessions`}
-            onCheckedChange={(enabled) => onToggleSource(row.id, enabled)}
-          />
+          <TooltipControl content={`Reads ${name}'s session history`}>
+            <span className="inline-flex">
+              <SwitchControl
+                checked={searched}
+                ariaLabel={`Find projects in ${name} history`}
+                onCheckedChange={(enabled) => onToggleSource(row.id, enabled)}
+              />
+            </span>
+          </TooltipControl>
         )}
       </td>
       <td className={CELL}>

@@ -154,8 +154,8 @@ it("Browse distinguishes same-named repositories and opens each one's own source
   render(<SkillStore />);
   const local = await screen.findByRole("button", { name: /owner\/repo/ });
   const other = screen.getByRole("button", { name: /other\/repo/ });
-  expect(within(local).getByTitle("Update available")).toBeTruthy();
-  expect(within(other).queryByTitle(/Installed|Update available/)).toBeNull();
+  expect(within(local).getByRole("img", { name: "Update available" })).toBeTruthy();
+  expect(within(other).queryByRole("img", { name: /Installed|Update available/ })).toBeNull();
   await user.click(other);
   expect(await screen.findByText("Other repository content")).toBeTruthy();
   await user.keyboard("{Escape}");

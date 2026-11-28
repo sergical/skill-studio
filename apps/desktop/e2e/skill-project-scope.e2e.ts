@@ -83,7 +83,9 @@ test("a project's client filter, coverage and open file use that project's copie
   const claudeColumn = await page
     .getByRole("columnheader", { name: "Claude Code" })
     .evaluate((header) => header.closest("th")!.cellIndex);
-  await expect(row.getByRole("cell").nth(claudeColumn)).toHaveAttribute("title", "Not deployed");
+  await expect(
+    row.getByRole("cell").nth(claudeColumn).getByRole("img", { name: "Not deployed" }),
+  ).toBeVisible();
   await row.getByRole("button", { name, exact: true }).click();
   await expect(selectedCopy).toContainText("Global · pi");
 });

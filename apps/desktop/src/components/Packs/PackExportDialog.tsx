@@ -21,6 +21,7 @@ import type { PackExportReport } from "@skill-studio/lib";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import { CopyTextButton } from "../ui/CopyTextButton";
+import { ClippedTooltip } from "../ui/RichTooltip";
 import { advancePlanPhase } from "./pack-plan-phase";
 import type { PackPlanEvent, PackPlanState } from "./pack-plan-phase";
 
@@ -144,13 +145,14 @@ export function PackExportDialog({ skills, dir, projectPath, onClose }: PackExpo
               Push the folder to git, then anyone can install the pack with:
             </span>
             <div className="flex items-center gap-2">
-              <code
-                aria-label="Install command"
-                className="min-w-0 flex-1 truncate rounded-sm bg-bg-tertiary px-2 py-1 text-small text-text-primary"
-                title={state.result.install_command}
-              >
-                {state.result.install_command}
-              </code>
+              <ClippedTooltip content={state.result.install_command} mono>
+                <code
+                  aria-label="Install command"
+                  className="min-w-0 flex-1 truncate rounded-sm bg-bg-tertiary px-2 py-1 text-small text-text-primary"
+                >
+                  {state.result.install_command}
+                </code>
+              </ClippedTooltip>
               <CopyTextButton
                 text={state.result.install_command}
                 label="Copy"

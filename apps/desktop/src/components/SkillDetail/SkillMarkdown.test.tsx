@@ -18,8 +18,6 @@ describe("SkillMarkdown links", () => {
     const html = render("[ref](./references/api.md) [top](#usage) [mail](mailto:a@b.dev)");
 
     expect(html).not.toContain("href=");
-    expect(html).toContain('title="./references/api.md"');
-    expect(html).toContain('title="#usage"');
   });
 
   it("web_links_keep_their_href_and_open_in_a_new_window_the_rust_handler_routes_to_the_browser", () => {

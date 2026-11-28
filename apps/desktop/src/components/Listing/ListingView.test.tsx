@@ -58,7 +58,7 @@ it("lists nothing as not fitting when Claude's model window is unknown", () => {
   expect(container.textContent).toBe("");
 });
 
-it("previews on hover the same prompt that Copy agent prompt copies", async () => {
+it("Copy agent prompt copies a prompt that names the skills that don't fit", async () => {
   const written: string[] = [];
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -69,5 +69,4 @@ it("previews on hover the same prompt that Copy agent prompt copies", async () =
   fireEvent.click(copy);
   await vi.waitFor(() => expect(written).toHaveLength(1));
   expect(written[0]).toContain("alpha, beta");
-  expect(copy.getAttribute("title")).toBe(written[0]);
 });

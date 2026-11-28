@@ -8,6 +8,7 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { TooltipControl } from "../ui/TooltipControl";
 
 interface SkillMarkdownProps {
   /** Markdown source, frontmatter already stripped by the caller. */
@@ -78,10 +79,11 @@ export function SkillMarkdown({ content, className }: SkillMarkdownProps) {
             // app's own window and could strand it on a blank page, so those
             // render as plain text with the target in a tooltip.
             if (!href?.startsWith("http://") && !href?.startsWith("https://")) {
-              return (
-                <span className="text-accent" title={href}>
-                  {children}
-                </span>
+              const text = <span className="text-accent">{children}</span>;
+              return href ? (
+                <TooltipControl content={[{ text: href, mono: true }]}>{text}</TooltipControl>
+              ) : (
+                text
               );
             }
             return (

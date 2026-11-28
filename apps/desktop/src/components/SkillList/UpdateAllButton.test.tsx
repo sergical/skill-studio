@@ -89,7 +89,11 @@ function mockEditsAndUpdates(edited: Set<string>) {
   mockIPC((command, args) => {
     const { targets } = TARGETS.parse(args);
     if (command === "skill_local_edits")
-      return targets.map(({ owner_id }) => ({ checked: true, edited: edited.has(owner_id), folders: [] }));
+      return targets.map(({ owner_id }) => ({
+        checked: true,
+        edited: edited.has(owner_id),
+        folders: [],
+      }));
     if (command === "update_all_skills") {
       updateTargets.push(...targets);
       return { items: [], errors: {}, not_run: [] };

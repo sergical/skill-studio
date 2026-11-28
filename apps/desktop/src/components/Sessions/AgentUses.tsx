@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { Button } from "@skill-studio/ui";
+import { ClippedTooltip } from "../ui/RichTooltip";
 import type { SkillSnapshot } from "@skill-studio/lib";
 import { PageSection } from "../Shell/PageSection";
 import { useAppStore } from "../../store/appStore";
@@ -64,19 +65,20 @@ export function AgentUses({
                 className="grid min-h-8 grid-cols-[minmax(0,14rem)_minmax(0,1fr)_3rem] items-center gap-3"
               >
                 {installed.has(row.skill) ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="-ml-2.5 max-w-[calc(100%+0.625rem)] justify-start truncate text-body font-normal"
-                    title={row.skill}
-                    onClick={() => openSkill(row.skill)}
-                  >
-                    {row.skill}
-                  </Button>
+                  <ClippedTooltip content={row.skill}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-ml-2.5 max-w-[calc(100%+0.625rem)] justify-start truncate text-body font-normal"
+                      onClick={() => openSkill(row.skill)}
+                    >
+                      {row.skill}
+                    </Button>
+                  </ClippedTooltip>
                 ) : (
-                  <span className="truncate text-body" title={row.skill}>
-                    {row.skill}
-                  </span>
+                  <ClippedTooltip content={row.skill}>
+                    <span className="truncate text-body">{row.skill}</span>
+                  </ClippedTooltip>
                 )}
                 <span aria-hidden className="h-1.5 rounded-full bg-bg-tertiary">
                   <span

@@ -6,6 +6,7 @@ import { Check, ArrowUp } from "lucide-react";
 import { Button } from "@skill-studio/ui";
 import type { SkillWithStatus } from "@skill-studio/lib";
 import { formatInstalls } from "../../lib/skill-installs-format";
+import { TooltipControl } from "../ui/TooltipControl";
 
 interface SkillBrowserProps {
   skills: SkillWithStatus[];
@@ -93,19 +94,25 @@ function InstalledBadge({ skill }: { skill: SkillWithStatus }) {
   if (!skill.is_installed) return null;
   const hasUpdate = (skill.installed_info?.update_owner_ids.length ?? 0) > 0;
   return hasUpdate ? (
-    <span
-      className="flex size-[18px] items-center justify-center rounded-full bg-warning-soft text-warning"
-      title="Update available"
-    >
-      <ArrowUp size={12} />
-    </span>
+    <TooltipControl content="Update available">
+      <span
+        role="img"
+        aria-label="Update available"
+        className="flex size-[18px] items-center justify-center rounded-full bg-warning-soft text-warning"
+      >
+        <ArrowUp size={12} aria-hidden />
+      </span>
+    </TooltipControl>
   ) : (
-    <span
-      className="flex size-[18px] items-center justify-center rounded-full bg-success-soft text-success"
-      title="Installed"
-    >
-      <Check size={12} />
-    </span>
+    <TooltipControl content="Installed">
+      <span
+        role="img"
+        aria-label="Installed"
+        className="flex size-[18px] items-center justify-center rounded-full bg-success-soft text-success"
+      >
+        <Check size={12} aria-hidden />
+      </span>
+    </TooltipControl>
   );
 }
 
@@ -133,10 +140,7 @@ function SkillCard({ skill, isSelected, onClick }: SkillCardProps) {
       )}
 
       {description && (
-        <span
-          className="line-clamp-2 text-pretty text-small font-normal text-text-secondary"
-          title={description}
-        >
+        <span className="line-clamp-2 text-pretty text-small font-normal text-text-secondary">
           {description}
         </span>
       )}

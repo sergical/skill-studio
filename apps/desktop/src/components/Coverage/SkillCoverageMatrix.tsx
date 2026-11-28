@@ -9,6 +9,7 @@ import { AGENT_MATRIX_LABELS, agentMatrix } from "@skill-studio/lib";
 import type { AgentMatrixCell } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { HarnessIcon, harnessIdFromLabel } from "../ui/HarnessIcon";
+import { RichTooltipScope } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
 
 interface SkillCoverageMatrixProps {
@@ -26,7 +27,7 @@ const CELL_TITLE_BY_STATE = {
   none: "Not deployed",
 } satisfies Record<AgentMatrixCell["state"], string>;
 
-/** Tooltip / cell title text, shared by the header-adjacent legend and each cell. */
+/** What a cell's marker means: its tooltip and its name for a screen reader. */
 function cellTitle(cell: AgentMatrixCell): string {
   const base = CELL_TITLE_BY_STATE[cell.state];
   // A broken own-directory link doesn't hide effective visibility (e.g. a
@@ -51,12 +52,22 @@ const MARKER_BY_STATE = {
 } satisfies Record<AgentMatrixCell["state"], string>;
 
 function CoverageMarker({ cell }: { cell: AgentMatrixCell }) {
+  const meaning = cellTitle(cell);
   return (
-    <span
-      className={`relative inline-block size-[9px] rounded-[2px] align-middle ${MARKER_BY_STATE[cell.state]} ${
-        cell.isBroken ? "outline outline-[1.5px] outline-offset-[1.5px] outline-error" : ""
-      }`}
-    />
+    <TooltipControl content={meaning}>
+      {/* The 9px swatch sits in a 28px box, so the pointer does not have to land on the swatch. */}
+      <span
+        role="img"
+        aria-label={meaning}
+        className="inline-flex size-7 items-center justify-center align-middle"
+      >
+        <span
+          className={`relative inline-block size-[9px] rounded-[2px] ${MARKER_BY_STATE[cell.state]} ${
+            cell.isBroken ? "outline outline-[1.5px] outline-offset-[1.5px] outline-error" : ""
+          }`}
+        />
+      </span>
+    </TooltipControl>
   );
 }
 
@@ -79,67 +90,66 @@ export function SkillCoverageMatrix({
 
   return (
     <div className="max-h-[calc(100vh-160px)] overflow-auto rounded-md border border-border">
-      <table className="w-full border-collapse text-small">
-        <thead>
-          <tr>
-            <th className={HEADER_CELL_CLASS}>Skill</th>
-            <th className={HEADER_CELL_CLASS}>
-              <TooltipControl content="Universal folder (.agents/skills)">
-                <span
-                  role="img"
-                  aria-label="Universal folder"
-                  className="inline-flex items-center justify-center"
-                >
-                  <HarnessIcon harness="shared" size={15} />
-                </span>
-              </TooltipControl>
-            </th>
-            {AGENT_MATRIX_LABELS.map((label) => {
-              const harnessId = harnessIdFromLabel(label);
-              return (
-                <th key={label} className={HEADER_CELL_CLASS}>
-                  <TooltipControl content={label}>
-                    <span
-                      role="img"
-                      aria-label={label}
-                      className="inline-flex items-center justify-center"
-                    >
-                      {harnessId ? <HarnessIcon harness={harnessId} size={15} /> : label}
-                    </span>
-                  </TooltipControl>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ skill, shared, cells }) => (
-            <tr key={skill.name} className="group">
-              <td className={`${CELL_CLASS} text-left text-text-primary`}>
-                <Button
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => onSelectSkill(skill.name, deploymentPathForSkill?.(skill))}
-                >
-                  {skill.name}
-                </Button>
-              </td>
-              <td className={`${CELL_CLASS} text-center`} title={cellTitle(shared)}>
-                <CoverageMarker cell={shared} />
-              </td>
-              {AGENT_MATRIX_LABELS.map((label) => (
-                <td
-                  key={label}
-                  className={`${CELL_CLASS} text-center`}
-                  title={cellTitle(cells[label])}
-                >
-                  <CoverageMarker cell={cells[label]} />
-                </td>
-              ))}
+      {/* One tooltip instance for the grid: a marker in every cell would mount thousands. */}
+      <RichTooltipScope>
+        <table className="w-full border-collapse text-small">
+          <thead>
+            <tr>
+              <th className={HEADER_CELL_CLASS}>Skill</th>
+              <th className={HEADER_CELL_CLASS}>
+                <TooltipControl content="Universal folder (.agents/skills)">
+                  <span
+                    role="img"
+                    aria-label="Universal folder"
+                    className="inline-flex items-center justify-center"
+                  >
+                    <HarnessIcon harness="shared" size={15} />
+                  </span>
+                </TooltipControl>
+              </th>
+              {AGENT_MATRIX_LABELS.map((label) => {
+                const harnessId = harnessIdFromLabel(label);
+                return (
+                  <th key={label} className={HEADER_CELL_CLASS}>
+                    <TooltipControl content={label}>
+                      <span
+                        role="img"
+                        aria-label={label}
+                        className="inline-flex items-center justify-center"
+                      >
+                        {harnessId ? <HarnessIcon harness={harnessId} size={15} /> : label}
+                      </span>
+                    </TooltipControl>
+                  </th>
+                );
+              })}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map(({ skill, shared, cells }) => (
+              <tr key={skill.name} className="group">
+                <td className={`${CELL_CLASS} text-left text-text-primary`}>
+                  <Button
+                    variant="ghost"
+                    className="w-full justify-start"
+                    onClick={() => onSelectSkill(skill.name, deploymentPathForSkill?.(skill))}
+                  >
+                    {skill.name}
+                  </Button>
+                </td>
+                <td className={`${CELL_CLASS} text-center`}>
+                  <CoverageMarker cell={shared} />
+                </td>
+                {AGENT_MATRIX_LABELS.map((label) => (
+                  <td key={label} className={`${CELL_CLASS} text-center`}>
+                    <CoverageMarker cell={cells[label]} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </RichTooltipScope>
     </div>
   );
 }

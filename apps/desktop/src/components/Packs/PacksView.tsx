@@ -18,6 +18,8 @@ import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import type { PackIntent } from "../../store/appStore";
 import { CopyTextButton } from "../ui/CopyTextButton";
+import { ClippedTooltip } from "../ui/RichTooltip";
+import { TooltipControl } from "../ui/TooltipControl";
 import { checkResult, plural } from "./pack-check-result";
 import { PackPlanDialog } from "./PackPlanDialog";
 
@@ -66,9 +68,9 @@ function PackDetails({ pack }: { pack: Pack }) {
   ];
   if (where) {
     parts.push(
-      <span key="where" className="min-w-0 truncate" title={where.join(", ")}>
-        {where.join(", ")}
-      </span>,
+      <ClippedTooltip key="where" content={where.join(", ")}>
+        <span className="min-w-0 truncate">{where.join(", ")}</span>
+      </ClippedTooltip>,
     );
   }
   if (pack.edited_count > 0) {
@@ -93,41 +95,39 @@ function PackDetails({ pack }: { pack: Pack }) {
     );
   } else if (remote.state === "failed") {
     parts.push(
-      <span key="failed" className="min-w-0 truncate text-error" title={remote.reason}>
-        Check failed: {remote.reason}
-      </span>,
+      <ClippedTooltip key="failed" content={remote.reason}>
+        <span className="min-w-0 truncate text-error">Check failed: {remote.reason}</span>
+      </ClippedTooltip>,
     );
   }
   const { original } = pack;
   if (original) {
     parts.push(
-      <span key="moved" className="min-w-0 truncate" title={original.source}>
-        Moved from {original.source}
-      </span>,
+      <ClippedTooltip key="moved" content={original.source} mono>
+        <span className="min-w-0 truncate">Moved from {original.source}</span>
+      </ClippedTooltip>,
     );
     if (original.remote.state === "failed") {
       parts.push(
-        <span
-          key="original-failed"
-          className="min-w-0 truncate text-error"
-          title={original.remote.reason}
-        >
-          Original check failed: {original.remote.reason}
-        </span>,
+        <ClippedTooltip key="original-failed" content={original.remote.reason}>
+          <span className="min-w-0 truncate text-error">
+            Original check failed: {original.remote.reason}
+          </span>
+        </ClippedTooltip>,
       );
     }
     if (original.differs.length > 0) {
       parts.push(
-        <span key="differs" className="shrink-0" title={original.differs.join(", ")}>
-          {original.differs.length} differ from the original
-        </span>,
+        <TooltipControl key="differs" content={original.differs.join(", ")}>
+          <span className="shrink-0">{original.differs.length} differ from the original</span>
+        </TooltipControl>,
       );
     }
     if (original.not_in_source.length > 0) {
       parts.push(
-        <span key="not-in-source" className="shrink-0" title={original.not_in_source.join(", ")}>
-          {original.not_in_source.length} only in the original
-        </span>,
+        <TooltipControl key="not-in-source" content={original.not_in_source.join(", ")}>
+          <span className="shrink-0">{original.not_in_source.length} only in the original</span>
+        </TooltipControl>,
       );
     }
   }
@@ -213,9 +213,9 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) 
 function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => void }) {
   return (
     <li className={`${ROW_CLASS} ${PACK_ROW_GRID}`} aria-label={pack.source}>
-      <span className="min-w-0 truncate text-body text-text-primary" title={pack.source}>
-        {pack.source}
-      </span>
+      <ClippedTooltip content={pack.source} mono>
+        <span className="min-w-0 truncate text-body text-text-primary">{pack.source}</span>
+      </ClippedTooltip>
       <PackDetails pack={pack} />
       <span className="flex items-center justify-end gap-1.5">
         <PackActions pack={pack} onAct={onAct} />

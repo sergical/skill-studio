@@ -39,6 +39,7 @@ import { useClientIds } from "../../hooks/useClientRows";
 import { useLoad } from "../../hooks/useLoad";
 import { useProjectFolderActions } from "../../hooks/useProjectFolderActions";
 import { MenuControl, MenuItem } from "../ui/MenuControl";
+import { ClippedTooltip } from "../ui/RichTooltip";
 import { ProjectFolderAddForm } from "./ProjectFolderAddForm";
 import { PageSection } from "../Shell/PageSection";
 
@@ -186,12 +187,11 @@ function FolderRow({
   return (
     <li className="flex min-w-0 items-center gap-3 px-3 py-2">
       <div className="min-w-0 flex-1">
-        <p
-          className={`m-0 truncate text-body text-text-primary ${isPattern ? "font-mono" : ""}`}
-          title={folder.path}
-        >
-          {displayPath}
-        </p>
+        <ClippedTooltip content={displayPath} mono>
+          <p className={`m-0 truncate text-body text-text-primary ${isPattern ? "font-mono" : ""}`}>
+            {displayPath}
+          </p>
+        </ClippedTooltip>
         <p className="m-0 flex items-center gap-1 overflow-hidden whitespace-nowrap text-small text-text-tertiary">
           <FolderSecondaryText
             folder={folder}

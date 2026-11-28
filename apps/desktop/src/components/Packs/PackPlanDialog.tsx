@@ -21,6 +21,8 @@ import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import type { PackIntent } from "../../store/appStore";
+import { ClippedTooltip } from "../ui/RichTooltip";
+import { TooltipControl } from "../ui/TooltipControl";
 import { advancePackPlan, plannedCount } from "./pack-plan-phase";
 import type { PackPlanEvent, PackPlanState } from "./pack-plan-phase";
 
@@ -138,6 +140,11 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
     <li className="flex flex-col gap-0.5 border-b border-border-subtle py-1.5 last:border-b-0">
       {steps.map((step, index) => {
         const where = [showSource && step.source, scopeLabels?.get(scopeKey(step))].filter(Boolean);
+        const whereText = (
+          <span className="min-w-0 truncate text-caption text-text-tertiary">
+            {where.join(" · ")}
+          </span>
+        );
         return (
           <div key={stepKey(step)} className="flex min-w-0 items-baseline gap-2">
             <span
@@ -145,14 +152,15 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
             >
               {step.skill}
             </span>
-            {where.length > 0 && (
-              <span
-                className="min-w-0 truncate text-caption text-text-tertiary"
-                title={step.scope.scope === "project" ? step.scope.project : undefined}
-              >
-                {where.join(" · ")}
-              </span>
-            )}
+            {where.length > 0 &&
+              // The row names a project by its last folders; the tooltip has the whole path.
+              (step.scope.scope === "project" ? (
+                <TooltipControl content={[{ text: step.scope.project, mono: true }]}>
+                  {whereText}
+                </TooltipControl>
+              ) : (
+                whereText
+              ))}
             {reason && index === 0 && (
               <span
                 className={`ml-auto shrink-0 text-caption ${state === "failed" ? "text-error" : "text-text-secondary"}`}
@@ -222,14 +230,16 @@ export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
                 : report && countLine(report)}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {onlyScope && (
-          <p
-            className="m-0 min-w-0 truncate text-small text-text-secondary"
-            title={onlyScope.scope === "global" ? undefined : onlyScope.project}
-          >
-            {onlyScope.scope === "global" ? "Global" : `Project ${onlyScope.project}`}
-          </p>
-        )}
+        {onlyScope &&
+          (onlyScope.scope === "global" ? (
+            <p className="m-0 text-small text-text-secondary">Global</p>
+          ) : (
+            <ClippedTooltip content={onlyScope.project} mono>
+              <p className="m-0 min-w-0 truncate text-small text-text-secondary">
+                Project {onlyScope.project}
+              </p>
+            </ClippedTooltip>
+          ))}
         {steps.length > 0 && (
           <ul aria-label="Steps" className="m-0 max-h-72 list-none overflow-y-auto p-0">
             {groups.map((group) => (

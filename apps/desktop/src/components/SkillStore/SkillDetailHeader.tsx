@@ -85,19 +85,15 @@ export function SkillDetailHeader({ skill, resolvedTopSource, onClose }: SkillDe
             </span>
           )}
           {skill.installed_info?.has_spec && (
-            <span
-              className={`${BADGE_CLASS} bg-success-soft text-success`}
-              title="Ships behavior specs/evals"
-            >
-              <FileCheck2 size={12} />
-              spec
-            </span>
+            <TooltipControl content="Ships behavior specs">
+              <span className={`${BADGE_CLASS} bg-success-soft text-success`}>
+                <FileCheck2 size={12} />
+                spec
+              </span>
+            </TooltipControl>
           )}
           {specProblems.length > 0 && (
-            <span
-              className={`${BADGE_CLASS} bg-warning-soft text-warning`}
-              title="SKILL.md doesn't fully match the agentskills.io spec"
-            >
+            <span className={`${BADGE_CLASS} bg-warning-soft text-warning`}>
               <AlertTriangle size={12} />
               spec issues
             </span>

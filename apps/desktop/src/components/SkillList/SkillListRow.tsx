@@ -116,7 +116,7 @@ export function SkillListRow({
         <NoteCell
           skill={skill}
           note={note}
-          title={state ? [state.label, state.detail].filter(Boolean).join("\n") : undefined}
+          fullNote={state ? [state.label, state.detail].filter(Boolean).join("\n") : undefined}
           metric={<RowMetric skill={skill} uses={uses} sizeSort={sizeSort} />}
         />
       </div>

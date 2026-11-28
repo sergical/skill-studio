@@ -256,9 +256,7 @@ export function SkillListFilterBar({
                   closeOnClick
                   className={MENU_RADIO_ITEM_CLASS}
                 >
-                  <span className="truncate" title={basename(path)}>
-                    {basename(path)}
-                  </span>
+                  <span className="truncate">{basename(path)}</span>
                   <span className="block text-caption text-text-tertiary">
                     {shortProjectPath(path)}
                   </span>
