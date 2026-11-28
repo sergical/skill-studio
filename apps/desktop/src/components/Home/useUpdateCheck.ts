@@ -1,6 +1,6 @@
 // ============================================================================
-// useUpdateCheck - the source update check behind Home's Updates tile: the
-// newest summary (the snapshot's or a "Check now" result), its one-line
+// useUpdateCheck - the source update check in the footer of Home's lead card: the
+// newest summary (the snapshot's or a "Check for updates" result), its one-line
 // caption, and the action that runs a new check.
 // ============================================================================
 
@@ -18,9 +18,9 @@ type CheckResult =
 
 export interface UpdateCheck {
   caption: string;
-  /** True when `caption` reports a failure, from the last check or from "Check now". */
+  /** True when `caption` reports a failure, from the last check or from "Check for updates". */
   failed: boolean;
-  /** The error of the last "Check now" click, announced once. */
+  /** The error of the last "Check for updates" click, announced once. */
   checkError: string | null;
   pending: boolean;
   check: () => void;

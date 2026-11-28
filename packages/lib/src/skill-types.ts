@@ -28,6 +28,9 @@ export type {
   AddSkillResult,
   AddSkillRequest,
   AddSkillsRequest,
+  CreatePastedSkillRequest,
+  PastedSkillCheck,
+  PastedSkillDraft,
   GithubSkillEntry,
   AgentTarget,
   ForkRecord,
@@ -110,6 +113,7 @@ export type {
   DoctorViolation,
   BulkTargetResult,
   LocalEditsDto,
+  ExpectedFolder,
   ParkCheck,
   InvocationTarget,
 } from "./skill-types.generated";

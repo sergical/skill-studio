@@ -2087,7 +2087,7 @@ fn read_skill_md_from_disk(
         &timings.frontmatter_parse,
         clock.monotonic().saturating_sub(parse_start),
     );
-    let violations = frontmatter::validate_skill(name, &parsed, content.lines().count());
+    let violations = crate::frontmatter_repair::validate_skill_md(name, &content, &parsed);
     let description = parsed.as_frontmatter().and_then(|f| f.description.clone());
     let facts = match mode {
         SkillRead::Metadata => ContentFacts {
@@ -6164,6 +6164,7 @@ pub use crate::ops_install::{install, install_batch, install_preferences};
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
 pub use crate::ops_remove::{remove, sweep_quarantine};
 pub use crate::ops_split::split;
+pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
 /// Pack read operations shared by CLI and MCP.
 pub use crate::pack::{pack_list, pack_show};
@@ -9098,6 +9099,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: None,
                 },
                 crate::dto::UpdateRequest {
                     skill: SkillName("skill-b".into()),
@@ -9106,6 +9108,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: None,
                 },
             ];
             crate::ops_update::update_all(&rt, &ctx, &requests, |_, _| {}).unwrap();

@@ -1,5 +1,5 @@
 // ============================================================================
-// SkillRowCells - the shared cells of a skill row on Home and Skills: the row
+// SkillRowCells - the cells of a skill row on Skills: the row
 // slot (state icon or checkbox), the name, and the note (reason and tokens).
 // ============================================================================
 
@@ -16,7 +16,7 @@ import {
 import { formatTokens } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { CheckboxControl } from "../ui/CheckboxControl";
-import { RichTooltip } from "../ui/RichTooltip";
+import { ClippedTooltip, RichTooltip } from "../ui/RichTooltip";
 import type { RowLevel, RowState } from "./skill-row-state";
 
 const LEVEL_TEXT = {
@@ -164,12 +164,59 @@ export function SlotCell({ skill, state, checked, hasSelection, onCheckedChange 
   );
 }
 
-/** The row's note: why the row is here, then its token pair at the right edge. */
-export function NoteCell({ skill, note }: { skill: InstalledSkill; note?: ReactNode }) {
+/** The Skills list's number at a row's right edge: uses in the last 30 days, or the SKILL.md
+ * size while the list is sorted by Largest. A skill with no recorded use shows nothing rather
+ * than "0": the agents that reach it may keep no history Skill Studio can read. */
+export function RowMetric({
+  skill,
+  uses,
+  sizeSort,
+}: {
+  skill: InstalledSkill;
+  uses: number;
+  sizeSort: boolean;
+}) {
+  if (sizeSort) {
+    return (
+      <RichTooltip content={<TokensTooltip skill={skill} />}>
+        <span className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary">
+          {formatTokens(skill.skill_md_tokens)}
+          <span className="text-text-tertiary"> tokens</span>
+        </span>
+      </RichTooltip>
+    );
+  }
+  if (uses === 0) return null;
+  return (
+    <RichTooltip content="Last 30 days">
+      <span className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary">
+        {uses.toLocaleString()}
+        <span className="text-text-tertiary"> {uses === 1 ? "use" : "uses"}</span>
+      </span>
+    </RichTooltip>
+  );
+}
+
+/** The row's note: why the row is here, then a number at the right edge - `metric` when given,
+ * else the token pair. `fullNote` is the whole note, shown when the column cuts it short. */
+export function NoteCell({
+  skill,
+  note,
+  fullNote,
+  metric,
+}: {
+  skill: InstalledSkill;
+  note?: ReactNode;
+  fullNote?: string;
+  metric?: ReactNode;
+}) {
+  const noteText = (
+    <span className="min-w-0 truncate text-small text-text-secondary select-text">{note}</span>
+  );
   return (
     <span className="flex min-w-0 items-center justify-between gap-2">
-      <span className="min-w-0 truncate text-small text-text-secondary select-text">{note}</span>
-      <TokenPairCell skill={skill} />
+      {fullNote ? <ClippedTooltip content={fullNote}>{noteText}</ClippedTooltip> : noteText}
+      {metric === undefined ? <TokenPairCell skill={skill} /> : metric}
     </span>
   );
 }

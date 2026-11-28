@@ -272,6 +272,7 @@ fn copy_request_two_files(skill: &str, revision: &str) -> UpdateRequest {
         ],
         source: None,
         ref_pin: None,
+        expected_folders: None,
     }
 }
 
@@ -283,6 +284,7 @@ fn cli_request(skill: &str, method: InstallMethod) -> UpdateRequest {
         files: Vec::new(),
         source: Some(skill.to_string()),
         ref_pin: None,
+        expected_folders: None,
     }
 }
 
@@ -301,6 +303,7 @@ fn copy_request(skill: &str, revision: &str) -> UpdateRequest {
         }],
         source: None,
         ref_pin: None,
+        expected_folders: None,
     }
 }
 
@@ -3175,4 +3178,453 @@ fn update_all_over_the_batch_limit_runs_no_item() {
     assert_eq!(seen, 0);
     assert!(spawner.recorded.lock().unwrap().is_empty());
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// The request the desktop sends after its edit check: every folder the
+/// update replaces, as it is when the user confirms.
+fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> UpdateRequest {
+    let request = cli_request(skill, method);
+    let seen = ops::update_replaced_folders(rt, &request)
+        .into_iter()
+        .filter_map(|path| {
+            let tree_hash =
+                skill_studio_core::tree_hash::tree_hash_ignoring_junk(&RealFs::new(), &path)
+                    .ok()?;
+            Some(skill_studio_core::dto::ExpectedFolder { path, tree_hash })
+        })
+        .collect();
+    UpdateRequest {
+        expected_folders: Some(seen),
+        ..request
+    }
+}
+
+/// Flow: the user confirms an update of a skills.sh skill that also has a
+/// real copy in Claude Code's folder and one in Windsurf's (an agent only
+/// the skills CLI knows), then something changes before the update runs: an
+/// edit saved to the skill, an edit saved to either agent's copy, or the
+/// skill's folder removed. Expectation: the update is refused
+/// with `stale_proposal`, the CLI never runs, no journal row is written and
+/// the edit is still on disk; the same request with nothing changed updates.
+/// Failure: the update replaces content the user never saw.
+#[test]
+fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unseen_content() {
+    for change in [
+        "skill edited",
+        "agent copy edited",
+        "cli-only agent copy edited",
+        "skill removed",
+        "nothing",
+    ] {
+        let home = unique_temp_dir(&format!("update_confirmed_{}", change.replace(' ', "_")));
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "delta", "v1");
+        let agent_copy = home.join(".claude/skills/delta");
+        let cli_only_copy = home.join(".codeium/windsurf/skills/delta");
+        for copy in [&agent_copy, &cli_only_copy] {
+            std::fs::create_dir_all(copy).unwrap();
+            std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();
+        }
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let req = confirmed_request(&rt, "delta", InstallMethod::SkillsSh);
+        let skill_md = dir_of(&home, "delta").join("SKILL.md");
+        let edited = match change {
+            "skill edited" => Some(skill_md.clone()),
+            "agent copy edited" => Some(agent_copy.join("SKILL.md")),
+            "cli-only agent copy edited" => Some(cli_only_copy.join("SKILL.md")),
+            _ => None,
+        };
+        if let Some(file) = &edited {
+            std::fs::write(file, "my edit").unwrap();
+        }
+        if change == "skill removed" {
+            std::fs::remove_dir_all(dir_of(&home, "delta")).unwrap();
+        }
+
+        let result = ops::update(&rt, &ctx(), &req);
+
+        if change == "nothing" {
+            result.unwrap();
+            let on_disk = std::fs::read_to_string(&skill_md).unwrap();
+            assert!(on_disk.contains("Body at v2"), "{on_disk}");
+        } else {
+            assert_eq!(
+                result.unwrap_err().code,
+                ErrorCode::StaleProposal,
+                "{change}"
+            );
+            assert_eq!(spawner.recorded.lock().unwrap().len(), 0, "{change}");
+            let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+            assert!(events.is_empty(), "{change}: no journal row");
+            if let Some(file) = &edited {
+                assert_eq!(
+                    std::fs::read_to_string(file).unwrap(),
+                    "my edit",
+                    "{change}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: two dotagents skills in one scope; `other` is edited after the user
+/// confirmed. One `dotagents install` rewrites both folders, whichever skill
+/// was asked for. Expectation: no install runs and the edit stays, for an
+/// update of `delta` alone, for Update all in either order, and when the
+/// caller never listed `other` at all. Failure: updating one skill replaces
+/// an edit in another.
+#[test]
+fn a_dotagents_install_does_not_run_over_another_declared_skill_that_changed_after_it_was_confirmed(
+) {
+    for asked in [
+        vec!["delta"],
+        vec!["delta", "other"],
+        vec!["other", "delta"],
+        vec!["delta, other never listed"],
+    ] {
+        let home = unique_temp_dir(&format!("update_dotagents_confirmed_{}", asked.len()));
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "delta", "v1");
+        seed_installed_skill(&home, "other", "v1");
+        seed_dotagents_files(&home, DECLARED_TOML);
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let never_listed = asked[0].contains("never listed");
+        let requests: Vec<UpdateRequest> = if never_listed {
+            let mut only_itself = confirmed_request(&rt, "delta", InstallMethod::Dotagents);
+            only_itself
+                .expected_folders
+                .as_mut()
+                .unwrap()
+                .retain(|seen| seen.path == dir_of(&home, "delta"));
+            vec![only_itself]
+        } else {
+            asked
+                .iter()
+                .map(|skill| confirmed_request(&rt, skill, InstallMethod::Dotagents))
+                .collect()
+        };
+        let edited = dir_of(&home, "other").join("SKILL.md");
+        if !never_listed {
+            std::fs::write(&edited, "my edit").unwrap();
+        }
+        let before = std::fs::read_to_string(&edited).unwrap();
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert_eq!(
+            outcome.errors.len(),
+            requests.len(),
+            "{asked:?}: {:?}",
+            outcome.errors
+        );
+        assert_eq!(spawner.recorded.lock().unwrap().len(), 0, "{asked:?}");
+        assert_eq!(
+            std::fs::read_to_string(&edited).unwrap(),
+            before,
+            "{asked:?}"
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: Update all on a dotagents skill and a second one of the same scope
+/// that is pinned, so each runs its own install. The first install rewrites
+/// both folders. Expectation: the second is not refused over what the batch
+/// itself just wrote; both update. Failure: the batch's own write reads as
+/// an edit, and Update all stops after its first install.
+#[test]
+fn update_all_does_not_refuse_a_later_install_over_what_its_own_earlier_install_wrote() {
+    let home = unique_temp_dir("update_all_confirmed_own_writes");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "delta", "v1");
+    seed_installed_skill(&home, "other", "v1");
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let pinned = UpdateRequest {
+        ref_pin: Some("bbb".to_string()),
+        ..confirmed_request(&rt, "delta", InstallMethod::Dotagents)
+    };
+    let requests = [
+        confirmed_request(&rt, "other", InstallMethod::Dotagents),
+        pinned,
+    ];
+
+    let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    assert_eq!(
+        spawner.recorded.lock().unwrap().len(),
+        2,
+        "one install each"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Update all on three dotagents skills of one scope. The first
+/// install rewrites all three, the second skill reuses it, and the third is
+/// pinned so it runs its own install. The user edits the first skill right
+/// after its install. Expectation: the third install does not run, and the
+/// edit stays. Failure: the second skill, which wrote nothing, records the
+/// edit as the batch's own write, and the third install replaces it.
+#[test]
+fn update_all_does_not_take_an_edit_made_during_the_batch_for_its_own_write() {
+    let home = unique_temp_dir("update_all_confirmed_edit_between_installs");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["first", "second", "third"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(
+        &home,
+        "version = 1\n\n[[skills]]\nname = \"first\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"second\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"third\"\nsource = \"o/r\"\nref = \"aaa\"\n",
+    );
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let pinned = UpdateRequest {
+        ref_pin: Some("bbb".to_string()),
+        ..confirmed_request(&rt, "third", InstallMethod::Dotagents)
+    };
+    let requests = [
+        confirmed_request(&rt, "first", InstallMethod::Dotagents),
+        confirmed_request(&rt, "second", InstallMethod::Dotagents),
+        pinned,
+    ];
+    let edited = dir_of(&home, "first").join("SKILL.md");
+
+    let outcome = ops::update_all(&rt, &ctx(), &requests, |skill, _| {
+        if skill.0 == "first" {
+            std::fs::write(&edited, "my edit").unwrap();
+        }
+    })
+    .unwrap();
+
+    assert_eq!(
+        outcome.errors.keys().collect::<Vec<_>>(),
+        ["third"],
+        "{:?}",
+        outcome.errors
+    );
+    assert_eq!(
+        spawner.recorded.lock().unwrap().len(),
+        1,
+        "only the first install ran"
+    );
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Hands out ids like `FakeIds`, and writes `text` to `file` when id number
+/// `on` (from 0) is asked for: a save that lands while an update is under way.
+struct WriteOnAnId {
+    ids: FakeIds,
+    asked: std::sync::atomic::AtomicUsize,
+    on: usize,
+    file: PathBuf,
+    text: String,
+}
+
+impl WriteOnAnId {
+    fn port(on: usize, file: &std::path::Path, text: &str) -> Arc<Self> {
+        Arc::new(WriteOnAnId {
+            ids: FakeIds::default(),
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            on,
+            file: file.to_path_buf(),
+            text: text.to_string(),
+        })
+    }
+}
+
+impl skill_studio_core::ports::IdSource for WriteOnAnId {
+    fn next_event_id(&self) -> skill_studio_core::identity::EventId {
+        if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == self.on {
+            std::fs::create_dir_all(self.file.parent().unwrap()).unwrap();
+            std::fs::write(&self.file, &self.text).unwrap();
+        }
+        self.ids.next_event_id()
+    }
+}
+
+/// Flow: a confirmed dotagents update in a project. Between listing the
+/// folders the install rewrites and starting it, `agents.toml` gains another
+/// skill, as a branch switch does. Expectation: no install; the newly
+/// declared skill's folder is untouched. Failure: the install reads the new
+/// file and rewrites a folder that was neither compared nor backed up.
+#[test]
+fn a_dotagents_install_does_not_run_when_agents_toml_changed_after_its_folders_were_listed() {
+    let home = unique_temp_dir("update_dotagents_confirmed_manifest_changed");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["delta", "other", "extra"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let request = confirmed_request(&rt, "other", InstallMethod::Dotagents);
+    // The update's own id is asked for right after `agents.toml` is read.
+    rt.ports.ids = WriteOnAnId::port(
+        0,
+        &home.join(".agents/agents.toml"),
+        &format!("{DECLARED_TOML}\n[[skills]]\nname = \"extra\"\nsource = \"o/r\"\n"),
+    );
+
+    let error = ops::update(&rt, &ctx(), &request).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::StaleProposal);
+    assert_eq!(spawner.recorded.lock().unwrap().len(), 0);
+    let extra = std::fs::read_to_string(dir_of(&home, "extra").join("SKILL.md")).unwrap();
+    assert!(extra.contains("Body at v1"), "{extra}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Update all on two skills.sh skills, which share one `npx skills
+/// update`. While the second is still being backed up, the user saves an
+/// edit to the first, or makes a copy of it in Claude Code's folder.
+/// Expectation: the first is left out of the command and what the user
+/// wrote stays; the second updates. Failure: the first was checked too
+/// early, or against an old list of folders, so the command replaces
+/// something its backup does not hold.
+#[test]
+fn update_all_leaves_out_a_skill_changed_while_the_rest_of_the_batch_was_prepared() {
+    for written in [".agents/skills/one/SKILL.md", ".claude/skills/one/SKILL.md"] {
+        let home = unique_temp_dir("update_all_confirmed_late_change");
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "one", "v1");
+        seed_installed_skill(&home, "two", "v1");
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let requests =
+            ["one", "two"].map(|skill| confirmed_request(&rt, skill, InstallMethod::SkillsSh));
+        let file = home.join(written);
+        rt.ports.ids = WriteOnAnId::port(1, &file, "my edit");
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert_eq!(
+            outcome.errors.keys().collect::<Vec<_>>(),
+            ["one"],
+            "{written}: {:?}",
+            outcome.errors
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "my edit",
+            "{written}"
+        );
+        let two = std::fs::read_to_string(dir_of(&home, "two").join("SKILL.md")).unwrap();
+        assert!(two.contains("Body at v2"), "{written}: {two}");
+        let commands = spawner.recorded.lock().unwrap();
+        assert_eq!(commands.len(), 1, "{written}");
+        assert!(
+            !commands[0].0.contains(&"one".to_string()),
+            "{written}: {:?}",
+            commands[0].0
+        );
+        drop(commands);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Saves an edit to `edited` once the update's new files are staged beside
+/// the skill, and never cancels.
+struct SaveWhenTheNewFilesAreStaged {
+    skills_root: PathBuf,
+    edited: PathBuf,
+    saved: std::sync::atomic::AtomicBool,
+}
+
+impl CancelToken for SaveWhenTheNewFilesAreStaged {
+    fn is_cancelled(&self) -> bool {
+        let staged = std::fs::read_dir(&self.skills_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                std::fs::read_to_string(entry.path().join("SKILL.md"))
+                    .is_ok_and(|text| text.contains("Body at v2"))
+            });
+        if staged && !self.saved.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::fs::write(&self.edited, "my edit").unwrap();
+        }
+        false
+    }
+}
+
+/// Flow: a confirmed update that Skill Studio writes itself (`Copy`): the
+/// new files are staged, then swapped in. The user saves an edit once they
+/// are staged. Expectation: no swap; the edit stays. Failure: the folder
+/// was last checked before staging, so the swap replaces the edit.
+#[test]
+fn a_copy_update_does_not_swap_over_an_edit_saved_while_its_files_were_staged() {
+    let home = unique_temp_dir("update_copy_confirmed_late_edit");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "delta", "v1");
+    let rt = runtime_for(&home, "v2");
+    let request = UpdateRequest {
+        expected_folders: confirmed_request(&rt, "delta", InstallMethod::Copy).expected_folders,
+        ..copy_request("delta", "v2")
+    };
+    let edited = dir_of(&home, "delta").join("SKILL.md");
+    let mut context = ctx();
+    context.cancel = Arc::new(SaveWhenTheNewFilesAreStaged {
+        skills_root: home.join(UNIVERSAL_ROOT_RELATIVE),
+        edited: edited.clone(),
+        saved: std::sync::atomic::AtomicBool::new(false),
+    });
+
+    let error = ops::update(&rt, &context, &request).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::StaleProposal);
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Update all in a scope where `dotagents sync` adopted a skills.sh
+/// skill, so `agents.toml` declares it too: two skills.sh skills and one
+/// dotagents skill, in either order. The skills.sh update and the install
+/// both rewrite the adopted folder. Expectation: everything updates.
+/// Failure: the later step reads the batch's own write as an edit and the
+/// user sees "changed after the update was confirmed" with nothing edited.
+#[test]
+fn update_all_updates_a_skills_sh_skill_that_dotagents_also_declares_and_the_dotagents_skill() {
+    for dotagents_first in [false, true] {
+        let home = unique_temp_dir("update_all_confirmed_adopted");
+        std::fs::create_dir_all(&home).unwrap();
+        for skill in ["one", "two", "other"] {
+            seed_installed_skill(&home, skill, "v1");
+        }
+        seed_dotagents_files(
+            &home,
+            "version = 1\n\n[[skills]]\nname = \"one\"\nsource = \"path:skills/one\"\n\n[[skills]]\nname = \"other\"\nsource = \"o/r\"\n",
+        );
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let mut requests = vec![
+            confirmed_request(&rt, "one", InstallMethod::SkillsSh),
+            confirmed_request(&rt, "two", InstallMethod::SkillsSh),
+            confirmed_request(&rt, "other", InstallMethod::Dotagents),
+        ];
+        if dotagents_first {
+            requests.rotate_right(1);
+        }
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert!(
+            outcome.errors.is_empty(),
+            "dotagents first: {dotagents_first}: {:?}",
+            outcome.errors
+        );
+        for skill in ["one", "two", "other"] {
+            let body = std::fs::read_to_string(dir_of(&home, skill).join("SKILL.md")).unwrap();
+            assert!(
+                body.contains("Body at v2"),
+                "dotagents first: {dotagents_first}: {skill}: {body}"
+            );
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
 }

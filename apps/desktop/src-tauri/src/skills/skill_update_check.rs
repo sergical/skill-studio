@@ -6,7 +6,7 @@
 // file's `skillFolderHash` against the source repo's tree SHA at HEAD for
 // that path (unit 3.4: one `gh api` tree call per source repo, cached across
 // every skills.sh candidate from that repo, not one commits call per skill).
-// Runs on a 6 h timer and from Home’s Check now. Results persist at
+// Runs on a 6 h timer and from Home’s Check for updates. Results persist at
 // `<app data>/skill-studio/update-check.json` so `skill_refresh::build_snapshot`
 // can read them without shelling out on every rebuild. Read-only GitHub
 // access via the user's own `gh` login; the app stores no tokens.

@@ -1,0 +1,222 @@
+// ============================================================================
+// home-asks - What needs the user on Home: the counts that open Skills
+// filtered to them, the skills named under them, and one prompt line per item
+// for an agent with the Skill Studio MCP server. Counts, names and prompt come
+// from the same lists, so they agree.
+// ============================================================================
+
+import {
+  attentionGroups,
+  collectDashboardIssues,
+  formatCount,
+  issueBrief,
+  ownSkillsView,
+  skillsWithUpdates,
+  unusedSkills,
+  updateBrief,
+} from "@skill-studio/lib";
+import type {
+  AttentionCategory,
+  HealthIssue,
+  IssueBrief,
+  SkillListFilter,
+  SkillSnapshot,
+} from "@skill-studio/lib";
+import type { HomeAgent } from "./home-agents";
+
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${formatCount(n)} ${n === 1 ? one : many}`;
+
+/** Names in a prompt: all of them up to ten, then a count the agent can look up itself. */
+export function names(list: string[]): string {
+  const shown = list.slice(0, 10);
+  const rest = list.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")} and ${formatCount(rest)} more` : shown.join(", ");
+}
+
+/** The skill names behind each Home count. */
+export interface HomeCounts {
+  broken: string[];
+  warnings: string[];
+  updates: string[];
+  unused: string[];
+  /** What is wrong with a broken, warnings or updates skill, by name: its most serious issue in
+   * a few words, or that an update is available. */
+  why: Record<string, IssueBrief>;
+}
+
+/**
+ * Home's counts. `agents` are the agents the user keeps: an agent they turned off adds no use
+ * and no history to "unused", as on the Skills filter the count opens.
+ */
+export function homeCounts(
+  snapshot: SkillSnapshot,
+  agents: readonly string[] | undefined,
+): HomeCounts {
+  const own = ownSkillsView(snapshot.skills);
+  // Each count opens Skills, which lists no parked skill, so none is counted here either.
+  const live = own.filter((skill) => !skill.parked);
+  const liveIssues = collectDashboardIssues(own).filter((issue) => !issue.skill.parked);
+  const { broken, warnings } = attentionGroups(liveIssues);
+  // One skill with two broken links still counts once, as on Skills.
+  const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
+  const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
+  const why: Record<string, IssueBrief> = {};
+  for (const issue of [...broken, ...warnings]) why[issue.skill.name] ??= issueBrief(issue);
+  for (const skill of updates) why[skill.name] ??= updateBrief();
+  return {
+    broken: skillNames(broken),
+    warnings: skillNames(warnings),
+    updates: updates.map((skill) => skill.name),
+    unused: unusedSkills(live, snapshot.invocations, agents).map((skill) => skill.name),
+    why,
+  };
+}
+
+/** One skill named under Needs attention. */
+export interface HomeNeed {
+  /** The most serious category the skill is in, the one Skills groups it under. */
+  category: AttentionCategory;
+  name: string;
+  /** What is wrong, in a few words, and the one fact that leaves out. */
+  why: IssueBrief;
+}
+
+/** The Skills filter that lists every skill `homeNeeds` names. */
+export const NEEDS_FILTER: Partial<SkillListFilter> = { attention: "any" };
+
+/** The skills behind the broken, warnings and updates counts, in that order, each once. Built
+ * from the counts' own names, so a count and its rows cannot disagree. */
+export function homeNeeds(counts: HomeCounts): HomeNeed[] {
+  const groups: [AttentionCategory, string[]][] = [
+    ["broken", counts.broken],
+    ["warning", counts.warnings],
+    ["update", counts.updates],
+  ];
+  const seen = new Set<string>();
+  return groups.flatMap(([category, list]) =>
+    list.flatMap((name) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      return [{ category, name, why: counts.why[name] ?? { text: "", more: [] } }];
+    }),
+  );
+}
+
+export interface HomeTask {
+  id: "broken" | "warnings" | "updates" | "unused" | `cut:${string}`;
+  /** The prompt line, an instruction that starts with a verb. */
+  line: string;
+}
+
+export interface HomeCount {
+  id: "broken" | "warnings" | "updates" | "unused";
+  count: number;
+  word: string;
+  tone: "error" | "warning" | "neutral";
+  /** The Skills filter that lists exactly these skills. */
+  filter: Partial<SkillListFilter>;
+}
+
+/** What an agent's skill list cuts, as the end of a sentence about it: "lists 3 skills by name
+ * only and leaves 2 skills out". Empty when it cuts nothing or has no estimate. */
+function cutParts(agent: HomeAgent): string {
+  return [
+    agent.nameOnly?.length ? `lists ${plural(agent.nameOnly.length, "skill")} by name only` : "",
+    agent.notListed?.length ? `leaves ${plural(agent.notListed.length, "skill")} out` : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/** Home's headline when the only thing to hand over is a skill list that cuts skills: without
+ * it, the card would offer a prompt and not say what for. Null when no skill list cuts. */
+export function cutHeadline(agents: HomeAgent[]): string | null {
+  const cutting = agents.filter((agent) => cutParts(agent) !== "");
+  if (cutting.length === 0) return null;
+  if (cutting.length === 1) return `${cutting[0].label} ${cutParts(cutting[0])}`;
+  return `${formatCount(cutting.length)} agents cut skills from their skill lists`;
+}
+
+export function cutLine(agent: HomeAgent): string | null {
+  const parts = cutParts(agent);
+  if (!parts) return null;
+  const cut = [...(agent.nameOnly ?? []), ...(agent.notListed ?? [])];
+  return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. Suggest which skills I use least to park.`;
+}
+
+/** The prompt lines and the counts, most harmful first. */
+export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
+  const tasks: HomeTask[] = [];
+  const chips: HomeCount[] = [];
+  const { broken, warnings, updates, unused } = counts;
+  if (broken.length) {
+    tasks.push({
+      id: "broken",
+      line: `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.`,
+    });
+    chips.push({
+      id: "broken",
+      count: broken.length,
+      word: "broken",
+      tone: "error",
+      filter: { attention: "broken" },
+    });
+  }
+  if (warnings.length) {
+    tasks.push({
+      id: "warnings",
+      line: `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.`,
+    });
+    chips.push({
+      id: "warnings",
+      count: warnings.length,
+      word: warnings.length === 1 ? "warning" : "warnings",
+      tone: "warning",
+      filter: { attention: "warning" },
+    });
+  }
+  if (updates.length) {
+    tasks.push({
+      id: "updates",
+      line: `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${names(updates)}.`,
+    });
+    chips.push({
+      id: "updates",
+      count: updates.length,
+      word: updates.length === 1 ? "update" : "updates",
+      tone: "neutral",
+      filter: { attention: "update" },
+    });
+  }
+  for (const agent of agents) {
+    const line = cutLine(agent);
+    if (line) tasks.push({ id: `cut:${agent.id}`, line });
+  }
+  if (unused.length) {
+    tasks.push({
+      id: "unused",
+      line: `Park the ${plural(unused.length, "skill")} I have not used in 30 days, after I confirm the list: ${names(unused)}.`,
+    });
+    chips.push({
+      id: "unused",
+      count: unused.length,
+      word: "unused",
+      tone: "neutral",
+      filter: { usage: "unused-30d" },
+    });
+  }
+  return { tasks, chips };
+}
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+export const PROMPT_OPENING = "Use the Skill Studio MCP tools to sort out my skills:";
+export const PROMPT_CLOSING = "Tell me what you changed.";
+
+/** One prompt for the given tasks: a single task reads as one sentence, more as a list. */
+export function promptFor(tasks: HomeTask[]): string {
+  if (tasks.length === 1)
+    return `Use the Skill Studio MCP tools to ${lowerFirst(tasks[0].line)} ${PROMPT_CLOSING}`;
+  return [PROMPT_OPENING, ...tasks.map((task) => `- ${task.line}`), PROMPT_CLOSING].join("\n");
+}

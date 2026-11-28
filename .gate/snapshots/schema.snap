@@ -4586,7 +4586,7 @@
             ]
           },
           "description_char_limit": {
-            "description": "Effective Claude Code skillListingMaxDescChars in this scope.",
+            "description": "The most characters of one description the agent lists: Claude Code's\nskillListingMaxDescChars in this scope, or Codex's fixed cap.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -8479,6 +8479,24 @@
   },
   "crates/skill-studio-core/schema/update_all_request.schema.json": {
     "$defs": {
+      "ExpectedFolder": {
+        "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
+        "properties": {
+          "path": {
+            "description": "The folder, as an absolute path.",
+            "type": "string"
+          },
+          "tree_hash": {
+            "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "tree_hash"
+        ],
+        "type": "object"
+      },
       "InstallFile": {
         "description": "One file `InstallMethod::Copy` stages into the new skill's folder, path\nrelative to the folder root (for example `SKILL.md` or\n`scripts/run.sh`).",
         "properties": {
@@ -8581,6 +8599,17 @@
       "UpdateRequest": {
         "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
         "properties": {
+          "expected_folders": {
+            "default": null,
+            "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+            "items": {
+              "$ref": "#/$defs/ExpectedFolder"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "files": {
             "default": [],
             "description": "`Copy` only: the fresh files to stage and swap in.",
@@ -8692,6 +8721,24 @@
   },
   "crates/skill-studio-core/schema/update_request.schema.json": {
     "$defs": {
+      "ExpectedFolder": {
+        "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
+        "properties": {
+          "path": {
+            "description": "The folder, as an absolute path.",
+            "type": "string"
+          },
+          "tree_hash": {
+            "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "tree_hash"
+        ],
+        "type": "object"
+      },
       "InstallFile": {
         "description": "One file `InstallMethod::Copy` stages into the new skill's folder, path\nrelative to the folder root (for example `SKILL.md` or\n`scripts/run.sh`).",
         "properties": {
@@ -8795,6 +8842,17 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
     "properties": {
+      "expected_folders": {
+        "default": null,
+        "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+        "items": {
+          "$ref": "#/$defs/ExpectedFolder"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "files": {
         "default": [],
         "description": "`Copy` only: the fresh files to stage and swap in.",

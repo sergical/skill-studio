@@ -6,7 +6,7 @@ Use a supported Mac, Node.js 18 or later, working `npx` and an MCP client that c
 
 ## Desktop
 
-Open **Settings → Connect your agents**. Connect the agent you want to use. Cursor opens its own confirmation dialog. Restart the agent after adding the server.
+Open **Settings**. In the **Agents** table, select **Connect** in the row of the agent you want to use. If the row says **Copy command**, the app could not find that agent's program: select it and run the copied command in your terminal. For Cursor, select **Add to Cursor**. Cursor then opens its own confirmation dialog. Restart the agent after adding the server.
 
 ## Setup prompt
 

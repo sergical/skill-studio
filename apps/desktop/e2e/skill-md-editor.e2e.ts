@@ -62,3 +62,27 @@ test("Save refuses when SKILL.md changed on disk after Edit, keeps the draft, an
   await expect(page.getByText("Edited in another app.")).toBeVisible();
   await expect(page.getByText("My draft line.")).toHaveCount(0);
 });
+
+test("a relative link in SKILL.md takes keyboard focus and then shows where it points", async ({
+  page,
+}) => {
+  const path = await skillMdPath(page);
+  await page.evaluate(([file, text]) => window.__harness?.writeSkillMd(file, text), [
+    path,
+    fileText(SKILL, "Read the [API reference](./references/api.md) first."),
+  ] as const);
+  await openSkillsPage(page);
+  await openSkillPage(page, SKILL);
+
+  const link = page.getByText("API reference", { exact: true });
+  await expect(link).toBeVisible();
+  // Tab from the page's Edit button until the link has focus, as a keyboard user would.
+  await page.getByRole("button", { name: "Edit", exact: true }).focus();
+  for (let presses = 0; presses < 30; presses += 1) {
+    if (await link.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+
+  await expect(link).toBeFocused();
+  await expect(page.getByText("./references/api.md", { exact: true })).toBeVisible();
+});

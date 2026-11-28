@@ -2079,6 +2079,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
             files: files.clone(),
             source: source.clone(),
             ref_pin: ref_pin.clone(),
+            expected_folders: None,
         })
         .collect();
     if requests.len() == 1 {

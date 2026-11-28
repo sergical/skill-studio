@@ -4,7 +4,6 @@
 
 import {
   X,
-  Download,
   ExternalLink,
   Check,
   Clock,
@@ -86,19 +85,15 @@ export function SkillDetailHeader({ skill, resolvedTopSource, onClose }: SkillDe
             </span>
           )}
           {skill.installed_info?.has_spec && (
-            <span
-              className={`${BADGE_CLASS} bg-success-soft text-success`}
-              title="Ships behavior specs/evals"
-            >
-              <FileCheck2 size={12} />
-              spec
-            </span>
+            <TooltipControl content="Ships behavior specs">
+              <span className={`${BADGE_CLASS} bg-success-soft text-success`}>
+                <FileCheck2 size={12} />
+                spec
+              </span>
+            </TooltipControl>
           )}
           {specProblems.length > 0 && (
-            <span
-              className={`${BADGE_CLASS} bg-warning-soft text-warning`}
-              title="SKILL.md doesn't fully match the agentskills.io spec"
-            >
+            <span className={`${BADGE_CLASS} bg-warning-soft text-warning`}>
               <AlertTriangle size={12} />
               spec issues
             </span>
@@ -195,10 +190,9 @@ export function SkillDetailHeader({ skill, resolvedTopSource, onClose }: SkillDe
           return null;
         })()}
         <div className="ml-auto flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-sm bg-bg-tertiary px-2 py-1 text-small text-text-tertiary">
-            <Download size={14} />
-            <span>{skill.installs.toLocaleString()}</span>
-          </div>
+          <span className="text-small tabular-nums text-text-tertiary">
+            {skill.installs.toLocaleString()} installs
+          </span>
           {skill.installed_info && (
             <div className="flex items-center gap-1 rounded-sm bg-bg-tertiary px-2 py-1 text-small text-text-tertiary">
               <Clock size={14} />

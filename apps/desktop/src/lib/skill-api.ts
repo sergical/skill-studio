@@ -14,6 +14,9 @@ import type {
   AddMethodDefaults,
   AddSkillOperationEvent,
   AddSkillRequest,
+  CreatePastedSkillRequest,
+  PastedSkillCheck,
+  PastedSkillDraft,
   AddSkillResult,
   AddSkillsRequest,
   AgentId,
@@ -32,6 +35,7 @@ import type {
   SkillSessionsReport,
   SkillSessionsRequest,
   LocalEditsDto,
+  ExpectedFolder,
   PackActionReport,
   PackAddRequest,
   PackExportReport,
@@ -345,11 +349,16 @@ export async function removeSkill(target: LifecycleTarget): Promise<RemoveOutcom
   return callCommand("remove_skill", { target });
 }
 
-/** Update one lifecycle owner. Tauri failures reject; equal tree hashes mean already current. */
+/**
+ * Update one lifecycle owner. `approvedFolders` are the folders the edit check before this update
+ * reported (`recordCheckedFolders`): the backend refuses a folder that is not among them or that
+ * changed since. Tauri failures reject; equal tree hashes mean already current.
+ */
 export async function updateSkill(
   target: LifecycleTarget,
+  approvedFolders: ExpectedFolder[],
 ): Promise<{ success: true; outcome: UpdateOutcome; alreadyCurrent: boolean }> {
-  const outcome = await callCommand<UpdateOutcome>("update_skill", { target });
+  const outcome = await callCommand<UpdateOutcome>("update_skill", { target, approvedFolders });
   return {
     success: true,
     outcome,
@@ -361,15 +370,16 @@ export async function updateSkill(
  * Update every given owner in one backend call
  * (`skill_studio_core::ops::update_all`, one `spawn_blocking` task for the
  * whole batch) - one IPC round trip for the whole batch instead of one
- * `updateSkill` call per owner. `HomeInboxGroups`'s "Update all" uses this
+ * `updateSkill` call per owner. The Skills selection's Update uses this
  * for every non-fork owner target; forks still pull upstream one at a time
  * through `pullForkUpstream`, since that CLI call has no batched form.
  */
 async function updateAllSkills(
   targets: LifecycleTarget[],
+  approvedFolders: ExpectedFolder[],
   batchId?: string,
 ): Promise<UpdateAllOutcome> {
-  return callCommand("update_all_skills", { targets, batchId });
+  return callCommand("update_all_skills", { targets, approvedFolders, batchId });
 }
 
 /** Asks the "Update all" batch named `batchId` to stop after the skill it is on, even before it starts. */
@@ -382,10 +392,11 @@ const UPDATE_ALL_PROGRESS_EVENT = "skills://update-all-progress";
 
 /**
  * `updateAllSkills` that reports each finished target (updated or refused)
- * to `onProgress` while the batch runs.
+ * to `onProgress` while the batch runs. `approvedFolders` as for `updateSkill`.
  */
 export async function updateAllSkillsWithProgress(
   targets: LifecycleTarget[],
+  approvedFolders: ExpectedFolder[],
   onProgress: (progress: UpdateAllProgress) => void,
   batchId?: string,
 ): Promise<UpdateAllOutcome> {
@@ -393,7 +404,7 @@ export async function updateAllSkillsWithProgress(
     onProgress(event.payload);
   });
   try {
-    return await updateAllSkills(targets, batchId);
+    return await updateAllSkills(targets, approvedFolders, batchId);
   } finally {
     unlisten();
   }
@@ -491,6 +502,18 @@ export async function unforkSkill(target: LifecycleTarget): Promise<void> {
  */
 export async function addSkill(request: AddSkillRequest): Promise<AddSkillResult> {
   return callCommand("add_skill", { request });
+}
+
+/** Build the SKILL.md a pasted draft becomes and validate it. Writes nothing. */
+export async function checkPastedSkill(draft: PastedSkillDraft): Promise<PastedSkillCheck> {
+  return callCommand("check_pasted_skill", { draft });
+}
+
+/** Write a pasted draft as a new Global Universal skill. Refuses an existing skill folder. */
+export async function createPastedSkill(
+  request: CreatePastedSkillRequest,
+): Promise<AddSkillResult> {
+  return callCommand("create_pasted_skill", { request });
 }
 
 /** Event name every background Add Skill status is emitted on. */
@@ -712,7 +735,8 @@ export async function parkSkills(targets: LifecycleTarget[]): Promise<BulkTarget
 /**
  * Whether each update target's installed folder differs from what the install
  * recorded, in the order sent. `checked: false` means the check could not run;
- * treat it as not edited.
+ * treat it as not edited. Each verdict lists the folders an update replaces,
+ * which Update takes back.
  */
 export async function skillLocalEdits(targets: LifecycleTarget[]): Promise<LocalEditsDto[]> {
   return callCommand("skill_local_edits", { targets });

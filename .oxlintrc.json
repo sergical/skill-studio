@@ -54,6 +54,140 @@
       "rules": { "anti-slop/no-raw-form-elements": "off" }
     },
     {
+      // No browser tooltips: a `title` attribute on a DOM element draws the
+      // operating system's tooltip, which has its own delay, font and color
+      // and cannot be reached by keyboard. Components may still take a
+      // `title` prop (PageShell, PageSection); the rule checks DOM elements
+      // only, and `<svg><title>` is an element, not an attribute. A future
+      // `<iframe title>` takes a disable comment that says why. The kit's
+      // primitives pass every prop they get to their DOM element, so `title`
+      // is refused on them too; the list is every component
+      // packages/ui/src/index.ts exports.
+      "files": ["apps/desktop/src/**", "packages/ui/src/**"],
+      "rules": {
+        "react/forbid-dom-props": [
+          "error",
+          {
+            "forbid": [
+              {
+                "propName": "title",
+                "message": "No native tooltips. Wrap the element in TooltipControl (a few words), RichTooltip (structured content) or ClippedTooltip (the full text of an element that cuts it off), from apps/desktop/src/components/ui. An icon-only control also needs an aria-label."
+              }
+            ]
+          }
+        ],
+        "react/forbid-component-props": [
+          "error",
+          {
+            "forbid": [
+              {
+                "propName": "title",
+                "disallowedFor": [
+                  "AlertDialog",
+                  "AlertDialogAction",
+                  "AlertDialogCancel",
+                  "AlertDialogContent",
+                  "AlertDialogDescription",
+                  "AlertDialogFooter",
+                  "AlertDialogHeader",
+                  "AlertDialogPortal",
+                  "AlertDialogTitle",
+                  "AlertDialogTrigger",
+                  "Badge",
+                  "Button",
+                  "Card",
+                  "CardAction",
+                  "CardContent",
+                  "CardDescription",
+                  "CardFooter",
+                  "CardHeader",
+                  "CardTitle",
+                  "Checkbox",
+                  "Collapsible",
+                  "CollapsibleContent",
+                  "CollapsiblePanel",
+                  "CollapsibleTrigger",
+                  "Dialog",
+                  "DialogClose",
+                  "DialogContent",
+                  "DialogDescription",
+                  "DialogFooter",
+                  "DialogHeader",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTitle",
+                  "DialogTrigger",
+                  "Drawer",
+                  "DrawerClose",
+                  "DrawerContent",
+                  "DrawerDescription",
+                  "DrawerFooter",
+                  "DrawerHeader",
+                  "DrawerPortal",
+                  "DrawerTitle",
+                  "DrawerTrigger",
+                  "DropdownMenu",
+                  "DropdownMenuCheckboxItem",
+                  "DropdownMenuContent",
+                  "DropdownMenuGroup",
+                  "DropdownMenuItem",
+                  "DropdownMenuLabel",
+                  "DropdownMenuPortal",
+                  "DropdownMenuRadioGroup",
+                  "DropdownMenuRadioItem",
+                  "DropdownMenuSeparator",
+                  "DropdownMenuShortcut",
+                  "DropdownMenuSub",
+                  "DropdownMenuSubContent",
+                  "DropdownMenuSubTrigger",
+                  "DropdownMenuTrigger",
+                  "Input",
+                  "Kbd",
+                  "Popover",
+                  "PopoverContent",
+                  "PopoverDescription",
+                  "PopoverHeader",
+                  "PopoverTitle",
+                  "PopoverTrigger",
+                  "Progress",
+                  "RadioGroup",
+                  "RadioGroupItem",
+                  "RefreshIndicator",
+                  "ScrollArea",
+                  "ScrollBar",
+                  "Select",
+                  "SelectContent",
+                  "SelectGroup",
+                  "SelectItem",
+                  "SelectLabel",
+                  "SelectScrollDownButton",
+                  "SelectScrollUpButton",
+                  "SelectSeparator",
+                  "SelectTrigger",
+                  "SelectValue",
+                  "Separator",
+                  "Switch",
+                  "Tabs",
+                  "TabsContent",
+                  "TabsList",
+                  "TabsTrigger",
+                  "Textarea",
+                  "Toggle",
+                  "ToggleGroup",
+                  "ToggleGroupItem",
+                  "Tooltip",
+                  "TooltipContent",
+                  "TooltipProvider",
+                  "TooltipTrigger"
+                ],
+                "message": "No native tooltips. Wrap the element in TooltipControl (a few words), RichTooltip (structured content) or ClippedTooltip (the full text of an element that cuts it off), from apps/desktop/src/components/ui. An icon-only control also needs an aria-label."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       // Layering rule: components go through the store, not straight to the
       // IPC layer.
       "files": ["apps/desktop/src/components/**"],

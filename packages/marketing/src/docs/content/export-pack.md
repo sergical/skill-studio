@@ -6,7 +6,7 @@ Choose live, non-plugin skills and a new or empty destination you can write to. 
 
 ## Desktop
 
-Select skills on **Home** or **Skills**, then choose **Pack** in the selection bar. Choose the destination and review the plan. Enter the repo if you know where you'll publish it. Select **Export**, then check the folder.
+Select skills on **Skills**, then choose **Pack** in the selection bar. Choose the destination and review the plan. Enter the repo if you know where you'll publish it. Select **Export**, then check the folder.
 
 ## CLI
 

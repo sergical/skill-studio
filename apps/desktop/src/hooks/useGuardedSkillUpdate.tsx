@@ -9,18 +9,21 @@ import { useEffect, useRef, useState } from "react";
 import { forkSkill, pullForkUpstream, skillLocalEdits, updateSkill } from "../lib/skill-api";
 import { updatePluginInstall } from "./skillBatchUpdates";
 import {
+  EditCheckFailed,
   ForkPullError,
+  editCheckFailed,
   forkEditedAndUpdate,
   forkableDeployment,
   lifecycleTargetForPark,
   pluginFailureToast,
   pullForkAndUpdatePlugins,
   pullUpstreamToast,
+  recordCheckedFolders,
   skillUpdateToast,
   skillsWithLocalEdits,
   updateSkillOwners,
 } from "../lib/skill-lifecycle-target";
-import type { InstalledSkill, LifecycleTarget } from "@skill-studio/lib";
+import type { ExpectedFolder, InstalledSkill, LifecycleTarget } from "@skill-studio/lib";
 import { useAppStore } from "../store/appStore";
 import { UpdateOverwritesEditsDialog } from "../components/SkillDetail/UpdateOverwritesEditsDialog";
 
@@ -33,6 +36,8 @@ function canForkPending({ skill, scopeTarget }: PendingUpdate): boolean {
 interface PendingUpdate {
   skill: InstalledSkill;
   overwrite: () => Promise<void>;
+  /** The folders the edit check saw, so a copy edited while the dialog is open is left alone. */
+  checkedFolders: ExpectedFolder[];
   /** Set when the update covers one owner only; the fork then replaces that owner alone. */
   scopeTarget?: LifecycleTarget;
   /** The request's options, so a fork-and-update reports the same way an overwrite does. */
@@ -93,12 +98,16 @@ export function useGuardedSkillUpdate() {
   }, []);
 
   const overwriteFor =
-    (skill: InstalledSkill, { scopeTarget, onFinished, skipPlugins }: UpdateRequestOptions) =>
+    (
+      skill: InstalledSkill,
+      { scopeTarget, onFinished, skipPlugins }: UpdateRequestOptions,
+      checkedFolders: ExpectedFolder[],
+    ) =>
     async () => {
       if (scopeTarget) {
         let finish: UpdateFinish;
         try {
-          const result = await updateSkill(scopeTarget);
+          const result = await updateSkill(scopeTarget, checkedFolders);
           finish = {
             success: result.success,
             alreadyCurrent: result.alreadyCurrent,
@@ -115,7 +124,7 @@ export function useGuardedSkillUpdate() {
       }
       const summary = await updateSkillOwners(
         skill,
-        updateSkill,
+        (target) => updateSkill(target, checkedFolders),
         skipPlugins ? undefined : updatePluginInstall,
       );
       addToast(skillUpdateToast(skill.name, summary));
@@ -128,14 +137,23 @@ export function useGuardedSkillUpdate() {
 
   const requestUpdate = async (skill: InstalledSkill, options: UpdateRequestOptions = {}) => {
     const { scopeTarget } = options;
+    const checked = recordCheckedFolders(skillLocalEdits);
     const edited = await skillsWithLocalEdits(
       [skill],
-      skillLocalEdits,
+      checked.check,
       scopeTarget ? () => [scopeTarget] : undefined,
-    );
-    const overwrite = overwriteFor(skill, options);
+    ).catch(editCheckFailed);
+    if (edited instanceof EditCheckFailed) {
+      const message = `Could not check ${skill.name} for local edits, so it was not updated. ${edited.reason}`;
+      // A `scopeTarget` caller reports the outcome itself, as it does for the update.
+      if (!scopeTarget) addToast({ type: "error", title: "Update failed", message });
+      await options.onFinished?.({ success: false, error: message });
+      return;
+    }
+    const checkedFolders = checked.folders();
+    const overwrite = overwriteFor(skill, options, checkedFolders);
     if (edited.length > 0) {
-      setPending({ skill, overwrite, scopeTarget, options });
+      setPending({ skill, overwrite, checkedFolders, scopeTarget, options });
       return;
     }
     await overwrite();
@@ -168,13 +186,13 @@ export function useGuardedSkillUpdate() {
   const overwrite = () => resolve("Update failed", (update) => update.overwrite());
 
   const forkAndUpdate = () =>
-    resolve("Fork and update failed", async ({ skill, scopeTarget, options }) => {
+    resolve("Fork and update failed", async ({ skill, scopeTarget, options, checkedFolders }) => {
       const { pull, others, plugins } = await forkEditedAndUpdate(
         skill,
         {
           fork: forkSkill,
           pullFork: pullForkUpstream,
-          updateOwner: updateSkill,
+          updateOwner: (target) => updateSkill(target, checkedFolders),
           updatePluginInstall: options.skipPlugins ? undefined : updatePluginInstall,
         },
         { updateOthers: scopeTarget === undefined },

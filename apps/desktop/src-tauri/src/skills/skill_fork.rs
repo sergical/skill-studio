@@ -229,7 +229,7 @@ impl LedgerTool for RealLedgerTool {
 }
 
 /// A `CommitLookup` that always fails with `message` - used when `gh` isn't
-/// resolvable, so a lookup attempt surfaces exactly "Run Check now first"
+/// resolvable, so a lookup attempt surfaces exactly "Run Check for updates first"
 /// instead of a confusing "failed to run gh" further down the call chain.
 struct UnavailableLookup(String);
 
@@ -245,13 +245,13 @@ impl CommitLookup for UnavailableLookup {
 }
 
 /// Real `CommitLookup`: `gh` if resolvable, otherwise a lookup that always
-/// fails with "Run Check now first" - so a fork/pull that doesn't actually
+/// fails with "Run Check for updates first" - so a fork/pull that doesn't actually
 /// need a fresh lookup (a cached baseline in the update-check store) never
 /// requires `gh` at all.
 fn resolve_lookup() -> Box<dyn CommitLookup> {
     match skill_update_check::resolve_gh_binary() {
         Some(gh_bin) => Box::new(GhCommitLookup { gh_bin }),
-        None => Box::new(UnavailableLookup("Run Check now first".to_string())),
+        None => Box::new(UnavailableLookup("Run Check for updates first".to_string())),
     }
 }
 
@@ -265,8 +265,8 @@ pub(crate) fn fork_resolved_deployment_with_real_services(
     path: &Path,
 ) -> Result<ForkRecord, String> {
     let lookup = resolve_lookup();
-    let gh_bin =
-        skill_update_check::resolve_gh_binary().ok_or_else(|| "Run Check now first".to_string())?;
+    let gh_bin = skill_update_check::resolve_gh_binary()
+        .ok_or_else(|| "Run Check for updates first".to_string())?;
     let fetch = RealUpstreamFetch {
         gh_bin,
         cache_dir: app_data.join("skill-studio").join("cache"),
@@ -1169,7 +1169,7 @@ pub async fn fork_skill(
             .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
         let lookup = resolve_lookup();
         let gh_bin = skill_update_check::resolve_gh_binary()
-            .ok_or_else(|| "Run Check now first".to_string())?;
+            .ok_or_else(|| "Run Check for updates first".to_string())?;
         let fetch = RealUpstreamFetch {
             gh_bin,
             cache_dir: app_data.join("skill-studio").join("cache"),
@@ -1593,7 +1593,7 @@ pub async fn pull_fork_upstream(
         let lookup = resolve_lookup();
         let fetch = RealUpstreamFetch {
             gh_bin: skill_update_check::resolve_gh_binary()
-                .ok_or_else(|| "Run Check now first".to_string())?,
+                .ok_or_else(|| "Run Check for updates first".to_string())?,
             cache_dir: app_data.join("skill-studio").join("cache"),
         };
 

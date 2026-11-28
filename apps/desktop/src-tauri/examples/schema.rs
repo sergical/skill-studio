@@ -20,6 +20,9 @@ use skill_studio_lib::skills::add_method_defaults::AddMethodDefaults;
 use skill_studio_lib::skills::agents::AgentTarget;
 use skill_studio_lib::skills::github_skill_listing::GithubSkillListing;
 use skill_studio_lib::skills::harness_first_run::HarnessesChoice;
+use skill_studio_lib::skills::skill_create::{
+    CreatePastedSkillRequest, PastedSkillCheck, PastedSkillDraft,
+};
 use skill_studio_lib::skills::skill_dto::{
     AddSkillOutcome, AddSkillRequest, AddSkillResult, AddSkillsRequest, BulkTargetResult,
     InstallCount, InstallCountKey, InstallResult, LifecycleTarget, LocalEditsDto,
@@ -60,6 +63,9 @@ struct WireTypes {
     add_skills_request: AddSkillsRequest,
     add_skill_outcome: AddSkillOutcome,
     add_skill_result: AddSkillResult,
+    pasted_skill_draft: PastedSkillDraft,
+    pasted_skill_check: PastedSkillCheck,
+    create_pasted_skill_request: CreatePastedSkillRequest,
     github_skill_listing: GithubSkillListing,
     fork_record: ForkRecord,
     pull_result: PullResult,
@@ -121,6 +127,14 @@ fn main() {
                 "id": id, "label": agent.display_name(),
                 "folder": { "global": format!("~/{}", agent.global_path()), "project": agent.project_path() },
                 "readsSharedFolder": row.facts().reads_universal_root.is_yes(),
+                // The agents whose own global folder this agent reads too.
+                "readsFoldersOf": row.facts().roots.iter()
+                    .filter(|root| root.role == skill_studio_core::harness::RootRole::CrossHarness
+                        && root.level == skill_studio_core::harness::ScopeLevel::Global)
+                    .filter_map(|root| skill_studio_core::harness::BUILTIN_HARNESSES.iter()
+                        .find(|owner| owner.agent.global_path() == root.relative_path)
+                        .map(|owner| owner.agent.cli_name()))
+                    .collect::<Vec<_>>(),
                 "supportsInstall": row.supports_install(),
                 "linksIntoOwnFolder": row.links_into_own_folder(),
                 "usageReader": skill_studio_host::has_usage_reader(id),

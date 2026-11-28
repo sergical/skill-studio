@@ -1056,6 +1056,7 @@ fn app_update_skips_a_parked_skills_cli_skill() {
             files: Vec::new(),
             source: None,
             ref_pin: None,
+            expected_folders: None,
         },
     )
     .unwrap_err();

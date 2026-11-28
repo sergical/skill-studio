@@ -9,10 +9,16 @@
 // `skills-lock.json` records a different `computedHash`, and the dotagents
 // `agents.lock` records a commit (`resolved_commit`), not a folder hash, so
 // those report `checked: false` and the UI updates without a warning.
+//
+// Every verdict also lists the folders the update replaces, as the core names
+// them (`ops::update_replaced_folders`), with their tree hashes. Update takes
+// that list back and the core refuses a folder that changed since, whatever
+// its owner, so nothing is replaced that the user did not see.
 // ============================================================================
 
 use std::path::Path;
 
+use skill_studio_core::dto::ExpectedFolder;
 use skill_studio_core::lock_file::{self, LocalEdits, SkillLockFile};
 use skill_studio_core::ports::ScopeFs;
 use tauri::Manager;
@@ -25,44 +31,42 @@ use super::skill_refresh::SkillRefreshState;
 const NOT_CHECKED: LocalEditsDto = LocalEditsDto {
     edited: false,
     checked: false,
+    folders: Vec::new(),
 };
 
+/// `(edited, checked)` for one folder.
 fn folder_local_edits(
     fs: &dyn ScopeFs,
     lock: Option<&SkillLockFile>,
     skill_name: &str,
     path: &Path,
-) -> LocalEditsDto {
+) -> (bool, bool) {
     let Some(lock) = lock else {
-        return NOT_CHECKED;
+        return (false, false);
     };
     match lock_file::local_edits(fs, lock, skill_name, path) {
-        LocalEdits::Unedited => LocalEditsDto {
-            edited: false,
-            checked: true,
-        },
-        LocalEdits::Edited => LocalEditsDto {
-            edited: true,
-            checked: true,
-        },
+        LocalEdits::Unedited => (false, true),
+        LocalEdits::Edited => (true, true),
         LocalEdits::Unknown => {
             eprintln!("[local-edits] {skill_name}: no comparable lock hash");
-            NOT_CHECKED
+            (false, false)
         }
     }
 }
 
-fn update_local_edits(
-    fs: &dyn ScopeFs,
-    lock: Option<&SkillLockFile>,
-    skill_name: &str,
-    deployment: &Deployment,
-    deployments: &[Deployment],
-) -> LocalEditsDto {
-    if deployment.owner_kind != LifecycleOwnerKind::SkillsSh || deployment.scope != "global" {
-        return NOT_CHECKED;
+/// Whether the lock records a hash an installed folder can be compared with.
+fn comparable(deployment: &Deployment) -> bool {
+    deployment.owner_kind == LifecycleOwnerKind::SkillsSh && deployment.scope == "global"
+}
+
+/// The folders compared with the lock to tell whether `deployment` has local
+/// edits: its own and, for a Global skills.sh owner, the real per-agent
+/// folders the skills CLI rewrites with it.
+fn compared_folders<'a>(deployment: &'a Deployment, deployments: &'a [Deployment]) -> Vec<&'a str> {
+    let mut folders = vec![deployment.path.as_str()];
+    if !comparable(deployment) {
+        return folders;
     }
-    let mut verdict = folder_local_edits(fs, lock, skill_name, Path::new(&deployment.path));
     for copy in deployments {
         if copy.path == deployment.path
             || copy.scope != "global"
@@ -85,11 +89,40 @@ fn update_local_edits(
         if !same_owner && !unclaimed_agent_copy {
             continue;
         }
-        let checked = folder_local_edits(fs, lock, skill_name, Path::new(&copy.path));
-        verdict.edited |= checked.edited;
-        verdict.checked |= checked.checked;
+        folders.push(copy.path.as_str());
+    }
+    folders
+}
+
+fn update_local_edits(
+    fs: &dyn ScopeFs,
+    lock: Option<&SkillLockFile>,
+    skill_name: &str,
+    deployment: &Deployment,
+    deployments: &[Deployment],
+) -> LocalEditsDto {
+    let mut verdict = NOT_CHECKED;
+    if comparable(deployment) {
+        for path in compared_folders(deployment, deployments) {
+            let (edited, checked) = folder_local_edits(fs, lock, skill_name, Path::new(path));
+            verdict.edited |= edited;
+            verdict.checked |= checked;
+        }
     }
     verdict
+}
+
+/// `folders` as they are now. One that cannot be hashed gets no entry, so
+/// Update refuses it.
+fn hashed(fs: &dyn ScopeFs, folders: Vec<std::path::PathBuf>) -> Vec<ExpectedFolder> {
+    folders
+        .into_iter()
+        .filter_map(|path| {
+            let tree_hash =
+                skill_studio_core::tree_hash::tree_hash_ignoring_junk(fs, &path).ok()?;
+            Some(ExpectedFolder { path, tree_hash })
+        })
+        .collect()
 }
 
 /// One verdict per target, in the order sent. A target that no longer
@@ -113,17 +146,42 @@ pub async fn skill_local_edits(
                 None
             }
         };
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let rt = super::core_runtime::build_runtime_detect()?;
         Ok(targets
             .iter()
             .map(|target| {
                 match skill_lifecycle::resolve_lifecycle_target(&snapshot, target, "Update") {
-                    Ok((skill, deployment)) => update_local_edits(
-                        &fs,
-                        lock.as_ref(),
-                        &skill.name,
-                        &deployment,
-                        &skill.deployments,
-                    ),
+                    Ok((skill, deployment)) => {
+                        // The request Update itself would send names the
+                        // folders it replaces. A target Update cannot build a
+                        // request for reports its own folder.
+                        let replaced = super::commands::build_update_request(
+                            &app_data,
+                            &snapshot,
+                            &skill,
+                            &deployment,
+                        )
+                        .map_or_else(
+                            |_| vec![std::path::PathBuf::from(&deployment.path)],
+                            |request| {
+                                skill_studio_core::ops::update_replaced_folders(&rt, &request)
+                            },
+                        );
+                        LocalEditsDto {
+                            folders: hashed(&fs, replaced),
+                            ..update_local_edits(
+                                &fs,
+                                lock.as_ref(),
+                                &skill.name,
+                                &deployment,
+                                &skill.deployments,
+                            )
+                        }
+                    }
                     Err(e) => {
                         eprintln!("[local-edits] target not resolved: {e}");
                         NOT_CHECKED

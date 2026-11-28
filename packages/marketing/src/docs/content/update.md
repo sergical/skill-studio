@@ -6,7 +6,7 @@ You'll know which skills have changed upstream and will have applied the updates
 
 ## Desktop
 
-1. On **Home**, use **Check now** in **Updates**, then open a result and choose **Update**.
+1. On **Home**, select **Check for updates**, then select the updates count in the top card. It opens **Skills** with those skills. Choose **Update** on a row, or **Update all** in the **Updates** group.
 2. For a whole pack, open **Packs**, choose **Update** on its row and review the plan. Confirm and read the result for each skill.
 3. If you edited a skill, read the overwrite warning. For an eligible copy, [fork it](/docs/fork/) to keep your edits.
 

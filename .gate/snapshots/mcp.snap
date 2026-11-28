@@ -2321,6 +2321,32 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "expected_folders": {
+          "default": null,
+          "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+          "items": {
+            "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
+            "properties": {
+              "path": {
+                "description": "The folder, as an absolute path.",
+                "type": "string"
+              },
+              "tree_hash": {
+                "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "tree_hash"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "files": {
           "default": [],
           "description": "`Copy` only: the fresh files to stage and swap in.",
@@ -2457,6 +2483,32 @@
           "items": {
             "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
             "properties": {
+              "expected_folders": {
+                "default": null,
+                "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+                "items": {
+                  "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
+                  "properties": {
+                    "path": {
+                      "description": "The folder, as an absolute path.",
+                      "type": "string"
+                    },
+                    "tree_hash": {
+                      "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "tree_hash"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
               "files": {
                 "default": [],
                 "description": "`Copy` only: the fresh files to stage and swap in.",

@@ -8,9 +8,15 @@
 // ============================================================================
 
 import { useState } from "react";
-import type { InstalledSkill } from "@skill-studio/lib";
+import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
 import { runListUpdate } from "../../hooks/skillBatchUpdates";
-import { partitionForkableSkills, skillsWithLocalEdits } from "../../lib/skill-lifecycle-target";
+import {
+  EditCheckFailed,
+  editCheckFailed,
+  partitionForkableSkills,
+  recordCheckedFolders,
+  skillsWithLocalEdits,
+} from "../../lib/skill-lifecycle-target";
 import { useAppStore } from "../../store/appStore";
 import type { UpdatePrompt } from "../SkillDetail/UpdateOverwritesEditsDialog";
 import {
@@ -51,6 +57,8 @@ type ParkAction = Extract<BulkAction, { kind: "park" | "unpark" }>;
 interface PendingEditedUpdate {
   plan: BulkPlan;
   edited: InstalledSkill[];
+  /** The folders the edit check saw, so a copy edited while the dialog is open is left alone. */
+  checkedFolders: ExpectedFolder[];
 }
 
 /** `onFinished(hadFailures)` lets the caller clear the selection unless something failed. */
@@ -95,6 +103,7 @@ export function useSkillBulkActions(
     action: BulkAction,
     requested: BulkPlan,
     forkNames: ReadonlySet<string> = new Set(),
+    checkedFolders: ExpectedFolder[] = [],
   ) => {
     const store = useAppStore.getState();
     const names = store.holdSkills(requested.applicable.map((skill) => skill.name));
@@ -109,7 +118,7 @@ export function useSkillBulkActions(
     let result: BulkRunResult;
     try {
       if (action.kind === "update")
-        result = await runListUpdate(plan.applicable, forkNames, (done, total) =>
+        result = await runListUpdate(plan.applicable, checkedFolders, forkNames, (done, total) =>
           setProgress(bulkUpdateProgressLabel(done, total)),
         );
       else if (action.kind === "remove")
@@ -151,13 +160,26 @@ export function useSkillBulkActions(
     if (plan.applicable.length === 0) return;
     if (action.kind === "update") {
       setRunning(action.kind);
-      // `skillsWithLocalEdits` treats a failed check as "no edits", so it never rejects.
-      const edited = await skillsWithLocalEdits(plan.applicable, skillLocalEdits);
-      if (edited.length > 0) {
+      const checked = recordCheckedFolders(skillLocalEdits);
+      const edited = await skillsWithLocalEdits(plan.applicable, checked.check).catch(
+        editCheckFailed,
+      );
+      if (edited instanceof EditCheckFailed) {
         setRunning(null);
-        setPending({ plan, edited });
+        addToast({
+          type: "error",
+          title: "Could not check for local edits, so nothing was updated",
+          message: edited.reason,
+        });
         return;
       }
+      if (edited.length > 0) {
+        setRunning(null);
+        setPending({ plan, edited, checkedFolders: checked.folders() });
+        return;
+      }
+      await execute(action, plan, undefined, checked.folders());
+      return;
     }
     await execute(action, plan);
   };
@@ -180,11 +202,11 @@ export function useSkillBulkActions(
           ...skipped.map((skill) => ({ skill, reason: "edited copy skipped" })),
         ],
       };
-      void execute(updateAction, plan, forkNames);
+      void execute(updateAction, plan, forkNames, pending.checkedFolders);
     },
     overwrite: () => {
       setPending(null);
-      void execute(updateAction, pending.plan);
+      void execute(updateAction, pending.plan, undefined, pending.checkedFolders);
     },
     cancel: () => setPending(null),
   };

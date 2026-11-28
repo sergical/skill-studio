@@ -226,6 +226,7 @@ mod tests {
                     files: Vec::new(),
                     source: None,
                     ref_pin: None,
+                    expected_folders: None,
                 },
                 (
                     name,
@@ -1140,7 +1141,7 @@ mod tests {
         }
         // "wildcard" has an agents.lock row but no `[[skills]]` manifest row
         // (has_manifest_row == false). "pinned" is declared with a `ref`
-        // (needs a `latest_commit` from "Check now" before it can update).
+        // (needs a `latest_commit` from "Check for updates" before it can update).
         std::fs::write(
             agents_dir.join("agents.toml"),
             "[[skills]]\nname = \"declared\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"pinned\"\nsource = \"o/r\"\nref = \"deadbeef\"\n\n[[skills]]\nname = \"adopted\"\nsource = \"path:skills/adopted\"\n",
@@ -1225,7 +1226,7 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("local folder"), "{err}");
 
-        // 3. Pinned entry needs "Check now": no update-check store entry
+        // 3. Pinned entry needs "Check for updates": no update-check store entry
         // yet, so there is no `latest_commit` to pin the update to.
         let pinned = installed_skill_fixture("pinned");
         let err = build_update_request(
@@ -1235,7 +1236,7 @@ mod tests {
             &dotagents_deployment_for("pinned"),
         )
         .unwrap_err();
-        assert!(err.contains("Check now"), "{err}");
+        assert!(err.contains("Check for updates"), "{err}");
 
         // 4. Accepted: a `SkillsSh`-owned deployment never touches the
         // ledger or the update-check store, so it always builds a request.
@@ -1323,6 +1324,7 @@ mod tests {
             }],
             source: None,
             ref_pin: None,
+            expected_folders: None,
         }
     }
 
@@ -1983,7 +1985,7 @@ pub fn set_preferred_editor(app_name: Option<String>) -> Result<(), String> {
 /// the only thing it ever needed off the handle - so a table test over the
 /// three desktop-owned preconditions below can call it without a running
 /// Tauri app.
-fn build_update_request(
+pub(super) fn build_update_request(
     app_data: &Path,
     snapshot: &skill_refresh::SkillSnapshot,
     skill: &InstalledSkill,
@@ -2023,7 +2025,7 @@ fn build_update_request(
                         .and_then(|state| state.latest_commit.clone());
                 Some(latest.ok_or_else(|| {
                     format!(
-                        "Update is not available yet: run \"Check now\" to find {}'s latest commit first",
+                        "Update is not available yet: run \"Check for updates\" to find {}'s latest commit first",
                         skill.name
                     )
                 })?)
@@ -2037,6 +2039,7 @@ fn build_update_request(
                 files: Vec::new(),
                 source: Some(entry.source.clone()),
                 ref_pin,
+                expected_folders: None,
             })
         }
         super::skill_ownership::LifecycleOwnerKind::SkillsSh => Ok(UpdateRequest {
@@ -2046,6 +2049,7 @@ fn build_update_request(
             files: Vec::new(),
             source: None,
             ref_pin: None,
+            expected_folders: None,
         }),
         super::skill_ownership::LifecycleOwnerKind::Fork => {
             Err("Forked skills update with Pull upstream".to_string())
@@ -2155,10 +2159,16 @@ fn clear_outdated_state_and_emit(
 /// longer shells out to `npx` itself, and `skill_lifecycle.rs`'s
 /// `skills_sh_update_args`/`dotagents_update_args` argv builders are gone -
 /// `ops_update::update_cli_args_and_cwd` owns that argv now.
+///
+/// `approved_folders` are the folders the caller's `skill_local_edits` check
+/// reported, sent on as the request's `expected_folders`: the core refuses
+/// with `stale_proposal`, writing nothing, when a folder this update
+/// replaces is not among them or changed since.
 #[tauri::command]
 pub async fn update_skill(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
+    approved_folders: Vec<skill_studio_core::dto::ExpectedFolder>,
     app: tauri::AppHandle,
 ) -> Result<serde_json::Value, String> {
     let timing_app = app.clone();
@@ -2201,7 +2211,8 @@ pub async fn update_skill(
                 &deployment,
             );
         }
-        let req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
+        let mut req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
+        req.expected_folders = Some(approved_folders);
         let result = skill_studio_core::ops::update(&rt, &ctx, &req);
         let outcome = super::core_runtime::finish_core_command(
             skill_studio_core::ops::Operation::Update,
@@ -2507,11 +2518,14 @@ pub fn cancel_update_all(batch_id: String, state: tauri::State<UpdateAllCancelSt
 /// (`run_update_all_batch`). Each finished target emits
 /// `UPDATE_ALL_PROGRESS_EVENT`. Only a succeeded item's owner has its badge
 /// cleared (N1, via `owners_to_clear`); a failed item's badge stays on so
-/// the row still reads as outdated.
+/// the row still reads as outdated. `approved_folders` as for
+/// [`update_skill`], for every target: a target with a folder outside them
+/// is one failed item.
 #[tauri::command]
 pub async fn update_all_skills(
     trace: crate::timing_log::IpcTrace,
     targets: Vec<LifecycleTarget>,
+    approved_folders: Vec<skill_studio_core::dto::ExpectedFolder>,
     batch_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<skill_studio_core::dto::UpdateAllOutcome, String> {
@@ -2533,16 +2547,15 @@ pub async fn update_all_skills(
         let (outcome, owners) = run_update_all_batch(
             &targets,
             |target| {
-                let (skill, deployment) = resolve_lifecycle_target(&snapshot, target, "Update")
-                    .map_err(|message| UnresolvedUpdateTarget {
-                        skill: unresolved_target_skill(&snapshot, target),
-                        message,
-                    })?;
-                let request = build_update_request(&app_data, &snapshot, &skill, &deployment)
-                    .map_err(|message| UnresolvedUpdateTarget {
-                        skill: unresolved_target_skill(&snapshot, target),
-                        message,
-                    })?;
+                let unresolved = |message| UnresolvedUpdateTarget {
+                    skill: unresolved_target_skill(&snapshot, target),
+                    message,
+                };
+                let (skill, deployment) =
+                    resolve_lifecycle_target(&snapshot, target, "Update").map_err(unresolved)?;
+                let mut request = build_update_request(&app_data, &snapshot, &skill, &deployment)
+                    .map_err(unresolved)?;
+                request.expected_folders = Some(approved_folders.clone());
                 Ok((
                     request,
                     (

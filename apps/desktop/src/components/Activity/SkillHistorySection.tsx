@@ -25,6 +25,8 @@ import {
   GitBranch,
 } from "lucide-react";
 import { Button } from "@skill-studio/ui";
+import { ClippedTooltip } from "../ui/RichTooltip";
+import { TooltipControl } from "../ui/TooltipControl";
 import { deploymentLabelFromAgentId, formatRelativeTime } from "@skill-studio/lib";
 import type { SkillEvent } from "@skill-studio/lib";
 import { useLoad } from "../../hooks/useLoad";
@@ -36,7 +38,8 @@ import {
   shouldOfferForceRestore,
   restoreUnavailableReason,
 } from "./skill-history-restore-policy";
-import { CappedList, SectionHeader } from "./ActivityParts";
+import { PageSection } from "../Shell/PageSection";
+import { CappedList } from "./ActivityParts";
 
 /** Icon per event kind - see the Materialize section of spec-event-store.md for what each kind does. */
 function iconForKind(kind: string, className: string) {
@@ -207,16 +210,17 @@ function EventActions({
         </span>
       )}
       {event.backup_path && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Reveal in Finder"
-          title="Reveal in Finder"
-          className="text-text-tertiary"
-          onClick={handleReveal}
-        >
-          <FolderOpen />
-        </Button>
+        <TooltipControl content="Reveal in Finder">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Reveal in Finder"
+            className="text-text-tertiary"
+            onClick={handleReveal}
+          >
+            <FolderOpen />
+          </Button>
+        </TooltipControl>
       )}
     </div>
   );
@@ -249,13 +253,14 @@ function EventRow({ event, onRestored }: { event: SkillEvent; onRestored: () => 
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {iconForKind(event.kind, iconColor)}
-        <span
-          id={`${id}-subject`}
-          className="min-w-0 shrink truncate text-body text-text-primary"
-          title={subject}
-        >
-          {subject}
-        </span>
+        <ClippedTooltip content={subject}>
+          <span
+            id={`${id}-subject`}
+            className="min-w-0 shrink truncate text-body text-text-primary"
+          >
+            {subject}
+          </span>
+        </ClippedTooltip>
         <span
           id={`${id}-what`}
           className="min-w-0 shrink-[2] truncate text-small text-text-tertiary"
@@ -302,8 +307,7 @@ export function SkillHistorySection() {
   const refresh = history.reload;
 
   return (
-    <div className="flex flex-col gap-3">
-      <SectionHeader title="History" />
+    <PageSection title="History">
       {events === null ? (
         <p className="text-wrap-pretty text-body text-text-tertiary">Loading…</p>
       ) : events.length === 0 ? (
@@ -314,6 +318,6 @@ export function SkillHistorySection() {
           render={(event) => <EventRow key={event.id} event={event} onRestored={refresh} />}
         />
       )}
-    </div>
+    </PageSection>
   );
 }

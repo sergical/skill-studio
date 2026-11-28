@@ -127,6 +127,7 @@ pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
             files: Vec::new(),
             source: Some("o/r".into()),
             ref_pin: Some("bbb".into()),
+            expected_folders: None,
         },
     )
     .unwrap()
@@ -398,6 +399,7 @@ pub fn recorded_update(home: &Path) -> (EventId, serde_json::Value) {
             files: Vec::new(),
             source: Some("skill-studio-trace/fixture".into()),
             ref_pin: None,
+            expected_folders: None,
         },
     )
     .unwrap();

@@ -570,6 +570,10 @@ pub struct LocalEditsDto {
     /// False when the check could not run (no lock hash, project scope, a
     /// dotagents or other owner, an unreadable folder); `edited` is then false.
     pub checked: bool,
+    /// The folders an update of this target replaces, as they are now. Update
+    /// takes them back as its `approved_folders` and refuses a folder that is
+    /// not among them or differs by then.
+    pub folders: Vec<skill_studio_core::dto::ExpectedFolder>,
 }
 
 /// One target's outcome inside a batch command. Results come back in the

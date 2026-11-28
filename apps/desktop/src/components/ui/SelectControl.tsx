@@ -63,9 +63,7 @@ export function SelectControl({
             value={item.value}
             className="h-(--control-height) rounded-sm px-2.5 text-body text-text-secondary data-highlighted:bg-bg-hover data-highlighted:text-text-primary [&_svg]:text-accent"
           >
-            <span className="truncate" title={item.label}>
-              {item.label}
-            </span>
+            <span className="truncate">{item.label}</span>
           </SelectItem>
         ))}
       </SelectContent>

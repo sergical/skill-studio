@@ -6,7 +6,7 @@ You need write access to change files. Removing a managed skill needs its instal
 
 ## Desktop
 
-1. Open **Home** and review **Broken** and **Warnings**. For a problem in the opening YAML block of a skill's `SKILL.md`, open the skill and review the repair shown in its banner before applying it.
+1. Open **Home**. The top card counts broken skills and warnings, and names the skills. For a problem in the opening YAML block of a skill's `SKILL.md`, open the skill and review the repair shown in its banner before applying it.
 2. To take a skill out of use, select **Park**. Find the parked skill and select **Unpark** to put it back.
 3. To remove a supported managed install, copy or fork, use **Remove** on its skill page. Read the confirmation.
 4. To undo a supported install, update, remove or repair, open **Activity → History** and select **Restore** on the matching change.

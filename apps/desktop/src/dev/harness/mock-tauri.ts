@@ -19,10 +19,13 @@ import {
 } from "@skill-studio/lib";
 import type {
   AddSkillOperationEvent,
+  AgentId,
   BackgroundStatus,
   Deployment,
   DiscoverySourceSetting,
+  HarnessesChoice,
   InstalledSkill,
+  PastedSkillCheck,
   ProjectFolder,
   RemoveOutcome,
   SkillEvent,
@@ -39,6 +42,7 @@ import {
   skill,
 } from "./skill-fixture";
 import { mockListingReport } from "./mock-listing";
+import { updateTargetRefusal } from "./scanned-deployment";
 import { mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackChange, mockPackReport } from "./mock-packs";
 
@@ -82,6 +86,11 @@ interface HarnessControl {
   writeSkillMd(path: string, content: string): void;
   /** Holds every later answer `ms` long, like `?latency=<ms>`, without slowing the app's start. */
   setLatency(ms: number): void;
+  /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
+  updateCommandsStarted(): number;
+  /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
+  holdUpdateCommands(): void;
+  releaseUpdateCommands(): void;
 }
 
 declare global {
@@ -110,6 +119,36 @@ const addRequestSchema = z
   })
   .passthrough();
 type AddRequestLike = z.infer<typeof addRequestSchema>;
+
+const pastedDraftSchema = z.object({
+  text: z.string(),
+  name: z.string(),
+  description: z.string(),
+});
+
+/** Mirrors `skill_create::check_draft` for the two problems the Paste tab acts on: the frontmatter
+ * fence wins, else the Name and Description fields fill it. */
+function checkPastedDraft(draft: z.infer<typeof pastedDraftSchema>): PastedSkillCheck {
+  const text = draft.text.replace(/\r\n/g, "\n").replace(/^[\n \t]+/, "");
+  const fence = /^---\n([\s\S]*?)\n---(\n|$)/.exec(text);
+  const field = (key: "name" | "description") =>
+    (fence
+      ? new RegExp(`^${key}:[ \t]*(.+)$`, "m").exec(fence[1])?.[1].trim()
+      : draft[key].trim()) || null;
+  const name = field("name");
+  const description = field("description");
+  const problems = [
+    ...(name ? [] : ["missing required frontmatter field: name"]),
+    ...(description ? [] : ["missing required frontmatter field: description"]),
+  ];
+  return {
+    has_frontmatter: fence !== null,
+    name,
+    description,
+    problems,
+    can_save: !problems.length,
+  };
+}
 
 const SOURCE_KIND_BY_METHOD = {
   dotagents: "dotagents",
@@ -146,7 +185,10 @@ const DISCOVERY_HARNESSES = HARNESS_CATALOG.flatMap((row) =>
 
 /** Installs the mock Tauri IPC layer and returns the control the harness (or the marketing
  * capture page) drives it with. */
-export function installMockTauri(initial: SkillSnapshot): HarnessControl {
+export function installMockTauri(
+  initial: SkillSnapshot,
+  setup: { agents?: string[]; claudeFraction?: number } = {},
+): HarnessControl {
   let currentSnapshot = initial;
   let configuredTokens: string | null = null;
   // Mirrors the event store: newest first, as `list_skill_events` returns it. A remove keeps the
@@ -170,12 +212,17 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
   // `crates/skill-studio-core`, and `get_tracked_projects` reads it back.
   let trackedProjects: TrackedProjects = { added: [ARCHIVED_CLIENT_PROJECT], excluded: [] };
   const discoverySources = new Map<string, boolean>(
-    DISCOVERY_HARNESSES.map((harness) => [harness, true]),
+    DISCOVERY_HARNESSES.map((harness) => [harness, setup.agents?.includes(harness) ?? true]),
   );
   // Mirrors `preferred_editor` in `~/.agents/skill-studio.json` - an app name, a `.app` path,
   // or "$EDITOR", or `null` for the system default. See `skill_editor::EditorChoices`.
   let editorPreference: string | null = null;
   const mcpConnections = new Set<string>();
+  // Mirrors the `harnesses` key of `~/.agents/skill-studio.json`: the welcome screen saves it,
+  // and Settings' agent switches change it.
+  let harnessesChoice: HarnessesChoice | null = null;
+  const detectedAgents = (): AgentId[] =>
+    HARNESS_CATALOG.flatMap(({ id }) => (discoverySources.get(id) ? [id] : []));
   const KNOWN_EDITOR_APPS: EditorOption[] = [
     { app_name: "Cursor", label: "Cursor" },
     { app_name: "Visual Studio Code", label: "Visual Studio Code" },
@@ -388,6 +435,75 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
     return harnessSkillContent.get(path) ?? fallbackSkillContent(name);
   }
 
+  /** SKILL.md paths written through `writeSkillMd`: edits made outside the app, so local edits. */
+  const editedOutsideApp = new Set<string>();
+  const lifecycleTarget = z.object({
+    deployment_id: z.string().nullish(),
+    owner_id: z.string().nullish(),
+  });
+  const expectedFolders = z.array(z.object({ path: z.string(), tree_hash: z.string() }));
+
+  /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
+   * copy, or for an owner its canonical copy before any other. */
+  function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
+    const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
+    if (target.deployment_id) return copies.find((d) => d.id === target.deployment_id);
+    const owned = copies.filter((d) => d.owner_id === target.owner_id);
+    return owned.find((d) => d.backing.kind === "canonical") ?? owned[0];
+  }
+
+  /** `path`'s folder as the edit check reports it; its SKILL.md stands in for the tree hash. */
+  function checkedFolder(path: string) {
+    return { path, tree_hash: skillMdOnDisk(`${path}/SKILL.md`) };
+  }
+
+  /**
+   * The folders an update of `copy` replaces, as the core's `update_replaced_folders` names them:
+   * its own, each real copy of the skill in an agent's folder of the same scope, and for
+   * dotagents every other dotagents skill of that scope, since one install rewrites them all.
+   */
+  function replacedFolders(name: string, copy: Deployment): string[] {
+    const inScope = (other: Deployment) =>
+      other.scope === copy.scope && (other.project_path ?? null) === (copy.project_path ?? null);
+    const folders = [copy.path];
+    if (copy.owner_kind !== "skills-sh" && copy.owner_kind !== "dotagents") return folders;
+    for (const skill of currentSnapshot.skills) {
+      for (const other of skill.deployments) {
+        if (other === copy || !inScope(other) || other.is_symlink || other.plugin) continue;
+        const agentCopy = skill.name === name && other.destination === "per-harness";
+        const sibling =
+          copy.owner_kind === "dotagents" &&
+          skill.name !== name &&
+          other.owner_kind === "dotagents" &&
+          other.destination === "universal";
+        if (agentCopy || sibling) folders.push(other.path);
+      }
+    }
+    return [...new Set(folders)];
+  }
+
+  /**
+   * Why Update leaves `copy` alone, or null: the caller's edit check did not report a folder the
+   * update replaces, or one changed since (core `refuse_changed_folders`).
+   */
+  function changedSinceChecked(
+    name: string,
+    copy: Deployment,
+    approved: z.infer<typeof expectedFolders>,
+  ): string | null {
+    const hashWhenChecked = new Map(approved.map((folder) => [folder.path, folder.tree_hash]));
+    for (const path of replacedFolders(name, copy)) {
+      const seen = hashWhenChecked.get(path);
+      if (seen === undefined) {
+        return `${name} was left as it is: ${path} was not checked before the update was confirmed`;
+      }
+      if (seen !== checkedFolder(path).tree_hash) {
+        return `${name} was left as it is: ${path} changed after the update was confirmed`;
+      }
+    }
+    return null;
+  }
+
   function updateSkill(
     name: string,
     transform: (item: InstalledSkill) => InstalledSkill,
@@ -537,9 +653,15 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
   mockWindows("main");
   // `?latency=<ms>` holds every answer that long, so busy states show as they do with real disk work.
   let latency = Number(new URLSearchParams(location.search).get("latency") ?? 0);
+  /** "Update all" batches asked to stop; like the real op, a stop sent before its batch starts still applies. */
+  const stoppedBatches = new Set<string>();
+  let updateCommandsStarted = 0;
+  let commandGate: { promise: Promise<void>; release: () => void } | null = null;
   mockIPC(
     async (command, rawPayload) => {
-      if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency));
+      // A Stop lands at once, so it takes effect after the step the batch is on.
+      if (latency > 0 && command !== "cancel_update_all")
+        await new Promise((resolve) => setTimeout(resolve, latency));
       const payload = isObjectInvokeArgs(rawPayload) ? rawPayload : {};
       switch (command) {
         case "check_skill_updates_now":
@@ -628,10 +750,20 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
             })),
           };
         case "get_harnesses_choice":
-          return null;
-        case "set_harness_enabled":
-          return { kept: [], search_project_folders: true, saved_at: new Date().toISOString() };
+          return harnessesChoice;
+        case "set_harness_enabled": {
+          const { id, enabled } = z.object({ id: z.string(), enabled: z.boolean() }).parse(payload);
+          const kept = (harnessesChoice?.kept ?? detectedAgents()).filter((other) => other !== id);
+          harnessesChoice = {
+            search_project_folders: true,
+            ...harnessesChoice,
+            kept: enabled ? [...kept, id] : kept,
+            saved_at: new Date().toISOString(),
+          };
+          return harnessesChoice;
+        }
         case "save_harnesses_choice":
+          harnessesChoice = z.object({ choice: z.custom<HarnessesChoice>() }).parse(payload).choice;
           return undefined;
         case "get_mcp_connections":
           return [...mcpConnections];
@@ -721,7 +853,7 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
           return {
             dotagents_installed: true,
             has_skill_lock: true,
-            installed_harnesses: ["claude-code", "codex", "opencode", "pi", "cursor"],
+            installed_harnesses: detectedAgents(),
             claude_reads_shared_folder: false,
           };
         case "list_github_skills":
@@ -746,8 +878,35 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
             skills: [{ name: "frontend-design", path: "frontend-design" }],
             truncated: false,
           };
-        case "update_plugin":
+        case "update_plugin": {
+          // Clears this install's update from every skill the plugin ships, as the next scan does.
+          const request = z
+            .object({
+              pluginId: z.string(),
+              scope: z.string(),
+              projectPath: z.string().nullish(),
+            })
+            .parse(payload);
+          const ownerId = `plugin:${request.pluginId}`;
+          const isThisInstall = (owner: InstalledSkill["update_owners"][number]) =>
+            owner.owner_id === ownerId &&
+            (owner.plugin_scope ?? "user") === request.scope &&
+            (owner.plugin_project_path ?? null) === (request.projectPath ?? null);
+          await publish({
+            ...currentSnapshot,
+            skills: currentSnapshot.skills.map((item) => {
+              if (!item.update_owners.some(isThisInstall)) return item;
+              const owners = item.update_owners.filter((owner) => !isThisInstall(owner));
+              return {
+                ...item,
+                has_update: owners.length > 0,
+                update_owner_ids: [...new Set(owners.map((owner) => owner.owner_id))],
+                update_owners: owners,
+              };
+            }),
+          });
           return { outcome: "updated", message: null };
+        }
         case "set_plugin_enabled":
         case "uninstall_plugin":
           return undefined;
@@ -773,7 +932,15 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
               codex_max_context_tokens: z.number().nullish(),
             })
             .parse(payload.request);
-          return mockListingReport(currentSnapshot, request, configuredTokens);
+          return mockListingReport(
+            currentSnapshot,
+            {
+              ...request,
+              claude_budget_fraction: request.claude_budget_fraction ?? setup.claudeFraction,
+            },
+            configuredTokens,
+            setup.agents,
+          );
         }
         case "save_listing_setting": {
           const { value } = z
@@ -1005,8 +1172,22 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
           return targets.map(() => ({ error: null }));
         }
         case "skill_local_edits": {
-          const targets = z.array(z.unknown()).parse(payload.targets);
-          return targets.map(() => ({ edited: false, checked: true }));
+          // Only a Global skills.sh copy can be compared with what was installed, as in
+          // skill_local_edits.rs; every copy still reports the folders its update replaces.
+          return z
+            .array(lifecycleTarget)
+            .parse(payload.targets)
+            .map((target) => {
+              const name = skillNameForTarget(target);
+              const copy = updateCopy(target, name);
+              if (!copy) return { edited: false, checked: false, folders: [] };
+              const checked = copy.owner_kind === "skills-sh" && copy.scope === "global";
+              return {
+                edited: checked && editedOutsideApp.has(`${copy.path}/SKILL.md`),
+                checked,
+                folders: replacedFolders(name, copy).map(checkedFolder),
+              };
+            });
         }
         case "park_skills":
         case "unpark_skills": {
@@ -1055,11 +1236,15 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
           } satisfies RemoveOutcome;
         }
         case "update_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
+          const target = lifecycleTarget.parse(payload.target);
+          const approved = expectedFolders.parse(payload.approvedFolders);
           const name = skillNameForTarget(target);
-          const deployment = currentSnapshot.skills.find((s) => s.name === name)?.deployments[0];
+          const deployment = updateCopy(target, name);
+          if (!deployment) {
+            throw new Error(`Update refused: no copy of ${name} matches ${JSON.stringify(target)}`);
+          }
+          const changed = changedSinceChecked(name, deployment, approved);
+          if (changed) throw new Error(changed);
           await updateSkill(name, (item) => ({
             ...item,
             has_update: false,
@@ -1071,46 +1256,152 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
           return {
             event_id: `fixture-update-${name}`,
             skill: name,
-            deployment_path: deployment?.path ?? `${HARNESS_HOME}/.agents/skills/${name}`,
+            deployment_path: deployment.path,
             tree_hash_before: "fixture-before",
             tree_hash_after: "fixture-after",
           };
         }
         case "update_all_skills": {
-          const targets = z
-            .array(
-              z.object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() }),
-            )
-            .parse(payload.targets);
+          const targets = z.array(lifecycleTarget).parse(payload.targets);
+          const approved = expectedFolders.parse(payload.approvedFolders);
+          const batchId = z.string().nullish().parse(payload.batchId);
           const skillsByName = new Map(currentSnapshot.skills.map((s) => [s.name, s]));
-          const items = [];
+          // One run per target owner, as the real updater resolves each target to its owner's
+          // copy (`resolve_lifecycle_target`): a target that names no copy is refused, and so is
+          // one the desktop would not resolve (`updateTargetRefusal`) or a copy whose owner kind
+          // has no updater, before any command starts (commands.rs `build_update_request`). The copy's own owner kind picks the package manager, since
+          // one skill can be installed by skills.sh in one scope and dotagents in another.
+          interface UpdateRun {
+            name: string;
+            ownerId: string | null;
+            method: string | undefined;
+            scope: string;
+            path: string;
+            copy: Deployment;
+          }
+          const items: { skill: string; outcome: Record<string, string> | null }[] = [];
+          const errors: Record<string, string> = {};
+          const runs: UpdateRun[] = [];
+          let finished = 0;
+          const progress = (skillName: string) =>
+            emit("skills://update-all-progress", {
+              done: ++finished,
+              total: targets.length,
+              skill_name: skillName,
+            });
           for (const target of targets) {
             const name = skillNameForTarget(target);
-            const deployment = skillsByName.get(name)?.deployments[0];
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- fixture applies each update sequentially, mirroring the real op's per-request loop
-            await updateSkill(name, (item) => ({
-              ...item,
-              has_update: false,
-              update_owner_ids: [],
-              update_owners: [],
-              update_commit: null,
-              update_commit_at: null,
-            }));
-            items.push({
-              skill: name,
-              outcome: {
-                event_id: `fixture-update-${name}`,
-                skill: name,
-                deployment_path: deployment?.path ?? `${HARNESS_HOME}/.agents/skills/${name}`,
-                tree_hash_before: "fixture-before",
-                tree_hash_after: "fixture-after",
-              },
+            const skillItem = skillsByName.get(name);
+            const copy = skillItem && updateCopy(target, name);
+            const method = copy?.owner_kind;
+            const refusal =
+              copy &&
+              (updateTargetRefusal(copy, name, target.owner_id) ??
+                changedSinceChecked(name, copy, approved));
+            if (!copy || refusal || (method !== "skills-sh" && method !== "dotagents")) {
+              errors[name] = !copy
+                ? `Update refused: no copy of ${name} matches ${JSON.stringify(target)}`
+                : (refusal ?? "Update is not available for this deployment owner");
+              items.push({ skill: name, outcome: null });
+              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in target order, as the real op does
+              await progress(name);
+              continue;
+            }
+            runs.push({
+              name,
+              ownerId: target.owner_id ?? copy.owner_id ?? null,
+              method,
+              scope: copy.project_path ?? "global",
+              path: copy.path,
+              copy,
             });
           }
-          return { items, errors: {}, not_run: [] };
+          // One command per run, as the real updater sends: consecutive skills.sh owners of one
+          // scope share one `npx skills update`, and one `dotagents install` refreshes every
+          // dotagents owner of its scope. Stop lets the running command finish and starts no other.
+          const commandFrom = (start: number, done: ReadonlySet<UpdateRun>): UpdateRun[] => {
+            const first = runs[start];
+            const fits = (run: UpdateRun) =>
+              !done.has(run) && run.method === first.method && run.scope === first.scope;
+            if (first.method === "dotagents") return runs.slice(start).filter(fits);
+            if (first.method !== "skills-sh") return [first];
+            const command = [first];
+            for (const next of runs.slice(start + 1)) {
+              if (!fits(next)) break;
+              command.push(next);
+            }
+            return command;
+          };
+          const notRun: string[] = [];
+          const done = new Set<UpdateRun>();
+          for (const [index, run] of runs.entries()) {
+            if (done.has(run)) continue;
+            if (batchId && stoppedBatches.has(batchId)) {
+              notRun.push(run.name);
+              continue;
+            }
+            // Checked again right before the command, as the core does: a copy that changed
+            // since is left out, and a dotagents install does not run at all.
+            const planned = commandFrom(index, done);
+            const changed = planned.flatMap((run) => {
+              const why = changedSinceChecked(run.name, run.copy, approved);
+              return why ? [{ run, why }] : [];
+            });
+            const refused =
+              changed.length > 0 && run.method === "dotagents"
+                ? planned.map((member) => ({ run: member, why: changed[0].why }))
+                : changed;
+            for (const { run: left, why } of refused) {
+              done.add(left);
+              errors[left.name] = why;
+              items.push({ skill: left.name, outcome: null });
+              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in order, as the real op does
+              await progress(left.name);
+            }
+            const command = planned.filter((member) => !done.has(member));
+            if (command.length === 0) continue;
+            updateCommandsStarted += 1;
+            // Each command takes one answer's latency, so a running batch stays on screen.
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- fixture runs each command in turn, mirroring the real op's loop
+            if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency));
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- as above
+            if (commandGate) await commandGate.promise;
+            for (const updated of command) {
+              done.add(updated);
+              // Clears only this owner's badge, as `clear_update_flag` does.
+              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- as above
+              await updateSkill(updated.name, (item) => {
+                const owners = item.update_owner_ids.filter((id) => id !== updated.ownerId);
+                return {
+                  ...item,
+                  has_update: owners.length > 0,
+                  update_owner_ids: owners,
+                  update_owners: item.update_owners.filter(
+                    (owner) => owner.owner_id !== updated.ownerId,
+                  ),
+                  update_commit: owners.length > 0 ? item.update_commit : null,
+                  update_commit_at: owners.length > 0 ? item.update_commit_at : null,
+                };
+              });
+              items.push({
+                skill: updated.name,
+                outcome: {
+                  event_id: `fixture-update-${updated.name}-${updated.scope}`,
+                  skill: updated.name,
+                  deployment_path: updated.path,
+                  tree_hash_before: "fixture-before",
+                  tree_hash_after: "fixture-after",
+                },
+              });
+              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- as above
+              await progress(updated.name);
+            }
+          }
+          return { items, errors, not_run: notRun };
         }
 
         case "cancel_update_all":
+          stoppedBatches.add(z.string().parse(payload.batchId));
           return null;
 
         case "fork_skill": {
@@ -1142,6 +1433,47 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
         case "add_skill": {
           const request = addRequestSchema.parse(payload.request);
           return (await addSkills(request))[0];
+        }
+        case "check_pasted_skill":
+          return checkPastedDraft(pastedDraftSchema.parse(payload.draft));
+        case "create_pasted_skill": {
+          const draft = pastedDraftSchema.parse(
+            z.object({ draft: z.unknown() }).parse(payload.request).draft,
+          );
+          const check = checkPastedDraft(draft);
+          if (!check.can_save || !check.name || !check.description) {
+            throw new Error(`Cannot save this skill: ${check.problems[0]}`);
+          }
+          const name = check.name;
+          if (currentSnapshot.skills.some((item) => item.name === name)) {
+            throw new Error(
+              "a copy already exists at this destination; install does not overwrite one",
+            );
+          }
+          const added = buildAddedSkill(
+            {
+              scope: "global",
+              method: "copy",
+              source: { kind: "local", skillName: name, repo: null, url: null },
+            },
+            name,
+            check.description,
+          );
+          const text = draft.text.trim();
+          harnessSkillContent.set(
+            `${HARNESS_HOME}/.agents/skills/${name}/SKILL.md`,
+            check.has_frontmatter
+              ? `${text}\n`
+              : `---\nname: ${name}\ndescription: ${check.description}\n---\n\n${text}\n`,
+          );
+          await publish({ ...currentSnapshot, skills: [...currentSnapshot.skills, added] });
+          return {
+            name,
+            tool: "copy",
+            command: "ops::install (copy)",
+            deployments_created: added.deployments.map((entry) => entry.path),
+            warning: null,
+          };
         }
         case "start_add_skill_operation":
         case "start_add_skills_operation": {
@@ -1308,9 +1640,22 @@ export function installMockTauri(initial: SkillSnapshot): HarnessControl {
     },
     writeSkillMd: (path, content) => {
       harnessSkillContent.set(path, content);
+      editedOutsideApp.add(path);
     },
     setLatency: (ms) => {
       latency = ms;
+    },
+    updateCommandsStarted: () => updateCommandsStarted,
+    holdUpdateCommands: () => {
+      let release = () => {};
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      commandGate = { promise, release };
+    },
+    releaseUpdateCommands: () => {
+      commandGate?.release();
+      commandGate = null;
     },
   };
 }

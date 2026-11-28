@@ -487,6 +487,7 @@ pub fn pack_switch_source(
                     files: Vec::new(),
                     source: Some(step.source.clone()),
                     ref_pin: None,
+                    expected_folders: None,
                 };
                 crate::ops_update::update_from_source(rt, ctx, &request, &req.to)
                     .map(|outcome| outcome.event_id)
@@ -718,6 +719,7 @@ fn update_by_scope(
                 files: Vec::new(),
                 source: Some(steps[i].source.clone()),
                 ref_pin: None,
+                expected_folders: None,
             })
             .collect();
         let batch = crate::ops_update::update_all_with_request_index(

@@ -6,7 +6,7 @@ Have Node and `npx` for the installer and Git access to the source. For a privat
 
 ## Desktop
 
-In **Packs**, select **Add from a repo**. Enter the repo, select the skills and agents, pick Global or a project, then install with skills.sh. Return to **Packs** and open the source row to check the skills. For a pack you already have, **Check upstream** can offer **Add N new**.
+In **Packs**, select **Add from a repo**. Enter the repo, select the skills and agents, pick Global or a project, then install with skills.sh. Return to **Packs** and check the skill count on the source row. For a pack you already have, **Check upstream** can offer **Add N new**.
 
 ## CLI
 
