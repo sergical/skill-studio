@@ -134,6 +134,9 @@ struct DotagentsPlan {
     parked_folders_to_keep_absent: Vec<PathBuf>,
     /// `agents.toml` as read, written back when the install fails.
     original_config: String,
+    /// `agents.toml` and `agents.lock` as they were when the folders this
+    /// install rewrites were listed.
+    files_when_listed: DotagentsFiles,
     /// The edited `agents.toml` text to write once the row is recorded;
     /// `None` when no new ref is pinned.
     edited_config: Option<String>,
@@ -219,6 +222,7 @@ fn plan_dotagents_update(
         dir,
         declared,
         parked_folders_to_keep_absent: Vec::new(),
+        files_when_listed: read_dotagents_files(rt, &req.scope),
         original_config: text,
         edited_config: pinned.map(|()| doc.to_string()),
     })
@@ -692,6 +696,20 @@ fn update_write(
         InstallMethod::Dotagents | InstallMethod::SkillsSh => {
             refuse_changed()?;
             if let Some(plan) = dotagents {
+                // The install reads these files again. If they changed, it
+                // rewrites folders that were neither listed nor backed up.
+                if req.expected_folders.is_some()
+                    && read_dotagents_files(rt, &req.scope) != plan.files_when_listed
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::StaleProposal,
+                        format!(
+                            "{} was left as it is: agents.toml or agents.lock changed while the update was being prepared",
+                            req.skill.0
+                        ),
+                    )
+                    .at(&plan.config));
+                }
                 if let Some(text) = &plan.edited_config {
                     // `plan.config` is already the file a link resolves to,
                     // so a linked `agents.toml` keeps its link.
@@ -770,6 +788,8 @@ pub(crate) fn update_from_source(
 enum UpdateStage<'a> {
     /// `agents.toml` was read and checked; nothing is written yet.
     DotagentsPlanned(&'a DotagentsPlan),
+    /// The write just returned; nothing else has run since.
+    ToolReturned,
     /// The update succeeded and its row is done; the lease is not released yet.
     Written,
 }
@@ -1021,6 +1041,9 @@ fn update_body(
         prepared.dotagents.as_ref(),
         &prepared.siblings,
     );
+    if written.is_ok() {
+        on_stage(UpdateStage::ToolReturned);
+    }
     let outcome = finish_update(rt, &mut session, req, prepared, written)?;
     on_stage(UpdateStage::Written);
     session.finish(rt, ctx);
@@ -2092,17 +2115,17 @@ fn update_all_body(
                         &plan.declared,
                     );
                 }
-                // Under the lease, right after the write: a request that
-                // reuses this install later writes nothing and records nothing.
-                UpdateStage::Written => {
-                    record_batch_writes(rt, req, &mut batch_wrote);
-                    if is_dotagents {
-                        snapshot = Some((
-                            hash_after_install(rt, &req.scope, &hashes_before),
-                            read_dotagents_files(rt, &req.scope),
-                        ));
-                    }
+                // First thing after the tool returns, under the lease. A
+                // request that reuses this install later writes nothing and
+                // records nothing.
+                UpdateStage::ToolReturned => record_batch_writes(rt, req, &mut batch_wrote),
+                UpdateStage::Written if is_dotagents => {
+                    snapshot = Some((
+                        hash_after_install(rt, &req.scope, &hashes_before),
+                        read_dotagents_files(rt, &req.scope),
+                    ));
                 }
+                UpdateStage::Written => {}
             });
             // Any other write in the scope (another method, a failed or pinned
             // install) may have changed what the cached install left behind.

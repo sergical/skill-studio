@@ -3416,32 +3416,68 @@ fn update_all_does_not_take_an_edit_made_during_the_batch_for_its_own_write() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Hands out ids like `FakeIds`, and writes `file` when the second one is
-/// asked for: after an update's first check, and before its write.
-struct WriteOnTheSecondId {
+/// Hands out ids like `FakeIds`, and writes `text` to `file` when id number
+/// `on` (from 0) is asked for: a save that lands while an update is under way.
+struct WriteOnAnId {
     ids: FakeIds,
     asked: std::sync::atomic::AtomicUsize,
+    on: usize,
     file: PathBuf,
+    text: String,
 }
 
-impl WriteOnTheSecondId {
-    fn port(file: &std::path::Path) -> Arc<Self> {
-        Arc::new(WriteOnTheSecondId {
+impl WriteOnAnId {
+    fn port(on: usize, file: &std::path::Path, text: &str) -> Arc<Self> {
+        Arc::new(WriteOnAnId {
             ids: FakeIds::default(),
             asked: std::sync::atomic::AtomicUsize::new(0),
+            on,
             file: file.to_path_buf(),
+            text: text.to_string(),
         })
     }
 }
 
-impl skill_studio_core::ports::IdSource for WriteOnTheSecondId {
+impl skill_studio_core::ports::IdSource for WriteOnAnId {
     fn next_event_id(&self) -> skill_studio_core::identity::EventId {
-        if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+        if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == self.on {
             std::fs::create_dir_all(self.file.parent().unwrap()).unwrap();
-            std::fs::write(&self.file, "my edit").unwrap();
+            std::fs::write(&self.file, &self.text).unwrap();
         }
         self.ids.next_event_id()
     }
+}
+
+/// Flow: a confirmed dotagents update in a project. Between listing the
+/// folders the install rewrites and starting it, `agents.toml` gains another
+/// skill, as a branch switch does. Expectation: no install; the newly
+/// declared skill's folder is untouched. Failure: the install reads the new
+/// file and rewrites a folder that was neither compared nor backed up.
+#[test]
+fn a_dotagents_install_does_not_run_when_agents_toml_changed_after_its_folders_were_listed() {
+    let home = unique_temp_dir("update_dotagents_confirmed_manifest_changed");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["delta", "other", "extra"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let request = confirmed_request(&rt, "other", InstallMethod::Dotagents);
+    // The update's own id is asked for right after `agents.toml` is read.
+    rt.ports.ids = WriteOnAnId::port(
+        0,
+        &home.join(".agents/agents.toml"),
+        &format!("{DECLARED_TOML}\n[[skills]]\nname = \"extra\"\nsource = \"o/r\"\n"),
+    );
+
+    let error = ops::update(&rt, &ctx(), &request).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::StaleProposal);
+    assert_eq!(spawner.recorded.lock().unwrap().len(), 0);
+    let extra = std::fs::read_to_string(dir_of(&home, "extra").join("SKILL.md")).unwrap();
+    assert!(extra.contains("Body at v1"), "{extra}");
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: Update all on two skills.sh skills, which share one `npx skills
@@ -3463,7 +3499,7 @@ fn update_all_leaves_out_a_skill_changed_while_the_rest_of_the_batch_was_prepare
         let requests =
             ["one", "two"].map(|skill| confirmed_request(&rt, skill, InstallMethod::SkillsSh));
         let file = home.join(written);
-        rt.ports.ids = WriteOnTheSecondId::port(&file);
+        rt.ports.ids = WriteOnAnId::port(1, &file, "my edit");
 
         let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
 
@@ -3507,7 +3543,7 @@ fn a_copy_update_does_not_swap_over_an_edit_saved_while_its_files_were_staged() 
         ..copy_request("delta", "v2")
     };
     let edited = dir_of(&home, "delta").join("SKILL.md");
-    rt.ports.ids = WriteOnTheSecondId::port(&edited);
+    rt.ports.ids = WriteOnAnId::port(1, &edited, "my edit");
 
     let error = ops::update(&rt, &ctx(), &request).unwrap_err();
 
