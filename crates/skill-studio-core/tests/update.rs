@@ -3528,8 +3528,33 @@ fn update_all_leaves_out_a_skill_changed_while_the_rest_of_the_batch_was_prepare
     }
 }
 
+/// Saves an edit to `edited` once the update's new files are staged beside
+/// the skill, and never cancels.
+struct SaveWhenTheNewFilesAreStaged {
+    skills_root: PathBuf,
+    edited: PathBuf,
+    saved: std::sync::atomic::AtomicBool,
+}
+
+impl CancelToken for SaveWhenTheNewFilesAreStaged {
+    fn is_cancelled(&self) -> bool {
+        let staged = std::fs::read_dir(&self.skills_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                std::fs::read_to_string(entry.path().join("SKILL.md"))
+                    .is_ok_and(|text| text.contains("Body at v2"))
+            });
+        if staged && !self.saved.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::fs::write(&self.edited, "my edit").unwrap();
+        }
+        false
+    }
+}
+
 /// Flow: a confirmed update that Skill Studio writes itself (`Copy`): the
-/// new files are staged, then swapped in. The user saves an edit while they
+/// new files are staged, then swapped in. The user saves an edit once they
 /// are staged. Expectation: no swap; the edit stays. Failure: the folder
 /// was last checked before staging, so the swap replaces the edit.
 #[test]
@@ -3537,17 +3562,62 @@ fn a_copy_update_does_not_swap_over_an_edit_saved_while_its_files_were_staged() 
     let home = unique_temp_dir("update_copy_confirmed_late_edit");
     std::fs::create_dir_all(&home).unwrap();
     seed_installed_skill(&home, "delta", "v1");
-    let mut rt = runtime_for(&home, "v2");
+    let rt = runtime_for(&home, "v2");
     let request = UpdateRequest {
         expected_folders: confirmed_request(&rt, "delta", InstallMethod::Copy).expected_folders,
         ..copy_request("delta", "v2")
     };
     let edited = dir_of(&home, "delta").join("SKILL.md");
-    rt.ports.ids = WriteOnAnId::port(1, &edited, "my edit");
+    let mut context = ctx();
+    context.cancel = Arc::new(SaveWhenTheNewFilesAreStaged {
+        skills_root: home.join(UNIVERSAL_ROOT_RELATIVE),
+        edited: edited.clone(),
+        saved: std::sync::atomic::AtomicBool::new(false),
+    });
 
-    let error = ops::update(&rt, &ctx(), &request).unwrap_err();
+    let error = ops::update(&rt, &context, &request).unwrap_err();
 
     assert_eq!(error.code, ErrorCode::StaleProposal);
     assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Update all in a scope where `dotagents sync` adopted a skills.sh
+/// skill, so `agents.toml` declares it too: two skills.sh skills and one
+/// dotagents skill, in either order. The skills.sh update and the install
+/// both rewrite the adopted folder. Expectation: everything updates.
+/// Failure: the later step reads the batch's own write as an edit and the
+/// user sees "changed after the update was confirmed" with nothing edited.
+#[test]
+fn update_all_updates_a_skills_sh_skill_that_dotagents_also_declares_and_the_dotagents_skill() {
+    for dotagents_first in [false, true] {
+        let home = unique_temp_dir("update_all_confirmed_adopted");
+        std::fs::create_dir_all(&home).unwrap();
+        for skill in ["one", "two", "other"] {
+            seed_installed_skill(&home, skill, "v1");
+        }
+        seed_dotagents_files(
+            &home,
+            "version = 1\n\n[[skills]]\nname = \"one\"\nsource = \"path:skills/one\"\n\n[[skills]]\nname = \"other\"\nsource = \"o/r\"\n",
+        );
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let mut requests = vec![
+            confirmed_request(&rt, "one", InstallMethod::SkillsSh),
+            confirmed_request(&rt, "two", InstallMethod::SkillsSh),
+            confirmed_request(&rt, "other", InstallMethod::Dotagents),
+        ];
+        if dotagents_first {
+            requests.rotate_right(1);
+        }
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert!(
+            outcome.errors.is_empty(),
+            "dotagents first: {dotagents_first}: {:?}",
+            outcome.errors
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
 }

@@ -491,12 +491,13 @@ export function installMockTauri(
     copy: Deployment,
     approved: z.infer<typeof expectedFolders>,
   ): string | null {
+    const hashWhenChecked = new Map(approved.map((folder) => [folder.path, folder.tree_hash]));
     for (const path of replacedFolders(name, copy)) {
-      const seen = approved.find((folder) => folder.path === path);
-      if (!seen) {
+      const seen = hashWhenChecked.get(path);
+      if (seen === undefined) {
         return `${name} was left as it is: ${path} was not checked before the update was confirmed`;
       }
-      if (seen.tree_hash !== checkedFolder(path).tree_hash) {
+      if (seen !== checkedFolder(path).tree_hash) {
         return `${name} was left as it is: ${path} changed after the update was confirmed`;
       }
     }
