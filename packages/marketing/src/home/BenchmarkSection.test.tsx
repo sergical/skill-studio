@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import rawData from "../data/agent-benchmark.json";
 import { BenchmarkSection } from "./BenchmarkSection";
+import { benchSummary, type BenchData, type BenchTask } from "./benchmark-summary";
 
 /** Each bar row's observer callback, so the test can deliver a queued entry late. */
 let observed: { callback: IntersectionObserverCallback; target: Element }[] = [];
@@ -116,6 +119,28 @@ it("grows the bars to their final values once they scroll into view", () => {
   act(runFrames);
 
   expect(barTexts(container)).toEqual(final);
+});
+
+it("shows the picked task’s times after a click and immediately after an arrow key", async () => {
+  const user = userEvent.setup();
+  const { getByRole, getAllByRole } = render(<BenchmarkSection />);
+  function expectTimes(task: BenchTask) {
+    // SAFETY: the benchmark report generator writes this JSON in the BenchData shape.
+    const summary = benchSummary(rawData as BenchData, task);
+    if (!summary) throw new Error(`No benchmark readings for ${task}`);
+    const chart = within(getAllByRole("img")[0]);
+    for (const { seconds } of [summary.byHand, summary.studio]) {
+      expect(chart.queryAllByText(`${Math.round(seconds)} s`).length).toBeGreaterThan(0);
+    }
+  }
+
+  await user.click(getByRole("radio", { name: "Pack update" }));
+  act(scrollIntoView);
+  act(runFrames);
+  expectTimes("update");
+
+  await user.keyboard("{ArrowRight}");
+  expectTimes("share");
 });
 
 it("shows the final values and does not start again when an entry queued before reduced motion arrives after it", () => {

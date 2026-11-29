@@ -3,9 +3,9 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, Copy } from "lucide-react";
 
 import { AgentIcon } from "../../AgentIcon";
-import { homeSectionStyles } from "../HomeSection.stylex";
+import { homeSectionStyles, homeSpacing } from "../HomeSection.stylex";
 import { useCopyFlash } from "../useCopyFlash";
-import { siteTokens } from "../../SiteTheme.stylex";
+import { siteTokens, siteType } from "../../SiteTheme.stylex";
 import {
   CONTEXT_WINDOWS,
   ESTIMATE_NOTE,
@@ -116,12 +116,12 @@ export function KineticCalculator() {
 
   return (
     <>
-      <h2 {...stylex.props(homeSectionStyles.title, styles.calcTitle)}>How many skills fit?</h2>
-      <p {...stylex.props(styles.calcLede)}>
+      <h2 {...stylex.props(homeSectionStyles.title)}>How many skills fit?</h2>
+      <p {...stylex.props(homeSectionStyles.intro, styles.calcLede)}>
         Claude Code and Codex give the model a list of your skills, and the list has a size limit.
         Change the window or the budget and watch which skills keep their description.
       </p>
-      <div {...stylex.props(styles.calc)}>
+      <div {...stylex.props(homeSectionStyles.cardColumns)}>
         <div {...stylex.props(styles.panel)}>
           <Segmented
             label="Agent"
@@ -238,38 +238,24 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
     width: 1,
   },
-  calcTitle: { marginBottom: 14 },
-  calcLede: {
-    color: siteTokens.muted,
-    fontSize: 17,
-    lineHeight: 1.6,
-    margin: "0 0 36px",
-    maxWidth: "58ch",
-    textWrap: "pretty",
-  },
-  calc: {
-    display: "grid",
-    gap: 20,
-    gridTemplateColumns: "340px minmax(0, 1fr)",
-    "@media (max-width: 900px)": { gridTemplateColumns: "minmax(0, 1fr)" },
-  },
+  calcLede: { marginBottom: homeSpacing.contentGap },
   panel: {
     backgroundColor: siteTokens.surface,
     borderRadius: 16,
-    boxShadow: `0 0 0 1px ${siteTokens.border}`,
+    border: `1px solid ${siteTokens.border}`,
     display: "flex",
     flexDirection: "column",
-    gap: 18,
-    padding: 20,
+    gap: homeSpacing.panelStackGap,
+    padding: homeSpacing.panelInset,
   },
   stage: {
     borderRadius: 16,
-    boxShadow: `0 0 0 1px ${siteTokens.border}`,
+    border: `1px solid ${siteTokens.border}`,
     display: "flex",
     flexDirection: "column",
-    gap: 18,
+    gap: homeSpacing.panelStackGap,
     minWidth: 0,
-    padding: "22px 22px 18px",
+    padding: homeSpacing.panelInset,
   },
   headline: { alignItems: "flex-end", display: "flex", flexWrap: "wrap", gap: "6px 14px" },
   bigNumber: {
@@ -313,7 +299,7 @@ const styles = stylex.create({
   },
   bigLabel: {
     color: siteTokens.muted,
-    fontSize: 15,
+    fontSize: siteType.body,
     fontWeight: 560,
     lineHeight: 1.3,
     paddingBottom: 6,
@@ -326,7 +312,7 @@ const styles = stylex.create({
     boxShadow: `inset 0 0 0 1px ${siteTokens.border}`,
     color: siteTokens.muted,
     display: "inline-flex",
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontVariantNumeric: "tabular-nums",
     gap: 6,
     height: 28,
@@ -373,7 +359,7 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "flex",
     flexWrap: "wrap",
-    fontSize: 12,
+    fontSize: siteType.caption,
     gap: "6px 16px",
     listStyle: "none",
     margin: 0,
@@ -381,7 +367,13 @@ const styles = stylex.create({
   },
   legendItem: { alignItems: "center", display: "inline-flex", gap: 6 },
   key: { borderRadius: 3, display: "inline-block", height: 10, width: 10 },
-  note: { color: siteTokens.muted, fontSize: 12.5, lineHeight: 1.5, margin: 0, maxWidth: "68ch" },
+  note: {
+    color: siteTokens.muted,
+    fontSize: siteType.note,
+    lineHeight: 1.5,
+    margin: 0,
+    maxWidth: "68ch",
+  },
   ctaBar: {
     alignItems: "center",
     borderTopColor: siteTokens.border,
@@ -396,7 +388,7 @@ const styles = stylex.create({
   },
   ctaLabel: {
     color: siteTokens.text,
-    fontSize: 13.5,
+    fontSize: siteType.label,
     fontWeight: 600,
     whiteSpace: "nowrap",
   },
@@ -434,7 +426,7 @@ const styles = stylex.create({
     color: siteTokens.success,
   },
   cmdText: {
-    fontSize: 12.5,
+    fontSize: siteType.note,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",

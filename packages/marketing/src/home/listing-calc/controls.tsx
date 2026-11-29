@@ -14,7 +14,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { Info } from "lucide-react";
 
-import { siteTokens } from "../../SiteTheme.stylex";
+import { siteTokens, siteType } from "../../SiteTheme.stylex";
 
 const HOVER = "@media (hover: hover) and (pointer: fine)";
 const SETTLE = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -187,7 +187,7 @@ export function Segmented<T extends string | number>({
   label: string;
   options: ReadonlyArray<Option<T>>;
   value: T;
-  onChange: (value: T) => void;
+  onChange: (value: T, viaKeyboard: boolean) => void;
   sliding?: boolean;
   size?: "regular" | "compact";
   /** Give every option the same width (Claude Code / Codex agent switch). */
@@ -196,25 +196,28 @@ export function Segmented<T extends string | number>({
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const highlight = useRef<HTMLSpanElement>(null);
   const viaKeyboard = useRef(false);
-  const [ready, setReady] = useState(false);
+  const placed = useRef(false);
   const index = options.findIndex((option) => option.value === value);
 
   useLayoutEffect(() => {
     const el = refs.current[index];
     const mark = highlight.current;
     if (!sliding || !el || !mark) return;
-    // A pointer choice slides; an arrow key lands at once.
-    mark.style.transition = viaKeyboard.current ? "none" : "";
+    const place = (slide: boolean) => {
+      mark.style.transition = slide ? "" : "none";
+      mark.style.width = `${el.offsetWidth}px`;
+      mark.style.height = `${el.offsetHeight}px`;
+      mark.style.transform = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
+    };
+    // A pointer choice slides; the first placement and an arrow key land at once.
+    place(placed.current && !viaKeyboard.current);
+    placed.current = true;
     viaKeyboard.current = false;
-    mark.style.width = `${el.offsetWidth}px`;
-    mark.style.transform = `translateX(${el.offsetLeft}px)`;
+    // A new window width can resize the options or wrap them onto another row.
+    const onResize = () => place(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   });
-
-  useEffect(() => {
-    if (!sliding) return;
-    const frame = requestAnimationFrame(() => setReady(true));
-    return () => cancelAnimationFrame(frame);
-  }, [sliding]);
 
   const onKeyDown = (event: KeyboardEvent) => {
     const step = STEP_KEYS.get(event.key);
@@ -222,7 +225,7 @@ export function Segmented<T extends string | number>({
     event.preventDefault();
     viaKeyboard.current = true;
     const next = (index + step + options.length) % options.length;
-    onChange(options[next].value);
+    onChange(options[next].value, true);
     refs.current[next]?.focus();
   };
 
@@ -237,13 +240,7 @@ export function Segmented<T extends string | number>({
         equalWidth && styles.groupEqual,
       )}
     >
-      {sliding && (
-        <span
-          ref={highlight}
-          aria-hidden="true"
-          {...stylex.props(styles.highlight, ready && styles.highlightReady)}
-        />
-      )}
+      {sliding && <span ref={highlight} aria-hidden="true" {...stylex.props(styles.highlight)} />}
       {options.map((option, i) => (
         <button
           key={String(option.value)}
@@ -254,7 +251,10 @@ export function Segmented<T extends string | number>({
           role="radio"
           aria-checked={i === index}
           tabIndex={i === index ? 0 : -1}
-          onClick={() => onChange(option.value)}
+          onClick={(event) => {
+            viaKeyboard.current = event.detail === 0;
+            onChange(option.value, viaKeyboard.current);
+          }}
           {...stylex.props(
             styles.option,
             size === "compact" && styles.optionCompact,
@@ -542,7 +542,7 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "flex",
     flexDirection: "column",
-    fontSize: 12,
+    fontSize: siteType.note,
     fontWeight: 500,
     gap: 6,
     lineHeight: 1.45,
@@ -569,7 +569,10 @@ const styles = stylex.create({
     borderStyle: "solid",
     borderWidth: 1,
     display: "inline-flex",
+    flexWrap: "wrap",
     gap: 2,
+    // A sliding highlight can cross the edge when the options wrap.
+    overflow: "clip",
     padding: 3,
     position: "relative",
   },
@@ -583,14 +586,11 @@ const styles = stylex.create({
   highlight: {
     backgroundColor: siteTokens.text,
     borderRadius: 7,
-    bottom: 3,
     left: 0,
     position: "absolute",
-    top: 3,
-  },
-  highlightReady: {
+    top: 0,
     transition: {
-      default: `transform 260ms ${SETTLE}, width 260ms ${SETTLE}`,
+      default: `transform 260ms ${SETTLE}, width 260ms ${SETTLE}, height 260ms ${SETTLE}`,
       "@media (prefers-reduced-motion: reduce)": "none",
     },
   },
@@ -602,23 +602,26 @@ const styles = stylex.create({
     color: siteTokens.muted,
     cursor: "pointer",
     display: "inline-flex",
+    // When the options wrap onto a second row, each row fills the control.
+    flexGrow: 1,
     fontFamily: "inherit",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontVariantNumeric: "tabular-nums",
     fontWeight: 600,
     gap: 8,
     justifyContent: "center",
     minHeight: { default: 38, "@media (pointer: coarse)": 44 },
-    paddingInline: 14,
+    // Three options fit one row on a 360px phone with the tighter padding.
+    paddingInline: { default: 14, "@media (max-width: 420px)": 9 },
     position: "relative",
     touchAction: "manipulation",
     transition: "color 150ms ease-out, background-color 150ms ease-out",
     whiteSpace: "nowrap",
     ":hover": { color: siteTokens.text },
-    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
+    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 1 },
   },
   optionCompact: {
-    fontSize: 13,
+    fontSize: siteType.label,
     minHeight: { default: 34, "@media (pointer: coarse)": 44 },
     paddingInline: 11,
   },
@@ -633,7 +636,7 @@ const styles = stylex.create({
     alignItems: "baseline",
     color: siteTokens.text,
     display: "flex",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontWeight: 600,
     gap: 8,
     justifyContent: "space-between",
@@ -726,7 +729,7 @@ const styles = stylex.create({
   },
   marks: {
     color: siteTokens.muted,
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontVariantNumeric: "tabular-nums",
     height: 18,
     marginInline: 11,
@@ -757,7 +760,7 @@ const styles = stylex.create({
   switchLabel: {
     color: siteTokens.text,
     cursor: "pointer",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontWeight: 600,
     userSelect: "none",
   },

@@ -1,42 +1,101 @@
 import * as stylex from "@stylexjs/stylex";
 
-import { siteTokens } from "../SiteTheme.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
+
+// Open, and not on its way shut (see disclosure-close.ts).
+const OPEN = ":is([open]:not([data-closing]))";
+const REDUCED = "@media (prefers-reduced-motion: reduce)";
+// A strong ease-out: the content is mostly open in the first third of the time.
+const DISCLOSURE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";
+
+// Set the content edge once. The grids subtract their own gutter to size the left column.
+export const homeSpacing = stylex.defineVars({
+  sectionGap: { default: "124px", "@media (max-width: 600px)": "86px" },
+  contentGap: { default: "36px", "@media (max-width: 760px)": "24px" },
+  panelInset: { default: "24px", "@media (max-width: 600px)": "20px" },
+  panelStackGap: "18px",
+  contentEdge: { default: "380px", "@media (max-width: 1000px)": "292px" },
+  textGutter: { default: "64px", "@media (max-width: 1000px)": "32px" },
+  panelGutter: "20px",
+});
 
 export const homeSectionStyles = stylex.create({
-  section: {
-    paddingTop: 124,
-    "@media (max-width: 600px)": { paddingTop: 86 },
-  },
-  // The bottom sections share these columns so their content starts at the same x.
+  section: { paddingTop: homeSpacing.sectionGap },
   columns: {
     alignItems: "start",
     display: "grid",
-    gap: 64,
-    gridTemplateColumns: "300px minmax(0, 1fr)",
-    "@media (min-width: 761px) and (max-width: 1000px)": {
-      gap: 32,
-      gridTemplateColumns: "260px minmax(0, 1fr)",
+    columnGap: homeSpacing.textGutter,
+    gridTemplateColumns: `calc(${homeSpacing.contentEdge} - ${homeSpacing.textGutter}) minmax(0, 1fr)`,
+    "@media (max-width: 760px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+  },
+  cardColumns: {
+    display: "grid",
+    gap: homeSpacing.panelGutter,
+    gridTemplateColumns: `calc(${homeSpacing.contentEdge} - ${homeSpacing.panelGutter}) minmax(0, 1fr)`,
+    "@media (max-width: 1000px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+  },
+  // Keep an intro close to its title. The larger contentGap separates the next group.
+  intro: {
+    color: siteTokens.muted,
+    fontSize: siteType.intro,
+    lineHeight: 1.6,
+    margin: 0,
+    maxWidth: "58ch",
+    textWrap: "pretty",
+  },
+  // A <details> that opens and closes by height, with a fade and a 4px settle.
+  // Put `disclosure` and `stylex.defaultMarker()` on the <details>, wrap what
+  // follows the <summary> in `disclosureClip`, put `disclosureChevron` on the
+  // icon, and give the <summary> `closeDisclosureWithMotion` as its click
+  // handler. The transitions sit on `::details-content`; a browser without it
+  // opens and closes at once. The custom properties carry the open state into
+  // the pseudo-element and the chevron. Closing is shorter than opening.
+  disclosure: {
+    "--disclosure-rows": { default: "0fr", [OPEN]: "1fr" },
+    "--disclosure-opacity": { default: "0", [OPEN]: "1" },
+    "--disclosure-shift": { default: "-4px", [OPEN]: "0px" },
+    "--disclosure-time": { default: "200ms", [OPEN]: "280ms" },
+    "::details-content": {
+      display: "grid",
+      gridTemplateRows: "var(--disclosure-rows)",
+      opacity: "var(--disclosure-opacity)",
+      transform: "translateY(var(--disclosure-shift))",
+      transitionBehavior: "allow-discrete",
+      transitionDuration: { default: "var(--disclosure-time)", [REDUCED]: "150ms" },
+      transitionProperty: {
+        default: "grid-template-rows, opacity, transform, content-visibility",
+        [REDUCED]: "opacity",
+      },
+      transitionTimingFunction: DISCLOSURE_EASE,
     },
-    "@media (max-width: 760px)": { gap: 0, gridTemplateColumns: "minmax(0, 1fr)" },
+  },
+  // The grid row can shrink to nothing only when its item has no margin or
+  // padding, so the content's own spacing goes inside this box.
+  disclosureClip: { minHeight: 0, overflow: "hidden" },
+  disclosureChevron: {
+    flexShrink: 0,
+    transform: { default: "none", [stylex.when.ancestor(OPEN)]: "rotate(180deg)" },
+    transition: {
+      default: `transform var(--disclosure-time) ${DISCLOSURE_EASE}, color 150ms ease`,
+      [REDUCED]: "color 150ms ease",
+    },
   },
   title: {
-    fontSize: 34,
+    fontSize: siteType.sectionTitle,
     fontWeight: 640,
     lineHeight: 1.08,
     letterSpacing: "-.05em",
-    margin: "0 0 36px",
+    margin: "0 0 14px",
     textWrap: "balance",
-    "@media (max-width: 760px)": { fontSize: 32 },
   },
   code: {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: ".92em",
   },
   textLink: {
     alignItems: "center",
     color: siteTokens.text,
     display: "inline-flex",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontWeight: 600,
     gap: 6,
     minHeight: 44,

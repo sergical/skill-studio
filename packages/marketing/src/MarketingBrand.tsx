@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 
 import { paletteVars } from "./PaletteThemes.stylex";
-import { siteTokens } from "./SiteTheme.stylex";
+import { siteTokens, siteType } from "./SiteTheme.stylex";
 
 interface LogoLockupProps {
   href: string;
@@ -84,12 +84,12 @@ const brandStyles = stylex.create({
     },
   },
   wordmark: {
-    fontSize: 15,
+    fontSize: siteType.body,
     fontWeight: 680,
     letterSpacing: "-0.025em",
   },
   compactWordmark: {
-    fontSize: 14,
+    fontSize: siteType.label,
   },
   arrow: {
     flexShrink: 0,

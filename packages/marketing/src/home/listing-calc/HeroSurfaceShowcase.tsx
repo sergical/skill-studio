@@ -9,7 +9,8 @@ import { AGENT_SETUP_PROMPT } from "@skill-studio/lib/agent-setup";
 import { AppWindow, Check, Copy, Plug, Share, Terminal, type LucideIcon } from "lucide-react";
 
 import { ProductMock, type ThemeToggleOrigin } from "../../ProductMock";
-import { siteTokens, type SiteTheme } from "../../SiteTheme.stylex";
+import { siteLayout } from "../../SiteChrome";
+import { siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { CLI_DOCS_URL, DOCS_URL, MCP_DOCS_URL, SITE_URL } from "../../site-links";
 import { DITHER_COLORS } from "../dither-colors";
 import { WarpDither } from "../WarpDither";
@@ -225,7 +226,7 @@ export function HeroSurfaceShowcase({
         : "Local stdio MCP server. Works with Claude Code, Codex, Cursor, OpenCode, and pi.";
 
   return (
-    <section id="product" data-theme-bound {...stylex.props(styles.section)}>
+    <section id="product" data-theme-bound {...stylex.props(siteLayout.container, styles.section)}>
       <div {...stylex.props(styles.frame, styles.frameBack(DITHER_COLORS[theme].back))}>
         <div aria-hidden="true" {...stylex.props(styles.dither)}>
           <WarpDither colorBack="#00000000" colorFront={DITHER_COLORS[theme].front} />
@@ -436,16 +437,10 @@ const fadeIn = stylex.keyframes({
 
 const styles = stylex.create({
   section: {
-    boxSizing: "border-box",
-    marginInline: "auto",
-    maxWidth: 1440,
     paddingBottom: 24,
-    paddingInline: 28,
     position: "relative",
     scrollMarginTop: 72,
-    width: "100%",
     zIndex: 1,
-    "@media (max-width: 600px)": { paddingInline: 12 },
   },
   frame: {
     borderRadius: { default: 24, [MOBILE]: 16 },
@@ -523,7 +518,7 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: 14.5,
+    fontSize: siteType.label,
     fontWeight: 600,
     gap: 8,
     justifyContent: "center",
@@ -536,7 +531,7 @@ const styles = stylex.create({
     [HOVER]: { ":hover": { color: "#fff" } },
     ":active": { transform: "scale(.97)" },
     ":focus-visible": { outline: "2px solid oklch(0.97 0 0)", outlineOffset: 2 },
-    [MOBILE]: { fontSize: 13.5, gap: 6, paddingInline: 10 },
+    [MOBILE]: { gap: 6, paddingInline: 10 },
   },
   tabBtnOn: {
     color: "oklch(0.14 0.02 290)",
@@ -605,7 +600,7 @@ const styles = stylex.create({
     boxShadow: "0 12px 30px oklch(0 0 0 / .32)",
     color: "#fff",
     display: "inline-flex",
-    fontSize: 13.5,
+    fontSize: siteType.label,
     fontWeight: 600,
     gap: 9,
     justifyContent: "center",
@@ -658,13 +653,13 @@ const styles = stylex.create({
     color: "oklch(0.82 0.14 293)",
     flexShrink: 0,
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontWeight: 700,
   },
   commandCode: {
     color: "#fff",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: 13.5,
+    fontSize: siteType.note,
     fontWeight: 540,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -672,7 +667,7 @@ const styles = stylex.create({
   },
   promptPreview: {
     color: "oklch(0.95 0.005 290)",
-    fontSize: 13.5,
+    fontSize: siteType.note,
     fontWeight: 520,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -685,7 +680,7 @@ const styles = stylex.create({
     color: "oklch(0.14 0.02 290)",
     display: "inline-flex",
     flexShrink: 0,
-    fontSize: 12.5,
+    fontSize: siteType.note,
     fontWeight: 640,
     gap: 6,
     minHeight: 36,
@@ -751,14 +746,14 @@ const styles = stylex.create({
   },
   bottomSummary: {
     color: siteTokens.muted,
-    fontSize: 13.5,
+    fontSize: siteType.note,
     lineHeight: 1.45,
   },
   bottomDocsLink: {
     alignItems: "center",
     color: siteTokens.text,
     display: "inline-flex",
-    fontSize: 13.5,
+    fontSize: siteType.label,
     fontWeight: 620,
     gap: 6,
     minHeight: 36,
