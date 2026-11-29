@@ -8,7 +8,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, GitBranch, RefreshCw, RotateCcw, Wrench } from "lucide-react";
 
 import { AgentIcon } from "../AgentIcon";
-import { siteTokens } from "../SiteTheme.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles } from "./HomeSection.stylex";
 import type { Scenario } from "./jobs-scenarios";
 import { useCopyFlash } from "./useCopyFlash";
@@ -336,11 +336,11 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.text,
     display: "inline-flex",
-    fontSize: 12.5,
+    fontSize: siteType.label,
     fontWeight: 620,
     gap: 7,
   },
-  headMeta: { color: siteTokens.muted, fontSize: 11.5 },
+  headMeta: { color: siteTokens.muted, fontSize: siteType.caption },
   num: { fontVariantNumeric: "tabular-nums" },
   list: { listStyle: "none", margin: 0, padding: 0 },
   row: {
@@ -360,7 +360,7 @@ const styles = stylex.create({
   name: {
     color: siteTokens.text,
     flex: 1,
-    fontSize: 13,
+    fontSize: siteType.note,
     fontWeight: 580,
     minWidth: 0,
     overflow: "hidden",
@@ -369,7 +369,7 @@ const styles = stylex.create({
   },
   sub: {
     color: siteTokens.muted,
-    fontSize: 11.5,
+    fontSize: siteType.caption,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
@@ -380,10 +380,25 @@ const styles = stylex.create({
   dotWarn: { backgroundColor: siteTokens.warning },
   dotError: { backgroundColor: "oklch(0.68 0.19 25)" },
   dotMuted: { backgroundColor: siteTokens.muted },
-  tagMuted: { color: siteTokens.muted, flexShrink: 0, fontSize: 11.5 },
-  tagWarn: { color: siteTokens.warning, flexShrink: 0, fontSize: 11.5, fontWeight: 560 },
-  tagError: { color: siteTokens.danger, flexShrink: 0, fontSize: 11.5, fontWeight: 560 },
-  tagSuccess: { color: siteTokens.success, flexShrink: 0, fontSize: 11.5, fontWeight: 580 },
+  tagMuted: { color: siteTokens.muted, flexShrink: 0, fontSize: siteType.caption },
+  tagWarn: {
+    color: siteTokens.warning,
+    flexShrink: 0,
+    fontSize: siteType.caption,
+    fontWeight: 560,
+  },
+  tagError: {
+    color: siteTokens.danger,
+    flexShrink: 0,
+    fontSize: siteType.caption,
+    fontWeight: 560,
+  },
+  tagSuccess: {
+    color: siteTokens.success,
+    flexShrink: 0,
+    fontSize: siteType.caption,
+    fontWeight: 580,
+  },
   textSuccess: { color: siteTokens.success },
   textWarn: { color: siteTokens.warning },
   btnSolid: {
@@ -396,7 +411,7 @@ const styles = stylex.create({
     display: "inline-flex",
     flexShrink: 0,
     fontFamily: "inherit",
-    fontSize: 11.5,
+    fontSize: siteType.note,
     fontWeight: 620,
     gap: 5,
     minHeight: 28,
@@ -419,7 +434,7 @@ const styles = stylex.create({
     display: "inline-flex",
     flexShrink: 0,
     fontFamily: "inherit",
-    fontSize: 11.5,
+    fontSize: siteType.note,
     fontWeight: 580,
     gap: 5,
     minHeight: 28,
@@ -447,7 +462,7 @@ const styles = stylex.create({
     color: siteTokens.muted,
     cursor: "pointer",
     fontFamily: "inherit",
-    fontSize: 11.5,
+    fontSize: siteType.note,
     fontWeight: 600,
     minHeight: 24,
     minWidth: 36,
@@ -473,14 +488,14 @@ const styles = stylex.create({
     letterSpacing: "-.03em",
     lineHeight: 1,
   },
-  statLabel: { color: siteTokens.muted, fontSize: 11.5 },
+  statLabel: { color: siteTokens.muted, fontSize: siteType.caption },
   settingBox: {
     display: "flex",
     flexDirection: "column",
     gap: 3,
     padding: "10px 12px",
   },
-  settingLine: { color: siteTokens.text, fontSize: 12, overflowWrap: "anywhere" },
+  settingLine: { color: siteTokens.text, fontSize: siteType.caption, overflowWrap: "anywhere" },
   checkRow: {
     alignItems: "center",
     backgroundColor: "transparent",
@@ -538,7 +553,7 @@ const styles = stylex.create({
     color: siteTokens.success,
   },
   cmdText: {
-    fontSize: 12,
+    fontSize: siteType.note,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",

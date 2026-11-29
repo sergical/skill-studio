@@ -8,7 +8,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "rea
 import * as stylex from "@stylexjs/stylex";
 
 import { productDemoTokens } from "../../../ProductDemoTokens.stylex";
-import { siteTokens } from "../../../SiteTheme.stylex";
+import { siteTokens, siteType } from "../../../SiteTheme.stylex";
 import { ACTIVE_PILE_CHIPS, PILE, PILE_CLEANUP, type PileChip } from "./skill-pile-data";
 
 /** Maps each active skill to its place in the sorted list. */
@@ -480,7 +480,7 @@ const styles = stylex.create({
     borderWidth: 1,
     color: siteTokens.muted,
     display: "inline-flex",
-    fontSize: 12,
+    fontSize: siteType.caption,
     gap: 6,
     height: 30,
     paddingInline: 12,
@@ -523,7 +523,7 @@ const styles = stylex.create({
     color: siteTokens.text,
     display: "inline-flex",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: 12,
+    fontSize: siteType.caption,
     gap: 7,
     height: 30,
     left: 0,
@@ -535,7 +535,7 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
     willChange: "transform",
   },
-  chipNarrow: { fontSize: 11, gap: 6, height: 26, paddingInline: "9px 10px" },
+  chipNarrow: { gap: 6, height: 26, paddingInline: "9px 10px" },
   dot: {
     borderRadius: 999,
     flexShrink: 0,
@@ -552,7 +552,7 @@ const styles = stylex.create({
   meta: {
     color: siteTokens.muted,
     fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif",
-    fontSize: 11,
+    fontSize: siteType.caption,
   },
   mascot: {
     backgroundColor: "transparent",

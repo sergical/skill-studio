@@ -4,6 +4,16 @@ import { paletteVars } from "./PaletteThemes.stylex";
 
 export type SiteTheme = "dark" | "light";
 
+// Marketing typography. The embedded desktop app preview follows the desktop app's scale.
+export const siteType = stylex.defineVars({
+  caption: "0.75rem", // Badges, legends and compact metadata.
+  note: "0.8125rem", // Supporting text, hints and footnotes.
+  label: "0.875rem", // Controls, links and card labels.
+  body: "1rem",
+  intro: { default: "1.0625rem", "@media (max-width: 760px)": "1rem" },
+  sectionTitle: { default: "2.125rem", "@media (max-width: 760px)": "2rem" },
+});
+
 export const siteTokens = stylex.defineVars({
   accent: paletteVars.darkAccent,
   accentHover: paletteVars.darkAccentHover,

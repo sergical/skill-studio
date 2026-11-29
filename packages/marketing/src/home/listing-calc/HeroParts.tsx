@@ -17,7 +17,7 @@ import {
   MCP_DOCS_URL,
   TRUST_LINE,
 } from "../../site-links";
-import { siteTokens, type SiteTheme } from "../../SiteTheme.stylex";
+import { siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { heroCtaMarker } from "./hero.stylex";
 
 const TOUCH_DEVICE = "@media (hover: none) and (pointer: coarse)";
@@ -243,7 +243,7 @@ const styles = stylex.create({
     backgroundColor: { default: siteTokens.accent, [HOVER]: { ":hover": siteTokens.accentHover } },
     borderRadius: 8,
     color: siteTokens.accentText,
-    fontSize: 13,
+    fontSize: siteType.label,
     fontWeight: 640,
     gap: 7,
     height: 36,
@@ -256,7 +256,7 @@ const styles = stylex.create({
   },
   fineprint: {
     color: siteTokens.muted,
-    fontSize: 12,
+    fontSize: siteType.caption,
     lineHeight: 1.5,
     margin: "14px 0 0",
     textWrap: "balance",
@@ -289,7 +289,7 @@ const styles = stylex.create({
     color: siteTokens.accentText,
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: 15,
+    fontSize: siteType.body,
     fontWeight: 680,
     gap: 18,
     justifyContent: "space-between",
@@ -313,7 +313,7 @@ const styles = stylex.create({
       boxShadow: "0 1px 0 oklch(1 0 0 / .18) inset, 0 4px 12px oklch(0 0 0 / .24)",
       transform: "translateY(1px) scale(.97)",
     },
-    "@media (max-width: 600px)": { fontSize: 16, minHeight: 56, width: "100%" },
+    "@media (max-width: 600px)": { minHeight: 56, width: "100%" },
   },
   primaryButtonArrow: {
     alignItems: "center",
@@ -350,7 +350,7 @@ const styles = stylex.create({
     borderWidth: 1,
     color: siteTokens.text,
     display: "inline-flex",
-    fontSize: 15,
+    fontSize: siteType.body,
     fontWeight: 620,
     justifyContent: "center",
     minHeight: 54,

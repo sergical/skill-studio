@@ -10,8 +10,8 @@ import { Check, FolderOpen, History } from "lucide-react";
 
 import { AgentIcon, type AgentId } from "../AgentIcon";
 import { DOCS_URL } from "../site-links";
-import { siteTokens } from "../SiteTheme.stylex";
-import { homeSectionStyles } from "./HomeSection.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
+import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
 import { PILE_COUNTS, STATE_COLOR } from "./skill-pile-data";
 
 // Row states and wording match apps/desktop FirstRunScreen.
@@ -143,69 +143,61 @@ function ScanRows() {
 
 export function FirstScanSteps() {
   return (
-    <div>
-      <h2 {...stylex.props(homeSectionStyles.title, styles.title)}>How it works.</h2>
-      <div {...stylex.props(homeSectionStyles.columns)}>
-        <div {...stylex.props(styles.intro)}>
-          <p {...stylex.props(styles.lead)}>
+    <div {...stylex.props(homeSectionStyles.columns)}>
+      <div {...stylex.props(styles.intro)}>
+        <div>
+          <h2 {...stylex.props(homeSectionStyles.title)}>How it works.</h2>
+          <p {...stylex.props(homeSectionStyles.intro)}>
             Skill Studio looks only where agents keep skills. You choose those places on first
             launch.
           </p>
-          <ul {...stylex.props(styles.promises)}>
-            <li>It does not search the rest of your disk.</li>
-            <li>It reads agent settings and session files. It does not write them.</li>
-            <li>Park moves a skill away from every agent. Undo puts it back.</li>
-            <li>It runs on your Mac. Free and open source.</li>
-          </ul>
-          <div {...stylex.props(styles.introLinks)}>
-            <a href={DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
-              First-run guide <span aria-hidden="true">→</span>
-            </a>
-          </div>
         </div>
-        <ol {...stylex.props(styles.steps)}>
-          <Step
-            number={1}
-            title="Pick your agents."
-            copy="Skill Studio finds the agents on your Mac. Keep the ones it should manage."
-          >
-            <AgentRows />
-          </Step>
-          <Step
-            number={2}
-            title="It finds your folders."
-            copy="Global folders come from your agents. Project folders come from agent history. Add or remove any folder in Settings."
-          >
-            <FolderRows />
-          </Step>
-          <Step
-            number={3}
-            title="It shows what the model sees."
-            copy="Each skill shows as described, name only or hidden, for each agent. Park the skills you do not use, and fix the broken ones."
-          >
-            <ScanRows />
-          </Step>
-        </ol>
+        <ul {...stylex.props(styles.promises)}>
+          <li>It does not search the rest of your disk.</li>
+          <li>It reads agent settings and session files. It does not write them.</li>
+          <li>Park moves a skill away from every agent. Undo puts it back.</li>
+          <li>It runs on your Mac. Free and open source.</li>
+        </ul>
+        <div {...stylex.props(styles.introLinks)}>
+          <a href={DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
+            First-run guide <span aria-hidden="true">→</span>
+          </a>
+        </div>
       </div>
+      <ol {...stylex.props(styles.steps)}>
+        <Step
+          number={1}
+          title="Pick your agents."
+          copy="Skill Studio finds the agents on your Mac. Keep the ones it should manage."
+        >
+          <AgentRows />
+        </Step>
+        <Step
+          number={2}
+          title="It finds your folders."
+          copy="Global folders come from your agents. Project folders come from agent history. Add or remove any folder in Settings."
+        >
+          <FolderRows />
+        </Step>
+        <Step
+          number={3}
+          title="It shows what the model sees."
+          copy="Each skill shows as described, name only or hidden, for each agent. Park the skills you do not use, and fix the broken ones."
+        >
+          <ScanRows />
+        </Step>
+      </ol>
     </div>
   );
 }
 
 const styles = stylex.create({
-  title: { letterSpacing: "-.03em" },
   intro: { display: "flex", flexDirection: "column", gap: 20 },
-  lead: {
-    color: siteTokens.text,
-    fontSize: 17,
-    lineHeight: 1.55,
-    margin: 0,
-    textWrap: "pretty",
-  },
   promises: {
     color: siteTokens.muted,
     display: "flex",
     flexDirection: "column",
-    fontSize: 14,
+    fontSize: siteType.label,
     gap: 10,
     lineHeight: 1.5,
     listStyle: "none",
@@ -220,7 +212,7 @@ const styles = stylex.create({
       flexDirection: "row",
       flexWrap: "wrap",
       gap: "0 20px",
-      marginBottom: 24,
+      marginBottom: homeSpacing.contentGap,
     },
   },
   steps: {
@@ -230,13 +222,26 @@ const styles = stylex.create({
     listStyle: "none",
     margin: 0,
     padding: 0,
-    "@media (max-width: 1100px)": { gridTemplateColumns: "1fr" },
+    // Three cards side by side need 271px each for their rows to fit, which
+    // the page gives from 1280px. Below that they stack.
+    "@media (max-width: 1279px)": { gridTemplateColumns: "1fr", rowGap: 28 },
   },
-  step: { display: "flex", flexDirection: "column", minWidth: 0 },
+  // Each step shares the list's rows, so the three cards end at the same height
+  // and the labels under them start on the same line.
+  step: {
+    display: "grid",
+    gridRow: "span 4",
+    // Without this the column grows to fit the widest row and a narrow card
+    // spills past the page edge.
+    gridTemplateColumns: "minmax(0, 1fr)",
+    gridTemplateRows: "subgrid",
+    minWidth: 0,
+    rowGap: 0,
+  },
   visual: {
     backgroundColor: siteTokens.surface,
     borderColor: siteTokens.border,
-    borderRadius: 14,
+    borderRadius: 16,
     borderStyle: "solid",
     borderWidth: 1,
     display: "flex",
@@ -248,12 +253,12 @@ const styles = stylex.create({
   },
   stepNumber: {
     color: siteTokens.accent,
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontWeight: 620,
     marginBottom: 6,
   },
   stepTitle: {
-    fontSize: 17,
+    fontSize: siteType.body,
     fontWeight: 640,
     letterSpacing: "-.01em",
     margin: "0 0 8px",
@@ -261,7 +266,7 @@ const styles = stylex.create({
   },
   stepCopy: {
     color: siteTokens.muted,
-    fontSize: 14,
+    fontSize: siteType.label,
     lineHeight: 1.55,
     margin: 0,
     textWrap: "pretty",
@@ -282,7 +287,7 @@ const styles = stylex.create({
     borderBottomStyle: { default: "solid", ":last-child": "none" },
     borderBottomWidth: 1,
     display: "flex",
-    fontSize: 12,
+    fontSize: siteType.caption,
     gap: 8,
     height: 30,
     paddingInline: 10,
@@ -299,8 +304,11 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  mono: { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11 },
-  rowNote: { color: siteTokens.muted, flexShrink: 0, fontSize: 11 },
+  mono: {
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: siteType.caption,
+  },
+  rowNote: { color: siteTokens.muted, flexShrink: 0, fontSize: siteType.caption },
   checkbox: {
     alignItems: "center",
     borderColor: siteTokens.border,
@@ -319,7 +327,7 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.text,
     display: "flex",
-    fontSize: 12,
+    fontSize: siteType.caption,
     justifyContent: "space-between",
     paddingInline: 4,
   },
@@ -347,7 +355,7 @@ const styles = stylex.create({
     borderRadius: 8,
     color: siteTokens.text,
     display: "flex",
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontWeight: 560,
     height: 34,
     justifyContent: "space-between",

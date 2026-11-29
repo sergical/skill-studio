@@ -4,13 +4,15 @@
 // calls and wrong answers, by hand against Skill Studio, one bar per side.
 // Every run stays in the table below.
 // ============================================================================
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { ChevronDown } from "lucide-react";
 
 import rawData from "../data/agent-benchmark.json";
-import { siteTokens } from "../SiteTheme.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { MCP_DOCS_URL } from "../site-links";
 import { chartTokens } from "./BenchmarkChart.stylex";
+import { closeDisclosureWithMotion } from "./disclosure-close";
 import {
   HARNESS_NAMES,
   harnessName,
@@ -26,7 +28,8 @@ import {
   type BenchSummary,
   type BenchTask,
 } from "./benchmark-summary";
-import { homeSectionStyles } from "./HomeSection.stylex";
+import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
+import { Segmented } from "./listing-calc/controls";
 
 // SAFETY: `bench.py report` writes this file in the BenchData shape.
 const data = rawData as BenchData;
@@ -62,17 +65,13 @@ const METHOD_LABELS = {
   mcp: "Skill Studio MCP",
 } satisfies Record<BenchMethod, string>;
 
-// Time a full-width bar takes to grow. Every bar grows at that speed, so a shorter bar stops
-// sooner: the Skill Studio bar lands first, as its answer did.
-const GROW_MS = 1400;
-const ROW_DELAY_MS = 120;
+// Give the first comparison time to read. On a task change the bars finish with the selector.
+const REVEAL_MS = 480;
+const TASK_CHANGE_MS = 260;
 // Share of a measure on screen before its bars grow, so the short ones do not finish unseen.
 const MEASURE_IN_VIEW = 0.5;
 const WIN_RATIO = 1.25;
 const MIN_BAR_PX = 3;
-// Room for the value at the end of a full-width bar.
-const VALUE_ROOM = 120;
-const VALUE_ROOM_MOBILE = 96;
 const HARNESS_ORDER = [...HARNESS_NAMES.keys()];
 
 interface BarValue {
@@ -156,19 +155,21 @@ const SUMMARIES = TASKS.flatMap((task) => {
   return summary ? [{ ...task, pairs: summary.pairs, measures: measuresFor(summary) }] : [];
 });
 
+const TASK_OPTIONS = SUMMARIES.map(({ id, label }) => ({ value: id, label }));
+
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 // Milliseconds since the bars of one measure began to grow. Starts finished, so the server render
 // and a reader with reduced motion see the result; rewinds on mount and plays once the measure
 // scrolls into view. Each measure has its own clock: on a phone they are a screen apart. Reduced
 // motion turned on at any point ends the animation at once.
-function useGrowClock(target: RefObject<HTMLElement | null>, total: number) {
+function useGrowClock(target: RefObject<HTMLElement | null>, duration: number) {
   const [elapsed, setElapsed] = useState(Infinity);
 
   useLayoutEffect(() => {
     const node = target.current;
     const reduced = window.matchMedia(REDUCED_MOTION_QUERY);
-    if (!node || reduced.matches || !("IntersectionObserver" in window)) return;
+    if (!duration || !node || reduced.matches || !("IntersectionObserver" in window)) return;
     setElapsed(0);
     let frame = 0;
     // `disconnect()` keeps entries already queued, so a queued callback could start the
@@ -177,8 +178,8 @@ function useGrowClock(target: RefObject<HTMLElement | null>, total: number) {
     const tick = (start: number) => (now: number) => {
       if (done) return;
       const ms = now - start;
-      setElapsed(ms < total ? ms : Infinity);
-      if (ms < total) frame = requestAnimationFrame(tick(start));
+      setElapsed(ms < duration ? ms : Infinity);
+      if (ms < duration) frame = requestAnimationFrame(tick(start));
     };
     const observer = new IntersectionObserver(
       (entries) => {
@@ -204,7 +205,7 @@ function useGrowClock(target: RefObject<HTMLElement | null>, total: number) {
       cancelAnimationFrame(frame);
       reduced.removeEventListener("change", finish);
     };
-  }, [target, total]);
+  }, [target, duration]);
 
   return elapsed;
 }
@@ -223,30 +224,20 @@ function BarLine({ name, tone, bar, grown }: BarLineProps) {
   const end = shown > 0 ? `max(${shown * 100}%, ${MIN_BAR_PX}px)` : "0px";
   return (
     <div {...stylex.props(styles.barLine)}>
-      <span {...stylex.props(styles.barName)}>{name}</span>
+      <div {...stylex.props(styles.reading)}>
+        <span>{name}</span>
+        <span {...stylex.props(styles.value)}>
+          {bar.text(done ? bar.value : (bar.value * shown) / bar.share)}
+        </span>
+      </div>
       <span {...stylex.props(styles.track)}>
-        <span {...stylex.props(styles.clip)}>
-          <span
-            {...stylex.props(
-              styles.fill,
-              barTone[tone],
-              dynamic.transform(`translateX(calc(${end} - 100%))`),
-            )}
-          />
-        </span>
-        <span {...stylex.props(styles.valueWindow)}>
-          <span {...stylex.props(styles.valueSlot, dynamic.transform(`translateX(${end})`))}>
-            <span
-              {...stylex.props(
-                styles.value,
-                bar.share === 0 && styles.valueFlush,
-                done && tone === "studio" && styles.valueOn,
-              )}
-            >
-              {bar.text(done ? bar.value : (bar.value * shown) / bar.share)}
-            </span>
-          </span>
-        </span>
+        <span
+          {...stylex.props(
+            styles.fill,
+            barTone[tone],
+            dynamic.transform(`translateX(calc(${end} - 100%))`),
+          )}
+        />
       </span>
     </div>
   );
@@ -254,29 +245,21 @@ function BarLine({ name, tone, bar, grown }: BarLineProps) {
 
 interface MeasureRowProps {
   measure: Measure;
-  row: number;
+  duration: number;
   /** The reader picked this task, so the big number changes in front of them. */
   swapped: boolean;
 }
 
-function MeasureRow({ measure, row, swapped }: MeasureRowProps) {
+function MeasureRow({ measure, duration, swapped }: MeasureRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
-  const delay = row * ROW_DELAY_MS;
-  const elapsed = useGrowClock(rowRef, delay + GROW_MS);
-  const grown = Math.min(Math.max((elapsed - delay) / GROW_MS, 0), 1);
+  const elapsed = useGrowClock(rowRef, duration);
+  // Both bars travel at one speed, so their finish times reflect the values being compared.
+  const grown = duration === 0 ? 1 : Math.min(Math.max(elapsed / duration, 0), 1);
   const { byHand, studio } = measure;
   return (
     <li ref={rowRef} {...stylex.props(styles.measure)}>
       <p {...stylex.props(styles.lead)}>
-        <span
-          {...stylex.props(
-            styles.big,
-            swapped && styles.bigSwap,
-            swapped && dynamic.delay(`${row * 60}ms`),
-          )}
-        >
-          {measure.big}
-        </span>
+        <span {...stylex.props(styles.big, swapped && styles.bigSwap)}>{measure.big}</span>
         <span {...stylex.props(styles.word)}>{measure.word}</span>
       </p>
       <div
@@ -288,85 +271,6 @@ function MeasureRow({ measure, row, swapped }: MeasureRowProps) {
         <BarLine name="Skill Studio" tone="studio" bar={studio} grown={grown} />
       </div>
     </li>
-  );
-}
-
-interface SegmentedProps<T extends string> {
-  label: string;
-  options: ReadonlyArray<{ id: T; label: string }>;
-  value: T;
-  onChange: (value: T) => void;
-}
-
-const STEP_KEYS = new Map([
-  ["ArrowRight", 1],
-  ["ArrowDown", 1],
-  ["ArrowLeft", -1],
-  ["ArrowUp", -1],
-]);
-
-function Segmented<T extends string>({ label, options, value, onChange }: SegmentedProps<T>) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([]);
-  const highlightRef = useRef<HTMLSpanElement>(null);
-  const hasPositioned = useRef(false);
-  const viaKeyboard = useRef(false);
-  const activeIndex = options.findIndex((option) => option.id === value);
-
-  useLayoutEffect(() => {
-    const sync = (animate: boolean) => {
-      const el = refs.current[activeIndex];
-      const pill = highlightRef.current;
-      if (!el || !pill) return;
-      pill.style.transition = animate ? "" : "none";
-      pill.style.width = `${el.offsetWidth}px`;
-      pill.style.height = `${el.offsetHeight}px`;
-      pill.style.transform = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
-      pill.style.opacity = "1";
-    };
-    const animate = hasPositioned.current && !viaKeyboard.current;
-    viaKeyboard.current = false;
-    sync(animate);
-    hasPositioned.current = true;
-    const onResize = () => sync(false);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [activeIndex]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    const step = STEP_KEYS.get(event.key);
-    if (!step) return;
-    event.preventDefault();
-    viaKeyboard.current = true;
-    const next = (activeIndex + step + options.length) % options.length;
-    onChange(options[next].id);
-    refs.current[next]?.focus();
-  };
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      onKeyDown={onKeyDown}
-      {...stylex.props(styles.segmented)}
-    >
-      <span ref={highlightRef} aria-hidden="true" {...stylex.props(styles.segmentHighlight)} />
-      {options.map((option, i) => (
-        <button
-          key={option.id}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          type="button"
-          role="radio"
-          aria-checked={i === activeIndex}
-          tabIndex={i === activeIndex ? 0 : -1}
-          onClick={() => onChange(option.id)}
-          {...stylex.props(styles.segment, i === activeIndex && styles.segmentOn)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -423,8 +327,12 @@ function ResultsTable({ task }: { task: BenchTask }) {
 }
 
 export function BenchmarkSection() {
-  const [task, setTask] = useState<BenchTask>(SUMMARIES[0]?.id ?? "usage");
-  const [picks, setPicks] = useState(0);
+  const [selection, setSelection] = useState({
+    task: SUMMARIES[0]?.id ?? "usage",
+    picks: 0,
+    duration: REVEAL_MS,
+  });
+  const { task, picks, duration } = selection;
   const summary = SUMMARIES.find((s) => s.id === task) ?? SUMMARIES[0];
   const harnesses = new Set(data.cells.map((c) => c.harness)).size;
   const models = new Set(data.cells.map((c) => c.model)).size;
@@ -435,61 +343,104 @@ export function BenchmarkSection() {
     timeZone: "UTC",
   });
 
-  const pick = (next: BenchTask) => {
-    setTask(next);
-    setPicks((count) => count + 1);
+  const pick = (next: BenchTask, viaKeyboard: boolean) => {
+    setSelection(({ picks }) => ({
+      task: next,
+      picks: picks + 1,
+      duration: viaKeyboard ? 0 : TASK_CHANGE_MS,
+    }));
   };
 
   if (!summary) return null;
 
   return (
-    <>
-      <h2 {...stylex.props(homeSectionStyles.title, styles.title)}>
-        Three skill questions, by hand and with Skill Studio.
-      </h2>
-
-      {SUMMARIES.length > 1 && (
-        <Segmented label="Task" options={SUMMARIES} value={task} onChange={pick} />
-      )}
-      <p {...stylex.props(styles.question)}>“{summary.question}”</p>
-
-      {/* A new task mounts the measures again, so their bars grow from zero. */}
-      <ul key={`${task}:${picks}`} {...stylex.props(styles.measures)}>
-        {summary.measures.map((measure, row) => (
-          <MeasureRow key={measure.id} measure={measure} row={row} swapped={picks > 0} />
-        ))}
-      </ul>
-      <p {...stylex.props(styles.note)}>
-        Medians over {summary.pairs} agent and model pairs, three runs each. Skill Studio here is
-        its MCP server; the CLI is in “Every run”. The benchmark has three tasks: skill usage, a
-        pack update and sharing a setup. It does not measure Model listing or Sessions.
-      </p>
-
-      <details {...stylex.props(styles.details)}>
-        <summary {...stylex.props(styles.summary)}>Every run &amp; methodology</summary>
-        <ResultsTable task={task} />
-        <p {...stylex.props(styles.methodText)}>
-          {data.total_runs} runs on {runDate}: {harnesses} agents, {models} models, three runs each.
-          Every run got a fresh copy of a made-up home folder with known answers and identical
-          prompts, scored automatically against the fixture ground truth. Your numbers will differ.
+    <div {...stylex.props(homeSectionStyles.cardColumns, styles.layout)}>
+      <div>
+        <h2 {...stylex.props(homeSectionStyles.title)}>
+          Three skill questions, by hand and with Skill Studio.
+        </h2>
+        <p {...stylex.props(homeSectionStyles.intro)}>
+          Agents searched skill files and session logs by hand. With Skill Studio, they could query
+          the same data through its MCP server.
         </p>
-      </details>
-
-      <div {...stylex.props(styles.links)}>
-        <a href="#download" {...stylex.props(homeSectionStyles.textLink)}>
-          Get the Mac app <span aria-hidden="true">→</span>
-        </a>
-        <a href={MCP_DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
-          Set up MCP <span aria-hidden="true">→</span>
-        </a>
+        <div {...stylex.props(styles.taskPicker)}>
+          {SUMMARIES.length > 1 && (
+            <Segmented label="Task" options={TASK_OPTIONS} value={task} onChange={pick} sliding />
+          )}
+          {/* Reserve room for the longest question at the current width. */}
+          <div {...stylex.props(styles.questions)}>
+            {SUMMARIES.map((item) => (
+              <p
+                key={item.id}
+                id={`benchmark-question-${item.id}`}
+                {...stylex.props(styles.question, item.id !== task && styles.inactiveQuestion)}
+              >
+                “{item.question}”
+              </p>
+            ))}
+          </div>
+        </div>
       </div>
-    </>
+
+      <div {...stylex.props(styles.results)}>
+        <div {...stylex.props(styles.panel)}>
+          <ul
+            key={`${task}:${picks}`}
+            aria-labelledby={`benchmark-question-${task}`}
+            {...stylex.props(styles.measures)}
+          >
+            {summary.measures.map((measure) => (
+              <MeasureRow
+                key={measure.id}
+                measure={measure}
+                duration={duration}
+                swapped={picks > 0 && duration > 0}
+              />
+            ))}
+          </ul>
+
+          <p {...stylex.props(styles.note)}>
+            {summary.pairs} agent and model pairs, three runs per method. Time and tool calls are
+            medians. Wrong answers are totals.
+          </p>
+          <details
+            {...stylex.props(stylex.defaultMarker(), homeSectionStyles.disclosure, styles.details)}
+          >
+            <summary onClick={closeDisclosureWithMotion} {...stylex.props(styles.summary)}>
+              Every run &amp; methodology
+              <ChevronDown
+                aria-hidden="true"
+                size={14}
+                {...stylex.props(homeSectionStyles.disclosureChevron, styles.summaryChevron)}
+              />
+            </summary>
+            <div {...stylex.props(homeSectionStyles.disclosureClip)}>
+              <p {...stylex.props(styles.methodText)}>
+                Across all three tasks, we ran {harnesses} agents and {models} models for a total of{" "}
+                {data.total_runs} runs on {runDate}. Each run started with a fresh copy of the same
+                skill folders. We scored the answers against their known contents. The table
+                includes the CLI runs for this task. Model listing and Sessions were outside the
+                benchmark.
+              </p>
+              <ResultsTable task={task} />
+            </div>
+          </details>
+        </div>
+
+        <div {...stylex.props(styles.links)}>
+          <a href="#download" {...stylex.props(homeSectionStyles.textLink)}>
+            Get the Mac app <span aria-hidden="true">→</span>
+          </a>
+          <a href={MCP_DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
+            Set up MCP <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </div>
   );
 }
 
-const MOBILE = "@media (max-width: 600px)";
-const TABLET = "@media (max-width: 900px)";
-const HOVER = "@media (hover: hover) and (pointer: fine)";
+const PHONE_ROW = "@media (max-width: 530px)";
 const REDUCED_MOTION = "@media (prefers-reduced-motion: reduce)";
 
 const swapIn = stylex.keyframes({
@@ -498,7 +449,6 @@ const swapIn = stylex.keyframes({
 });
 
 const dynamic = stylex.create({
-  delay: (animationDelay: string) => ({ animationDelay }),
   transform: (transform: string) => ({ transform }),
 });
 
@@ -508,174 +458,119 @@ const barTone = stylex.create({
 });
 
 const styles = stylex.create({
-  title: { marginBottom: 20 },
+  layout: { alignItems: "start", rowGap: homeSpacing.contentGap },
+  taskPicker: { marginTop: homeSpacing.contentGap },
+  questions: { display: "grid", marginTop: 14 },
   question: {
-    color: siteTokens.muted,
-    fontSize: 17,
+    color: siteTokens.text,
+    fontSize: siteType.body,
+    fontWeight: 550,
+    gridArea: "1 / 1",
     lineHeight: 1.5,
-    margin: "16px 0 0",
-    maxWidth: "60ch",
+    margin: 0,
+    maxWidth: "52ch",
     textWrap: "pretty",
-    [MOBILE]: { fontSize: 16 },
   },
-  measures: { display: "grid", listStyle: "none", margin: "36px 0 0", padding: 0 },
+  inactiveQuestion: { visibility: "hidden" },
+  results: { minWidth: 0 },
+  panel: {
+    backgroundColor: siteTokens.surface,
+    borderColor: siteTokens.border,
+    borderRadius: 16,
+    borderStyle: "solid",
+    borderWidth: 1,
+    paddingInline: homeSpacing.panelInset,
+  },
+  measures: { listStyle: "none", margin: 0, padding: 0 },
   measure: {
     alignItems: "center",
-    borderTopColor: siteTokens.border,
-    borderTopStyle: "solid",
-    borderTopWidth: 1,
+    borderBottomColor: siteTokens.border,
+    borderBottomStyle: "solid",
+    borderBottomWidth: 1,
     display: "grid",
-    gap: 48,
-    gridTemplateColumns: "300px minmax(0, 1fr)",
-    paddingBlock: 30,
-    [TABLET]: { gap: 32, gridTemplateColumns: "210px minmax(0, 1fr)" },
-    [MOBILE]: { gap: 16, gridTemplateColumns: "minmax(0, 1fr)", paddingBlock: 24 },
+    gap: homeSpacing.panelInset,
+    gridTemplateColumns: "minmax(9.5rem, .68fr) minmax(0, 1.32fr)",
+    paddingBlock: homeSpacing.panelInset,
+    [PHONE_ROW]: { gap: 16, gridTemplateColumns: "minmax(0, 1fr)" },
   },
-  lead: { display: "grid", gap: 4, margin: 0 },
+  lead: {
+    display: "grid",
+    gap: 4,
+    margin: 0,
+    [PHONE_ROW]: { alignItems: "baseline", display: "flex", flexWrap: "wrap", gap: "4px 10px" },
+  },
   big: {
     color: siteTokens.text,
-    fontSize: "clamp(52px, 6vw, 76px)",
+    fontSize: "clamp(2.5rem, 3.6vw, 3.375rem)",
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 720,
+    fontWeight: 700,
     letterSpacing: "-.05em",
     lineHeight: 1,
+    whiteSpace: "nowrap",
   },
-  // Only after the reader picks a task. The first numbers are at rest when the page loads.
   bigSwap: {
-    animationDuration: "280ms",
+    animationDuration: `${TASK_CHANGE_MS}ms`,
     animationFillMode: "backwards",
     animationName: { default: swapIn, [REDUCED_MOTION]: "none" },
     animationTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
   },
-  word: { color: siteTokens.muted, fontSize: 17, fontWeight: 560, [MOBILE]: { fontSize: 16 } },
-  bars: { display: "grid", gap: 12, [MOBILE]: { gap: 10 } },
-  barLine: {
-    alignItems: "center",
-    display: "grid",
-    gap: 16,
-    gridTemplateColumns: "96px minmax(0, 1fr)",
-    [MOBILE]: { gap: 10, gridTemplateColumns: "86px minmax(0, 1fr)" },
+  word: {
+    color: siteTokens.muted,
+    fontSize: siteType.body,
+    fontWeight: 550,
+    lineHeight: 1.35,
   },
-  barName: { color: siteTokens.muted, fontSize: 14, fontWeight: 560, whiteSpace: "nowrap" },
-  track: {
-    display: "block",
-    height: 26,
-    marginRight: VALUE_ROOM,
-    position: "relative",
-    [MOBILE]: { height: 22, marginRight: VALUE_ROOM_MOBILE },
-  },
-  clip: { borderRadius: 5, inset: 0, overflow: "hidden", position: "absolute" },
-  // A full-width bar that slides in from the left, so growing it never changes the layout.
-  fill: { borderRadius: 5, inset: 0, position: "absolute", willChange: "transform" },
-  // The track plus the value room. It clips the slot, which is as wide as the track and would
-  // reach past the edge of the page at the end of a long bar.
-  valueWindow: {
-    bottom: 0,
-    left: 0,
-    overflow: "hidden",
-    position: "absolute",
-    right: -VALUE_ROOM,
-    top: 0,
-    [MOBILE]: { right: -VALUE_ROOM_MOBILE },
-  },
-  valueSlot: {
-    alignItems: "center",
-    bottom: 0,
+  bars: { display: "grid", gap: 12, minWidth: 0 },
+  barLine: { display: "grid", gap: 6 },
+  reading: {
+    alignItems: "baseline",
+    color: siteTokens.muted,
     display: "flex",
-    left: 0,
-    position: "absolute",
-    right: VALUE_ROOM,
-    top: 0,
-    willChange: "transform",
-    [MOBILE]: { right: VALUE_ROOM_MOBILE },
+    fontSize: siteType.label,
+    gap: 8,
+    justifyContent: "space-between",
+    lineHeight: 1.25,
   },
   value: {
-    color: siteTokens.muted,
-    fontSize: 20,
+    color: siteTokens.text,
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 640,
-    letterSpacing: "-.02em",
-    paddingLeft: 12,
-    transition: "color 200ms ease-out",
+    fontWeight: 630,
     whiteSpace: "nowrap",
-    [MOBILE]: { fontSize: 17, paddingLeft: 10 },
-    [REDUCED_MOTION]: { transition: "none" },
   },
-  valueFlush: { paddingLeft: 0, [MOBILE]: { paddingLeft: 0 } },
-  valueOn: { color: siteTokens.text },
+  track: {
+    backgroundColor: chartTokens.grid,
+    borderRadius: 3,
+    height: 9,
+    overflow: "hidden",
+    position: "relative",
+  },
+  fill: { borderRadius: "inherit", inset: 0, position: "absolute" },
   note: {
     color: siteTokens.muted,
-    fontSize: 13,
+    fontSize: siteType.note,
     lineHeight: 1.6,
-    margin: "4px 0 0",
+    margin: 0,
     maxWidth: "64ch",
+    paddingTop: homeSpacing.panelStackGap,
     textWrap: "pretty",
   },
-  segmented: {
-    backgroundColor: siteTokens.surface,
-    borderColor: siteTokens.border,
-    borderRadius: 10,
-    borderStyle: "solid",
-    borderWidth: 1,
-    display: "inline-flex",
-    flexWrap: "wrap",
-    gap: 2,
-    padding: 3,
-    position: "relative",
-  },
-  segmentHighlight: {
-    backgroundColor: siteTokens.background,
-    borderRadius: 7,
-    boxShadow: `inset 0 0 0 1px ${siteTokens.border}`,
-    left: 0,
-    opacity: 0,
-    pointerEvents: "none",
-    position: "absolute",
-    top: 0,
-    transition: {
-      default:
-        "transform 240ms cubic-bezier(0.25, 1, 0.5, 1), width 240ms cubic-bezier(0.25, 1, 0.5, 1), height 240ms cubic-bezier(0.25, 1, 0.5, 1)",
-      [REDUCED_MOTION]: "none",
-    },
-  },
-  segment: {
-    backgroundColor: "transparent",
-    borderRadius: 7,
-    borderWidth: 0,
-    color: siteTokens.muted,
-    cursor: "pointer",
-    fontFamily: "inherit",
-    fontSize: 13,
-    fontWeight: 600,
-    minHeight: 34,
-    paddingInline: 12,
-    position: "relative",
-    transition: "color 150ms ease, transform 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94)",
-    [HOVER]: { ":hover": { color: siteTokens.text } },
-    ":active": { transform: "scale(.97)" },
-    ":focus-visible": { outline: `2px solid ${siteTokens.text}`, outlineOffset: 1 },
-    [MOBILE]: { minHeight: 40, paddingInline: 10 },
-  },
-  segmentOn: {
-    color: siteTokens.text,
-  },
-  details: {
-    borderTopColor: siteTokens.border,
-    borderTopStyle: "solid",
-    borderTopWidth: 1,
-    marginTop: 20,
-    paddingTop: 16,
-  },
+  details: { paddingBottom: 8 },
   summary: {
+    alignItems: "center",
     color: siteTokens.text,
     cursor: "pointer",
-    fontSize: 14,
+    display: "flex",
+    fontSize: siteType.label,
     fontWeight: 600,
-    minHeight: 32,
+    gap: 6,
+    listStyle: "none",
+    minHeight: 44,
+    width: "fit-content",
     ":focus-visible": { outline: `2px solid ${siteTokens.text}`, outlineOffset: 2 },
   },
-  tableWrap: { marginTop: 12, overflowX: "auto" },
-  table: { borderCollapse: "collapse", fontSize: 13, minWidth: 760, width: "100%" },
+  summaryChevron: { color: siteTokens.muted },
+  tableWrap: { marginBottom: 12, overflowX: "auto" },
+  table: { borderCollapse: "collapse", fontSize: siteType.note, minWidth: 760, width: "100%" },
   th: {
     borderBottomColor: siteTokens.border,
     borderBottomStyle: "solid",
@@ -697,9 +592,9 @@ const styles = stylex.create({
   num: { fontVariantNumeric: "tabular-nums" },
   methodText: {
     color: siteTokens.muted,
-    fontSize: 13,
+    fontSize: siteType.note,
     lineHeight: 1.6,
-    margin: "14px 0 0",
+    margin: "0 0 12px",
     maxWidth: "64ch",
     textWrap: "pretty",
   },

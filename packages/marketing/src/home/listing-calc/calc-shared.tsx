@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 
 import { AgentIcon } from "../../AgentIcon";
+import { siteType } from "../../SiteTheme.stylex";
 import {
   CLAUDE_DEFAULT_FRACTION_INDEX,
   CLAUDE_FRACTIONS,
@@ -194,6 +195,9 @@ export function CodexOverrideControl({ calc }: { calc: Calculator }) {
 }
 
 const styles = stylex.create({
-  hintCode: { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11.5 },
+  hintCode: {
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: siteType.caption,
+  },
   project: { display: "flex", flexDirection: "column", gap: 8 },
 });

@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronDown } from "lucide-react";
 
-import { siteTokens } from "../SiteTheme.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { DOCS_URL } from "../site-links";
-import { homeSectionStyles as section } from "./HomeSection.stylex";
+import { closeDisclosureWithMotion } from "./disclosure-close";
+import { homeSectionStyles as section, homeSpacing } from "./HomeSection.stylex";
 
 function Code({ children }: { children: ReactNode }) {
   return <code {...stylex.props(section.code)}>{children}</code>;
@@ -84,12 +85,21 @@ export function FaqSection() {
       </div>
       <div {...stylex.props(styles.list)}>
         {questions.map(({ question, answer }) => (
-          <details key={question} {...stylex.props(stylex.defaultMarker(), styles.item)}>
-            <summary {...stylex.props(styles.summary)}>
+          <details
+            key={question}
+            {...stylex.props(stylex.defaultMarker(), section.disclosure, styles.item)}
+          >
+            <summary onClick={closeDisclosureWithMotion} {...stylex.props(styles.summary)}>
               {question}
-              <ChevronDown aria-hidden="true" size={14} {...stylex.props(styles.chevron)} />
+              <ChevronDown
+                aria-hidden="true"
+                size={14}
+                {...stylex.props(section.disclosureChevron, styles.chevron)}
+              />
             </summary>
-            <p {...stylex.props(styles.answer)}>{answer}</p>
+            <div {...stylex.props(section.disclosureClip)}>
+              <p {...stylex.props(styles.answer)}>{answer}</p>
+            </div>
           </details>
         ))}
       </div>
@@ -98,18 +108,11 @@ export function FaqSection() {
 }
 
 const HOVER = "@media (hover: hover) and (pointer: fine)";
-const REDUCED = "@media (prefers-reduced-motion: reduce)";
-
-const answerReveal = stylex.keyframes({
-  from: { opacity: 0, transform: "translateY(-4px)" },
-  to: { opacity: 1, transform: "translateY(0)" },
-});
 
 const styles = stylex.create({
-  title: {
-    marginBottom: 12,
-    "@media (max-width: 760px)": { marginBottom: 8 },
-  },
+  // The link under the title is a 44px target with its text in the middle, so
+  // 8px here puts that text as far from the title as an intro line elsewhere.
+  title: { marginBottom: 8 },
   links: {
     alignItems: "flex-start",
     display: "flex",
@@ -120,7 +123,7 @@ const styles = stylex.create({
     borderTopColor: siteTokens.border,
     borderTopStyle: "solid",
     borderTopWidth: 1,
-    "@media (max-width: 760px)": { marginTop: 20 },
+    "@media (max-width: 760px)": { marginTop: homeSpacing.contentGap },
   },
   item: {
     borderBottomColor: siteTokens.border,
@@ -132,7 +135,7 @@ const styles = stylex.create({
     color: siteTokens.text,
     cursor: "pointer",
     display: "flex",
-    fontSize: 16,
+    fontSize: siteType.body,
     fontWeight: 550,
     gap: 12,
     justifyContent: "space-between",
@@ -152,24 +155,13 @@ const styles = stylex.create({
       default: siteTokens.muted,
       [HOVER]: { [stylex.when.ancestor(":hover")]: siteTokens.text },
     },
-    flexShrink: 0,
-    transform: {
-      default: "none",
-      [stylex.when.ancestor(":is([open])")]: "rotate(180deg)",
-    },
-    transition: {
-      default: "transform 200ms cubic-bezier(0.25, 1, 0.5, 1), color 150ms ease",
-      [REDUCED]: "color 150ms ease",
-    },
   },
   answer: {
-    animationDuration: "180ms",
-    animationName: { default: answerReveal, [REDUCED]: "none" },
-    animationTimingFunction: "cubic-bezier(0.25, 1, 0.5, 1)",
     color: siteTokens.muted,
-    fontSize: 15,
+    fontSize: siteType.body,
     lineHeight: 1.6,
-    margin: "0 0 22px",
+    margin: 0,
+    paddingBottom: 22,
     maxWidth: "62ch",
     textWrap: "pretty",
   },

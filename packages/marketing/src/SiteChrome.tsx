@@ -9,7 +9,7 @@ import { Moon, Sun } from "lucide-react";
 
 import { LogoLockup } from "./MarketingBrand";
 import { DOCS_URL, GITHUB_REPOSITORY_URL } from "./site-links";
-import { siteTokens } from "./SiteTheme.stylex";
+import { siteTokens, siteType } from "./SiteTheme.stylex";
 
 type SitePage = "home" | "docs" | "other";
 
@@ -148,7 +148,7 @@ const styles = stylex.create({
     backgroundColor: siteTokens.text,
     borderRadius: 8,
     color: siteTokens.background,
-    fontSize: 13,
+    fontSize: siteType.label,
     fontWeight: 620,
     left: -9999,
     padding: "8px 14px",
@@ -182,7 +182,7 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.muted,
     display: "inline-flex",
-    fontSize: 14,
+    fontSize: siteType.label,
     margin: "-12px -8px",
     minHeight: 44,
     padding: "0 8px",
@@ -236,7 +236,7 @@ const styles = stylex.create({
   footerLinks: { alignItems: "center", display: "flex", gap: 22 },
   footerLink: {
     color: siteTokens.muted,
-    fontSize: 12,
+    fontSize: siteType.note,
     minHeight: 44,
     alignItems: "center",
     display: "inline-flex",

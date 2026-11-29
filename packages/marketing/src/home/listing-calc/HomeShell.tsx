@@ -11,7 +11,7 @@ import { homeSectionStyles } from "../HomeSection.stylex";
 import { JobsSection } from "../JobsSection";
 import type { ThemeToggleOrigin } from "../../ProductMock";
 import { SiteFooter, SiteHeader, siteLayout } from "../../SiteChrome";
-import { lightSiteTheme, siteTokens, type SiteTheme } from "../../SiteTheme.stylex";
+import { lightSiteTheme, siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { HERO_TITLE } from "./hero-copy";
 import { DownloadButton, HeaderDownload, TrustLine } from "./HeroParts";
 
@@ -84,27 +84,27 @@ export function HomeShell({
 
         {product}
 
+        <AgentStrip />
+
+        <section
+          id="how-it-works"
+          {...stylex.props(siteLayout.container, styles.afterStrip, styles.anchor)}
+        >
+          <FirstScanSteps />
+        </section>
+
         <section
           id="listing"
-          {...stylex.props(siteLayout.container, styles.listing, styles.anchor)}
+          {...stylex.props(siteLayout.container, homeSectionStyles.section, styles.anchor)}
         >
           {calculator}
         </section>
-
-        <AgentStrip />
 
         <section
           id="jobs"
           {...stylex.props(siteLayout.container, homeSectionStyles.section, styles.anchor)}
         >
           <JobsSection />
-        </section>
-
-        <section
-          id="how-it-works"
-          {...stylex.props(siteLayout.container, homeSectionStyles.section, styles.anchor)}
-        >
-          <FirstScanSteps />
         </section>
 
         <section
@@ -126,7 +126,12 @@ export function HomeShell({
         <section
           id="download"
           aria-labelledby="download-title"
-          {...stylex.props(siteLayout.container, styles.closingSection, styles.anchor)}
+          {...stylex.props(
+            siteLayout.container,
+            homeSectionStyles.section,
+            styles.closingSection,
+            styles.anchor,
+          )}
         >
           <img
             src="/skill-studio-logo-512.webp"
@@ -152,9 +157,11 @@ export function HomeShell({
 
 const styles = stylex.create({
   anchor: { scrollMarginTop: 72 },
-  listing: {
-    paddingBlock: "64px 96px",
-    "@media (max-width: 600px)": { paddingBlock: "44px 72px" },
+  // The first section under the "Works with" strip sits closer to it than the
+  // sections below sit to each other.
+  afterStrip: {
+    paddingTop: 64,
+    "@media (max-width: 600px)": { paddingTop: 44 },
   },
   agentProof: {
     alignItems: "center",
@@ -167,7 +174,7 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "flex",
     flexDirection: "column",
-    fontSize: 12,
+    fontSize: siteType.caption,
     justifyContent: "center",
     overflow: "hidden",
     padding: "22px 28px",
@@ -183,7 +190,12 @@ const styles = stylex.create({
     width: { default: "auto", "@media (max-width: 860px)": "100%" },
     "@media (max-width: 600px)": { gap: 18 },
   },
-  agentProofLabel: { color: siteTokens.muted, flexShrink: 0, fontSize: 12, whiteSpace: "nowrap" },
+  agentProofLabel: {
+    color: siteTokens.muted,
+    flexShrink: 0,
+    fontSize: siteType.caption,
+    whiteSpace: "nowrap",
+  },
   desktopAgentList: {
     alignItems: "center",
     display: "flex",
@@ -216,7 +228,7 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.text,
     display: "flex",
-    fontSize: 13,
+    fontSize: siteType.label,
     fontWeight: 560,
     gap: 9,
     whiteSpace: "nowrap",
@@ -234,9 +246,9 @@ const styles = stylex.create({
     alignItems: "center",
     display: "flex",
     flexDirection: "column",
-    paddingBlock: "124px 96px",
+    paddingBottom: 96,
     textAlign: "center",
-    "@media (max-width: 600px)": { paddingBlock: "86px 64px" },
+    "@media (max-width: 600px)": { paddingBottom: 64 },
   },
   closingMascot: {
     filter: "drop-shadow(0 18px 32px oklch(0.45 0.2 293 / .4))",
@@ -265,7 +277,7 @@ const styles = stylex.create({
   },
   closingCopy: {
     color: siteTokens.muted,
-    fontSize: 17,
+    fontSize: siteType.intro,
     lineHeight: 1.6,
     margin: "24px 0 30px",
     maxWidth: "48ch",

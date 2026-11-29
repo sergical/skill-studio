@@ -9,8 +9,8 @@ import * as stylex from "@stylexjs/stylex";
 import { AlertCircle, ArrowRight, CheckCircle2, RotateCcw } from "lucide-react";
 
 import { CLI_DOCS_URL } from "../site-links";
-import { siteTokens } from "../SiteTheme.stylex";
-import { homeSectionStyles } from "./HomeSection.stylex";
+import { siteTokens, siteType } from "../SiteTheme.stylex";
+import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
 import { SCENARIOS, type Scenario } from "./jobs-scenarios";
 import { CopyCliButton, LiveScenarioPreview } from "./JobsLivePreviews";
 
@@ -444,10 +444,8 @@ export function JobsSection() {
     <>
       <div {...stylex.props(styles.headerRow)}>
         <div>
-          <h2 {...stylex.props(homeSectionStyles.title, styles.title)}>
-            Stop hunting through skill folders.
-          </h2>
-          <p {...stylex.props(styles.lede)}>
+          <h2 {...stylex.props(homeSectionStyles.title)}>Stop hunting through skill folders.</h2>
+          <p {...stylex.props(homeSectionStyles.intro)}>
             Pick a problem you hit today, see what it takes by hand, then click to run Skill Studio
             on it.
           </p>
@@ -473,7 +471,7 @@ export function JobsSection() {
         </span>
       </div>
 
-      <div {...stylex.props(styles.split)}>
+      <div {...stylex.props(homeSectionStyles.cardColumns, styles.split)}>
         <div
           role="tablist"
           aria-label="Skill problems to fix"
@@ -640,18 +638,7 @@ const styles = stylex.create({
     flexWrap: "wrap",
     gap: "12px 24px",
     justifyContent: "space-between",
-    marginBottom: 32,
-    "@media (max-width: 760px)": { marginBottom: 24 },
-  },
-  title: { marginBottom: 14 },
-  lede: {
-    color: siteTokens.muted,
-    fontSize: 17,
-    lineHeight: 1.6,
-    margin: 0,
-    maxWidth: "58ch",
-    textWrap: "pretty",
-    "@media (max-width: 760px)": { fontSize: 16 },
+    marginBottom: homeSpacing.contentGap,
   },
   progressPill: {
     alignItems: "center",
@@ -662,7 +649,7 @@ const styles = stylex.create({
     borderWidth: 1,
     color: siteTokens.muted,
     display: "inline-flex",
-    fontSize: 12.5,
+    fontSize: siteType.caption,
     fontWeight: 580,
     gap: 8,
     height: 32,
@@ -703,13 +690,7 @@ const styles = stylex.create({
     lineHeight: 1.2,
     textAlign: "center",
   },
-  split: {
-    alignItems: "start",
-    display: "grid",
-    gap: 20,
-    gridTemplateColumns: "360px minmax(0, 1fr)",
-    "@media (max-width: 960px)": { gridTemplateColumns: "minmax(0, 1fr)" },
-  },
+  split: { alignItems: "start" },
   rail: {
     display: "flex",
     flexDirection: "column",
@@ -778,7 +759,7 @@ const styles = stylex.create({
   tabCopy: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 },
   tabTitle: {
     color: "inherit",
-    fontSize: 14.5,
+    fontSize: siteType.label,
     fontWeight: 620,
     letterSpacing: "-.01em",
     lineHeight: 1.3,
@@ -791,7 +772,7 @@ const styles = stylex.create({
   },
   metaFace: {
     color: siteTokens.muted,
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontVariantNumeric: "tabular-nums",
     gridArea: "1 / 1",
     transitionProperty: "opacity, transform",
@@ -850,9 +831,8 @@ const styles = stylex.create({
   stageInner: {
     display: "flex",
     flexDirection: "column",
-    gap: 18,
-    padding: 24,
-    "@media (max-width: 600px)": { padding: 18 },
+    gap: homeSpacing.panelStackGap,
+    padding: homeSpacing.panelInset,
   },
   stageTop: {
     alignItems: "center",
@@ -865,7 +845,7 @@ const styles = stylex.create({
   badgeSlot: { display: "inline-grid", alignItems: "center" },
   modeBadge: {
     borderRadius: 999,
-    fontSize: 12,
+    fontSize: siteType.caption,
     fontWeight: 620,
     gridArea: "1 / 1",
     justifySelf: "start",
@@ -918,7 +898,7 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: 12,
+    fontSize: siteType.label,
     fontWeight: 560,
     gap: 6,
     minHeight: 32,
@@ -975,7 +955,7 @@ const styles = stylex.create({
   },
   stageCopy: {
     color: siteTokens.muted,
-    fontSize: 15,
+    fontSize: siteType.body,
     lineHeight: 1.55,
     margin: 0,
     maxWidth: "56ch",
@@ -984,14 +964,14 @@ const styles = stylex.create({
   terminal: {
     backgroundColor: siteTokens.background,
     borderColor: siteTokens.border,
-    borderRadius: 11,
+    borderRadius: 12,
     borderStyle: "solid",
     borderWidth: 1,
     color: siteTokens.text,
     display: "flex",
     flexDirection: "column",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: 12,
+    fontSize: siteType.caption,
     gap: 5,
     lineHeight: 1.55,
     margin: 0,
@@ -1004,7 +984,7 @@ const styles = stylex.create({
   painList: {
     color: siteTokens.muted,
     display: "grid",
-    fontSize: 13.5,
+    fontSize: siteType.label,
     gap: "8px 18px",
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
     lineHeight: 1.45,
@@ -1041,7 +1021,7 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: 14,
+    fontSize: siteType.label,
     fontWeight: 640,
     gap: 8,
     minHeight: 44,
@@ -1064,7 +1044,7 @@ const styles = stylex.create({
       [REDUCED]: "none",
     },
   },
-  solveHint: { color: siteTokens.muted, fontSize: 13 },
+  solveHint: { color: siteTokens.muted, fontSize: siteType.note },
   solvedFoot: {
     alignItems: "center",
     borderTopColor: siteTokens.border,

@@ -2,7 +2,7 @@ import { useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
 
 import { siteLayout } from "../../SiteChrome";
-import { siteTokens, type SiteTheme } from "../../SiteTheme.stylex";
+import { siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { HERO_SUBLINE, HERO_TITLE } from "./hero-copy";
 import {
   CopyAgentPromptButton,
@@ -72,12 +72,11 @@ const styles = stylex.create({
   },
   lede: {
     color: siteTokens.muted,
-    fontSize: 18,
+    fontSize: siteType.intro,
     lineHeight: 1.6,
     margin: "24px 0 30px",
     maxWidth: "40ch",
     textWrap: "pretty",
-    "@media (max-width: 600px)": { fontSize: 16 },
   },
   visual: {
     minWidth: 0,
