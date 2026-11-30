@@ -615,7 +615,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "List only the skills with one copy read as manual and another as automatic, and the agents on each side.",
+        description = "List only the skills with one copy read as manual and another as automatic, in either direction, and the agents on each side. To count skills manual for one agent and automatic for another, call library with modes.",
         annotations(read_only_hint = true)
     )]
     async fn invocation_mismatches(
