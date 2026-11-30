@@ -354,7 +354,7 @@ def cmd_run(args) -> None:
         return
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    args.spent = sum(r.get("cost_usd") or 0 for r in load_jsonl(args.out) if same_experiment(r, args))
+    args.spent = 0.0
     slots = threading.Semaphore(args.jobs)
 
     def drain(queue):
@@ -502,7 +502,7 @@ def main() -> None:
     run.add_argument("--size", type=int, default=fixture.DEFAULT_SIZE, help="skills in the fixture library (default: the published 36)")
     run.add_argument("--seed", type=int, default=fixture.SEED, help="fixture seed (default: the published one)")
     run.add_argument("--jobs", type=int, default=2, help="agents running at once")
-    run.add_argument("--max-spend", type=float, help="stop starting runs once this experiment's records in the results file reach this many dollars")
+    run.add_argument("--max-spend", type=float, help="stop starting runs once this command has spent this many dollars")
     run.add_argument("--no-sandbox", dest="sandbox", action="store_false", help="run the agents without the macOS sandbox")
     report = sub.add_parser("report", help="aggregate the results file")
     sub.add_parser("prices", help="refresh the cached OpenRouter prices")

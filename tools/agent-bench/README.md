@@ -41,7 +41,7 @@ python3 tools/agent-bench/bench.py report --matrix tools/agent-bench/matrix-boxe
 ```
 
 A run takes `--size`, `--seed`, `--jobs` (agents at once, default 2) and
-`--max-spend` (stop starting runs at this many dollars). Each agent runs in a
+`--max-spend` (stop starting runs once this command has spent this many dollars). Each agent runs in a
 macOS sandbox that blocks the real home except its own program and sign-in;
 `--no-sandbox` turns it off.
 

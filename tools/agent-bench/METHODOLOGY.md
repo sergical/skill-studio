@@ -282,7 +282,11 @@ measures.
 - Each agent runs inside a macOS sandbox (`harnesses.sandboxed`) that refuses
   reads and writes in the real home, except the agent programs, the Skill
   Studio binary and the sign-in files. Codex runs with its own sandbox off,
-  because a second sandbox cannot start inside the first.
+  because a second sandbox cannot start inside the first. This run used a
+  wider sandbox than the one in the code now: every agent could read every
+  agent's sign-in file and the Skill Studio build folder, and write the
+  keychain folder. A review narrowed it to each agent's own program and
+  sign-in, with the keychain read-only.
 - Two agents at a time. The run stops starting new runs at $30. One run of
   every cell comes first, then runs 2 and 3.
 - Command: `bench.py run --matrix matrix-boxed.json --size 200 --seed

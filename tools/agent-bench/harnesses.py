@@ -132,9 +132,9 @@ def link_auth(src: Path, dst: Path) -> None:
 
 
 # What each agent may touch in the real home: the folders its program runs from, and the sign-in
-# files it reads and may refresh. Claude Code signs in through the keychain.
+# files it reads and may refresh. Claude Code reads its sign-in from the keychain and may not write it.
 SANDBOX_ALLOW = {
-    "claude": {"programs": (".local/bin", ".local/share/claude"), "sign_ins": ("Library/Keychains",)},
+    "claude": {"programs": (".local/bin", ".local/share/claude", "Library/Keychains"), "sign_ins": ()},
     "codex": {"programs": (".vite-plus",), "sign_ins": (".codex/auth.json",)},
     "opencode": {"programs": (".opencode",), "sign_ins": (".local/share/opencode/auth.json",)},
     "pi": {"programs": (".volta",), "sign_ins": (".pi/agent/auth.json", ".pi/agent/auth.json.lock")},
@@ -151,7 +151,7 @@ def sandbox_profile(run: Run) -> str:
 (allow default)
 (deny file-read-data file-write* (subpath "{home}"))
 (allow file-read-data {programs} (literal "{run.skill_studio.resolve()}"))
-(allow file-read-data file-write* {sign_ins})
+{f"(allow file-read-data file-write* {sign_ins})" if sign_ins else ""}
 """
 
 
