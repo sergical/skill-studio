@@ -37,6 +37,8 @@ export interface BenchCell {
 
 export interface BenchData {
   generated: string;
+  /** Skills in the fixture's shared library. */
+  size: number;
   total_runs: number;
   total_cost_usd: number;
   tasks: Partial<Record<BenchTask, { runs: number; questions: string[] }>>;

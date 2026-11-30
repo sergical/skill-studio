@@ -444,11 +444,9 @@ export function JobsSection() {
     <>
       <div {...stylex.props(styles.headerRow)}>
         <div>
-          <h2 {...stylex.props(homeSectionStyles.title)}>Stop hunting through skill folders.</h2>
-          <p {...stylex.props(homeSectionStyles.intro)}>
-            Pick a problem you hit today, see what it takes by hand, then click to run Skill Studio
-            on it.
-          </p>
+          <h2 {...stylex.props(homeSectionStyles.title, styles.title)}>
+            Stop hunting through skill folders.
+          </h2>
         </div>
 
         <span
@@ -632,6 +630,8 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
     width: 1,
   },
+  // The header row adds the gap to the scenarios.
+  title: { marginBottom: 0 },
   headerRow: {
     alignItems: "flex-end",
     display: "flex",

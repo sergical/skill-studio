@@ -70,6 +70,8 @@ class Run:
     home: Path
     skill_studio: Path
     wrapper_dir: Path
+    # Runs inside `sandboxed`, where an agent's own macOS sandbox cannot start.
+    sandboxed: bool = False
 
 
 def which(name: str, *fallbacks: str) -> str:
@@ -127,6 +129,34 @@ def link_auth(src: Path, dst: Path) -> None:
         raise SystemExit(f"Auth file missing: {src}. Log in to the agent first.")
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.symlink_to(src)
+
+
+# What each agent may touch in the real home: the folders its program runs from, and the sign-in
+# files it reads and may refresh. Claude Code reads its sign-in from the keychain and may not write it.
+SANDBOX_ALLOW = {
+    "claude": {"programs": (".local/bin", ".local/share/claude", "Library/Keychains"), "sign_ins": ()},
+    "codex": {"programs": (".vite-plus",), "sign_ins": (".codex/auth.json",)},
+    "opencode": {"programs": (".opencode",), "sign_ins": (".local/share/opencode/auth.json",)},
+    "pi": {"programs": (".volta",), "sign_ins": (".pi/agent/auth.json", ".pi/agent/auth.json.lock")},
+}
+
+
+def sandbox_profile(run: Run) -> str:
+    """A macOS sandbox that blocks reads and writes in the real home, except this agent's program and sign-in."""
+    home = Path.home().resolve()
+    allow = SANDBOX_ALLOW[run.harness]
+    programs = " ".join(f'(subpath "{home / d}")' for d in allow["programs"])
+    sign_ins = " ".join(f'(subpath "{home / p}")' for p in allow["sign_ins"])
+    return f"""(version 1)
+(allow default)
+(deny file-read-data file-write* (subpath "{home}"))
+(allow file-read-data {programs} (literal "{run.skill_studio.resolve()}"))
+{f"(allow file-read-data file-write* {sign_ins})" if sign_ins else ""}
+"""
+
+
+def sandboxed(argv: list[str], run: Run) -> list[str]:
+    return ["/usr/bin/sandbox-exec", "-p", sandbox_profile(run), *argv]
 
 
 def mcp_server(run: Run) -> dict:
@@ -205,7 +235,7 @@ def codex_command(run: Run):
     # moved HOME; BENCH_CODEX_BIN points at the native binary.
     argv = [
         which("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-        "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", str(run.cwd),
+        "--skip-git-repo-check", "--sandbox", "danger-full-access" if run.sandboxed else "workspace-write", "-C", str(run.cwd),
         "--add-dir", str(run.home / ".skill-studio"),
         "--disable", "plugins", "--disable", "apps", "-m", run.model,
     ]

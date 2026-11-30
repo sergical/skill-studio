@@ -27,6 +27,7 @@ function cell(model: string, method: BenchCell["method"], seconds: number, toolC
 
 const data = (cells: BenchCell[]): BenchData => ({
   generated: "",
+  size: 36,
   total_runs: 0,
   total_cost_usd: 0,
   tasks: {},

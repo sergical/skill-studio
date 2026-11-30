@@ -29,11 +29,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FIXTURE_VERSION = 1
+FIXTURE_VERSION = 2
 SEED = 20261114
+# The published fixture: 36 library skills.
+DEFAULT_SIZE = 36
 MAC_HOME = "/Users/dev"
 LIB = f"{MAC_HOME}/.agents/skills"
-WINDOW_DAYS = 45
+# Skill Studio counts 30 days of history: Claude Code deletes older transcripts by default.
+WINDOW_DAYS = 30
 SKILL_STUDIO_STATE = ".skill-studio"
 
 LIBRARY = [
@@ -60,7 +63,7 @@ CODEX_IMPLICIT = {
     "cost-report": True, "env-check": False,
 }
 
-# Uses inside the last 45 days, per library skill.
+# Uses inside the last 30 days, per library skill.
 IN_WINDOW = {
     "sql-review": 19, "pr-summary": 15, "test-triage": 12, "commit-message": 10,
     "api-contract-check": 8, "docs-sync": 6, "flaky-test-hunter": 5,
@@ -71,12 +74,12 @@ IN_WINDOW = {
 }
 # Uses older than the window (day offsets).
 BEFORE_WINDOW = {
-    "queue-retry": [46], "cache-tuning": [52, 58], "form-validation": [61],
+    "queue-retry": [31], "cache-tuning": [52, 58], "form-validation": [61],
     "image-optim": [75], "sql-review": [47, 63, 88], "docs-sync": [49],
     "pr-summary": [70],
 }
 # A use placed on the window edge, so the date filter matters.
-EDGE_OFFSET = {"cron-audit": 44}
+EDGE_OFFSET = {"cron-audit": WINDOW_DAYS - 1}
 
 HARNESS_WEIGHTS = [("claude", 40), ("codex", 30), ("opencode", 10), ("pi", 10), ("cursor", 10)]
 TRIGGERS = {
@@ -171,7 +174,7 @@ def plan_uses(rng: random.Random) -> list[Use]:
     uses: list[Use] = []
     for skill, count in IN_WINDOW.items():
         for i in range(count):
-            offset = EDGE_OFFSET.get(skill) if i == 0 and skill in EDGE_OFFSET else rng.randint(0, 43)
+            offset = EDGE_OFFSET.get(skill) if i == 0 and skill in EDGE_OFFSET else rng.randint(0, WINDOW_DAYS - 2)
             harness = pick(rng, HARNESS_WEIGHTS)
             uses.append(Use(skill, harness, pick(rng, TRIGGERS[harness]), offset))
     for skill, offsets in BEFORE_WINDOW.items():
@@ -307,6 +310,8 @@ AGENT_COPIES = [
     ("cursor", ".cursor/skills", "sql-review", False),
     ("cursor", ".cursor/skills", "docs-sync", False),
 ]
+# The user made the agent copies ten days ago: after the other packs' last update, before this one.
+COPIES_MADE_DAYS_AGO = 10
 # Links follow the library, so they always have the new version.
 AGENT_LINKS = [("pi", ".pi/agent/skills", "commit-message")]
 # Hand-made skills whose text names a pack, which does not make them installed from it.
@@ -727,11 +732,11 @@ def ground_truth(uses: list[Use], now: datetime, library=LIBRARY, manual=MANUAL_
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     assert ranked[4][1] > ranked[5][1], "top 5 must not tie with the 6th"
     manual_auto = sorted(n for n in manual if implicit.get(n, True))
-    start = (now - timedelta(days=WINDOW_DAYS)).date()
+    start = (now - timedelta(days=WINDOW_DAYS)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "fixture_version": FIXTURE_VERSION,
         "today": now.date().isoformat(),
-        "window_start": start.isoformat(),
+        "window_start": start,
         "q1": len(library),
         "q2": len(counts),
         "q3": [{"skill": k, "uses": v, "agents": sorted(harnesses[k])} for k, v in ranked[:5]],
@@ -810,7 +815,7 @@ def scale_plan(size: int, seed: int):
     implicit = {**CODEX_IMPLICIT, **{n: False for i, n in enumerate(library[36:]) if i % 8 == 0}}
     uses = plan_uses(rng)
     for i, name in enumerate(library[36:]):
-        for offset in [*range(i % 5), 46 + i % 135]:
+        for offset in [*range(i % 5), WINDOW_DAYS + 1 + i % 135]:
             harness = pick(rng, HARNESS_WEIGHTS)
             uses.append(Use(name, harness, pick(rng, TRIGGERS[harness]), offset))
     sessions = group_sessions(rng, uses)
@@ -851,6 +856,18 @@ def scale_overlay(home: Path, task: str, library: list[str], truth: dict) -> Non
             link = home / ".pi/agent/skills" / name
             link.symlink_to(Path("../../../.agents/skills") / name)
     lock_path.write_text(json.dumps(lock, indent=2) + "\n")
+
+
+def date_agent_copies(home: Path, now: datetime) -> None:
+    made = (now - timedelta(days=COPIES_MADE_DAYS_AGO)).timestamp()
+    for folder in {folder for _agent, folder, _skill, _current in AGENT_COPIES}:
+        for copy in (home / folder).iterdir():
+            if copy.is_symlink() or not copy.is_dir():
+                continue
+            for root, dirs, files in os.walk(copy):
+                for name in dirs + files:
+                    os.utime(Path(root) / name, (made, made))
+            os.utime(copy, (made, made))
 
 
 def build(out: Path, now: datetime, task: str = "usage", size: int = 36, seed: int = SEED) -> dict:
@@ -905,6 +922,8 @@ def build(out: Path, now: datetime, task: str = "usage", size: int = 36, seed: i
                 path = Path(root) / name
                 if path not in cursor_paths:
                     os.utime(path, (now.timestamp(), now.timestamp()), follow_symlinks=False)
+    if task != "usage":
+        date_agent_copies(home, now)
     make_read_only(home)
     truth["fixture_hash"] = fixture_hash(home)
     return truth

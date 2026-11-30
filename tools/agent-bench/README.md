@@ -25,6 +25,7 @@ You need:
 
 ```bash
 # Run the full matrix (3 runs per cell). Runs already in the results file are skipped.
+# Its report step replaces the homepage data with this run's results.
 pnpm run bench:agents
 
 # Or pick cells
@@ -33,11 +34,16 @@ python3 tools/agent-bench/bench.py run --harness claude --method mcp --runs 1
 # Show what would run
 python3 tools/agent-bench/bench.py run --dry-run
 
-# Aggregate results/runs.jsonl into results/results.json and the homepage data file
-python3 tools/agent-bench/bench.py report
-# Write it even when some cells have no scored run (the published data needs this)
-python3 tools/agent-bench/bench.py report --partial
+# Write results/results.json and the homepage data file from the published run
+# (200 skills, seed 20261129; see METHODOLOGY.md). Other flags report other runs.
+python3 tools/agent-bench/bench.py report --matrix tools/agent-bench/matrix-boxed.json \
+  --size 200 --seed 20261129 --out tools/agent-bench/results/runs-boxed.jsonl
 ```
+
+A run takes `--size`, `--seed`, `--jobs` (agents at once, default 2) and
+`--max-spend` (stop starting runs once this command has spent this many dollars). Each agent runs in a
+macOS sandbox that blocks the real home except its own program and sign-in;
+`--no-sandbox` turns it off.
 
 If a CLI is not on `PATH`, set `BENCH_<NAME>_BIN`, for example
 `BENCH_CODEX_BIN=/path/to/native/codex`.

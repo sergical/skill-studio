@@ -38,12 +38,7 @@ const TASKS: ReadonlyArray<{ id: BenchTask; label: string; question: string }> =
   {
     id: "usage",
     label: "Skill usage",
-    question: "How many skills do I have, which did I use in the last 45 days, and how often?",
-  },
-  {
-    id: "update",
-    label: "Pack update",
-    question: "A skill pack has a new version. Which of my agent copies are still old?",
+    question: "How many skills do I have, which did I use in the last 30 days, and how often?",
   },
   {
     id: "share",
@@ -111,8 +106,7 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
   const seconds = { byHand: Math.round(byHand.seconds), studio: Math.round(studio.seconds) };
   const slowest = Math.max(seconds.byHand, seconds.studio);
   const mostCalls = Math.max(byHand.toolCalls, studio.toolCalls);
-  const noneWrong = byHand.wrong === 0 && studio.wrong === 0;
-  return [
+  const measures: Measure[] = [
     {
       id: "time",
       ...lead(seconds.byHand, seconds.studio, "faster", "slower", "time"),
@@ -133,8 +127,8 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
     },
     {
       id: "wrong",
-      big: noneWrong ? "0" : `${byHand.wrong} → ${studio.wrong}`,
-      word: noneWrong ? "wrong answers, both ways" : "wrong answers",
+      big: `${byHand.wrong} → ${studio.wrong}`,
+      word: "wrong answers",
       // A share of all answers, so 1 wrong answer of 24 does not fill the bar.
       byHand: {
         value: byHand.wrong,
@@ -148,6 +142,8 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
       },
     },
   ];
+  // A measure where both sides are 0 shows no difference; the full table keeps it.
+  return measures.filter((measure) => measure.byHand.value > 0 || measure.studio.value > 0);
 }
 
 const SUMMARIES = TASKS.flatMap((task) => {
@@ -335,7 +331,9 @@ export function BenchmarkSection() {
   const { task, picks, duration } = selection;
   const summary = SUMMARIES.find((s) => s.id === task) ?? SUMMARIES[0];
   const harnesses = new Set(data.cells.map((c) => c.harness)).size;
-  const models = new Set(data.cells.map((c) => c.model)).size;
+  // One model can have a different id in each agent, so count the names people read.
+  const models = new Set(data.cells.map((c) => c.label)).size;
+  const shownRuns = SUMMARIES.reduce((runs, item) => runs + (data.tasks[item.id]?.runs ?? 0), 0);
   const runDate = new Date(data.generated).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "long",
@@ -356,13 +354,7 @@ export function BenchmarkSection() {
   return (
     <div {...stylex.props(homeSectionStyles.cardColumns, styles.layout)}>
       <div>
-        <h2 {...stylex.props(homeSectionStyles.title)}>
-          Three skill questions, by hand and with Skill Studio.
-        </h2>
-        <p {...stylex.props(homeSectionStyles.intro)}>
-          Agents searched skill files and session logs by hand. With Skill Studio, they could query
-          the same data through its MCP server.
-        </p>
+        <h2 {...stylex.props(homeSectionStyles.title)}>The trust me bro benchmark.</h2>
         <div {...stylex.props(styles.taskPicker)}>
           {SUMMARIES.length > 1 && (
             <Segmented label="Task" options={TASK_OPTIONS} value={task} onChange={pick} sliding />
@@ -401,7 +393,9 @@ export function BenchmarkSection() {
 
           <p {...stylex.props(styles.note)}>
             {summary.pairs} agent and model pairs, three runs per method. Time and tool calls are
-            medians. Wrong answers are totals.
+            medians.
+            {summary.measures.some((measure) => measure.id === "wrong") &&
+              " Wrong answers are totals."}
           </p>
           <details
             {...stylex.props(stylex.defaultMarker(), homeSectionStyles.disclosure, styles.details)}
@@ -416,11 +410,12 @@ export function BenchmarkSection() {
             </summary>
             <div {...stylex.props(homeSectionStyles.disclosureClip)}>
               <p {...stylex.props(styles.methodText)}>
-                Across all three tasks, we ran {harnesses} agents and {models} models for a total of{" "}
-                {data.total_runs} runs on {runDate}. Each run started with a fresh copy of the same
-                skill folders. We scored the answers against their known contents. The table
-                includes the CLI runs for this task. Model listing and Sessions were outside the
-                benchmark.
+                Across these tasks, we ran {harnesses} agents and {models} models for a total of{" "}
+                {shownRuns} runs on {runDate}. Each run started with a fresh copy of the same
+                made-up home folder with {data.size} skills, in a sandbox that blocked the real one.
+                By hand, agents searched skill files and session logs. With Skill Studio, they
+                queried the same data through its MCP server. We scored the answers against their
+                known contents. Model listing and Sessions were outside the benchmark.
               </p>
               <ResultsTable task={task} />
             </div>
