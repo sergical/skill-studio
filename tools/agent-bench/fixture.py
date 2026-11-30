@@ -63,7 +63,7 @@ CODEX_IMPLICIT = {
     "cost-report": True, "env-check": False,
 }
 
-# Uses inside the last 45 days, per library skill.
+# Uses inside the last 30 days, per library skill.
 IN_WINDOW = {
     "sql-review": 19, "pr-summary": 15, "test-triage": 12, "commit-message": 10,
     "api-contract-check": 8, "docs-sync": 6, "flaky-test-hunter": 5,

@@ -51,7 +51,7 @@ The logs hold traps that a careful reader must not count as uses:
 | A second read of the same `SKILL.md`, or a read right after the invocation | all                |
 | A failed skill tool call                                                   | OpenCode           |
 | A literal `/skill:x` in text                                               | pi                 |
-| A use on day 44 (in the window) and uses on day 46 and later (out)         | all                |
+| A use on day 29 (in the window) and uses on day 31 and later (out)         | all                |
 | A use of a skill that is no longer in the library                          | Claude Code        |
 
 The generator computes answers in memory from the uses it plans, not from
@@ -286,10 +286,14 @@ measures.
 - Two agents at a time. The run stops starting new runs at $30. One run of
   every cell comes first, then runs 2 and 3.
 - Command: `bench.py run --matrix matrix-boxed.json --size 200 --seed
-  20261129 --max-spend 30 --out results/runs-boxed.jsonl`.
+  20261129 --max-spend 30 --out results/runs-boxed.jsonl`, with
+  `BENCH_CODEX_BIN` set to the native Codex binary. The homepage data comes
+  from `bench.py report` with the same `--matrix`, `--size`, `--seed` and
+  `--out`.
 
 Known gap: `shape.py` counts the owner's last 30 days at 1,963 Claude Code
-sessions with 7.2 GB of logs. The fixture has 356 sessions with 2.2 MB. Logs
+sessions with 7.2 GB of logs. The fixture has 356 Claude Code sessions with
+2.2 MB in its whole history. Logs
 that small make work by hand cheaper than on a real machine, so this run
 understates the gap.
 

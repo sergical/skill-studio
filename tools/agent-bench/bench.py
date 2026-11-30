@@ -85,11 +85,22 @@ def task_of(record: dict) -> str:
     return record.get("task", "usage")
 
 
-def run_id_for(cell: dict, rep: int, size: int = fixture.DEFAULT_SIZE) -> str:
+def run_id_for(cell: dict, rep: int, size: int = fixture.DEFAULT_SIZE, seed: int = fixture.SEED) -> str:
     base = f"{cell['harness']}--{cell['model'].replace('/', '_')}--{cell['method']}--{rep}"
     if size != fixture.DEFAULT_SIZE:
         base += f"--size{size}"
+    if seed != fixture.SEED:
+        base += f"--seed{seed}"
     return base if cell["task"] == "usage" else f"{cell['task']}--{base}"
+
+
+def same_experiment(record: dict, args) -> bool:
+    """A record from this fixture version, size and seed, so a run or report never mixes in another."""
+    return (
+        record.get("truth", {}).get("fixture_version") == fixture.FIXTURE_VERSION
+        and record.get("size", fixture.DEFAULT_SIZE) == args.size
+        and record.get("seed", fixture.SEED) == args.seed
+    )
 
 
 def prompt_for(task: str, method: str, home: Path, truth: dict, prompts: Path) -> str:
@@ -244,7 +255,7 @@ def estimate_cost(cell: dict, tokens: dict, prices: dict) -> float | None:
 
 
 def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
-    run_id = run_id_for(cell, rep, args.size)
+    run_id = run_id_for(cell, rep, args.size, args.seed)
     task = cell["task"]
     root = args.workdir / run_id
     started = datetime.now(timezone.utc)
@@ -327,12 +338,12 @@ def cmd_run(args) -> None:
     matrix = json.loads(args.matrix.read_text())
     cells = expand(matrix, args)
     runs = args.runs or matrix.get("runs", 3)
-    done = {r["id"] for r in load_jsonl(args.out) if not r.get("error") or not args.retry_errors}
+    done = {r["id"] for r in load_jsonl(args.out) if same_experiment(r, args) and (not r.get("error") or not args.retry_errors)}
     prices = load_prices()
     queues: dict[str, list[tuple[dict, int]]] = defaultdict(list)
     for rep in range(1, runs + 1):
         for cell in cells:
-            if run_id_for(cell, rep, args.size) not in done:
+            if run_id_for(cell, rep, args.size, args.seed) not in done:
                 queues[cell["harness"]].append((cell, rep))
     total = sum(len(q) for q in queues.values())
     print(f"{total} runs to do across {len(queues)} harnesses (skipping {len(done)} done)", flush=True)
@@ -343,19 +354,19 @@ def cmd_run(args) -> None:
         return
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    args.spent = sum(r.get("cost_usd") or 0 for r in load_jsonl(args.out))
+    args.spent = sum(r.get("cost_usd") or 0 for r in load_jsonl(args.out) if same_experiment(r, args))
     slots = threading.Semaphore(args.jobs)
 
     def drain(queue):
         for cell, rep in queue:
-            if args.max_spend is not None and args.spent >= args.max_spend:
-                print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
-                return
-            try:
-                with slots:
+            with slots:
+                if args.max_spend is not None and args.spent >= args.max_spend:
+                    print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
+                    return
+                try:
                     run_once(cell, rep, args, prices)
-            except Exception as exc:  # one broken run must not stop the matrix
-                print(f"{cell['harness']} {cell['model']} {cell['method']} #{rep}: crashed: {exc}", file=sys.stderr, flush=True)
+                except Exception as exc:  # one broken run must not stop the matrix
+                    print(f"{cell['harness']} {cell['model']} {cell['method']} #{rep}: crashed: {exc}", file=sys.stderr, flush=True)
 
     with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
         list(pool.map(drain, queues.values()))
@@ -427,11 +438,11 @@ def method_summary(rows: list[dict]) -> dict:
 
 def cmd_report(args) -> None:
     attempts = load_jsonl(args.out)
-    attempts = [r for r in attempts if r.get("size", fixture.DEFAULT_SIZE) == args.size]
+    attempts = [r for r in attempts if same_experiment(r, args)]
     records = list({r["id"]: r for r in attempts}.values())
     matrix = json.loads(args.matrix.read_text())
     no_filter = argparse.Namespace(task=None, harness=None, method=None, model=None)
-    expected = {run_id_for(c, rep, args.size) for c in expand(matrix, no_filter) for rep in range(1, matrix.get("runs", 3) + 1)}
+    expected = {run_id_for(c, rep, args.size, args.seed) for c in expand(matrix, no_filter) for rep in range(1, matrix.get("runs", 3) + 1)}
     missing = sorted(expected - {r["id"] for r in records if scored(r)})
     if missing and not args.partial:
         raise SystemExit(f"{len(missing)} runs have no scored result, for example {missing[0]}. Run them, or pass --partial.")
@@ -491,13 +502,14 @@ def main() -> None:
     run.add_argument("--size", type=int, default=fixture.DEFAULT_SIZE, help="skills in the fixture library (default: the published 36)")
     run.add_argument("--seed", type=int, default=fixture.SEED, help="fixture seed (default: the published one)")
     run.add_argument("--jobs", type=int, default=2, help="agents running at once")
-    run.add_argument("--max-spend", type=float, help="stop starting runs once the results file records this many dollars")
+    run.add_argument("--max-spend", type=float, help="stop starting runs once this experiment's records in the results file reach this many dollars")
     run.add_argument("--no-sandbox", dest="sandbox", action="store_false", help="run the agents without the macOS sandbox")
     report = sub.add_parser("report", help="aggregate the results file")
     sub.add_parser("prices", help="refresh the cached OpenRouter prices")
     report.add_argument("--matrix", type=Path, default=BENCH / "matrix.json")
     report.add_argument("--partial", action="store_true", help="write the report even if some runs have no scored result")
     report.add_argument("--size", type=int, default=fixture.DEFAULT_SIZE, help="report only the runs at this fixture size")
+    report.add_argument("--seed", type=int, default=fixture.SEED, help="report only the runs with this fixture seed")
     for p in (run, report):
         p.add_argument("--out", type=Path, default=RAW)
     contract = sub.add_parser("contract", help="check one-call answers without a model")

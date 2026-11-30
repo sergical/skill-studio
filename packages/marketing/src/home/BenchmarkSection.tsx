@@ -143,7 +143,7 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
     },
   ];
   // A measure where both sides are 0 shows no difference; the full table keeps it.
-  return measures.filter((measure) => measure.id !== "wrong" || byHand.wrong + studio.wrong > 0);
+  return measures.filter((measure) => measure.byHand.value > 0 || measure.studio.value > 0);
 }
 
 const SUMMARIES = TASKS.flatMap((task) => {
@@ -331,7 +331,8 @@ export function BenchmarkSection() {
   const { task, picks, duration } = selection;
   const summary = SUMMARIES.find((s) => s.id === task) ?? SUMMARIES[0];
   const harnesses = new Set(data.cells.map((c) => c.harness)).size;
-  const models = new Set(data.cells.map((c) => c.model)).size;
+  // One model can have a different id in each agent, so count the names people read.
+  const models = new Set(data.cells.map((c) => c.label)).size;
   const shownRuns = SUMMARIES.reduce((runs, item) => runs + (data.tasks[item.id]?.runs ?? 0), 0);
   const runDate = new Date(data.generated).toLocaleDateString("en-GB", {
     day: "numeric",

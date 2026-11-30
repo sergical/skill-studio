@@ -2,7 +2,9 @@
 """Print the shape of a home folder's skill setup as counts only.
 
 Compares a real home with a fixture home without copying names, paths or
-text: every value printed is a number.
+text: every value printed is a number. Sessions count by file date, and a
+scaled fixture dates every log at build time, so its counts cover all of its
+history, not 30 days.
 
     python3 tools/agent-bench/shape.py --home ~ --home /tmp/fixture/home
 """
@@ -40,7 +42,8 @@ def shape(home: Path) -> dict:
     lock_path = home / ".agents/.skill-lock.json"
     lock = json.loads(lock_path.read_text()).get("skills", {}) if lock_path.is_file() else {}
     names = {p.name for p in library}
-    from_repo = sum(1 for name in names if name in lock)
+    repo_backed = {name for name in names if name in lock and lock[name].get("sourceType") != "local"}
+    from_repo = len(repo_backed)
     agents = {}
     for agent, rel in AGENT_FOLDERS.items():
         entries = skill_folders(home / rel)
@@ -56,7 +59,7 @@ def shape(home: Path) -> dict:
         "library_skills": len(library),
         "from_a_repo": from_repo,
         "hand_made": len(library) - from_repo,
-        "repos": len({lock[name].get("source") for name in names if name in lock}),
+        "repos": len({lock[name].get("source") for name in repo_backed}),
         "agents": agents,
         "sessions": sessions,
     }

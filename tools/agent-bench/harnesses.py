@@ -131,27 +131,27 @@ def link_auth(src: Path, dst: Path) -> None:
     dst.symlink_to(src)
 
 
-# Folders under the real home that the agent CLIs run from. They hold programs, not user data.
-TOOL_DIRS = (".local/bin", ".local/share/claude", ".vite-plus", ".opencode", ".volta")
-# Sign-in files the agents read and may refresh. Claude Code signs in through the keychain.
-AUTH_PATHS = (
-    ".codex/auth.json", ".local/share/opencode/auth.json", ".pi/agent/auth.json", ".pi/agent/auth.json.lock",
-    "Library/Keychains",
-)
+# What each agent may touch in the real home: the folders its program runs from, and the sign-in
+# files it reads and may refresh. Claude Code signs in through the keychain.
+SANDBOX_ALLOW = {
+    "claude": {"programs": (".local/bin", ".local/share/claude"), "sign_ins": ("Library/Keychains",)},
+    "codex": {"programs": (".vite-plus",), "sign_ins": (".codex/auth.json",)},
+    "opencode": {"programs": (".opencode",), "sign_ins": (".local/share/opencode/auth.json",)},
+    "pi": {"programs": (".volta",), "sign_ins": (".pi/agent/auth.json", ".pi/agent/auth.json.lock")},
+}
 
 
 def sandbox_profile(run: Run) -> str:
-    """A macOS sandbox that blocks reads and writes in the real home, except programs and sign-ins."""
+    """A macOS sandbox that blocks reads and writes in the real home, except this agent's program and sign-in."""
     home = Path.home().resolve()
-    def paths(items):
-        return " ".join(f'(subpath "{p}")' for p in items)
-    programs = [home / d for d in TOOL_DIRS] + [run.skill_studio.resolve().parent]
-    sign_ins = [home / p for p in AUTH_PATHS]
+    allow = SANDBOX_ALLOW[run.harness]
+    programs = " ".join(f'(subpath "{home / d}")' for d in allow["programs"])
+    sign_ins = " ".join(f'(subpath "{home / p}")' for p in allow["sign_ins"])
     return f"""(version 1)
 (allow default)
 (deny file-read-data file-write* (subpath "{home}"))
-(allow file-read-data {paths(programs)})
-(allow file-read-data file-write* {paths(sign_ins)})
+(allow file-read-data {programs} (literal "{run.skill_studio.resolve()}"))
+(allow file-read-data file-write* {sign_ins})
 """
 
 
