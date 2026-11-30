@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- `library --source` (MCP `library`) counts only skills on disk in `count`. A lock entry whose folder is missing is still a row, and the new `missing_on_disk` total counts it. Before, `count` included it, so "how many skills from this pack are installed" was one too high.
+- The MCP `invocation_mismatches` tool says it lists both directions, and points to `library` with `modes` to count skills that are manual for one agent and automatic for another. Before, an agent counted every row and gave one skill too many.
+
 ## v0.4.1
 
 ### Added

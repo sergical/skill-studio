@@ -64,8 +64,11 @@ pub struct LibraryUses {
 /// Shared library table, before or after row selection.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LibraryReport {
-    /// Number of matching skill rows after scope and filters, before top selection.
+    /// Number of matching skills on disk after scope and filters, before top selection.
     pub count: usize,
+    /// Matching lock entries whose folder is missing. They are rows, but not in `count`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing_on_disk: usize,
     /// Number used in the window, before top selection.
     pub used: usize,
     /// Window used by the tally.
@@ -75,6 +78,14 @@ pub struct LibraryReport {
     pub rows: Vec<LibraryRow>,
     /// Some inventory or history could not be read.
     pub partial: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// One named skill in the selected scope.
@@ -320,7 +331,8 @@ pub fn library(
                 }),
         );
     }
-    let count = rows.len();
+    let missing_on_disk = rows.iter().filter(|row| row.missing_on_disk).count();
+    let count = rows.len() - missing_on_disk;
     let used = rows.iter().filter(|row| row.uses > 0).count();
     if request.top.is_some() || matches!(request.sort, Some(LibrarySort::Uses)) {
         rows.sort_by(|a, b| b.uses.cmp(&a.uses).then_with(|| a.name.cmp(&b.name)));
@@ -333,6 +345,7 @@ pub fn library(
     }
     Ok(LibraryReport {
         count,
+        missing_on_disk,
         used,
         window: crate::usage_window::UsageWindow::new(
             request.days.unwrap_or(crate::skill_uses::HISTORY_DAYS),

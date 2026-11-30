@@ -1478,8 +1478,12 @@ pub fn print_library(envelope: &ResultEnvelope<skill_studio_core::library::Libra
     let Some(report) = &envelope.data else {
         return;
     };
+    let missing = match report.missing_on_disk {
+        0 => String::new(),
+        n => format!(", {n} in a lock file but missing on disk"),
+    };
     println!(
-        "Skills: {} skills, {} used; window: {}",
+        "Skills: {} skills, {} used{missing}; window: {}",
         report.count, report.used, report.window
     );
     println!("NAME  LIBRARY  SOURCE  USES  AGENTS  MODES  COPIES");

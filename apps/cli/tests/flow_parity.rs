@@ -177,6 +177,8 @@ fn exercise(flow: &str, surface: Surface) {
                 library["data"]["rows"][0]["missing_on_disk"], true,
                 "{library}"
             );
+            assert_eq!(library["data"]["count"], 0, "{library}");
+            assert_eq!(library["data"]["missing_on_disk"], 1, "{library}");
         }
 
         "Usage history" => {

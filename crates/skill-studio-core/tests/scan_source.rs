@@ -248,7 +248,8 @@ fn library_reports_missing_locked_skills_in_home_and_project_by_source() {
     let report =
         skill_studio_core::library::library(&runtime, &context, &inventory, &[], &request, false)
             .unwrap();
-    assert_eq!(report.count, 3, "{report:?}");
+    assert_eq!(report.count, 0, "{report:?}");
+    assert_eq!(report.missing_on_disk, 3, "{report:?}");
     assert_eq!(report.used, 0);
     let rows = serde_json::to_value(report.rows).unwrap();
     for (index, name) in ["dot-missing", "home-missing", "project-missing"]
