@@ -70,6 +70,8 @@ class Run:
     home: Path
     skill_studio: Path
     wrapper_dir: Path
+    # Runs inside `sandboxed`, where an agent's own macOS sandbox cannot start.
+    sandboxed: bool = False
 
 
 def which(name: str, *fallbacks: str) -> str:
@@ -127,6 +129,34 @@ def link_auth(src: Path, dst: Path) -> None:
         raise SystemExit(f"Auth file missing: {src}. Log in to the agent first.")
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.symlink_to(src)
+
+
+# Folders under the real home that the agent CLIs run from. They hold programs, not user data.
+TOOL_DIRS = (".local/bin", ".local/share/claude", ".vite-plus", ".opencode", ".volta")
+# Sign-in files the agents read and may refresh. Claude Code signs in through the keychain.
+AUTH_PATHS = (
+    ".codex/auth.json", ".local/share/opencode/auth.json", ".pi/agent/auth.json", ".pi/agent/auth.json.lock",
+    "Library/Keychains",
+)
+
+
+def sandbox_profile(run: Run) -> str:
+    """A macOS sandbox that blocks reads and writes in the real home, except programs and sign-ins."""
+    home = Path.home().resolve()
+    def paths(items):
+        return " ".join(f'(subpath "{p}")' for p in items)
+    programs = [home / d for d in TOOL_DIRS] + [run.skill_studio.resolve().parent]
+    sign_ins = [home / p for p in AUTH_PATHS]
+    return f"""(version 1)
+(allow default)
+(deny file-read-data file-write* (subpath "{home}"))
+(allow file-read-data {paths(programs)})
+(allow file-read-data file-write* {paths(sign_ins)})
+"""
+
+
+def sandboxed(argv: list[str], run: Run) -> list[str]:
+    return ["/usr/bin/sandbox-exec", "-p", sandbox_profile(run), *argv]
 
 
 def mcp_server(run: Run) -> dict:
@@ -205,7 +235,7 @@ def codex_command(run: Run):
     # moved HOME; BENCH_CODEX_BIN points at the native binary.
     argv = [
         which("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
-        "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", str(run.cwd),
+        "--skip-git-repo-check", "--sandbox", "danger-full-access" if run.sandboxed else "workspace-write", "-C", str(run.cwd),
         "--add-dir", str(run.home / ".skill-studio"),
         "--disable", "plugins", "--disable", "apps", "-m", run.model,
     ]

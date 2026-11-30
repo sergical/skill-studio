@@ -134,13 +134,13 @@ it("shows the picked task’s times after a click and immediately after an arrow
     }
   }
 
-  await user.click(getByRole("radio", { name: "Pack update" }));
+  await user.click(getByRole("radio", { name: "Share a setup" }));
   act(scrollIntoView);
   act(runFrames);
-  expectTimes("update");
-
-  await user.keyboard("{ArrowRight}");
   expectTimes("share");
+
+  await user.keyboard("{ArrowLeft}");
+  expectTimes("usage");
 });
 
 it("shows the final values and does not start again when an entry queued before reduced motion arrives after it", () => {

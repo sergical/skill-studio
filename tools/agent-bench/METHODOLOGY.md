@@ -20,7 +20,9 @@ We ask three tasks, each a job users do today:
 session is invented. Nothing comes from a real machine. The generator is
 seeded, so every run gets the same content. Only the dates move: each run
 builds a fresh fixture with "today" set to the run's start time, so the
-45-day window always holds the same uses.
+30-day window always holds the same uses. Fixture version 1 asked about 45
+days. Skill Studio counts 30 days of history since #704, because Claude Code
+deletes older transcripts by default, so version 2 asks about 30.
 
 The home folder holds:
 
@@ -61,7 +63,7 @@ The prompt (`prompts/task.md`) asks four questions and gives the rules for
 what counts as a use:
 
 1. How many skills are in `~/.agents/skills`? (36)
-2. How many library skills were used in the last 45 days, by any agent? (22)
+2. How many library skills were used in the last 30 days, by any agent? (22)
 3. Which 5 library skills had the most uses, with counts? (20, 15, 12, 10, 8)
 4. How many library skills are manual-only in Claude Code but can load
    automatically in Codex? (6)
@@ -83,7 +85,9 @@ same home folder. The overlay is the same for both tasks:
 - Six real copies of skills in single-agent folders (Codex, OpenCode,
   Cursor), made before the update. Four of them are copies of pack skills that
   do not have the new version. One copy is current. One copy is of a skill
-  outside the pack.
+  outside the pack. Their files are dated ten days ago, as a copy made then
+  would be. Fixture version 1 dated them at build time, after the update, so
+  no file date showed which copies missed it.
 - One link from pi's folder to the library. A link always has the new
   version.
 
@@ -263,6 +267,54 @@ Findings:
 Spend: $21.98 of model use, every attempt counted (Codex and OpenCode
 estimated from tokens).
 
+## Boxed run at 200 skills (planned 29 November 2026, before the run)
+
+This plan was written before any of its runs, and we publish what it
+measures.
+
+- Fixture version 2, 200 library skills, seed 20261129. Development used the
+  default seed, so this seed was not tuned against.
+- 200 skills: the shared library on the owner's Mac has 187, and public
+  posts describe setups of 117, 160 and over 200.
+- Four agent and model pairs: Claude Code, Codex, OpenCode and pi, each with
+  the model of the update and share tasks (`matrix-boxed.json`). Two methods,
+  by hand and MCP. Three runs per cell, 72 runs in all.
+- Each agent runs inside a macOS sandbox (`harnesses.sandboxed`) that refuses
+  reads and writes in the real home, except the agent programs, the Skill
+  Studio binary and the sign-in files. Codex runs with its own sandbox off,
+  because a second sandbox cannot start inside the first.
+- Two agents at a time. The run stops starting new runs at $30. One run of
+  every cell comes first, then runs 2 and 3.
+- Command: `bench.py run --matrix matrix-boxed.json --size 200 --seed
+  20261129 --max-spend 30 --out results/runs-boxed.jsonl`.
+
+Known gap: `shape.py` counts the owner's last 30 days at 1,963 Claude Code
+sessions with 7.2 GB of logs. The fixture has 356 sessions with 2.2 MB. Logs
+that small make work by hand cheaper than on a real machine, so this run
+understates the gap.
+
+## Results of the boxed run (29 November 2026)
+
+72 runs, no errors, no changed fixture, no read of the real home. $10.77
+spent. Medians over the four pairs; wrong answers are totals.
+
+| Task     | Time by hand | Time with MCP | Tool calls | Wrong by hand | Wrong with MCP |
+| -------- | ------------ | ------------- | ---------- | ------------- | -------------- |
+| `usage`  | 101 s        | 20 s          | 14.5 to 6  | 4 of 48       | 0 of 48        |
+| `update` | 46 s         | 34 s          | 6 to 6.5   | 0 of 24       | 0 of 24        |
+| `share`  | 40 s         | 18 s          | 8 to 3     | 0 of 24       | 0 of 24        |
+
+The 4 wrong answers by hand are pi with Sonnet 5.5, 2 in each of 2 runs.
+
+Friction the MCP runs reported, for later product fixes:
+
+- `library` refuses a `since` a few seconds older than its rolling 30-day
+  cutoff, because the cutoff moves while the agent works (2 of 4 pairs).
+- `pack_show` counts the lock-only skill in the pack and marks every library
+  skill as edited. The fixture's `skillFolderHash` values are made up, so the
+  second part is a fixture artifact.
+- Agents asked for a short list of only the old copies, as skill and agent.
+
 ## Limits
 
 - One fixture. The traps are the ones we know of. A real home folder has more
@@ -296,6 +348,6 @@ needs output of at most 2,048 bytes. The JSON report records the call, size,
 seed, byte count and reason. Missing product fields fail the contract.
 
 Sizes 40, 400 and 4,000 add skills and months of sessions with the same traps.
-Size 36 keeps the published fixture and truth. CI reports sizes 40 and 400.
+Size 36 keeps the published fixture and truth. CI does not run these checks yet: it runs only their unit tests, which stub the binary.
 `contracts/baseline.json` stores passes by question, size, seed and transport.
 `--check` rejects regressions among the entries tested in that run.

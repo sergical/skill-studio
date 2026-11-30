@@ -116,11 +116,7 @@ export function KineticCalculator() {
 
   return (
     <>
-      <h2 {...stylex.props(homeSectionStyles.title)}>How many skills fit?</h2>
-      <p {...stylex.props(homeSectionStyles.intro, styles.calcLede)}>
-        Claude Code and Codex give the model a list of your skills, and the list has a size limit.
-        Change the window or the budget and watch which skills keep their description.
-      </p>
+      <h2 {...stylex.props(homeSectionStyles.title, styles.calcTitle)}>How many skills fit?</h2>
       <div {...stylex.props(homeSectionStyles.cardColumns)}>
         <div {...stylex.props(styles.panel)}>
           <Segmented
@@ -238,7 +234,7 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
     width: 1,
   },
-  calcLede: { marginBottom: homeSpacing.contentGap },
+  calcTitle: { marginBottom: homeSpacing.contentGap },
   panel: {
     backgroundColor: siteTokens.surface,
     borderRadius: 16,
