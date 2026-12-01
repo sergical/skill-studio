@@ -89,6 +89,7 @@ export function SkillActivityView({
   return (
     <PageShell
       title="Activity"
+      subtitle="Uses of skills in folders on this Mac, from sessions recorded here."
       refreshing={usageRefreshing}
       actions={
         <ActivityFilters

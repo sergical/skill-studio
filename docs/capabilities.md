@@ -41,6 +41,10 @@ This is how Skill Studio 0.4.1 behaves. Each requirement applies to the task in 
 
 Session and usage data is local and covers the last 30 days. A disabled discovery source is skipped. Usage reports can mark unreadable or skipped history as partial, while an absent history directory can simply produce no activity. A zero count is limited to the history Skill Studio can read. [Usage report](../crates/skill-studio-host/src/usage_report.rs#L65), [history observations](../crates/skill-studio-host/src/skill_uses.rs#L1360), [session window and readers](../crates/skill-studio-core/src/skill_sessions.rs#L295).
 
+## What the counts cover
+
+The inventory (Skills, `scan`, `library`), use counts (Activity, `usage`, `skill_usage`) and the skill list estimate (Agents › What it sees, `listing`, `doctor`) cover skill folders on this Mac. The estimate also uses what recorded sessions show. Skill Studio does not ask MCP servers for the skills they serve ([MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)), so a skill that only a server serves is not counted, and an agent that loads served skills can list more than the estimate says. Each of these reports says so beside it. [#770](https://github.com/sergical/skill-studio/issues/770)
+
 ## macOS open-file limit
 
 A Finder-launched app can inherit a soft limit of 256 open files. On the Mac where 0.4.1 was checked, `launchctl limit maxfiles` printed `256 unlimited`. With 438 skills, the shipped app logged six “Too many open files” errors in `~/Library/Application Support/com.skillstudio.app/timing.jsonl` across Model listing, Sessions and Packs. A separate fix is in progress. [Desktop command timing log](../apps/desktop/src-tauri/src/timing_log.rs), [machine requirements issue](https://github.com/sergical/skill-studio/issues/760).
