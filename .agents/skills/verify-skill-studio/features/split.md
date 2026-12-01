@@ -25,4 +25,4 @@ Preconditions: pack skills added and tracked.
 ## Gotchas
 
 - `split` takes `--deployment-id`, not a skill name.
-- The lock row stays after a split. With [PR #PACKPR](https://github.com/sergical/skill-studio/pull/PACKPR), pack update skips the skill; before it, the step fails (see turn-off.md).
+- The lock row stays after a split. With [PR #821](https://github.com/sergical/skill-studio/pull/821), pack update skips the skill; before it, the step fails (see turn-off.md).
