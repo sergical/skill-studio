@@ -31,10 +31,11 @@ function npxInstallFolder() {
 
 function npmCommand() {
   const execPath = process.env.npm_execpath;
-  if (execPath && execPath.endsWith("npm-cli.js")) return [process.execPath, [execPath]];
+  if (execPath && execPath.endsWith("npm-cli.js")) {
+    return { command: process.execPath, args: [execPath] };
+  }
   const besideNode = path.join(path.dirname(process.execPath), "npm");
-  if (fs.existsSync(besideNode)) return [besideNode, []];
-  return ["npm", []];
+  return { command: fs.existsSync(besideNode) ? besideNode : "npm", args: [] };
 }
 
 // npm skips an optional dependency it cannot download, with no error, and npx
@@ -43,17 +44,20 @@ function npmCommand() {
 // Install the missing package into the same npx folder, so the next start (or
 // this one, once npm serves it) works without the user deleting a cache.
 function repairNpxInstall(installFolder) {
-  const [command, prefixArgs] = npmCommand();
+  const npm = npmCommand();
   // stdout goes to stderr: `skill-studio mcp` speaks MCP on stdout.
   const result = spawnSync(
-    command,
+    npm.command,
     [
-      ...prefixArgs,
+      ...npm.args,
       "install",
       "--no-save",
       "--no-audit",
       "--no-fund",
       "--include=optional",
+      // npm caches a package's version list for minutes; a list cached
+      // before the release would not have this version.
+      "--prefer-online",
       `${platformPackage}@${pinnedVersion}`,
     ],
     { cwd: installFolder, stdio: ["ignore", 2, 2], timeout: 120_000 },

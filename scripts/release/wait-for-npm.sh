@@ -26,9 +26,9 @@ served() {
   local name="$1" tarball
   # --prefer-online skips npm's local metadata cache, which would hide a
   # version published after the first check.
-  tarball="$(npm view "$name@$version" dist.tarball --registry "$registry" --prefer-online 2> /dev/null)" || return 1
+  tarball="$(npm view "$name@$version" dist.tarball --registry "$registry" --prefer-online --fetch-timeout 30000 --fetch-retries 0 2> /dev/null)" || return 1
   [[ -n "$tarball" ]] || return 1
-  curl -fsSL --head -o /dev/null "$tarball"
+  curl -fsSL --head --max-time 30 -o /dev/null "$tarball"
 }
 
 pending=("$@")
