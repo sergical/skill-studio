@@ -123,7 +123,7 @@ fn print_inventory(inventory: &Inventory) {
 /// one so a count is never read as including skills an MCP server serves.
 const COVERS_FOLDERS: &str =
     "Skill folders on this Mac. Skills that MCP servers serve are not included.";
-const COVERS_USES: &str = "Uses of skills in folders on this Mac, from sessions recorded here. Skills that MCP servers serve are not counted.";
+const COVERS_USES: &str = "Uses of skills in folders on this Mac, from agent history recorded here. Skills that MCP servers serve are not counted.";
 const COVERS_ESTIMATE: &str = "Estimated from skill folders and recorded sessions on this Mac. Skill Studio does not ask MCP servers for the skills they serve.";
 
 /// Prints `scan`'s table: one line per skill, then each copy's path and id.
