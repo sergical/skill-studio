@@ -3808,8 +3808,9 @@ fn fix_skill_body(
 
     let mut applied = Vec::new();
     let mut unrepaired = Vec::new();
-    // Copies whose repair was tried and failed: their failure is already in
-    // `unrepaired`, so the issue that asked for it is not listed again.
+    // Copies whose repair was tried and failed: the failure is already in
+    // `unrepaired`, so their repairable-header issue is not listed again.
+    // Other issues of the same copy still are.
     let mut failed_repairs = HashSet::new();
 
     for issue in diagnosis
@@ -3892,10 +3893,11 @@ fn fix_skill_body(
         .iter()
         .filter(|issue| issue.skill == req.skill && issue.kind != IssueKind::BrokenLink)
     {
-        if issue
-            .deployment_id
-            .as_ref()
-            .is_some_and(|id| failed_repairs.contains(id))
+        if issue.kind == IssueKind::RepairableFrontmatter
+            && issue
+                .deployment_id
+                .as_ref()
+                .is_some_and(|id| failed_repairs.contains(id))
         {
             continue;
         }
