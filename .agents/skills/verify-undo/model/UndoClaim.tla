@@ -33,11 +33,15 @@ CONSTANTS
 ASSUME Owner \in {"core", "desktop"}
 ASSUME MaxAttempts \in Nat /\ MaxCrashes \in Nat
 
-\* Each name mirrors one edit to the real code. `../check` turns them on one
-\* at a time and requires a rule to fail, so a pass is known to mean something.
+\* Each name mirrors one edit to the real code. `../check` turns them on,
+\* alone or in the pairs it lists, and requires a rule to fail, so a pass is
+\* known to mean something.
 Mutations == {
     "recovery_skips_release",        \* events.rs recover_interrupted: drop the release loop
     "recovery_releases_done_claims", \* history.rs held_restore_claims: drop the status filter
+    "recovery_keeps_failed_or_missing", \* history.rs held_restore_claims: the query before
+                                     \* issue 796, which needed the restore row to be
+                                     \* pending or interrupted
     "core_claim_before_record",      \* ops.rs restore_event_body: claim_revert above record
     "core_fail_finish_before_release", \* ops.rs restore_event_body: finish(Failed) above release_revert
     "core_finish_before_mutation",   \* ops.rs restore_event_body: finish(Done) above the file write
@@ -169,18 +173,19 @@ AnotherWriteStarts ==
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes,
                    recovered>>
 
-\* events.rs `recover_interrupted`, first loop: release the claim of every
-\* restore row that is still pending or interrupted
-\* (history.rs `held_restore_claims` and `release_revert`).
-\* The query joins on the restore row, so a claim whose row was never
-\* recorded is not in it.
+\* events.rs `recover_interrupted`, first loop: release every claim that no
+\* finished restore holds (history.rs `held_restore_claims` and
+\* `release_revert`). The query starts from the marked change, so it also
+\* finds a claim whose restore row was never recorded ("none") or was
+\* recorded as failed.
 RecoveryReleasesClaim ==
     /\ pc = "rec_release"
     /\ LET held ==
             /\ revertedBy # None
-            /\ IF Broken("recovery_releases_done_claims")
-                   THEN row[revertedBy] # "none"
-                   ELSE row[revertedBy] \in {"pending", "interrupted"}
+            /\ CASE Broken("recovery_releases_done_claims") -> TRUE
+                 [] Broken("recovery_keeps_failed_or_missing") ->
+                        row[revertedBy] \in {"pending", "interrupted"}
+                 [] OTHER -> row[revertedBy] # "done"
        IN revertedBy' = IF held /\ ~Broken("recovery_skips_release")
                             THEN None ELSE revertedBy
     /\ pc' = "rec_flip"
