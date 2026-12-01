@@ -24,7 +24,13 @@ pub const DOCTOR_EVENT: &str = "skills://doctor";
 /// its envelope the way every other desktop command does.
 pub(crate) fn run_doctor(rt: &Runtime) -> Result<DoctorReport, crate::timing_log::CommandError> {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = ops::doctor(rt, &ctx, &DoctorRequest {});
+    let result = ops::doctor(
+        rt,
+        &ctx,
+        &DoctorRequest {
+            skip_requirements: true,
+        },
+    );
     super::core_runtime::finish_core_command(Operation::Doctor, rt, &ctx, result)
 }
 

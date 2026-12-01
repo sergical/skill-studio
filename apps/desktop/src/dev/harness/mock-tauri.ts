@@ -49,6 +49,7 @@ import {
   skill,
 } from "./skill-fixture";
 import { mockListingReport } from "./mock-listing";
+import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackChange, mockPackReport } from "./mock-packs";
@@ -980,6 +981,8 @@ export function installMockTauri(
               used: false,
             })),
           };
+        case "check_requirements":
+          return mockRequirements(location.search);
         case "get_harnesses_choice":
           return harnessesChoice;
         case "set_harness_enabled": {

@@ -14,8 +14,18 @@ import { useSyncExternalStore } from "react";
 import { Dithering } from "@paper-design/shaders-react";
 import { HARNESS_CATALOG } from "@skill-studio/lib";
 import { Button, Checkbox, Switch } from "@skill-studio/ui";
-import type { AgentId, HarnessDetection } from "@skill-studio/lib";
-import { continueIsBlocked, useFirstRunGate, useFirstRunScreen } from "../../hooks/useFirstRun";
+import type {
+  AgentId,
+  HarnessDetection,
+  RequirementCheck,
+  RequirementState,
+} from "@skill-studio/lib";
+import {
+  continueIsBlocked,
+  useFirstRunGate,
+  useFirstRunScreen,
+  useRequirements,
+} from "../../hooks/useFirstRun";
 import { HarnessIcon } from "../ui/HarnessIcon";
 
 interface FirstRunScreenProps {
@@ -82,12 +92,16 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
         <div className="flex flex-1 items-center justify-center px-10 pb-9">
           <div className="w-full max-w-md space-y-5">
             <div className="space-y-1.5">
-              <h1 className="text-xl font-semibold text-balance">Choose your agents</h1>
+              <h1 className="text-xl font-semibold text-balance">Set up Skill Studio</h1>
               <p className="text-sm text-text-secondary">
-                Skill Studio installs and updates skills for these agents, and reads their history
-                to show which skills they use.
+                Skill Studio installs and updates skills for your agents, and reads their history to
+                show which skills they use.
               </p>
             </div>
+
+            <Requirements />
+
+            <h2 className="text-sm font-semibold">Choose your agents</h2>
 
             {error != null && (
               <p role="alert" className="text-sm text-destructive">
@@ -190,6 +204,79 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
       </div>
     </div>
   );
+}
+
+const STATE_WORDS = {
+  ready: "Ready",
+  missing: "Not installed",
+  too_old: "Too old",
+  not_signed_in: "Not signed in",
+  unreachable: "Not reachable",
+  not_checked: "Not checked",
+} satisfies Record<RequirementState, string>;
+
+/** What Skill Studio needs on this Mac, each with its fix. Nothing here
+ * blocks Continue. */
+function Requirements() {
+  const { checks, error } = useRequirements();
+  return (
+    <section aria-labelledby="requirements-title" className="space-y-3">
+      <h2 id="requirements-title" className="text-sm font-semibold">
+        What it needs on this Mac
+      </h2>
+      {checks == null && error == null && (
+        <p role="status" className="text-sm text-text-secondary">
+          Checking this Mac…
+        </p>
+      )}
+      {error != null && (
+        <p role="alert" className="text-sm text-text-secondary">
+          Couldn't check this Mac. {error}
+        </p>
+      )}
+      {checks != null && (
+        <ul
+          aria-label="What Skill Studio needs"
+          className="divide-y divide-border rounded-md border border-border"
+        >
+          {checks.map((check) => (
+            <RequirementRow key={check.id} check={check} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RequirementRow({ check }: { check: RequirementCheck }) {
+  const ready = check.state === "ready" || check.state === "not_checked";
+  const fixId = check.fix != null ? `${check.id}-fix` : undefined;
+  return (
+    <li aria-describedby={fixId} className="space-y-1 px-3.5 py-2">
+      <div className="flex items-baseline gap-3">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+          {check.label}
+          {check.version != null && (
+            <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">
+              {check.version}
+            </span>
+          )}
+        </span>
+        <span className={`shrink-0 text-sm ${ready ? "text-muted-foreground" : "text-warning"}`}>
+          {STATE_WORDS[check.state]}
+        </span>
+      </div>
+      {check.fix != null && (
+        <p id={fixId} className="text-sm text-text-secondary">
+          For {lowerFirst(check.needed_for)}. {check.fix}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";

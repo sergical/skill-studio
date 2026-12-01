@@ -54,6 +54,7 @@ import type {
   PaginatedSkillsResponse,
   ProjectFolder,
   PullResult,
+  RequirementCheck,
   RemoveOutcome,
   SkillDetails,
   InstallCount,
@@ -280,6 +281,14 @@ export async function setDiscoverySource(
  */
 export async function detectHarnesses(): Promise<HarnessReport> {
   return callCommand("detect_harnesses");
+}
+
+/**
+ * What Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,
+ * network access), each with how to fix it. Runs off the UI thread.
+ */
+export async function checkRequirements(): Promise<RequirementCheck[]> {
+  return callCommand("check_requirements");
 }
 
 /**

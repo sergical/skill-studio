@@ -78,6 +78,7 @@ mod park_layout;
 mod park_move;
 pub mod ports;
 pub mod registry;
+pub mod requirements;
 pub mod review;
 pub mod scan_memo;
 pub mod scope;
