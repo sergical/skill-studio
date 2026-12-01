@@ -1,0 +1,29 @@
+# Remove
+
+Remove deletes the shared copy of a skill in `.agents/skills`. A skill installed by `npx skills` is removed by `npx skills remove`, which also drops its lock row; Undo puts the folder and the lock row back without `npx`.
+
+## Sub-features
+
+- `remove-skills-sh` removes a pack skill through `npx skills remove`.
+- `remove-undo` puts it back from the journal backup.
+- `remove-hand-made` refuses a skill that lives only in an agent's own folder.
+
+## How to get to it (user POV)
+
+- `skill-studio remove <skill>` (or `--id <deployment id>` when the name matches more than one copy).
+- MCP `remove` with `deployment_id`, then `restore_event`.
+- Desktop: the skill page's Remove, then Activity's Restore.
+
+## Driving it with control-skill-studio
+
+Preconditions: `pack add` of `bench-skill-00` to `bench-skill-03`, then `control-skill-studio track`.
+
+- **Remove (CLI).** Run `control-skill-studio cli -- remove bench-skill-00`. Exit 0, 1 `npx` call: `skills@1.8.1 remove bench-skill-00 --yes --global`. `data.quarantine_path` is null.
+- **Second view.** Run `control-skill-studio state`. The folder and its lock row are gone; the journal's newest row is `remove bench-skill-00`.
+- **Undo.** Run `control-skill-studio cli -- restore --event-id <data.event_id>`. Exit 0, 0 `npx` calls. The folder and the lock row are back.
+- **Remove (MCP).** Run `control-skill-studio mcp remove "{\"deployment_id\":\"$(control-skill-studio dep bench-skill-02)\"}"`, then `control-skill-studio mcp restore_event '{"event_id":"<event_id>"}'`. Same files and `npx` call as the CLI.
+- **Hand-made skill.** Run `mkdir -p $R/home/.claude/skills/hand-made && printf -- '---\nname: hand-made\ndescription: Mine.\n---\nBody.\n' > $R/home/.claude/skills/hand-made/SKILL.md`, then `control-skill-studio cli -- remove hand-made`. Exit 2, error `hand-made has no copy that can be removed.`, and the folder stays.
+
+## Gotchas
+
+- Remove works only on a shared-folder copy that holds its own files. A copy in one agent's folder is refused on purpose (`apps/cli/tests/target_by_name.rs`).
