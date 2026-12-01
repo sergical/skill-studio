@@ -239,7 +239,8 @@ export function installMockTauri(
     skill: InstalledSkill;
     written: Set<string>;
     takenAway: Deployment[];
-    files: Map<string, string | undefined>;
+    /** Each SKILL.md the event wrote or moved, with its text before and right after. */
+    files: Map<string, { before: string | undefined; after: string | undefined }>;
   }
   const inverses = new Map<string, EventInverse>();
 
@@ -256,7 +257,12 @@ export function installMockTauri(
       skill: before,
       written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
       takenAway: before.deployments.filter((d) => !kept.has(d)),
-      files,
+      files: new Map(
+        [...files].map(([path, text]) => [
+          path,
+          { before: text, after: harnessSkillContent.get(path) },
+        ]),
+      ),
     });
   }
 
@@ -479,6 +485,7 @@ export function installMockTauri(
         path: `${HARNESS_HOME}/.agents/skills-parked/${slot}/${item.name}`,
         parked_origin: { kind, scope: entry.scope, project_path: entry.project_path ?? null },
       });
+      moveSkillMd(entry.path, copy.path);
       parkedFrom.set(
         copy.id,
         item.deployments.filter(
@@ -503,17 +510,27 @@ export function installMockTauri(
       const named = targetIds.has(entry.id) || before?.some((each) => targetIds.has(each.id));
       if (!named) return [entry];
       parkedFrom.delete(entry.id);
-      return (
-        before ?? [
-          deployment({
-            agent: "shared",
-            scope: "global",
-            path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
-          }),
-        ]
-      );
+      const back = before ?? [
+        deployment({
+          agent: "shared",
+          scope: "global",
+          path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
+        }),
+      ];
+      const folder = back.find((each) => each.backing.kind !== "linked-to");
+      if (folder) moveSkillMd(entry.path, folder.path);
+      return back;
     });
     return { ...item, deployments, parked: false, parked_at: null };
+  }
+
+  /** Moves the SKILL.md the harness holds for the folder at `from` to the folder at `to`, as a
+   * folder move takes its files with it. */
+  function moveSkillMd(from: string, to: string): void {
+    const content = harnessSkillContent.get(`${from}/SKILL.md`);
+    if (content === undefined) return;
+    harnessSkillContent.delete(`${from}/SKILL.md`);
+    harnessSkillContent.set(`${to}/SKILL.md`, content);
   }
 
   function findCopy(deploymentId: string) {
@@ -1399,12 +1416,14 @@ export function installMockTauri(
           );
           if (!agentCopy) throw new Error(`harness: the split wrote no ${agent} copy`);
           const next = parkCopies(split.next, new Set([agentCopy.id]));
+          const parked = next.deployments.find((d) => d.parked_origin?.kind === agent);
+          if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
           await updateSkill(item.name, () => next);
+          // The core refuses when a parked copy is already there, so undo removes this one.
+          split.files.set(`${parked.path}/SKILL.md`, undefined);
           const event = recordEvent("split", item.name, true, agent);
           rememberInverse(event.id, item, next, split.files);
           recordEvent("park", item.name, false, agent);
-          const parked = next.deployments.find((d) => d.parked_origin?.kind === agent);
-          if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
           return {
             event_id: event.id,
             deployment_id: shared.id,
@@ -1843,10 +1862,19 @@ export function installMockTauri(
           const eventId = z.string().parse(payload.eventId);
           const event = events.find((each) => each.id === eventId);
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
+          const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);
-          for (const [path, content] of inverse?.files ?? []) {
-            if (content === undefined) harnessSkillContent.delete(path);
-            else harnessSkillContent.set(path, content);
+          // As the core's restore: a file edited since the event is not overwritten without force.
+          for (const [path, { after }] of inverse?.files ?? []) {
+            if (!force && harnessSkillContent.get(path) !== after) {
+              throw new Error(
+                `${path}: the file changed since this event; pass force to restore anyway`,
+              );
+            }
+          }
+          for (const [path, { before }] of inverse?.files ?? []) {
+            if (before === undefined) harnessSkillContent.delete(path);
+            else harnessSkillContent.set(path, before);
           }
           if (inverse) {
             const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
