@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
 - `library --source` (MCP `library`) counts only skills on disk in `count`. A lock entry whose folder is missing is still a row, and the new `missing_on_disk` total counts it. Before, `count` included it, so "how many skills from this pack are installed" was one too high.
 - The MCP `invocation_mismatches` tool says it lists both directions, and points to `library` with `modes` to count skills that are manual for one agent and automatic for another. Before, an agent counted every row and gave one skill too many.
 
