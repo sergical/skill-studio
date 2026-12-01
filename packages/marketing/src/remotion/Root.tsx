@@ -1,5 +1,8 @@
 import { Composition } from "remotion";
 
+import { LAUNCH_FRAMES, LaunchVideo } from "../launch/LaunchVideo";
+import { PACK_AUTHOR_FRAMES, PackAuthorVideo } from "../launch/PackAuthorVideo";
+import { TEAM_PACK_FRAMES, TeamPackVideo } from "../launch/TeamPackVideo";
 import { OG_CARD_SIZE, OgCard } from "./OgCard";
 import { ProductWalkthrough } from "./ProductWalkthrough";
 
@@ -25,6 +28,31 @@ export function RemotionRoot() {
   return (
     <>
       <Composition id="OgCard" component={OgCard} durationInFrames={1} fps={30} {...OG_CARD_SIZE} />
+      <Composition
+        id="LaunchX"
+        component={LaunchVideo}
+        durationInFrames={LAUNCH_FRAMES}
+        fps={60}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="PackAuthor"
+        component={PackAuthorVideo}
+        durationInFrames={PACK_AUTHOR_FRAMES}
+        fps={60}
+        width={1920}
+        height={1080}
+      />
+      <Composition
+        id="TeamPack"
+        component={TeamPackVideo}
+        durationInFrames={TEAM_PACK_FRAMES}
+        fps={60}
+        width={1920}
+        height={1080}
+        defaultProps={{ owner: "your pack owner", pack: "acme/team-skills" }}
+      />
       {walkthroughs.flatMap(([name, feature, durationInFrames]) =>
         themes.flatMap(([themeName, theme]) =>
           formats.map(([formatName, format, width, height]) => (

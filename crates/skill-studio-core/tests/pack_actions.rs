@@ -524,6 +524,55 @@ fn pack_update_skips_a_parked_skill_instead_of_failing_it() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Given a pack with one skill turned off for Codex (its shared folder split
+/// into per-agent copies, the lock row kept), when the pack updates, then
+/// that skill is skipped with a reason before any process runs and the run
+/// is not a partial failure; on failure the assert names the state it got.
+#[test]
+fn pack_update_skips_a_skill_turned_off_for_one_agent_instead_of_failing_it() {
+    let home = home("pack_update_turned_off");
+    installed_from_pack(&home, "clean", "deadbeef");
+    installed_from_pack(&home, "off", "deadbeef");
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    let shared = ops::scan(&rt, &ctx(), &skill_studio_core::dto::ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|s| s.name.0 == "off")
+        .unwrap()
+        .deployments
+        .into_iter()
+        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
+        .unwrap();
+    skill_studio_core::ops_agent_off::turn_off_for_agent(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::AgentOffRequest {
+            deployment_id: shared.id,
+            agent: AgentId::parse("codex").unwrap(),
+        },
+    )
+    .unwrap();
+
+    let report = ops::pack_update(&rt, &ctx(), &update(false)).unwrap();
+
+    assert_eq!(
+        states(&report),
+        [("clean".into(), "done"), ("off".into(), "skipped")]
+    );
+    assert_eq!(report.status(), OpStatus::Ok, "{:?}", report.errors());
+    assert!(
+        !cli.calls()
+            .iter()
+            .any(|call| call.iter().any(|arg| arg == "off")),
+        "Update ran the CLI for a skill turned off for one agent: {:?}",
+        cli.calls()
+    );
+    assert!(!home.join(".agents/skills/off").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Given a lock file row whose name climbs out of the skills folder, and a
 /// folder at the parked path that name resolves to, when the pack update is
 /// planned, then the step is not skipped as parked; on failure the parked
