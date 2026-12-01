@@ -23,6 +23,18 @@ const UPSTREAM_ONLY = new Map([["getsentry/skills", ["sentry-setup-logging"]]]);
 /** Fixture skills whose folders differ from what their lock recorded. */
 const EDITED_SKILLS = new Set(["api-client-codegen"]);
 
+/** Replaces the upstream-only and edited skills, for a capture fixture with its own packs. */
+export function setMockPackCatalog(catalog: {
+  upstreamOnly: Record<string, string[]>;
+  edited: string[];
+}): void {
+  UPSTREAM_ONLY.clear();
+  for (const [source, names] of Object.entries(catalog.upstreamOnly))
+    UPSTREAM_ONLY.set(source, names);
+  EDITED_SKILLS.clear();
+  for (const name of catalog.edited) EDITED_SKILLS.add(name);
+}
+
 const KIND_BY_SOURCE = new Map<string, Pack["kind"]>([
   ["dotagents", "dotagents"],
   ["skills-sh", "skills_sh"],

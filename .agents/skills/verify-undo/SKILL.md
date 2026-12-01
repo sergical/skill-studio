@@ -157,17 +157,26 @@ is that commit plus the branch's change, not the commit alone.
 
 ## The check can fail
 
-A check that was never seen failing proves nothing. The spec has eight
+A check that was never seen failing proves nothing. The spec has nine
 switches (`Mutations`), each one edit to the real code:
 
-- recovery skips the release, or releases a finished undo's claim;
+- recovery skips the release, releases a finished undo's claim, or uses the
+  query from before
+  [issue 796](https://github.com/sergical/skill-studio/issues/796), which
+  missed a claim whose restore row was never recorded or was recorded as
+  failed;
 - the core claims before it records, records a failure before it releases,
   or records success before it writes the files;
 - the desktop does each of those three. The first two are the order it had
   until [issue 787](https://github.com/sergical/skill-studio/issues/787) was
   fixed.
 
-Every run turns each on alone and requires the rule it guards to break. Each
+Every run turns each on and requires the rule it guards to break. Most run
+alone. Recovery now repairs a claim left by either wrong order, so those
+four run paired with the query from before issue 796: the pair must break
+`NoStrandedUndo`, which shows that the wider query is what repairs it, and
+each of the four alone must hold every rule, which shows that recovery
+repairs it. Each
 of the three rules has a switch that breaks it for the core and one for the
 desktop, and the check fails if that stops being true. A `FAIL mutation …`
 line means a rule stopped being able to fail: the model lost the step that
@@ -184,18 +193,19 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   them are checked. A pass covers these bounds, not every history.
 - Every run starts clean: the change is not marked undone, no undo of it was
   ever recorded, and its files are as it left them. A mark that an older
-  build left behind is outside the model. One is known: a desktop build from
-  before the fix for issue 787 that died in one of its two gaps left a mark
-  that recovery still does not clear
-  ([issue 796](https://github.com/sergical/skill-studio/issues/796)).
+  build left behind is outside the model. The known one, from a desktop
+  build before the fix for issue 787 that died in one of its two gaps, is a
+  claim whose restore row is missing or failed; recovery releases it since
+  [issue 796](https://github.com/sergical/skill-studio/issues/796).
 - Only Undo and recovery move the files. A user or another tool editing them
   between two attempts is not modeled.
 - A crash is the only fault: the process dies between two durable steps and
   what it wrote stays. A single SQL statement that fails while the process
   lives is not modeled, apart from the file write itself. One consequence is
-  known and open: the core ignores a failed release and can then record the
-  undo as failed with the claim still held
-  ([issue 796](https://github.com/sergical/skill-studio/issues/796)).
+  known: the core ignores a failed release and can then record the undo as
+  failed with the claim still held. The next write's recovery releases it
+  ([issue 796](https://github.com/sergical/skill-studio/issues/796)), but
+  until then the change shows as undone.
 - One writer at a time. Every writer takes the exclusive home lease, an OS
   file lock (`crates/skill-studio-host/src/lease.rs`). Desktop startup holds
   it across its whole recovery. The model assumes the lock works.

@@ -30,7 +30,7 @@
     },
     "packages/marketing": {
       "ignoreBinaries": ["agent-browser"],
-      "entry": ["src/remotion/index.ts", "src/prerender/site-prerender.tsx"],
+      "entry": ["src/remotion/index.ts", "src/prerender/site-prerender.tsx", "capture/main.tsx"],
       "project": ["src/**/*.{ts,tsx}"]
     }
   }
