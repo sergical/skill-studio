@@ -355,6 +355,7 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
     let Some(report) = &envelope.data else {
         return;
     };
+    print_requirements(&report.requirements);
     for row in &report.listing_cost {
         println!(
             "{} {:?}: {} skills, ~{} tokens (chars/4), limit {} [{}]{}",
@@ -393,6 +394,38 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
             violation.path.display(),
             violation.detail
         );
+    }
+}
+
+/// One line per requirement: what it is, whether it is met, and the fix
+/// when it is not.
+fn print_requirements(requirements: &[skill_studio_core::requirements::RequirementCheck]) {
+    use skill_studio_core::requirements::RequirementState;
+    for check in requirements {
+        let state = match check.state {
+            RequirementState::Ready => "ready",
+            RequirementState::Missing => "missing",
+            RequirementState::TooOld => "too old",
+            RequirementState::NotSignedIn => "not signed in",
+            RequirementState::Unreachable => "not reachable",
+            RequirementState::NotChecked => "not checked",
+        };
+        let version = check
+            .version
+            .as_deref()
+            .map_or_else(String::new, |version| format!(" {version}"));
+        let mut needed_for = check.needed_for.chars();
+        let needed_for = needed_for
+            .next()
+            .map(|first| first.to_lowercase().chain(needed_for).collect::<String>())
+            .unwrap_or_default();
+        println!("{}{version}: {state} (for {needed_for})", check.label);
+        if let Some(fix) = &check.fix {
+            println!("  {fix}");
+        }
+    }
+    if !requirements.is_empty() {
+        println!();
     }
 }
 

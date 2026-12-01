@@ -49,14 +49,24 @@ impl Fixture {
     }
     fn raw(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        self.raw_with_env(args, tool, operation, input, &env)
+    }
+    fn raw_with_env(
+        &self,
+        args: &[&str],
+        tool: &str,
+        operation: &str,
+        input: &Value,
+        env: &[(String, String)],
+    ) -> Value {
         match self.surface {
             Surface::Cli if operation == "scan" => headless::cli(self.home.path(), args),
-            Surface::Cli => headless::cli_with_env(self.home.path(), args, &env),
+            Surface::Cli => headless::cli_with_env(self.home.path(), args, env),
             Surface::Mcp => {
                 let rpc = if operation == "scan" {
                     headless::mcp(self.home.path(), tool, input)
                 } else {
-                    headless::mcp_with_env(self.home.path(), tool, input, &env)
+                    headless::mcp_with_env(self.home.path(), tool, input, env)
                 };
                 assert!(rpc["error"].is_null(), "{tool}: {rpc}");
                 assert!(
@@ -219,6 +229,28 @@ fn exercise(flow: &str, surface: Surface) {
                 .unwrap()
                 .iter()
                 .any(|h| h["id"] == "codex"));
+        }
+        "First launch requirements" => {
+            // An empty PATH: no Node.js and no gh, whatever this machine has.
+            let empty = tempfile::tempdir().unwrap();
+            let env = [("PATH".to_string(), empty.path().display().to_string())];
+            let result = f.raw_with_env(&["doctor"], "doctor", "doctor", &json!({}), &env);
+            let state = |id: &str| {
+                result["data"]["requirements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|check| check["id"] == id)
+                    .unwrap_or_else(|| panic!("no {id} requirement: {result}"))
+                    .clone()
+            };
+            assert_eq!(state("node")["state"], "missing");
+            assert!(state("node")["fix"]
+                .as_str()
+                .unwrap()
+                .contains("nodejs.org"));
+            assert_eq!(state("github_cli")["state"], "missing");
+            assert_eq!(state("network")["state"], "not_checked");
         }
         "Scan" => {
             assert!(!f.deployment("universal").is_empty());
@@ -524,6 +556,7 @@ executable_coverage! {
     "Invocation policy" => (cli_invocation_manual_sets_both_keys_or_names_the_auto_copy, mcp_invocation_manual_sets_both_keys_or_names_the_auto_copy),
     "Invocation check" => (cli_invocation_check_reports_mismatch_or_names_the_missing_policy, mcp_invocation_check_reports_mismatch_or_names_the_missing_policy),
     "First launch harness detect" => (cli_harness_detection_reports_codex_or_names_the_missing_agent, mcp_harness_detection_reports_codex_or_names_the_missing_agent),
+    "First launch requirements" => (cli_doctor_names_missing_node_and_gh_with_their_fix, mcp_doctor_names_missing_node_and_gh_with_their_fix),
     "Scan" => (cli_scan_reports_shared_gamma_or_names_the_missing_deployment, mcp_scan_reports_shared_gamma_or_names_the_missing_deployment),
     "Activity" => (cli_activity_contains_install_or_names_the_missing_event, mcp_activity_contains_install_or_names_the_missing_event),
     "Outdated check" => (cli_outdated_reports_gamma_or_names_the_missing_result, mcp_outdated_reports_gamma_or_names_the_missing_result),
