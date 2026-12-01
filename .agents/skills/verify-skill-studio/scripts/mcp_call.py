@@ -86,8 +86,11 @@ def main() -> int:
             return fail(f"the server closed its input before the call was sent (exit {server.poll()})")
         deadline = time.monotonic() + TIMEOUT_S
         while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return fail(f"no answer within {TIMEOUT_S} s")
             try:
-                line = replies.get(timeout=max(0.0, deadline - time.monotonic()))
+                line = replies.get(timeout=left)
             except queue.Empty:
                 return fail(f"no answer within {TIMEOUT_S} s")
             if line is None:
