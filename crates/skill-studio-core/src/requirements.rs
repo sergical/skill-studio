@@ -238,10 +238,14 @@ impl Probe<'_> {
                 reached: Some(true),
             },
             // GitHub answered and refused the saved token.
-            Err(stderr) if stderr.contains("HTTP 401") => Found::without_network(check.failed(
-                RequirementState::NotSignedIn,
-                "GitHub no longer accepts your gh sign-in. Run gh auth login in Terminal.",
-            )),
+            Err(stderr) if stderr.contains("HTTP 401") => Found {
+                check: check.failed(
+                    RequirementState::NotSignedIn,
+                    "GitHub no longer accepts your gh sign-in. Run gh auth login in Terminal; \
+                     if GH_TOKEN or GITHUB_TOKEN is set, replace or unset it first.",
+                ),
+                reached: Some(true),
+            },
             Err(_) => Found {
                 check,
                 reached: Some(false),
@@ -469,8 +473,8 @@ mod tests {
             )]),
         );
         assert_eq!(checks[2].state, RequirementState::NotSignedIn);
-        assert!(checks[2].fix.as_deref().unwrap().contains("gh auth login"));
-        assert_eq!(checks[3].state, RequirementState::NotChecked);
+        assert!(checks[2].fix.as_deref().unwrap().contains("unset it first"));
+        assert_eq!(checks[3].state, RequirementState::Ready);
     }
 
     #[test]
