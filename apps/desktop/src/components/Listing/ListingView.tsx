@@ -696,7 +696,7 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
   return (
     <PageShell
       title="Agents"
-      subtitle="Estimated from skill folders on this Mac and recorded sessions. MCP servers are not asked for their skills."
+      subtitle="From this Mac's skill folders. Skills that MCP servers serve are not counted."
       refreshing={refreshing}
       toolbar={<AgentTabs tab="listing" harness={harness} />}
       actions={

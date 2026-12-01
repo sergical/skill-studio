@@ -36,8 +36,7 @@ interface SkillsViewProps extends FirstScanStateProps {
  * coming back never loses them.
  */
 
-const SKILLS_SCOPE =
-  "Skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.";
+const SKILLS_SCOPE = "Skill folders on this Mac. Skills that MCP servers serve are not shown.";
 export function SkillsView({
   snapshot,
   onSelectSkill,

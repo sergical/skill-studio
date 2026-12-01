@@ -89,7 +89,7 @@ export function SkillActivityView({
   return (
     <PageShell
       title="Activity"
-      subtitle="Uses of skills in folders on this Mac, from sessions recorded here."
+      subtitle="Uses of skills in this Mac's folders. Skills that MCP servers serve are not counted."
       refreshing={usageRefreshing}
       actions={
         <ActivityFilters
