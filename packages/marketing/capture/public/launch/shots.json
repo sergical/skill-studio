@@ -1,0 +1,8604 @@
+{
+  "team-packs-before": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills3": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    }
+  },
+  "team-packs-typed": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills3": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    }
+  },
+  "team-add-plan": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills3": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "Add skills from acme/team-skills?": {
+      "x": 480,
+      "y": 262,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 322,
+      "w": 480,
+      "h": 252
+    },
+    "Cancel": {
+      "x": 787,
+      "y": 606,
+      "w": 67,
+      "h": 32
+    },
+    "Add 8 skills": {
+      "x": 862,
+      "y": 606,
+      "w": 98,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 322,
+      "w": 474,
+      "h": 32
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 286,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "team-add-done": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "Done": {
+      "x": 480,
+      "y": 262,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 322,
+      "w": 480,
+      "h": 252
+    },
+    "Close": {
+      "x": 901,
+      "y": 606,
+      "w": 59,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 322,
+      "w": 474,
+      "h": 32
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 286,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "team-packs-after": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    }
+  },
+  "team-skills-after": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 257,
+      "y": 45,
+      "w": 38,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 257,
+      "y": 83,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 457,
+      "y": 83,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 458,
+      "y": 84,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 494,
+      "y": 84,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 555,
+      "y": 83,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 647,
+      "y": 83,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1217,
+      "y": 81,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1340,
+      "y": 83,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1341,
+      "y": 84,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1377,
+      "y": 84,
+      "w": 37,
+      "h": 26
+    },
+    "Healthy11": {
+      "x": 265,
+      "y": 137,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 11 skills": {
+      "x": 277,
+      "y": 137,
+      "w": 1112,
+      "h": 28
+    },
+    "brand-voiceGlobal1852": {
+      "x": 265,
+      "y": 165,
+      "w": 1136,
+      "h": 32
+    },
+    "Select brand-voice": {
+      "x": 276,
+      "y": 173,
+      "w": 16,
+      "h": 16
+    },
+    "Universal folder": {
+      "x": 889,
+      "y": 171,
+      "w": 20,
+      "h": 20
+    },
+    "figma-handoffGlobal1852": {
+      "x": 265,
+      "y": 197,
+      "w": 1136,
+      "h": 32
+    },
+    "Select figma-handoff": {
+      "x": 276,
+      "y": 205,
+      "w": 16,
+      "h": 16
+    },
+    "incident-summaryGlobal1852": {
+      "x": 265,
+      "y": 229,
+      "w": 1136,
+      "h": 32
+    },
+    "Select incident-summary": {
+      "x": 276,
+      "y": 237,
+      "w": 16,
+      "h": 16
+    },
+    "launch-briefGlobal1852": {
+      "x": 265,
+      "y": 261,
+      "w": 1136,
+      "h": 32
+    },
+    "Select launch-brief": {
+      "x": 276,
+      "y": 269,
+      "w": 16,
+      "h": 16
+    },
+    "monthly-closeGlobal1852": {
+      "x": 265,
+      "y": 293,
+      "w": 1136,
+      "h": 32
+    },
+    "Select monthly-close": {
+      "x": 276,
+      "y": 301,
+      "w": 16,
+      "h": 16
+    },
+    "pdfGlobal1852": {
+      "x": 265,
+      "y": 325,
+      "w": 1136,
+      "h": 32
+    },
+    "Select pdf": {
+      "x": 276,
+      "y": 333,
+      "w": 16,
+      "h": 16
+    },
+    "pptxGlobal1852": {
+      "x": 265,
+      "y": 357,
+      "w": 1136,
+      "h": 32
+    },
+    "Select pptx": {
+      "x": 276,
+      "y": 365,
+      "w": 16,
+      "h": 16
+    },
+    "pr-reviewGlobal1852": {
+      "x": 265,
+      "y": 389,
+      "w": 1136,
+      "h": 32
+    },
+    "Select pr-review": {
+      "x": 276,
+      "y": 397,
+      "w": 16,
+      "h": 16
+    },
+    "sales-call-notesGlobal1852": {
+      "x": 265,
+      "y": 421,
+      "w": 1136,
+      "h": 32
+    },
+    "Select sales-call-notes": {
+      "x": 276,
+      "y": 429,
+      "w": 16,
+      "h": 16
+    },
+    "support-replyGlobal1852": {
+      "x": 265,
+      "y": 453,
+      "w": 1136,
+      "h": 32
+    },
+    "Select support-reply": {
+      "x": 276,
+      "y": 461,
+      "w": 16,
+      "h": 16
+    },
+    "xlsxGlobal1852": {
+      "x": 265,
+      "y": 485,
+      "w": 1136,
+      "h": 32
+    },
+    "Select xlsx": {
+      "x": 276,
+      "y": 493,
+      "w": 16,
+      "h": 16
+    }
+  },
+  "later-packs": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    }
+  },
+  "later-packs-checked": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Add 1 new": {
+      "x": 1167,
+      "y": 169,
+      "w": 80,
+      "h": 28
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    }
+  },
+  "later-update-plan": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Add 1 new": {
+      "x": 1167,
+      "y": 169,
+      "w": 80,
+      "h": 28
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    },
+    "Update acme/team-skills?": {
+      "x": 480,
+      "y": 252,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 312,
+      "w": 480,
+      "h": 271
+    },
+    "Cancel": {
+      "x": 766,
+      "y": 616,
+      "w": 67,
+      "h": 32
+    },
+    "Update 7 skills": {
+      "x": 841,
+      "y": 616,
+      "w": 119,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 312,
+      "w": 474,
+      "h": 51
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 276,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "later-update-done": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Add 1 new": {
+      "x": 1167,
+      "y": 169,
+      "w": 80,
+      "h": 28
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    },
+    "Done": {
+      "x": 480,
+      "y": 252,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 312,
+      "w": 480,
+      "h": 271
+    },
+    "Close": {
+      "x": 901,
+      "y": 616,
+      "w": 59,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 312,
+      "w": 474,
+      "h": 51
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 276,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "later-add-new-plan": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills11": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Add 1 new": {
+      "x": 1167,
+      "y": 169,
+      "w": 80,
+      "h": 28
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    },
+    "Add skills from acme/team-skills?": {
+      "x": 480,
+      "y": 372,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 432,
+      "w": 480,
+      "h": 31
+    },
+    "Cancel": {
+      "x": 797,
+      "y": 496,
+      "w": 67,
+      "h": 32
+    },
+    "Add 1 skill": {
+      "x": 872,
+      "y": 496,
+      "w": 88,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 432,
+      "w": 474,
+      "h": 31
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 396,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "later-add-new-done": {
+    "Search skills": {
+      "x": 184,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 45,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 87,
+      "w": 224,
+      "h": 26
+    },
+    "Skills12": {
+      "x": 8,
+      "y": 114,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 141,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 168,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1193,
+      "y": 43,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1335,
+      "y": 43,
+      "w": 80,
+      "h": 28
+    },
+    "Pack source": {
+      "x": 257,
+      "y": 81,
+      "w": 320,
+      "h": 32
+    },
+    "Add pack": {
+      "x": 585,
+      "y": 83,
+      "w": 79,
+      "h": 28
+    },
+    "acme/team-skills": {
+      "x": 265,
+      "y": 163,
+      "w": 1136,
+      "h": 40
+    },
+    "Add 1 new": {
+      "x": 1167,
+      "y": 169,
+      "w": 80,
+      "h": 28
+    },
+    "Update": {
+      "x": 1254,
+      "y": 169,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1322,
+      "y": 169,
+      "w": 67,
+      "h": 28
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 203,
+      "w": 1136,
+      "h": 40
+    },
+    "Done": {
+      "x": 480,
+      "y": 372,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 432,
+      "w": 480,
+      "h": 31
+    },
+    "Close": {
+      "x": 901,
+      "y": 496,
+      "w": 59,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 432,
+      "w": 474,
+      "h": 31
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 396,
+      "w": 480,
+      "h": 20
+    }
+  },
+  "launch-home": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Your skills at a glance": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 636
+    },
+    "Needs attention": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 309
+    },
+    "4 broken": {
+      "x": 274,
+      "y": 87,
+      "w": 81,
+      "h": 38
+    },
+    "3 warnings": {
+      "x": 363,
+      "y": 87,
+      "w": 94,
+      "h": 38
+    },
+    "2 updates": {
+      "x": 465,
+      "y": 87,
+      "w": 88,
+      "h": 38
+    },
+    "396 unused": {
+      "x": 562,
+      "y": 87,
+      "w": 115,
+      "h": 38
+    },
+    "Copy prompt for your agent": {
+      "x": 882,
+      "y": 92,
+      "w": 120,
+      "h": 28
+    },
+    "Show the prompt": {
+      "x": 1001,
+      "y": 92,
+      "w": 28,
+      "h": 28
+    },
+    "Connect the MCP server": {
+      "x": 1037,
+      "y": 92,
+      "w": 171,
+      "h": 28
+    },
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 146,
+      "w": 942,
+      "h": 32
+    },
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 178,
+      "w": 942,
+      "h": 32
+    },
+    "release-notes Link points nowhere · agent-studio · Claude Code, Broken": {
+      "x": 274,
+      "y": 210,
+      "w": 942,
+      "h": 32
+    },
+    "commit-message-lint No description an agent can read, Broken": {
+      "x": 274,
+      "y": 242,
+      "w": 942,
+      "h": 32
+    },
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
+      "x": 274,
+      "y": 274,
+      "w": 942,
+      "h": 32
+    },
+    "commit 2 copies differ, Warning": {
+      "x": 274,
+      "y": 306,
+      "w": 942,
+      "h": 32
+    },
+    "3 morein Skills": {
+      "x": 274,
+      "y": 353,
+      "w": 74,
+      "h": 24
+    },
+    "Check for updates": {
+      "x": 1076,
+      "y": 353,
+      "w": 140,
+      "h": 24
+    },
+    "This week": {
+      "x": 265,
+      "y": 417,
+      "w": 76,
+      "h": 24
+    },
+    "245 usesWTFSSMT this week. Wednesday 43, Thursday 22, Friday 47, Saturday 72, Su": {
+      "x": 257,
+      "y": 449,
+      "w": 472,
+      "h": 61
+    },
+    "Most used this week": {
+      "x": 265,
+      "y": 518,
+      "w": 456,
+      "h": 192
+    },
+    "commit 25 uses": {
+      "x": 257,
+      "y": 518,
+      "w": 472,
+      "h": 32
+    },
+    "csharp-errors 14 uses": {
+      "x": 257,
+      "y": 550,
+      "w": 472,
+      "h": 32
+    },
+    "code-review 13 uses": {
+      "x": 257,
+      "y": 582,
+      "w": 472,
+      "h": 32
+    },
+    "postgres-queries 11 uses": {
+      "x": 257,
+      "y": 614,
+      "w": 472,
+      "h": 32
+    },
+    "remix-patterns 11 uses": {
+      "x": 257,
+      "y": 646,
+      "w": 472,
+      "h": 32
+    },
+    "solid-patterns 11 uses": {
+      "x": 257,
+      "y": 678,
+      "w": 472,
+      "h": 32
+    },
+    "Claude Code 427 in skill list, 262 name only 226 uses": {
+      "x": 761,
+      "y": 455,
+      "w": 472,
+      "h": 32
+    },
+    "Codex 511 in skill list, 2 name only 1 use": {
+      "x": 761,
+      "y": 487,
+      "w": 472,
+      "h": 32
+    },
+    "OpenCode – in its folders 12 uses": {
+      "x": 761,
+      "y": 519,
+      "w": 472,
+      "h": 32
+    },
+    "pi – in its folders 0 uses": {
+      "x": 761,
+      "y": 551,
+      "w": 472,
+      "h": 32
+    },
+    "Cursor 513 in its folders. No estimate 3 uses": {
+      "x": 761,
+      "y": 583,
+      "w": 472,
+      "h": 32
+    },
+    "Grok Build – in its folders 3 uses": {
+      "x": 761,
+      "y": 615,
+      "w": 472,
+      "h": 32
+    },
+    "home-agents": {
+      "x": 769,
+      "y": 415,
+      "w": 456,
+      "h": 295
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-selected": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": -9325,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": -9325,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 98,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 98,
+      "w": 1112,
+      "h": 28
+    },
+    "swift-testing+1: Grok Build": {
+      "x": 265,
+      "y": -165,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swift-testing": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "Codex · source in the Universal folder": {
+      "x": 903,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 919,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 935,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 951,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "swiftui+1: Grok Build": {
+      "x": 265,
+      "y": -133,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swiftui": {
+      "x": 276,
+      "y": -125,
+      "w": 16,
+      "h": 16
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": -127,
+      "w": 20,
+      "h": 20
+    },
+    "tailwind+1: Grok Build": {
+      "x": 265,
+      "y": -101,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tailwind": {
+      "x": 276,
+      "y": -93,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-debug": {
+      "x": 265,
+      "y": -69,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-debug": {
+      "x": 276,
+      "y": -61,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": -63,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-patterns+1: Grok Build": {
+      "x": 265,
+      "y": -37,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-patterns": {
+      "x": 276,
+      "y": -29,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": -31,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-perf+1: Grok Build": {
+      "x": 265,
+      "y": -5,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-perf": {
+      "x": 276,
+      "y": 3,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-setup+1: Grok Build": {
+      "x": 265,
+      "y": 27,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-setup": {
+      "x": 276,
+      "y": 35,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-testing+1: Grok Build": {
+      "x": 265,
+      "y": 59,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-testing": {
+      "x": 276,
+      "y": 67,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 91,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-upgrade": {
+      "x": 276,
+      "y": 99,
+      "w": 16,
+      "h": 16
+    },
+    "theme-factory+1: Grok Build": {
+      "x": 265,
+      "y": 123,
+      "w": 1136,
+      "h": 32
+    },
+    "Select theme-factory": {
+      "x": 276,
+      "y": 131,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-debug": {
+      "x": 265,
+      "y": 155,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-debug": {
+      "x": 276,
+      "y": 163,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": 161,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 187,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-migrate": {
+      "x": 276,
+      "y": 195,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 193,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-setup+1: Grok Build": {
+      "x": 265,
+      "y": 219,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-setup": {
+      "x": 276,
+      "y": 227,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 251,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-webhooks": {
+      "x": 276,
+      "y": 259,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-errors": {
+      "x": 265,
+      "y": 283,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-errors": {
+      "x": 276,
+      "y": 291,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-lint": {
+      "x": 265,
+      "y": 315,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-lint": {
+      "x": 276,
+      "y": 323,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-perf+1: Grok Build": {
+      "x": 265,
+      "y": 347,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-perf": {
+      "x": 276,
+      "y": 355,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-style+1: Grok Build": {
+      "x": 265,
+      "y": 379,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-style": {
+      "x": 276,
+      "y": 387,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-testing+1: Grok Build": {
+      "x": 265,
+      "y": 411,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-testing": {
+      "x": 276,
+      "y": 419,
+      "w": 16,
+      "h": 16
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 417,
+      "w": 20,
+      "h": 20
+    },
+    "vitest-setup+1: Grok Build": {
+      "x": 265,
+      "y": 443,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vitest-setup": {
+      "x": 276,
+      "y": 451,
+      "w": 16,
+      "h": 16
+    },
+    "vue-debug+1: Grok Build": {
+      "x": 265,
+      "y": 475,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-debug": {
+      "x": 276,
+      "y": 483,
+      "w": 16,
+      "h": 16
+    },
+    "vue-patterns+1: Grok Build": {
+      "x": 265,
+      "y": 507,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-patterns": {
+      "x": 276,
+      "y": 515,
+      "w": 16,
+      "h": 16
+    },
+    "vue-perf+1: Grok Build": {
+      "x": 265,
+      "y": 539,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-perf": {
+      "x": 276,
+      "y": 547,
+      "w": 16,
+      "h": 16
+    },
+    "vue-setup": {
+      "x": 265,
+      "y": 571,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-setup": {
+      "x": 276,
+      "y": 579,
+      "w": 16,
+      "h": 16
+    },
+    "vue-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 603,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-upgrade": {
+      "x": 276,
+      "y": 611,
+      "w": 16,
+      "h": 16
+    },
+    "webapp-testing+1: Grok Build": {
+      "x": 265,
+      "y": 635,
+      "w": 1136,
+      "h": 32
+    },
+    "Select webapp-testing": {
+      "x": 276,
+      "y": 643,
+      "w": 16,
+      "h": 16
+    },
+    "writing-skills+1: Grok Build": {
+      "x": 265,
+      "y": 667,
+      "w": 1136,
+      "h": 32
+    },
+    "Select writing-skills": {
+      "x": 276,
+      "y": 675,
+      "w": 16,
+      "h": 16
+    },
+    "zig-docs": {
+      "x": 265,
+      "y": 699,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-docs": {
+      "x": 276,
+      "y": 707,
+      "w": 16,
+      "h": 16
+    },
+    "zig-errors+1: Grok Build": {
+      "x": 265,
+      "y": 731,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-errors": {
+      "x": 276,
+      "y": 739,
+      "w": 16,
+      "h": 16
+    },
+    "zig-perf+1: Grok Build": {
+      "x": 265,
+      "y": 763,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-perf": {
+      "x": 276,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style+1: Grok Build": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing+1: Grok Build": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
+      "w": 16,
+      "h": 16
+    },
+    "zod-schemas+1: Grok Build": {
+      "x": 265,
+      "y": 859,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zod-schemas": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "Park 317": {
+      "x": 689,
+      "y": 843,
+      "w": 70,
+      "h": 28
+    },
+    "Set invocation on 317 skills": {
+      "x": 766,
+      "y": 843,
+      "w": 92,
+      "h": 28
+    },
+    "Pack": {
+      "x": 864,
+      "y": 843,
+      "w": 48,
+      "h": 28
+    },
+    "Remove": {
+      "x": 917,
+      "y": 843,
+      "w": 67,
+      "h": 28
+    },
+    "Cancel": {
+      "x": 1001,
+      "y": 843,
+      "w": 64,
+      "h": 28
+    },
+    "selection-bar": {
+      "x": 592,
+      "y": 839,
+      "w": 482,
+      "h": 36
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-done": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills116": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Parked317": {
+      "x": 8,
+      "y": 236,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": -9325,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": -9325,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy0": {
+      "x": 265,
+      "y": 98,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 0 skills": {
+      "x": 277,
+      "y": 98,
+      "w": 1112,
+      "h": 28
+    },
+    "swift-testing—Parked": {
+      "x": 265,
+      "y": -165,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swift-testing": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "swiftui—Parked": {
+      "x": 265,
+      "y": -133,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swiftui": {
+      "x": 276,
+      "y": -125,
+      "w": 16,
+      "h": 16
+    },
+    "tailwind—Parked": {
+      "x": 265,
+      "y": -101,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tailwind": {
+      "x": 276,
+      "y": -93,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-debug—Parked": {
+      "x": 265,
+      "y": -69,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-debug": {
+      "x": 276,
+      "y": -61,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-patterns—Parked": {
+      "x": 265,
+      "y": -37,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-patterns": {
+      "x": 276,
+      "y": -29,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-perf—Parked": {
+      "x": 265,
+      "y": -5,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-perf": {
+      "x": 276,
+      "y": 3,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-setup—Parked": {
+      "x": 265,
+      "y": 27,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-setup": {
+      "x": 276,
+      "y": 35,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-testing—Parked": {
+      "x": 265,
+      "y": 59,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-testing": {
+      "x": 276,
+      "y": 67,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-upgrade—Parked": {
+      "x": 265,
+      "y": 91,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-upgrade": {
+      "x": 276,
+      "y": 99,
+      "w": 16,
+      "h": 16
+    },
+    "theme-factory—Parked": {
+      "x": 265,
+      "y": 123,
+      "w": 1136,
+      "h": 32
+    },
+    "Select theme-factory": {
+      "x": 276,
+      "y": 131,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-debug—Parked": {
+      "x": 265,
+      "y": 155,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-debug": {
+      "x": 276,
+      "y": 163,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-migrate—Parked": {
+      "x": 265,
+      "y": 187,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-migrate": {
+      "x": 276,
+      "y": 195,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-setup—Parked": {
+      "x": 265,
+      "y": 219,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-setup": {
+      "x": 276,
+      "y": 227,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-webhooks—Parked": {
+      "x": 265,
+      "y": 251,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-webhooks": {
+      "x": 276,
+      "y": 259,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-errors—Parked": {
+      "x": 265,
+      "y": 283,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-errors": {
+      "x": 276,
+      "y": 291,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-lint—Parked": {
+      "x": 265,
+      "y": 315,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-lint": {
+      "x": 276,
+      "y": 323,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-perf—Parked": {
+      "x": 265,
+      "y": 347,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-perf": {
+      "x": 276,
+      "y": 355,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-style—Parked": {
+      "x": 265,
+      "y": 379,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-style": {
+      "x": 276,
+      "y": 387,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-testing—Parked": {
+      "x": 265,
+      "y": 411,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-testing": {
+      "x": 276,
+      "y": 419,
+      "w": 16,
+      "h": 16
+    },
+    "vitest-setup—Parked": {
+      "x": 265,
+      "y": 443,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vitest-setup": {
+      "x": 276,
+      "y": 451,
+      "w": 16,
+      "h": 16
+    },
+    "vue-debug—Parked": {
+      "x": 265,
+      "y": 475,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-debug": {
+      "x": 276,
+      "y": 483,
+      "w": 16,
+      "h": 16
+    },
+    "vue-patterns—Parked": {
+      "x": 265,
+      "y": 507,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-patterns": {
+      "x": 276,
+      "y": 515,
+      "w": 16,
+      "h": 16
+    },
+    "vue-perf—Parked": {
+      "x": 265,
+      "y": 539,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-perf": {
+      "x": 276,
+      "y": 547,
+      "w": 16,
+      "h": 16
+    },
+    "vue-setup—Parked": {
+      "x": 265,
+      "y": 571,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-setup": {
+      "x": 276,
+      "y": 579,
+      "w": 16,
+      "h": 16
+    },
+    "vue-upgrade—Parked": {
+      "x": 265,
+      "y": 603,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-upgrade": {
+      "x": 276,
+      "y": 611,
+      "w": 16,
+      "h": 16
+    },
+    "webapp-testing—Parked": {
+      "x": 265,
+      "y": 635,
+      "w": 1136,
+      "h": 32
+    },
+    "Select webapp-testing": {
+      "x": 276,
+      "y": 643,
+      "w": 16,
+      "h": 16
+    },
+    "writing-skills—Parked": {
+      "x": 265,
+      "y": 667,
+      "w": 1136,
+      "h": 32
+    },
+    "Select writing-skills": {
+      "x": 276,
+      "y": 675,
+      "w": 16,
+      "h": 16
+    },
+    "zig-docs—Parked": {
+      "x": 265,
+      "y": 699,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-docs": {
+      "x": 276,
+      "y": 707,
+      "w": 16,
+      "h": 16
+    },
+    "zig-errors—Parked": {
+      "x": 265,
+      "y": 731,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-errors": {
+      "x": 276,
+      "y": 739,
+      "w": 16,
+      "h": 16
+    },
+    "zig-perf—Parked": {
+      "x": 265,
+      "y": 763,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-perf": {
+      "x": 276,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style—Parked": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing—Parked": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
+      "w": 16,
+      "h": 16
+    },
+    "zod-schemas—Parked": {
+      "x": 265,
+      "y": 859,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zod-schemas": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "Undo": {
+      "x": 1350,
+      "y": 835,
+      "w": 49,
+      "h": 24
+    },
+    "toast": {
+      "x": 1060,
+      "y": 818,
+      "w": 356,
+      "h": 58
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-unused": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": 118,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": 118,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 162,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 162,
+      "w": 1112,
+      "h": 28
+    },
+    "a11y-audit": {
+      "x": 265,
+      "y": 190,
+      "w": 1136,
+      "h": 32
+    },
+    "Select a11y-audit": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · source in the Universal folder": {
+      "x": 887,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 903,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 919,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 935,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-audit+1: Grok Build": {
+      "x": 265,
+      "y": 222,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-audit": {
+      "x": 276,
+      "y": 230,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-debug+1: Grok Build": {
+      "x": 265,
+      "y": 254,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-debug": {
+      "x": 276,
+      "y": 262,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 260,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 286,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-migrate": {
+      "x": 276,
+      "y": 294,
+      "w": 16,
+      "h": 16
+    },
+    "algolia-setup+1: Grok Build": {
+      "x": 265,
+      "y": 318,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-setup": {
+      "x": 276,
+      "y": 326,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 350,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-webhooks": {
+      "x": 276,
+      "y": 358,
+      "w": 16,
+      "h": 16
+    },
+    "angular-debug+1: Grok Build": {
+      "x": 265,
+      "y": 382,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-debug": {
+      "x": 276,
+      "y": 390,
+      "w": 16,
+      "h": 16
+    },
+    "angular-perf+1: Grok Build": {
+      "x": 265,
+      "y": 414,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-perf": {
+      "x": 276,
+      "y": 422,
+      "w": 16,
+      "h": 16
+    },
+    "angular-testing+1: Grok Build": {
+      "x": 265,
+      "y": 446,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-testing": {
+      "x": 276,
+      "y": 454,
+      "w": 16,
+      "h": 16
+    },
+    "angular-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 478,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-upgrade": {
+      "x": 276,
+      "y": 486,
+      "w": 16,
+      "h": 16
+    },
+    "api-docs+1: Grok Build": {
+      "x": 265,
+      "y": 510,
+      "w": 1136,
+      "h": 32
+    },
+    "Select api-docs": {
+      "x": 276,
+      "y": 518,
+      "w": 16,
+      "h": 16
+    },
+    "astro-debug+1: Grok Build": {
+      "x": 265,
+      "y": 542,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-debug": {
+      "x": 276,
+      "y": 550,
+      "w": 16,
+      "h": 16
+    },
+    "astro-perf+1: Grok Build": {
+      "x": 265,
+      "y": 574,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-perf": {
+      "x": 276,
+      "y": 582,
+      "w": 16,
+      "h": 16
+    },
+    "astro-review+1: Grok Build": {
+      "x": 265,
+      "y": 606,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-review": {
+      "x": 276,
+      "y": 614,
+      "w": 16,
+      "h": 16
+    },
+    "astro-testing": {
+      "x": 265,
+      "y": 638,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-testing": {
+      "x": 276,
+      "y": 646,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": 644,
+      "w": 20,
+      "h": 20
+    },
+    "astro-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 670,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-upgrade": {
+      "x": 276,
+      "y": 678,
+      "w": 16,
+      "h": 16
+    },
+    "auth-flows+1: Grok Build": {
+      "x": 265,
+      "y": 702,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth-flows": {
+      "x": 276,
+      "y": 710,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-audit+1: Grok Build": {
+      "x": 265,
+      "y": 734,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-audit": {
+      "x": 276,
+      "y": 742,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-debug+1: Grok Build": {
+      "x": 265,
+      "y": 766,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-debug": {
+      "x": 276,
+      "y": 774,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 798,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-migrate": {
+      "x": 276,
+      "y": 806,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 830,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-webhooks": {
+      "x": 276,
+      "y": 838,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-backup+1: Grok Build": {
+      "x": 265,
+      "y": 862,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-backup": {
+      "x": 276,
+      "y": 870,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-indexes+1: Grok Build": {
+      "x": 265,
+      "y": 894,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-indexes": {
+      "x": 276,
+      "y": 902,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-schema+1: Grok Build": {
+      "x": 265,
+      "y": 926,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-schema": {
+      "x": 276,
+      "y": 934,
+      "w": 16,
+      "h": 16
+    },
+    "brand-voice+1: Grok Build": {
+      "x": 265,
+      "y": 958,
+      "w": 1136,
+      "h": 32
+    },
+    "Select brand-voice": {
+      "x": 276,
+      "y": 966,
+      "w": 16,
+      "h": 16
+    },
+    "canvas-design+1: Grok Build": {
+      "x": 265,
+      "y": 990,
+      "w": 1136,
+      "h": 32
+    },
+    "Select canvas-design": {
+      "x": 276,
+      "y": 998,
+      "w": 16,
+      "h": 16
+    },
+    "changelog": {
+      "x": 265,
+      "y": 1022,
+      "w": 1136,
+      "h": 32
+    },
+    "Select changelog": {
+      "x": 276,
+      "y": 1030,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-audit+1: Grok Build": {
+      "x": 265,
+      "y": 1054,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-audit": {
+      "x": 276,
+      "y": 1062,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 1086,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-migrate": {
+      "x": 276,
+      "y": 1094,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-setup+1: Grok Build": {
+      "x": 265,
+      "y": 1118,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-setup": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-packs": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1039,
+      "y": 17,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1181,
+      "y": 17,
+      "w": 80,
+      "h": 28
+    },
+    "Add from a repo": {
+      "x": 1267,
+      "y": 17,
+      "w": 134,
+      "h": 28
+    },
+    "skills.sh 6": {
+      "x": 265,
+      "y": 76,
+      "w": 79,
+      "h": 24
+    },
+    "skills.sh": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 192
+    },
+    "community/skills": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 32
+    },
+    "Update": {
+      "x": 1262,
+      "y": 116,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1330,
+      "y": 116,
+      "w": 67,
+      "h": 28
+    },
+    "skillhub/cloud": {
+      "x": 265,
+      "y": 146,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/databases": {
+      "x": 265,
+      "y": 178,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/frameworks": {
+      "x": 265,
+      "y": 210,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/languages": {
+      "x": 265,
+      "y": 242,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/services": {
+      "x": 265,
+      "y": 274,
+      "w": 1136,
+      "h": 32
+    },
+    "dotagents 29": {
+      "x": 265,
+      "y": 340,
+      "w": 105,
+      "h": 24
+    },
+    "dotagents": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 928
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 32
+    },
+    "changesets/changesets": {
+      "x": 265,
+      "y": 410,
+      "w": 1136,
+      "h": 32
+    },
+    "conventional-changelog/commitlint": {
+      "x": 265,
+      "y": 442,
+      "w": 1136,
+      "h": 32
+    },
+    "dependabot/dependabot-core": {
+      "x": 265,
+      "y": 474,
+      "w": 1136,
+      "h": 32
+    },
+    "docker/buildx": {
+      "x": 265,
+      "y": 506,
+      "w": 1136,
+      "h": 32
+    },
+    "eslint/eslint": {
+      "x": 265,
+      "y": 538,
+      "w": 1136,
+      "h": 32
+    },
+    "figma/plugin-samples": {
+      "x": 265,
+      "y": 570,
+      "w": 1136,
+      "h": 32
+    },
+    "getsentry/skills": {
+      "x": 265,
+      "y": 602,
+      "w": 1136,
+      "h": 32
+    },
+    "google/sre-workbook": {
+      "x": 265,
+      "y": 634,
+      "w": 1136,
+      "h": 32
+    },
+    "grafana/k6": {
+      "x": 265,
+      "y": 666,
+      "w": 1136,
+      "h": 32
+    },
+    "graphql/graphql-js": {
+      "x": 265,
+      "y": 698,
+      "w": 1136,
+      "h": 32
+    },
+    "hashicorp/terraform": {
+      "x": 265,
+      "y": 730,
+      "w": 1136,
+      "h": 32
+    },
+    "kubernetes/kubectl": {
+      "x": 265,
+      "y": 762,
+      "w": 1136,
+      "h": 32
+    },
+    "launchdarkly/ldcli": {
+      "x": 265,
+      "y": 794,
+      "w": 1136,
+      "h": 32
+    },
+    "modelcontextprotocol/servers": {
+      "x": 265,
+      "y": 826,
+      "w": 1136,
+      "h": 32
+    },
+    "openai/codex": {
+      "x": 265,
+      "y": 858,
+      "w": 1136,
+      "h": 32
+    },
+    "openapi-generator/openapi-generator": {
+      "x": 265,
+      "y": 890,
+      "w": 1136,
+      "h": 32
+    },
+    "othneildrew/best-readme-template": {
+      "x": 265,
+      "y": 922,
+      "w": 1136,
+      "h": 32
+    },
+    "planetscale/cli": {
+      "x": 265,
+      "y": 954,
+      "w": 1136,
+      "h": 32
+    },
+    "prisma/prisma": {
+      "x": 265,
+      "y": 986,
+      "w": 1136,
+      "h": 32
+    },
+    "renovatebot/renovate": {
+      "x": 265,
+      "y": 1018,
+      "w": 1136,
+      "h": 32
+    },
+    "robfig/cron": {
+      "x": 265,
+      "y": 1050,
+      "w": 1136,
+      "h": 32
+    },
+    "stoplightio/spectral": {
+      "x": 265,
+      "y": 1082,
+      "w": 1136,
+      "h": 32
+    },
+    "storybookjs/storybook": {
+      "x": 265,
+      "y": 1114,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel-labs/agent-browser": {
+      "x": 265,
+      "y": 1146,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/ai": {
+      "x": 265,
+      "y": 1178,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/turborepo": {
+      "x": 265,
+      "y": 1210,
+      "w": 1136,
+      "h": 32
+    },
+    "vitest-dev/vitest": {
+      "x": 265,
+      "y": 1242,
+      "w": 1136,
+      "h": 32
+    },
+    "webpack/webpack": {
+      "x": 265,
+      "y": 1274,
+      "w": 1136,
+      "h": 32
+    },
+    "Plugins 2": {
+      "x": 265,
+      "y": 1340,
+      "w": 74,
+      "h": 24
+    },
+    "Plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 64
+    },
+    "changelog-formatter@community-plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update changelog-formatter@community-plugins": {
+      "x": 1220,
+      "y": 1380,
+      "w": 177,
+      "h": 28
+    },
+    "git-worktree-helper@anthropic-plugins": {
+      "x": 265,
+      "y": 1410,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update git-worktree-helper@anthropic-plugins": {
+      "x": 1220,
+      "y": 1412,
+      "w": 177,
+      "h": 28
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-pack-remove-plan": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1039,
+      "y": 17,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1181,
+      "y": 17,
+      "w": 80,
+      "h": 28
+    },
+    "Add from a repo": {
+      "x": 1267,
+      "y": 17,
+      "w": 134,
+      "h": 28
+    },
+    "skills.sh 6": {
+      "x": 265,
+      "y": 76,
+      "w": 79,
+      "h": 24
+    },
+    "skills.sh": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 192
+    },
+    "community/skills": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 32
+    },
+    "Update": {
+      "x": 1262,
+      "y": 116,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1330,
+      "y": 116,
+      "w": 67,
+      "h": 28
+    },
+    "skillhub/cloud": {
+      "x": 265,
+      "y": 146,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/databases": {
+      "x": 265,
+      "y": 178,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/frameworks": {
+      "x": 265,
+      "y": 210,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/languages": {
+      "x": 265,
+      "y": 242,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/services": {
+      "x": 265,
+      "y": 274,
+      "w": 1136,
+      "h": 32
+    },
+    "dotagents 29": {
+      "x": 265,
+      "y": 340,
+      "w": 105,
+      "h": 24
+    },
+    "dotagents": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 928
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 32
+    },
+    "changesets/changesets": {
+      "x": 265,
+      "y": 410,
+      "w": 1136,
+      "h": 32
+    },
+    "conventional-changelog/commitlint": {
+      "x": 265,
+      "y": 442,
+      "w": 1136,
+      "h": 32
+    },
+    "dependabot/dependabot-core": {
+      "x": 265,
+      "y": 474,
+      "w": 1136,
+      "h": 32
+    },
+    "docker/buildx": {
+      "x": 265,
+      "y": 506,
+      "w": 1136,
+      "h": 32
+    },
+    "eslint/eslint": {
+      "x": 265,
+      "y": 538,
+      "w": 1136,
+      "h": 32
+    },
+    "figma/plugin-samples": {
+      "x": 265,
+      "y": 570,
+      "w": 1136,
+      "h": 32
+    },
+    "getsentry/skills": {
+      "x": 265,
+      "y": 602,
+      "w": 1136,
+      "h": 32
+    },
+    "google/sre-workbook": {
+      "x": 265,
+      "y": 634,
+      "w": 1136,
+      "h": 32
+    },
+    "grafana/k6": {
+      "x": 265,
+      "y": 666,
+      "w": 1136,
+      "h": 32
+    },
+    "graphql/graphql-js": {
+      "x": 265,
+      "y": 698,
+      "w": 1136,
+      "h": 32
+    },
+    "hashicorp/terraform": {
+      "x": 265,
+      "y": 730,
+      "w": 1136,
+      "h": 32
+    },
+    "kubernetes/kubectl": {
+      "x": 265,
+      "y": 762,
+      "w": 1136,
+      "h": 32
+    },
+    "launchdarkly/ldcli": {
+      "x": 265,
+      "y": 794,
+      "w": 1136,
+      "h": 32
+    },
+    "modelcontextprotocol/servers": {
+      "x": 265,
+      "y": 826,
+      "w": 1136,
+      "h": 32
+    },
+    "openai/codex": {
+      "x": 265,
+      "y": 858,
+      "w": 1136,
+      "h": 32
+    },
+    "openapi-generator/openapi-generator": {
+      "x": 265,
+      "y": 890,
+      "w": 1136,
+      "h": 32
+    },
+    "othneildrew/best-readme-template": {
+      "x": 265,
+      "y": 922,
+      "w": 1136,
+      "h": 32
+    },
+    "planetscale/cli": {
+      "x": 265,
+      "y": 954,
+      "w": 1136,
+      "h": 32
+    },
+    "prisma/prisma": {
+      "x": 265,
+      "y": 986,
+      "w": 1136,
+      "h": 32
+    },
+    "renovatebot/renovate": {
+      "x": 265,
+      "y": 1018,
+      "w": 1136,
+      "h": 32
+    },
+    "robfig/cron": {
+      "x": 265,
+      "y": 1050,
+      "w": 1136,
+      "h": 32
+    },
+    "stoplightio/spectral": {
+      "x": 265,
+      "y": 1082,
+      "w": 1136,
+      "h": 32
+    },
+    "storybookjs/storybook": {
+      "x": 265,
+      "y": 1114,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel-labs/agent-browser": {
+      "x": 265,
+      "y": 1146,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/ai": {
+      "x": 265,
+      "y": 1178,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/turborepo": {
+      "x": 265,
+      "y": 1210,
+      "w": 1136,
+      "h": 32
+    },
+    "vitest-dev/vitest": {
+      "x": 265,
+      "y": 1242,
+      "w": 1136,
+      "h": 32
+    },
+    "webpack/webpack": {
+      "x": 265,
+      "y": 1274,
+      "w": 1136,
+      "h": 32
+    },
+    "Plugins 2": {
+      "x": 265,
+      "y": 1340,
+      "w": 74,
+      "h": 24
+    },
+    "Plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 64
+    },
+    "changelog-formatter@community-plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update changelog-formatter@community-plugins": {
+      "x": 1220,
+      "y": 1380,
+      "w": 177,
+      "h": 28
+    },
+    "git-worktree-helper@anthropic-plugins": {
+      "x": 265,
+      "y": 1410,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update git-worktree-helper@anthropic-plugins": {
+      "x": 1220,
+      "y": 1412,
+      "w": 177,
+      "h": 28
+    },
+    "Remove skillhub/cloud?": {
+      "x": 480,
+      "y": 227,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 320,
+      "w": 480,
+      "h": 288
+    },
+    "Cancel": {
+      "x": 753,
+      "y": 641,
+      "w": 67,
+      "h": 32
+    },
+    "Remove 79 skills": {
+      "x": 828,
+      "y": 641,
+      "w": 132,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 320,
+      "w": 474,
+      "h": 32
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 251,
+      "w": 480,
+      "h": 20
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-pack-removed": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1039,
+      "y": 17,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1181,
+      "y": 17,
+      "w": 80,
+      "h": 28
+    },
+    "Add from a repo": {
+      "x": 1267,
+      "y": 17,
+      "w": 134,
+      "h": 28
+    },
+    "skills.sh 6": {
+      "x": 265,
+      "y": 76,
+      "w": 79,
+      "h": 24
+    },
+    "skills.sh": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 192
+    },
+    "community/skills": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 32
+    },
+    "Update": {
+      "x": 1262,
+      "y": 116,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1330,
+      "y": 116,
+      "w": 67,
+      "h": 28
+    },
+    "skillhub/cloud": {
+      "x": 265,
+      "y": 146,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/databases": {
+      "x": 265,
+      "y": 178,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/frameworks": {
+      "x": 265,
+      "y": 210,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/languages": {
+      "x": 265,
+      "y": 242,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/services": {
+      "x": 265,
+      "y": 274,
+      "w": 1136,
+      "h": 32
+    },
+    "dotagents 29": {
+      "x": 265,
+      "y": 340,
+      "w": 105,
+      "h": 24
+    },
+    "dotagents": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 928
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 32
+    },
+    "changesets/changesets": {
+      "x": 265,
+      "y": 410,
+      "w": 1136,
+      "h": 32
+    },
+    "conventional-changelog/commitlint": {
+      "x": 265,
+      "y": 442,
+      "w": 1136,
+      "h": 32
+    },
+    "dependabot/dependabot-core": {
+      "x": 265,
+      "y": 474,
+      "w": 1136,
+      "h": 32
+    },
+    "docker/buildx": {
+      "x": 265,
+      "y": 506,
+      "w": 1136,
+      "h": 32
+    },
+    "eslint/eslint": {
+      "x": 265,
+      "y": 538,
+      "w": 1136,
+      "h": 32
+    },
+    "figma/plugin-samples": {
+      "x": 265,
+      "y": 570,
+      "w": 1136,
+      "h": 32
+    },
+    "getsentry/skills": {
+      "x": 265,
+      "y": 602,
+      "w": 1136,
+      "h": 32
+    },
+    "google/sre-workbook": {
+      "x": 265,
+      "y": 634,
+      "w": 1136,
+      "h": 32
+    },
+    "grafana/k6": {
+      "x": 265,
+      "y": 666,
+      "w": 1136,
+      "h": 32
+    },
+    "graphql/graphql-js": {
+      "x": 265,
+      "y": 698,
+      "w": 1136,
+      "h": 32
+    },
+    "hashicorp/terraform": {
+      "x": 265,
+      "y": 730,
+      "w": 1136,
+      "h": 32
+    },
+    "kubernetes/kubectl": {
+      "x": 265,
+      "y": 762,
+      "w": 1136,
+      "h": 32
+    },
+    "launchdarkly/ldcli": {
+      "x": 265,
+      "y": 794,
+      "w": 1136,
+      "h": 32
+    },
+    "modelcontextprotocol/servers": {
+      "x": 265,
+      "y": 826,
+      "w": 1136,
+      "h": 32
+    },
+    "openai/codex": {
+      "x": 265,
+      "y": 858,
+      "w": 1136,
+      "h": 32
+    },
+    "openapi-generator/openapi-generator": {
+      "x": 265,
+      "y": 890,
+      "w": 1136,
+      "h": 32
+    },
+    "othneildrew/best-readme-template": {
+      "x": 265,
+      "y": 922,
+      "w": 1136,
+      "h": 32
+    },
+    "planetscale/cli": {
+      "x": 265,
+      "y": 954,
+      "w": 1136,
+      "h": 32
+    },
+    "prisma/prisma": {
+      "x": 265,
+      "y": 986,
+      "w": 1136,
+      "h": 32
+    },
+    "renovatebot/renovate": {
+      "x": 265,
+      "y": 1018,
+      "w": 1136,
+      "h": 32
+    },
+    "robfig/cron": {
+      "x": 265,
+      "y": 1050,
+      "w": 1136,
+      "h": 32
+    },
+    "stoplightio/spectral": {
+      "x": 265,
+      "y": 1082,
+      "w": 1136,
+      "h": 32
+    },
+    "storybookjs/storybook": {
+      "x": 265,
+      "y": 1114,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel-labs/agent-browser": {
+      "x": 265,
+      "y": 1146,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/ai": {
+      "x": 265,
+      "y": 1178,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/turborepo": {
+      "x": 265,
+      "y": 1210,
+      "w": 1136,
+      "h": 32
+    },
+    "vitest-dev/vitest": {
+      "x": 265,
+      "y": 1242,
+      "w": 1136,
+      "h": 32
+    },
+    "webpack/webpack": {
+      "x": 265,
+      "y": 1274,
+      "w": 1136,
+      "h": 32
+    },
+    "Plugins 2": {
+      "x": 265,
+      "y": 1340,
+      "w": 74,
+      "h": 24
+    },
+    "Plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 64
+    },
+    "changelog-formatter@community-plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update changelog-formatter@community-plugins": {
+      "x": 1220,
+      "y": 1380,
+      "w": 177,
+      "h": 28
+    },
+    "git-worktree-helper@anthropic-plugins": {
+      "x": 265,
+      "y": 1410,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update git-worktree-helper@anthropic-plugins": {
+      "x": 1220,
+      "y": 1412,
+      "w": 177,
+      "h": 28
+    },
+    "Done": {
+      "x": 480,
+      "y": 227,
+      "w": 480,
+      "h": 16
+    },
+    "Steps": {
+      "x": 480,
+      "y": 320,
+      "w": 480,
+      "h": 288
+    },
+    "Close": {
+      "x": 901,
+      "y": 641,
+      "w": 59,
+      "h": 32
+    },
+    "plan-first-step": {
+      "x": 480,
+      "y": 320,
+      "w": 474,
+      "h": 32
+    },
+    "dialog-summary": {
+      "x": 480,
+      "y": 251,
+      "w": 480,
+      "h": 20
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-listing": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Reload from disk": {
+      "x": 1060,
+      "y": 17,
+      "w": 124,
+      "h": 28
+    },
+    "Agent": {
+      "x": 1190,
+      "y": 15,
+      "w": 122,
+      "h": 32
+    },
+    "Scope": {
+      "x": 1318,
+      "y": 15,
+      "w": 83,
+      "h": 32
+    },
+    "Agent report": {
+      "x": 264,
+      "y": 53,
+      "w": 177,
+      "h": 44
+    },
+    "What it sees": {
+      "x": 264,
+      "y": 53,
+      "w": 78,
+      "h": 44
+    },
+    "What it used": {
+      "x": 362,
+      "y": 53,
+      "w": 80,
+      "h": 44
+    },
+    "What Claude Code sees": {
+      "x": 265,
+      "y": 120,
+      "w": 180,
+      "h": 24
+    },
+    "Full description 165, Name only 262": {
+      "x": 282,
+      "y": 218,
+      "w": 1102,
+      "h": 8
+    },
+    "Claude Code settings": {
+      "x": 265,
+      "y": 337,
+      "w": 163,
+      "h": 24
+    },
+    "Open configuration source for skillListingBudgetFraction": {
+      "x": 1293,
+      "y": 390,
+      "w": 118,
+      "h": 28
+    },
+    "Don’t fit · 262": {
+      "x": 265,
+      "y": 467,
+      "w": 104,
+      "h": 24
+    },
+    "Copy agent prompt": {
+      "x": 1253,
+      "y": 465,
+      "w": 158,
+      "h": 28
+    },
+    "Skills that don’t fit": {
+      "x": 265,
+      "y": 505,
+      "w": 1136,
+      "h": 289
+    },
+    "express-review": {
+      "x": 255,
+      "y": 510,
+      "w": 974,
+      "h": 28
+    },
+    "solid-review": {
+      "x": 255,
+      "y": 546,
+      "w": 974,
+      "h": 28
+    },
+    "redis-queries": {
+      "x": 255,
+      "y": 582,
+      "w": 974,
+      "h": 28
+    },
+    "phoenix-testing": {
+      "x": 255,
+      "y": 618,
+      "w": 974,
+      "h": 28
+    },
+    "rust-lint": {
+      "x": 255,
+      "y": 654,
+      "w": 974,
+      "h": 28
+    },
+    "nextjs-review": {
+      "x": 255,
+      "y": 690,
+      "w": 974,
+      "h": 28
+    },
+    "cpp-review": {
+      "x": 255,
+      "y": 726,
+      "w": 974,
+      "h": 28
+    },
+    "expo-upgrade": {
+      "x": 255,
+      "y": 762,
+      "w": 974,
+      "h": 28
+    },
+    "Show all 262": {
+      "x": 255,
+      "y": 798,
+      "w": 100,
+      "h": 28
+    },
+    "Find an entry": {
+      "x": 278,
+      "y": 893,
+      "w": 1110,
+      "h": 32
+    },
+    "Skill list": {
+      "x": 278,
+      "y": 965,
+      "w": 1110,
+      "h": 800
+    },
+    "sendgrid-migrate": {
+      "x": 278,
+      "y": 997,
+      "w": 1110,
+      "h": 32
+    },
+    "electron-testing": {
+      "x": 278,
+      "y": 1093,
+      "w": 1110,
+      "h": 32
+    },
+    "aws-costs": {
+      "x": 278,
+      "y": 1285,
+      "w": 1110,
+      "h": 32
+    },
+    "redis-indexes": {
+      "x": 278,
+      "y": 1317,
+      "w": 1110,
+      "h": 32
+    },
+    "docker-costs": {
+      "x": 278,
+      "y": 1349,
+      "w": 1110,
+      "h": 32
+    },
+    "remix-debug": {
+      "x": 278,
+      "y": 1381,
+      "w": 1110,
+      "h": 32
+    },
+    "postgres-schema": {
+      "x": 278,
+      "y": 1413,
+      "w": 1110,
+      "h": 32
+    },
+    "vercel-review": {
+      "x": 278,
+      "y": 1445,
+      "w": 1110,
+      "h": 32
+    },
+    "phoenix-upgrade": {
+      "x": 278,
+      "y": 1477,
+      "w": 1110,
+      "h": 32
+    },
+    "swift-testing": {
+      "x": 278,
+      "y": 1509,
+      "w": 1110,
+      "h": 32
+    },
+    "astro-review": {
+      "x": 278,
+      "y": 1541,
+      "w": 1110,
+      "h": 32
+    },
+    "mongo-indexes": {
+      "x": 278,
+      "y": 1573,
+      "w": 1110,
+      "h": 32
+    },
+    "vue-testing": {
+      "x": 278,
+      "y": 1605,
+      "w": 1110,
+      "h": 32
+    },
+    "typescript-perf": {
+      "x": 278,
+      "y": 1637,
+      "w": 1110,
+      "h": 32
+    },
+    "algolia-webhooks": {
+      "x": 278,
+      "y": 1669,
+      "w": 1110,
+      "h": 32
+    },
+    "electron-setup": {
+      "x": 278,
+      "y": 1701,
+      "w": 1110,
+      "h": 32
+    },
+    "auth0-migrate": {
+      "x": 278,
+      "y": 1733,
+      "w": 1110,
+      "h": 32
+    },
+    "Show more (25 of 427)": {
+      "x": 278,
+      "y": 1765,
+      "w": 162,
+      "h": 28
+    },
+    "Compare": {
+      "x": 718,
+      "y": 955,
+      "w": 74,
+      "h": 28
+    },
+    "Compare with": {
+      "x": 383,
+      "y": 967,
+      "w": 83,
+      "h": 32
+    },
+    "Show more (10 of 87)": {
+      "x": 278,
+      "y": 1603,
+      "w": 153,
+      "h": 28
+    },
+    "listing-summary": {
+      "x": 265,
+      "y": 158,
+      "w": 1136,
+      "h": 145
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-skill": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "release-notes": {
+      "x": 332,
+      "y": 21,
+      "w": 86,
+      "h": 20
+    },
+    "Fork": {
+      "x": 1293,
+      "y": 17,
+      "w": 74,
+      "h": 28
+    },
+    "More actions": {
+      "x": 1373,
+      "y": 17,
+      "w": 28,
+      "h": 28
+    },
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
+      "x": 265,
+      "y": 281,
+      "w": 844,
+      "h": 36
+    },
+    "CursorNo estimateFound in a folder it readsNo uses": {
+      "x": 265,
+      "y": 317,
+      "w": 844,
+      "h": 36
+    },
+    "Locations": {
+      "x": 265,
+      "y": 459,
+      "w": 74,
+      "h": 24
+    },
+    "Global folder": {
+      "x": 265,
+      "y": 521,
+      "w": 760,
+      "h": 36
+    },
+    "Global · Universal folder for every agent": {
+      "x": 1037,
+      "y": 532,
+      "w": 24,
+      "h": 14
+    },
+    "More actions for Global": {
+      "x": 1081,
+      "y": 525,
+      "w": 28,
+      "h": 28
+    },
+    "Symlink": {
+      "x": 403,
+      "y": 604,
+      "w": 12,
+      "h": 12
+    },
+    "More actions for Claude Code": {
+      "x": 1081,
+      "y": 597,
+      "w": 28,
+      "h": 28
+    },
+    "Invocation for Global folder": {
+      "x": 888,
+      "y": 684,
+      "w": 221,
+      "h": 28
+    },
+    "Both": {
+      "x": 889,
+      "y": 685,
+      "w": 51,
+      "h": 26
+    },
+    "User only": {
+      "x": 940,
+      "y": 685,
+      "w": 80,
+      "h": 26
+    },
+    "Model only": {
+      "x": 1020,
+      "y": 685,
+      "w": 88,
+      "h": 26
+    },
+    "SKILL.md": {
+      "x": 265,
+      "y": 772,
+      "w": 73,
+      "h": 24
+    },
+    "Edit": {
+      "x": 1063,
+      "y": 770,
+      "w": 46,
+      "h": 28
+    },
+    "Release notes": {
+      "x": 282,
+      "y": 823,
+      "w": 810,
+      "h": 29
+    },
+    "Properties": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    },
+    "sidebar": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    }
+  },
+  "launch-fix-menu": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "release-notes": {
+      "x": 332,
+      "y": 21,
+      "w": 86,
+      "h": 20
+    },
+    "Fork": {
+      "x": 1293,
+      "y": 17,
+      "w": 74,
+      "h": 28
+    },
+    "More actions": {
+      "x": 1373,
+      "y": 17,
+      "w": 28,
+      "h": 28
+    },
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
+      "x": 265,
+      "y": 281,
+      "w": 844,
+      "h": 36
+    },
+    "CursorNo estimateFound in a folder it readsNo uses": {
+      "x": 265,
+      "y": 317,
+      "w": 844,
+      "h": 36
+    },
+    "Locations": {
+      "x": 265,
+      "y": 459,
+      "w": 74,
+      "h": 24
+    },
+    "Global folder": {
+      "x": 265,
+      "y": 521,
+      "w": 760,
+      "h": 36
+    },
+    "Global · Universal folder for every agent": {
+      "x": 1037,
+      "y": 532,
+      "w": 24,
+      "h": 14
+    },
+    "More actions for Global": {
+      "x": 1081,
+      "y": 525,
+      "w": 28,
+      "h": 28
+    },
+    "Symlink": {
+      "x": 403,
+      "y": 604,
+      "w": 12,
+      "h": 12
+    },
+    "More actions for Claude Code": {
+      "x": 1081,
+      "y": 597,
+      "w": 28,
+      "h": 28
+    },
+    "Invocation for Global folder": {
+      "x": 888,
+      "y": 684,
+      "w": 221,
+      "h": 28
+    },
+    "Both": {
+      "x": 889,
+      "y": 685,
+      "w": 51,
+      "h": 26
+    },
+    "User only": {
+      "x": 940,
+      "y": 685,
+      "w": 80,
+      "h": 26
+    },
+    "Model only": {
+      "x": 1020,
+      "y": 685,
+      "w": 88,
+      "h": 26
+    },
+    "SKILL.md": {
+      "x": 265,
+      "y": 772,
+      "w": 73,
+      "h": 24
+    },
+    "Edit": {
+      "x": 1063,
+      "y": 770,
+      "w": 46,
+      "h": 28
+    },
+    "Release notes": {
+      "x": 282,
+      "y": 823,
+      "w": 810,
+      "h": 29
+    },
+    "Properties": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    },
+    "menu": {
+      "x": 909,
+      "y": 629,
+      "w": 200,
+      "h": 115
+    },
+    "sidebar": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    }
+  },
+  "launch-fixed": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills512": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "release-notes": {
+      "x": 332,
+      "y": 21,
+      "w": 86,
+      "h": 20
+    },
+    "Fork": {
+      "x": 1293,
+      "y": 17,
+      "w": 74,
+      "h": 28
+    },
+    "More actions": {
+      "x": 1373,
+      "y": 17,
+      "w": 28,
+      "h": 28
+    },
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
+      "x": 265,
+      "y": 247,
+      "w": 844,
+      "h": 36
+    },
+    "CursorNo estimateFound in a folder it readsNo uses": {
+      "x": 265,
+      "y": 283,
+      "w": 844,
+      "h": 36
+    },
+    "Locations": {
+      "x": 265,
+      "y": 425,
+      "w": 74,
+      "h": 24
+    },
+    "Global folder": {
+      "x": 265,
+      "y": 487,
+      "w": 760,
+      "h": 36
+    },
+    "Global · Universal folder for every agent": {
+      "x": 1037,
+      "y": 498,
+      "w": 24,
+      "h": 14
+    },
+    "More actions for Global": {
+      "x": 1081,
+      "y": 491,
+      "w": 28,
+      "h": 28
+    },
+    "Symlink": {
+      "x": 403,
+      "y": 570,
+      "w": 12,
+      "h": 12
+    },
+    "More actions for Claude Code": {
+      "x": 1081,
+      "y": 563,
+      "w": 28,
+      "h": 28
+    },
+    "Invocation for Global folder": {
+      "x": 888,
+      "y": 650,
+      "w": 221,
+      "h": 28
+    },
+    "Both": {
+      "x": 889,
+      "y": 651,
+      "w": 51,
+      "h": 26
+    },
+    "User only": {
+      "x": 940,
+      "y": 651,
+      "w": 80,
+      "h": 26
+    },
+    "Model only": {
+      "x": 1020,
+      "y": 651,
+      "w": 88,
+      "h": 26
+    },
+    "SKILL.md": {
+      "x": 265,
+      "y": 738,
+      "w": 73,
+      "h": 24
+    },
+    "Edit": {
+      "x": 1063,
+      "y": 736,
+      "w": 46,
+      "h": 28
+    },
+    "Release notes": {
+      "x": 282,
+      "y": 789,
+      "w": 810,
+      "h": 29
+    },
+    "Properties": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    },
+    "sidebar": {
+      "x": 1141,
+      "y": 74,
+      "w": 260,
+      "h": 156
+    }
+  },
+  "park-home": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills116": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Parked317": {
+      "x": 8,
+      "y": 236,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Your skills at a glance": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 636
+    },
+    "Needs attention": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 309
+    },
+    "3 broken": {
+      "x": 274,
+      "y": 87,
+      "w": 81,
+      "h": 38
+    },
+    "3 warnings": {
+      "x": 363,
+      "y": 87,
+      "w": 94,
+      "h": 38
+    },
+    "2 updates": {
+      "x": 465,
+      "y": 87,
+      "w": 88,
+      "h": 38
+    },
+    "Copy prompt for your agent": {
+      "x": 882,
+      "y": 92,
+      "w": 120,
+      "h": 28
+    },
+    "Show the prompt": {
+      "x": 1001,
+      "y": 92,
+      "w": 28,
+      "h": 28
+    },
+    "Connect the MCP server": {
+      "x": 1037,
+      "y": 92,
+      "w": 171,
+      "h": 28
+    },
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 146,
+      "w": 942,
+      "h": 32
+    },
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 178,
+      "w": 942,
+      "h": 32
+    },
+    "commit-message-lint No description an agent can read, Broken": {
+      "x": 274,
+      "y": 210,
+      "w": 942,
+      "h": 32
+    },
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
+      "x": 274,
+      "y": 242,
+      "w": 942,
+      "h": 32
+    },
+    "commit 2 copies differ, Warning": {
+      "x": 274,
+      "y": 274,
+      "w": 942,
+      "h": 32
+    },
+    "readme-audit Loads differently per agent, Warning": {
+      "x": 274,
+      "y": 306,
+      "w": 942,
+      "h": 32
+    },
+    "2 morein Skills": {
+      "x": 274,
+      "y": 353,
+      "w": 74,
+      "h": 24
+    },
+    "Check for updates": {
+      "x": 1076,
+      "y": 353,
+      "w": 140,
+      "h": 24
+    },
+    "This week": {
+      "x": 265,
+      "y": 417,
+      "w": 76,
+      "h": 24
+    },
+    "245 usesWTFSSMT this week. Wednesday 43, Thursday 22, Friday 47, Saturday 72, Su": {
+      "x": 257,
+      "y": 449,
+      "w": 472,
+      "h": 61
+    },
+    "Most used this week": {
+      "x": 265,
+      "y": 518,
+      "w": 456,
+      "h": 192
+    },
+    "commit 25 uses": {
+      "x": 257,
+      "y": 518,
+      "w": 472,
+      "h": 32
+    },
+    "csharp-errors 14 uses": {
+      "x": 257,
+      "y": 550,
+      "w": 472,
+      "h": 32
+    },
+    "code-review 13 uses": {
+      "x": 257,
+      "y": 582,
+      "w": 472,
+      "h": 32
+    },
+    "postgres-queries 11 uses": {
+      "x": 257,
+      "y": 614,
+      "w": 472,
+      "h": 32
+    },
+    "remix-patterns 11 uses": {
+      "x": 257,
+      "y": 646,
+      "w": 472,
+      "h": 32
+    },
+    "solid-patterns 11 uses": {
+      "x": 257,
+      "y": 678,
+      "w": 472,
+      "h": 32
+    },
+    "Claude Code 80 in skill list 226 uses": {
+      "x": 761,
+      "y": 455,
+      "w": 472,
+      "h": 32
+    },
+    "Codex 115 in skill list, 2 name only 1 use": {
+      "x": 761,
+      "y": 487,
+      "w": 472,
+      "h": 32
+    },
+    "OpenCode – in its folders 12 uses": {
+      "x": 761,
+      "y": 519,
+      "w": 472,
+      "h": 32
+    },
+    "pi – in its folders 0 uses": {
+      "x": 761,
+      "y": 551,
+      "w": 472,
+      "h": 32
+    },
+    "Cursor 117 in its folders. No estimate 3 uses": {
+      "x": 761,
+      "y": 583,
+      "w": 472,
+      "h": 32
+    },
+    "Grok Build – in its folders 3 uses": {
+      "x": 761,
+      "y": 615,
+      "w": 472,
+      "h": 32
+    },
+    "home-agents": {
+      "x": 769,
+      "y": 415,
+      "w": 456,
+      "h": 295
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-listing": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills116": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Parked317": {
+      "x": 8,
+      "y": 236,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Reload from disk": {
+      "x": 1060,
+      "y": 17,
+      "w": 124,
+      "h": 28
+    },
+    "Agent": {
+      "x": 1190,
+      "y": 15,
+      "w": 122,
+      "h": 32
+    },
+    "Scope": {
+      "x": 1318,
+      "y": 15,
+      "w": 83,
+      "h": 32
+    },
+    "Agent report": {
+      "x": 264,
+      "y": 53,
+      "w": 177,
+      "h": 44
+    },
+    "What it sees": {
+      "x": 264,
+      "y": 53,
+      "w": 78,
+      "h": 44
+    },
+    "What it used": {
+      "x": 362,
+      "y": 53,
+      "w": 80,
+      "h": 44
+    },
+    "What Claude Code sees": {
+      "x": 265,
+      "y": 120,
+      "w": 180,
+      "h": 24
+    },
+    "Claude Code settings": {
+      "x": 265,
+      "y": 287,
+      "w": 163,
+      "h": 24
+    },
+    "Open configuration source for skillListingBudgetFraction": {
+      "x": 1293,
+      "y": 340,
+      "w": 118,
+      "h": 28
+    },
+    "Find an entry": {
+      "x": 278,
+      "y": 450,
+      "w": 1110,
+      "h": 32
+    },
+    "Skill list": {
+      "x": 278,
+      "y": 522,
+      "w": 1110,
+      "h": 800
+    },
+    "commit": {
+      "x": 278,
+      "y": 522,
+      "w": 1110,
+      "h": 32
+    },
+    "code-review": {
+      "x": 278,
+      "y": 554,
+      "w": 1110,
+      "h": 32
+    },
+    "agent-browser": {
+      "x": 278,
+      "y": 586,
+      "w": 1110,
+      "h": 32
+    },
+    "changelog-draft": {
+      "x": 278,
+      "y": 618,
+      "w": 1110,
+      "h": 32
+    },
+    "test-flake-hunt": {
+      "x": 278,
+      "y": 650,
+      "w": 1110,
+      "h": 32
+    },
+    "schema-migration-check": {
+      "x": 278,
+      "y": 682,
+      "w": 1110,
+      "h": 32
+    },
+    "dependency-upgrade-plan": {
+      "x": 278,
+      "y": 714,
+      "w": 1110,
+      "h": 32
+    },
+    "docker-multistage": {
+      "x": 278,
+      "y": 746,
+      "w": 1110,
+      "h": 32
+    },
+    "release-checklist": {
+      "x": 278,
+      "y": 778,
+      "w": 1110,
+      "h": 32
+    },
+    "git-worktree-helper": {
+      "x": 278,
+      "y": 810,
+      "w": 1110,
+      "h": 32
+    },
+    "changelog-formatter": {
+      "x": 278,
+      "y": 842,
+      "w": 1110,
+      "h": 32
+    },
+    "internal-runbook": {
+      "x": 278,
+      "y": 874,
+      "w": 1110,
+      "h": 32
+    },
+    "design-system": {
+      "x": 278,
+      "y": 906,
+      "w": 1110,
+      "h": 32
+    },
+    "excel-reports": {
+      "x": 278,
+      "y": 938,
+      "w": 1110,
+      "h": 32
+    },
+    "playwright": {
+      "x": 278,
+      "y": 970,
+      "w": 1110,
+      "h": 32
+    },
+    "react-native": {
+      "x": 278,
+      "y": 1002,
+      "w": 1110,
+      "h": 32
+    },
+    "skill-creator": {
+      "x": 278,
+      "y": 1034,
+      "w": 1110,
+      "h": 32
+    },
+    "xlsx": {
+      "x": 278,
+      "y": 1066,
+      "w": 1110,
+      "h": 32
+    },
+    "sentry-debug": {
+      "x": 278,
+      "y": 1098,
+      "w": 1110,
+      "h": 32
+    },
+    "vue-sfc": {
+      "x": 278,
+      "y": 1130,
+      "w": 1110,
+      "h": 32
+    },
+    "remix-patterns": {
+      "x": 278,
+      "y": 1162,
+      "w": 1110,
+      "h": 32
+    },
+    "rails-upgrade": {
+      "x": 278,
+      "y": 1194,
+      "w": 1110,
+      "h": 32
+    },
+    "kafka-review": {
+      "x": 278,
+      "y": 1226,
+      "w": 1110,
+      "h": 32
+    },
+    "fastapi-perf": {
+      "x": 278,
+      "y": 1258,
+      "w": 1110,
+      "h": 32
+    },
+    "remix-perf": {
+      "x": 278,
+      "y": 1290,
+      "w": 1110,
+      "h": 32
+    },
+    "Show more (25 of 80)": {
+      "x": 278,
+      "y": 1322,
+      "w": 155,
+      "h": 28
+    },
+    "Compare": {
+      "x": 718,
+      "y": 512,
+      "w": 74,
+      "h": 28
+    },
+    "Compare with": {
+      "x": 383,
+      "y": 524,
+      "w": 83,
+      "h": 32
+    },
+    "Show more (10 of 38)": {
+      "x": 278,
+      "y": 1160,
+      "w": 154,
+      "h": 28
+    },
+    "listing-summary": {
+      "x": 265,
+      "y": 158,
+      "w": 1136,
+      "h": 95
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-home-before": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Your skills at a glance": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 636
+    },
+    "Needs attention": {
+      "x": 265,
+      "y": 74,
+      "w": 960,
+      "h": 309
+    },
+    "3 broken": {
+      "x": 274,
+      "y": 87,
+      "w": 81,
+      "h": 38
+    },
+    "3 warnings": {
+      "x": 363,
+      "y": 87,
+      "w": 94,
+      "h": 38
+    },
+    "2 updates": {
+      "x": 465,
+      "y": 87,
+      "w": 88,
+      "h": 38
+    },
+    "317 unused": {
+      "x": 562,
+      "y": 87,
+      "w": 115,
+      "h": 38
+    },
+    "Copy prompt for your agent": {
+      "x": 882,
+      "y": 92,
+      "w": 120,
+      "h": 28
+    },
+    "Show the prompt": {
+      "x": 1001,
+      "y": 92,
+      "w": 28,
+      "h": 28
+    },
+    "Connect the MCP server": {
+      "x": 1037,
+      "y": 92,
+      "w": 171,
+      "h": 28
+    },
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 146,
+      "w": 942,
+      "h": 32
+    },
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
+      "x": 274,
+      "y": 178,
+      "w": 942,
+      "h": 32
+    },
+    "commit-message-lint No description an agent can read, Broken": {
+      "x": 274,
+      "y": 210,
+      "w": 942,
+      "h": 32
+    },
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
+      "x": 274,
+      "y": 242,
+      "w": 942,
+      "h": 32
+    },
+    "commit 2 copies differ, Warning": {
+      "x": 274,
+      "y": 274,
+      "w": 942,
+      "h": 32
+    },
+    "readme-audit Loads differently per agent, Warning": {
+      "x": 274,
+      "y": 306,
+      "w": 942,
+      "h": 32
+    },
+    "2 morein Skills": {
+      "x": 274,
+      "y": 353,
+      "w": 74,
+      "h": 24
+    },
+    "Check for updates": {
+      "x": 1076,
+      "y": 353,
+      "w": 140,
+      "h": 24
+    },
+    "This week": {
+      "x": 265,
+      "y": 417,
+      "w": 76,
+      "h": 24
+    },
+    "245 usesWTFSSMT this week. Wednesday 43, Thursday 22, Friday 47, Saturday 72, Su": {
+      "x": 257,
+      "y": 449,
+      "w": 472,
+      "h": 61
+    },
+    "Most used this week": {
+      "x": 265,
+      "y": 518,
+      "w": 456,
+      "h": 192
+    },
+    "commit 25 uses": {
+      "x": 257,
+      "y": 518,
+      "w": 472,
+      "h": 32
+    },
+    "csharp-errors 14 uses": {
+      "x": 257,
+      "y": 550,
+      "w": 472,
+      "h": 32
+    },
+    "code-review 13 uses": {
+      "x": 257,
+      "y": 582,
+      "w": 472,
+      "h": 32
+    },
+    "postgres-queries 11 uses": {
+      "x": 257,
+      "y": 614,
+      "w": 472,
+      "h": 32
+    },
+    "remix-patterns 11 uses": {
+      "x": 257,
+      "y": 646,
+      "w": 472,
+      "h": 32
+    },
+    "solid-patterns 11 uses": {
+      "x": 257,
+      "y": 678,
+      "w": 472,
+      "h": 32
+    },
+    "Claude Code 348 in skill list, 176 name only 226 uses": {
+      "x": 761,
+      "y": 455,
+      "w": 472,
+      "h": 32
+    },
+    "Codex 432 in skill list, 2 name only 1 use": {
+      "x": 761,
+      "y": 487,
+      "w": 472,
+      "h": 32
+    },
+    "OpenCode – in its folders 12 uses": {
+      "x": 761,
+      "y": 519,
+      "w": 472,
+      "h": 32
+    },
+    "pi – in its folders 0 uses": {
+      "x": 761,
+      "y": 551,
+      "w": 472,
+      "h": 32
+    },
+    "Cursor 434 in its folders. No estimate 3 uses": {
+      "x": 761,
+      "y": 583,
+      "w": 472,
+      "h": 32
+    },
+    "Grok Build – in its folders 3 uses": {
+      "x": 761,
+      "y": 615,
+      "w": 472,
+      "h": 32
+    },
+    "home-agents": {
+      "x": 769,
+      "y": 415,
+      "w": 456,
+      "h": 295
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-packs-after": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1039,
+      "y": 17,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1181,
+      "y": 17,
+      "w": 80,
+      "h": 28
+    },
+    "Add from a repo": {
+      "x": 1267,
+      "y": 17,
+      "w": 134,
+      "h": 28
+    },
+    "skills.sh 5": {
+      "x": 265,
+      "y": 76,
+      "w": 79,
+      "h": 24
+    },
+    "skills.sh": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 160
+    },
+    "community/skills": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 32
+    },
+    "Update": {
+      "x": 1262,
+      "y": 116,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1330,
+      "y": 116,
+      "w": 67,
+      "h": 28
+    },
+    "skillhub/databases": {
+      "x": 265,
+      "y": 146,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/frameworks": {
+      "x": 265,
+      "y": 178,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/languages": {
+      "x": 265,
+      "y": 210,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/services": {
+      "x": 265,
+      "y": 242,
+      "w": 1136,
+      "h": 32
+    },
+    "dotagents 29": {
+      "x": 265,
+      "y": 308,
+      "w": 105,
+      "h": 24
+    },
+    "dotagents": {
+      "x": 265,
+      "y": 346,
+      "w": 1136,
+      "h": 928
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 346,
+      "w": 1136,
+      "h": 32
+    },
+    "changesets/changesets": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 32
+    },
+    "conventional-changelog/commitlint": {
+      "x": 265,
+      "y": 410,
+      "w": 1136,
+      "h": 32
+    },
+    "dependabot/dependabot-core": {
+      "x": 265,
+      "y": 442,
+      "w": 1136,
+      "h": 32
+    },
+    "docker/buildx": {
+      "x": 265,
+      "y": 474,
+      "w": 1136,
+      "h": 32
+    },
+    "eslint/eslint": {
+      "x": 265,
+      "y": 506,
+      "w": 1136,
+      "h": 32
+    },
+    "figma/plugin-samples": {
+      "x": 265,
+      "y": 538,
+      "w": 1136,
+      "h": 32
+    },
+    "getsentry/skills": {
+      "x": 265,
+      "y": 570,
+      "w": 1136,
+      "h": 32
+    },
+    "google/sre-workbook": {
+      "x": 265,
+      "y": 602,
+      "w": 1136,
+      "h": 32
+    },
+    "grafana/k6": {
+      "x": 265,
+      "y": 634,
+      "w": 1136,
+      "h": 32
+    },
+    "graphql/graphql-js": {
+      "x": 265,
+      "y": 666,
+      "w": 1136,
+      "h": 32
+    },
+    "hashicorp/terraform": {
+      "x": 265,
+      "y": 698,
+      "w": 1136,
+      "h": 32
+    },
+    "kubernetes/kubectl": {
+      "x": 265,
+      "y": 730,
+      "w": 1136,
+      "h": 32
+    },
+    "launchdarkly/ldcli": {
+      "x": 265,
+      "y": 762,
+      "w": 1136,
+      "h": 32
+    },
+    "modelcontextprotocol/servers": {
+      "x": 265,
+      "y": 794,
+      "w": 1136,
+      "h": 32
+    },
+    "openai/codex": {
+      "x": 265,
+      "y": 826,
+      "w": 1136,
+      "h": 32
+    },
+    "openapi-generator/openapi-generator": {
+      "x": 265,
+      "y": 858,
+      "w": 1136,
+      "h": 32
+    },
+    "othneildrew/best-readme-template": {
+      "x": 265,
+      "y": 890,
+      "w": 1136,
+      "h": 32
+    },
+    "planetscale/cli": {
+      "x": 265,
+      "y": 922,
+      "w": 1136,
+      "h": 32
+    },
+    "prisma/prisma": {
+      "x": 265,
+      "y": 954,
+      "w": 1136,
+      "h": 32
+    },
+    "renovatebot/renovate": {
+      "x": 265,
+      "y": 986,
+      "w": 1136,
+      "h": 32
+    },
+    "robfig/cron": {
+      "x": 265,
+      "y": 1018,
+      "w": 1136,
+      "h": 32
+    },
+    "stoplightio/spectral": {
+      "x": 265,
+      "y": 1050,
+      "w": 1136,
+      "h": 32
+    },
+    "storybookjs/storybook": {
+      "x": 265,
+      "y": 1082,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel-labs/agent-browser": {
+      "x": 265,
+      "y": 1114,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/ai": {
+      "x": 265,
+      "y": 1146,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/turborepo": {
+      "x": 265,
+      "y": 1178,
+      "w": 1136,
+      "h": 32
+    },
+    "vitest-dev/vitest": {
+      "x": 265,
+      "y": 1210,
+      "w": 1136,
+      "h": 32
+    },
+    "webpack/webpack": {
+      "x": 265,
+      "y": 1242,
+      "w": 1136,
+      "h": 32
+    },
+    "Plugins 2": {
+      "x": 265,
+      "y": 1308,
+      "w": 74,
+      "h": 24
+    },
+    "Plugins": {
+      "x": 265,
+      "y": 1346,
+      "w": 1136,
+      "h": 64
+    },
+    "changelog-formatter@community-plugins": {
+      "x": 265,
+      "y": 1346,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update changelog-formatter@community-plugins": {
+      "x": 1220,
+      "y": 1348,
+      "w": 177,
+      "h": 28
+    },
+    "git-worktree-helper@anthropic-plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update git-worktree-helper@anthropic-plugins": {
+      "x": 1220,
+      "y": 1380,
+      "w": 177,
+      "h": 28
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-first-checked": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": 118,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": 118,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 162,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 162,
+      "w": 1112,
+      "h": 28
+    },
+    "a11y-audit": {
+      "x": 265,
+      "y": 190,
+      "w": 1136,
+      "h": 32
+    },
+    "Select a11y-audit": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · source in the Universal folder": {
+      "x": 887,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 903,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 919,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 935,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-audit+1: Grok Build": {
+      "x": 265,
+      "y": 222,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-audit": {
+      "x": 276,
+      "y": 230,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-debug+1: Grok Build": {
+      "x": 265,
+      "y": 254,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-debug": {
+      "x": 276,
+      "y": 262,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 260,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 286,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-migrate": {
+      "x": 276,
+      "y": 294,
+      "w": 16,
+      "h": 16
+    },
+    "algolia-setup+1: Grok Build": {
+      "x": 265,
+      "y": 318,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-setup": {
+      "x": 276,
+      "y": 326,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 350,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-webhooks": {
+      "x": 276,
+      "y": 358,
+      "w": 16,
+      "h": 16
+    },
+    "angular-debug+1: Grok Build": {
+      "x": 265,
+      "y": 382,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-debug": {
+      "x": 276,
+      "y": 390,
+      "w": 16,
+      "h": 16
+    },
+    "angular-perf+1: Grok Build": {
+      "x": 265,
+      "y": 414,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-perf": {
+      "x": 276,
+      "y": 422,
+      "w": 16,
+      "h": 16
+    },
+    "angular-testing+1: Grok Build": {
+      "x": 265,
+      "y": 446,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-testing": {
+      "x": 276,
+      "y": 454,
+      "w": 16,
+      "h": 16
+    },
+    "angular-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 478,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-upgrade": {
+      "x": 276,
+      "y": 486,
+      "w": 16,
+      "h": 16
+    },
+    "api-docs+1: Grok Build": {
+      "x": 265,
+      "y": 510,
+      "w": 1136,
+      "h": 32
+    },
+    "Select api-docs": {
+      "x": 276,
+      "y": 518,
+      "w": 16,
+      "h": 16
+    },
+    "astro-debug+1: Grok Build": {
+      "x": 265,
+      "y": 542,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-debug": {
+      "x": 276,
+      "y": 550,
+      "w": 16,
+      "h": 16
+    },
+    "astro-perf+1: Grok Build": {
+      "x": 265,
+      "y": 574,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-perf": {
+      "x": 276,
+      "y": 582,
+      "w": 16,
+      "h": 16
+    },
+    "astro-review+1: Grok Build": {
+      "x": 265,
+      "y": 606,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-review": {
+      "x": 276,
+      "y": 614,
+      "w": 16,
+      "h": 16
+    },
+    "astro-testing": {
+      "x": 265,
+      "y": 638,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-testing": {
+      "x": 276,
+      "y": 646,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": 644,
+      "w": 20,
+      "h": 20
+    },
+    "astro-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 670,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-upgrade": {
+      "x": 276,
+      "y": 678,
+      "w": 16,
+      "h": 16
+    },
+    "auth-flows+1: Grok Build": {
+      "x": 265,
+      "y": 702,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth-flows": {
+      "x": 276,
+      "y": 710,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-audit+1: Grok Build": {
+      "x": 265,
+      "y": 734,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-audit": {
+      "x": 276,
+      "y": 742,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-debug+1: Grok Build": {
+      "x": 265,
+      "y": 766,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-debug": {
+      "x": 276,
+      "y": 774,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 798,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-migrate": {
+      "x": 276,
+      "y": 806,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 830,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-webhooks": {
+      "x": 276,
+      "y": 838,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-backup+1: Grok Build": {
+      "x": 265,
+      "y": 862,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-backup": {
+      "x": 276,
+      "y": 870,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-indexes+1: Grok Build": {
+      "x": 265,
+      "y": 894,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-indexes": {
+      "x": 276,
+      "y": 902,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-schema+1: Grok Build": {
+      "x": 265,
+      "y": 926,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-schema": {
+      "x": 276,
+      "y": 934,
+      "w": 16,
+      "h": 16
+    },
+    "brand-voice+1: Grok Build": {
+      "x": 265,
+      "y": 958,
+      "w": 1136,
+      "h": 32
+    },
+    "Select brand-voice": {
+      "x": 276,
+      "y": 966,
+      "w": 16,
+      "h": 16
+    },
+    "canvas-design+1: Grok Build": {
+      "x": 265,
+      "y": 990,
+      "w": 1136,
+      "h": 32
+    },
+    "Select canvas-design": {
+      "x": 276,
+      "y": 998,
+      "w": 16,
+      "h": 16
+    },
+    "changelog": {
+      "x": 265,
+      "y": 1022,
+      "w": 1136,
+      "h": 32
+    },
+    "Select changelog": {
+      "x": 276,
+      "y": 1030,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-audit+1: Grok Build": {
+      "x": 265,
+      "y": 1054,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-audit": {
+      "x": 276,
+      "y": 1062,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 1086,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-migrate": {
+      "x": 276,
+      "y": 1094,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-setup+1: Grok Build": {
+      "x": 265,
+      "y": 1118,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-setup": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "Open": {
+      "x": 667,
+      "y": 843,
+      "w": 51,
+      "h": 28
+    },
+    "Park": {
+      "x": 724,
+      "y": 843,
+      "w": 45,
+      "h": 28
+    },
+    "Set invocation on 1 skills": {
+      "x": 776,
+      "y": 843,
+      "w": 92,
+      "h": 28
+    },
+    "Pack": {
+      "x": 874,
+      "y": 843,
+      "w": 48,
+      "h": 28
+    },
+    "Remove": {
+      "x": 927,
+      "y": 843,
+      "w": 67,
+      "h": 28
+    },
+    "Cancel": {
+      "x": 1011,
+      "y": 843,
+      "w": 64,
+      "h": 28
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-scrolled": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": -9325,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": -9325,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 98,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 98,
+      "w": 1112,
+      "h": 28
+    },
+    "a11y-audit": {
+      "x": 265,
+      "y": -9253,
+      "w": 1136,
+      "h": 32
+    },
+    "Select a11y-audit": {
+      "x": 276,
+      "y": -9245,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · source in the Universal folder": {
+      "x": 887,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 903,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 919,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 935,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "swift-testing+1: Grok Build": {
+      "x": 265,
+      "y": -165,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swift-testing": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "swiftui+1: Grok Build": {
+      "x": 265,
+      "y": -133,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swiftui": {
+      "x": 276,
+      "y": -125,
+      "w": 16,
+      "h": 16
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": -127,
+      "w": 20,
+      "h": 20
+    },
+    "tailwind+1: Grok Build": {
+      "x": 265,
+      "y": -101,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tailwind": {
+      "x": 276,
+      "y": -93,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-debug": {
+      "x": 265,
+      "y": -69,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-debug": {
+      "x": 276,
+      "y": -61,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": -63,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-patterns+1: Grok Build": {
+      "x": 265,
+      "y": -37,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-patterns": {
+      "x": 276,
+      "y": -29,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": -31,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-perf+1: Grok Build": {
+      "x": 265,
+      "y": -5,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-perf": {
+      "x": 276,
+      "y": 3,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-setup+1: Grok Build": {
+      "x": 265,
+      "y": 27,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-setup": {
+      "x": 276,
+      "y": 35,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-testing+1: Grok Build": {
+      "x": 265,
+      "y": 59,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-testing": {
+      "x": 276,
+      "y": 67,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 91,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-upgrade": {
+      "x": 276,
+      "y": 99,
+      "w": 16,
+      "h": 16
+    },
+    "theme-factory+1: Grok Build": {
+      "x": 265,
+      "y": 123,
+      "w": 1136,
+      "h": 32
+    },
+    "Select theme-factory": {
+      "x": 276,
+      "y": 131,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-debug": {
+      "x": 265,
+      "y": 155,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-debug": {
+      "x": 276,
+      "y": 163,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 187,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-migrate": {
+      "x": 276,
+      "y": 195,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 193,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-setup+1: Grok Build": {
+      "x": 265,
+      "y": 219,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-setup": {
+      "x": 276,
+      "y": 227,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 251,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-webhooks": {
+      "x": 276,
+      "y": 259,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-errors": {
+      "x": 265,
+      "y": 283,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-errors": {
+      "x": 276,
+      "y": 291,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-lint": {
+      "x": 265,
+      "y": 315,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-lint": {
+      "x": 276,
+      "y": 323,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-perf+1: Grok Build": {
+      "x": 265,
+      "y": 347,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-perf": {
+      "x": 276,
+      "y": 355,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-style+1: Grok Build": {
+      "x": 265,
+      "y": 379,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-style": {
+      "x": 276,
+      "y": 387,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-testing+1: Grok Build": {
+      "x": 265,
+      "y": 411,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-testing": {
+      "x": 276,
+      "y": 419,
+      "w": 16,
+      "h": 16
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 417,
+      "w": 20,
+      "h": 20
+    },
+    "vitest-setup+1: Grok Build": {
+      "x": 265,
+      "y": 443,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vitest-setup": {
+      "x": 276,
+      "y": 451,
+      "w": 16,
+      "h": 16
+    },
+    "vue-debug+1: Grok Build": {
+      "x": 265,
+      "y": 475,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-debug": {
+      "x": 276,
+      "y": 483,
+      "w": 16,
+      "h": 16
+    },
+    "vue-patterns+1: Grok Build": {
+      "x": 265,
+      "y": 507,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-patterns": {
+      "x": 276,
+      "y": 515,
+      "w": 16,
+      "h": 16
+    },
+    "vue-perf+1: Grok Build": {
+      "x": 265,
+      "y": 539,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-perf": {
+      "x": 276,
+      "y": 547,
+      "w": 16,
+      "h": 16
+    },
+    "vue-setup": {
+      "x": 265,
+      "y": 571,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-setup": {
+      "x": 276,
+      "y": 579,
+      "w": 16,
+      "h": 16
+    },
+    "vue-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 603,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-upgrade": {
+      "x": 276,
+      "y": 611,
+      "w": 16,
+      "h": 16
+    },
+    "webapp-testing+1: Grok Build": {
+      "x": 265,
+      "y": 635,
+      "w": 1136,
+      "h": 32
+    },
+    "Select webapp-testing": {
+      "x": 276,
+      "y": 643,
+      "w": 16,
+      "h": 16
+    },
+    "writing-skills+1: Grok Build": {
+      "x": 265,
+      "y": 667,
+      "w": 1136,
+      "h": 32
+    },
+    "Select writing-skills": {
+      "x": 276,
+      "y": 675,
+      "w": 16,
+      "h": 16
+    },
+    "zig-docs": {
+      "x": 265,
+      "y": 699,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-docs": {
+      "x": 276,
+      "y": 707,
+      "w": 16,
+      "h": 16
+    },
+    "zig-errors+1: Grok Build": {
+      "x": 265,
+      "y": 731,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-errors": {
+      "x": 276,
+      "y": 739,
+      "w": 16,
+      "h": 16
+    },
+    "zig-perf+1: Grok Build": {
+      "x": 265,
+      "y": 763,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-perf": {
+      "x": 276,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style+1: Grok Build": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing+1: Grok Build": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
+      "w": 16,
+      "h": 16
+    },
+    "zod-schemas+1: Grok Build": {
+      "x": 265,
+      "y": 859,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zod-schemas": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "Open": {
+      "x": 667,
+      "y": 843,
+      "w": 51,
+      "h": 28
+    },
+    "Park": {
+      "x": 724,
+      "y": 843,
+      "w": 45,
+      "h": 28
+    },
+    "Set invocation on 1 skills": {
+      "x": 776,
+      "y": 843,
+      "w": 92,
+      "h": 28
+    },
+    "Pack": {
+      "x": 874,
+      "y": 843,
+      "w": 48,
+      "h": 28
+    },
+    "Remove": {
+      "x": 927,
+      "y": 843,
+      "w": 67,
+      "h": 28
+    },
+    "Cancel": {
+      "x": 1011,
+      "y": 843,
+      "w": 64,
+      "h": 28
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -9245,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  }
+}
