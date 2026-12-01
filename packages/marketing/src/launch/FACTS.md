@@ -18,6 +18,11 @@ Action Model from the `copywriting` skill (coreyhaines31/marketingskills):
 current discomfort, better vision, path to action. Every pain in the first 11
 seconds has a matching screen later.
 
+Release: the stills are the app at v0.4.2 (`e1d51111`), captured again after
+that commit with no pixel changed. v0.4.2 is the first release with the Home
+lead card and the Agents page shown here; on 2026-12-01 at 14:30 its GitHub
+release was not yet published. Post the video after it is.
+
 The app scenes are one capture session (`node scripts/capture-launch.mjs`), in
 the order a user would work: fix a broken link, remove the npx pack, park what
 is left unused. Each screen shows the result of the step before it. Every number
