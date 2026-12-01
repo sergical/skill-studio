@@ -455,7 +455,8 @@ export function installMockTauri(
       project_path: null,
       status: "done",
       restorable,
-      force_restorable: false,
+      // As the desktop backend reports it for every kind the harness records.
+      force_restorable: restorable,
       reverted_by: null,
     };
     events.unshift(event);
@@ -559,8 +560,9 @@ export function installMockTauri(
   }
 
   /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
-   * manages, an agent that does not read the shared folder, and an agent that also reads another
-   * agent's folder the split would leave a copy in. */
+   * manages, an agent that does not read the shared folder, an agent that also reads another
+   * agent's folder the split would leave a copy in, and a parked copy from that agent already
+   * there. */
   function turnOffRefusal(
     item: InstalledSkill,
     shared: Deployment,
@@ -588,12 +590,26 @@ export function installMockTauri(
         readers.has(other) ||
         realCopyPaths.has(splitCopyPath(other, item.name, shared.project_path ?? null)),
     );
-    if (alsoReads.length === 0) return null;
-    const folders = alsoReads.map(deploymentLabelFromAgentId);
-    return {
-      reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Use "Off everywhere" instead.`,
-      off_everywhere: true,
-    };
+    if (alsoReads.length > 0) {
+      const folders = alsoReads.map(deploymentLabelFromAgentId);
+      return {
+        reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Use "Off everywhere" instead.`,
+        off_everywhere: true,
+      };
+    }
+    const alreadyParked = item.deployments.some(
+      (d) =>
+        d.parked_origin?.kind === agent &&
+        d.parked_origin.scope === shared.scope &&
+        (d.parked_origin.project_path ?? null) === (shared.project_path ?? null),
+    );
+    if (alreadyParked) {
+      return {
+        reason: `a parked copy of this skill from ${label} already exists; turn it on or delete it first`,
+        off_everywhere: false,
+      };
+    }
+    return null;
   }
 
   /** Mirrors the core's `split`: a real copy of the shared folder for each agent in `harnesses`,
@@ -1416,7 +1432,8 @@ export function installMockTauri(
           );
           if (!agentCopy) throw new Error(`harness: the split wrote no ${agent} copy`);
           const next = parkCopies(split.next, new Set([agentCopy.id]));
-          const parked = next.deployments.find((d) => d.parked_origin?.kind === agent);
+          const beforePark = new Set(split.next.deployments);
+          const parked = next.deployments.find((d) => !beforePark.has(d));
           if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
           await updateSkill(item.name, () => next);
           // The core refuses when a parked copy is already there, so undo removes this one.
@@ -1891,6 +1908,7 @@ export function installMockTauri(
           }
           const restore = recordEvent("restore", event.skill, false);
           event.restorable = false;
+          event.force_restorable = false;
           event.reverted_by = restore.id;
           return undefined;
         }
