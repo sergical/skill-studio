@@ -1,0 +1,949 @@
+// ============================================================================
+// Skill Studio - launch video for X (16:9, 45 s, 126 BPM)
+//
+// The idea: "You probably have too many skills." The first 11 seconds show the
+// clutter and what it costs; the rest shows Skill Studio removing each pain, in
+// one session on one Mac, so every screen shows the result of the one before.
+// Locked to the soundtrack's beat grid (audio/launch-music.mp3, Eleven Music,
+// disco house, trimmed 230 frames so the groove starts on frame 686; one
+// beat = 28.59 frames).
+//   bars -6..0  the problem, on the skill folders of one Mac: the hook; skills
+//               installed last year and never used; a pack one npx run added;
+//               skills not up to spec; Claude Code lists most with a name only
+//   bars 0-2    title; the app for you, the CLI and MCP server for your agents
+//   bars 2-5    Home names the broken skills; relink one
+//   bars 5-8    where each skill came from; remove the npx pack
+//   bars 8-11   park the 317 left that were not used
+//   bars 11-13  what Claude Code lists now
+//   bars 13-15  the agent can clean up through MCP, in every agent
+//   bars 15-    end card, URL on the final hit (bar 16)
+// Numbers come from the launch capture fixture; see src/launch/FACTS.md.
+// ============================================================================
+
+import type { AgentId } from "@skill-studio/lib";
+import type { ReactNode } from "react";
+import { AbsoluteFill, Easing, Img, staticFile, useCurrentFrame } from "remotion";
+
+import { HarnessIcon } from "../../../../apps/desktop/src/components/ui/HarnessIcon";
+
+import {
+  AppStage,
+  Backdrop,
+  barAt,
+  beatAt,
+  center,
+  COLUMN,
+  Cursor,
+  Flash,
+  Headline,
+  Kinetic,
+  liftedPoint,
+  rectOf,
+  Scene,
+  settle,
+  Soundtrack,
+  WHIP,
+} from "./launch-engine";
+import type { Cue, Grid, Lift, ShotName } from "./launch-engine";
+import { color, mix, mono, ramp, sans } from "./launch-theme";
+import { SkillWall, WALL } from "./skill-wall";
+import type { WallCam } from "./skill-wall";
+
+/** One npx run added this many skills in the launch fixture. */
+const NPX_SKILLS = 79;
+/** Home and the Agents page on the launch fixture (`launch-home`, `launch-listing`). */
+const BROKEN = 4;
+const LISTED = 416;
+const DESCRIBED = 166;
+const NAME_ONLY = 250;
+/** Left unused after the pack is gone (`park-home-before`), and what Claude Code lists after the park. */
+const UNUSED = 317;
+const LISTED_AFTER = 80;
+
+export const LAUNCH_FRAMES = 2686;
+
+const G: Grid = { drop: 686, beat: 28.59 };
+const B = (bar: number) => barAt(G, bar);
+const HALF = WHIP / 2;
+/** Frames from a scene's first frame to beat `n` after bar `bar`. */
+const local = (bar: number, start: number) => (n: number) => beatAt(G, bar * 4 + n) - start;
+
+// --- The problem: too many skills -----------------------------------------------------
+
+/** The agents Skill Studio supports (`register_agents!` in crates/skill-studio-core). */
+const AGENTS: AgentId[] = ["claude-code", "codex", "cursor", "opencode", "pi", "grok-build"];
+
+/** Close on one agent's folder: the first frame, and the poster. */
+const CAM_FOLDER: WallCam = { x: 930, y: 432, zoom: 1.4 };
+/** The whole wall. */
+const CAM_WALL: WallCam = { x: WALL.w / 2, y: WALL.h / 2, zoom: 1920 / WALL.w };
+/** Close on the agent's terminal and the folders its npx run filled. */
+const CAM_NPX: WallCam = { x: 1200, y: 470, zoom: 1.25 };
+/** Close on a broken link and a SKILL.md that fails the spec. */
+const CAM_SPEC: WallCam = { x: 1150, y: 730, zoom: 1.3 };
+
+/** A camera between several, by weight. Zoom mixes as a ratio, so a pull-back has one speed. */
+function blend(cams: [WallCam, number][]): WallCam {
+  let x = 0;
+  let y = 0;
+  let logZoom = 0;
+  for (const [cam, weight] of cams) {
+    x += cam.x * weight;
+    y += cam.y * weight;
+    logZoom += Math.log(cam.zoom) * weight;
+  }
+  return { x, y, zoom: Math.exp(logZoom) };
+}
+
+const WALL_OUT = G.drop - 30;
+const FORGOT = B(-5);
+const NPX = B(-4);
+const SPEC = beatAt(G, -10);
+const READS = beatAt(G, -6);
+const TOKENS = beatAt(G, -3);
+
+function ProblemScene() {
+  const frame = useCurrentFrame();
+  const hookOut = settle(frame, FORGOT - 8, 150);
+  const away = ramp(frame, WALL_OUT, G.drop, (t) => t * t);
+  const out = ramp(frame, 0, FORGOT + 24, Easing.bezier(0.45, 0, 0.15, 1));
+  const npx = settle(frame, NPX, 110) - settle(frame, SPEC - 4, 110);
+  const spec = settle(frame, SPEC - 4, 110) - settle(frame, READS - 6, 110);
+  const cam = blend([
+    [CAM_FOLDER, (1 - out) * (1 - npx - spec)],
+    [CAM_WALL, out * (1 - npx - spec)],
+    [CAM_NPX, npx],
+    [CAM_SPEC, spec],
+  ]);
+  return (
+    <AbsoluteFill>
+      <SkillWall
+        // A slow push-in while the terminal is read, so the hold never sits still.
+        cam={{
+          ...cam,
+          zoom: cam.zoom * mix(away, 1, 0.03) * (1 + 0.05 * npx * ramp(frame, NPX, SPEC, (t) => t)),
+        }}
+        focus={{
+          forgotten: ramp(frame, FORGOT + 2, FORGOT + 20) - ramp(frame, NPX - 6, NPX + 8),
+          pack: ramp(frame, NPX + 6, NPX + 24) - ramp(frame, SPEC - 8, SPEC + 6),
+          offSpec: ramp(frame, SPEC + 2, SPEC + 20) - ramp(frame, READS - 8, READS + 6),
+          read: ramp(frame, READS + 8, TOKENS + 8, (t) => t),
+        }}
+        opacity={mix(hookOut, 0.45, 1) * (1 - ramp(frame, G.drop - 6, G.drop))}
+      />
+      <AbsoluteFill
+        style={{
+          background: `linear-gradient(180deg, ${color.bg} 0%, color-mix(in oklch, ${color.bg} 92%, transparent) 14%, transparent 30%)`,
+          opacity: hookOut * (1 - away),
+        }}
+      />
+      {/* The hook: complete on frame 0 (it is the poster), two lines, large. */}
+      {hookOut < 0.999 && (
+        <AbsoluteFill
+          style={{
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: 1 - hookOut,
+            transform: `translate3d(0, ${-hookOut * 70}px, 0) scale(${mix(
+              ramp(frame, 0, FORGOT, (t) => t),
+              1,
+              1.04,
+            )})`,
+          }}
+        >
+          <div
+            style={{
+              fontFamily: sans,
+              fontSize: 150,
+              fontWeight: 750,
+              lineHeight: 1.04,
+              letterSpacing: "-0.045em",
+              textAlign: "center",
+              color: color.text,
+              textShadow: "0 6px 60px rgba(0, 0, 0, 0.9), 0 0 140px rgba(0, 0, 0, 0.9)",
+            }}
+          >
+            You probably have
+            <br />
+            <span style={{ color: color.accent }}>too many</span> skills.
+          </div>
+        </AbsoluteFill>
+      )}
+      <Headline
+        size={64}
+        end={WALL_OUT - 6}
+        cues={[
+          { at: FORGOT, line: "The ones you installed ~last~ ~year~ and forgot." },
+          { at: NPX, line: "The ones that snuck in when your agent ran *npx.*" },
+          { at: SPEC, line: "The ones that !aren't! !up! !to! !spec.!" },
+          { at: READS, line: `Claude Code lists *${LISTED}* of them.` },
+          { at: TOKENS, line: `~${NAME_ONLY}~ get a name and _no_ _description._` },
+        ]}
+      />
+    </AbsoluteFill>
+  );
+}
+
+// --- Drop: the app for you, the CLI and MCP server for your agents ------------------------
+
+/** The real first line of `skill-studio listing` (0.4.1), with the launch fixture's numbers. */
+const CLI_OUTPUT = `claude-code global: budget 30000 characters, full listing 66593 characters. Described ${DESCRIBED}, truncated 0, name only ${NAME_ONLY}, omitted 0, hidden 0.`;
+
+function Panel({
+  at,
+  label,
+  title,
+  width,
+  children,
+}: {
+  at: number;
+  label: string;
+  title: string;
+  width: number;
+  children: ReactNode;
+}) {
+  const frame = useCurrentFrame();
+  const t = settle(frame, at, 150);
+  return (
+    <div
+      style={{
+        width,
+        display: "flex",
+        flexDirection: "column",
+        gap: 22,
+        opacity: Math.min(1, t * 1.5),
+        transform: `translate3d(0, ${(1 - t) * 60}px, 0) scale(${mix(t, 0.94, 1)})`,
+      }}
+    >
+      <div
+        style={{
+          height: 528,
+          borderRadius: 18,
+          overflow: "hidden",
+          background: "#0c0c10",
+          boxShadow: "0 40px 110px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.1)",
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <div
+          style={{
+            height: 40,
+            flex: "none",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "0 16px",
+            borderBottom: "1px solid rgba(255,255,255,0.08)",
+            fontFamily: sans,
+            fontSize: 17,
+            fontWeight: 600,
+            color: color.muted,
+          }}
+        >
+          {["#ff5f57", "#febc2e", "#28c840"].map((fill) => (
+            <div key={fill} style={{ width: 11, height: 11, borderRadius: 6, background: fill }} />
+          ))}
+          <span style={{ marginLeft: 10 }}>{title}</span>
+        </div>
+        <div style={{ position: "relative", flex: 1 }}>{children}</div>
+      </div>
+      <div
+        style={{
+          fontFamily: sans,
+          fontSize: 40,
+          fontWeight: 700,
+          letterSpacing: "-0.03em",
+          color: color.text,
+        }}
+      >
+        {label}
+      </div>
+    </div>
+  );
+}
+
+/** Lines that appear one by one, on a fixed grid of frames. */
+function TypedLines({
+  at,
+  lines,
+  size = 24,
+}: {
+  at: number;
+  lines: { text: string; tone: string }[];
+  size?: number;
+}) {
+  const frame = useCurrentFrame();
+  return (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        padding: "22px 24px",
+        fontFamily: mono,
+        fontSize: size,
+        lineHeight: 1.5,
+        color: color.text,
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+      }}
+    >
+      {lines.map((line, i) => (
+        <div
+          key={line.text}
+          style={{ color: line.tone, opacity: ramp(frame, at + i * 10, at + i * 10 + 6) }}
+        >
+          {line.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RevealScene() {
+  // Local frame 0 is the drop.
+  const frame = useCurrentFrame();
+  const b = (n: number) => Math.round(n * G.beat);
+  const land = settle(frame, 0, 160);
+  const leave = settle(frame, Math.round(2.5 * G.beat), 150);
+  const panels = Math.round(2.9 * G.beat);
+  const lines = Math.round(2.8 * G.beat);
+  return (
+    <AbsoluteFill>
+      <div
+        style={{
+          position: "absolute",
+          left: COLUMN,
+          top: 300,
+          display: "flex",
+          gap: 30,
+          // A slow push-in while the panels are read.
+          transform: `scale(${mix(
+            ramp(frame, panels, b(8), (t) => t),
+            1,
+            1.035,
+          )})`,
+          transformOrigin: "50% 40%",
+        }}
+      >
+        <Panel at={panels} label="App" title="Skill Studio" width={780}>
+          <Img
+            src={staticFile("launch/launch-home.png")}
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "top left",
+            }}
+          />
+        </Panel>
+        <Panel at={panels + 8} label="CLI" title="Terminal" width={335}>
+          <TypedLines
+            at={panels + 20}
+            size={22}
+            lines={[
+              { text: "$ skill-studio listing", tone: color.text },
+              { text: CLI_OUTPUT, tone: color.muted },
+            ]}
+          />
+        </Panel>
+        <Panel at={panels + 16} label="MCP server" title="Your agent" width={335}>
+          <TypedLines
+            at={panels + 28}
+            size={22}
+            lines={[
+              { text: "› which skills are broken?", tone: color.text },
+              { text: "⏺ skill-studio · diagnose", tone: color.muted },
+              { text: `${BROKEN} broken, 3 warnings.`, tone: color.text },
+            ]}
+          />
+        </Panel>
+      </div>
+      <AbsoluteFill
+        style={{
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 34,
+          flexDirection: "row",
+          opacity: 1 - leave,
+          transform: `translate3d(0, ${-leave * 120}px, 0) scale(${mix(land, 1.25, 1) * mix(leave, 1, 0.8)})`,
+        }}
+      >
+        <Img
+          src={staticFile("launch/skill-studio-logo.png")}
+          style={{ width: 180, height: 180, borderRadius: 40 }}
+        />
+        <div
+          style={{
+            fontFamily: sans,
+            fontSize: 168,
+            fontWeight: 750,
+            letterSpacing: "-0.045em",
+            color: color.text,
+          }}
+        >
+          Skill Studio
+        </div>
+      </AbsoluteFill>
+      {/* Two lines that stay up together until the whip. */}
+      <div
+        style={{
+          position: "absolute",
+          left: COLUMN,
+          top: 62,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        <Kinetic
+          line="Every skill on your Mac, _in_ _one_ _place._"
+          at={lines}
+          out={b(8) - 10}
+          size={72}
+        />
+        <Kinetic
+          line="For you, *and* *for* *your* *agents.*"
+          at={lines + b(1)}
+          out={b(8) - 10}
+          size={72}
+        />
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+// --- Fix -----------------------------------------------------------------------------
+
+const FIX_START = B(2) - HALF;
+const BROKEN_ROWS: Lift = {
+  shot: "launch-home",
+  // The four broken rows of Home's lead card.
+  rect: { x: 265, y: 142, w: 960, h: 136 },
+  at: local(2, FIX_START)(1),
+  out: local(2, FIX_START)(4) - 6,
+  scale: 1.3,
+  to: { x: 960, y: 620 },
+  tone: color.poor,
+};
+
+function FixScene() {
+  const frame = useCurrentFrame();
+  const b = local(2, FIX_START);
+  const dur = B(5) + HALF - FIX_START;
+  const more = center(rectOf("launch-skill", "More actions for Claude Code"));
+  // "Relink to the folder", the first item of the menu.
+  const menu = rectOf("launch-fix-menu", "menu");
+  const relink = { x: menu.x + 72, y: menu.y + 20 };
+  return (
+    <AbsoluteFill>
+      <AppStage
+        dur={dur}
+        enter={-240}
+        stills={[
+          { at: 0, shot: "launch-home" },
+          { at: b(4) + 3, shot: "launch-skill" },
+          { at: b(7) + 3, shot: "launch-fix-menu" },
+          { at: b(9) + 3, shot: "launch-fixed" },
+        ]}
+        cams={[
+          { at: 0, x: 720, y: 450, zoom: 1 },
+          { at: b(4) + 3, x: 700, y: 330, zoom: 1.15 },
+          { at: b(6), x: 820, y: 560, zoom: 1.45 },
+          { at: b(9) + 3, x: 700, y: 420, zoom: 1.2 },
+        ]}
+        lifts={[
+          BROKEN_ROWS,
+          {
+            shot: "launch-skill",
+            // The red line under the description.
+            rect: { x: 258, y: 168, w: 410, h: 24 },
+            at: b(5),
+            out: b(7) - 4,
+            scale: 1.9,
+            to: { x: 960, y: 300 },
+            tone: color.poor,
+          },
+        ]}
+        overlay={(toScreen, camScale) => {
+          const row = liftedPoint(frame, BROKEN_ROWS, toScreen, camScale, 350, 226);
+          return (
+            <Cursor
+              toScreen={toScreen}
+              show={b(2)}
+              hide={b(10)}
+              clicks={[b(4), b(7), b(9)]}
+              stops={[
+                { at: b(2), x: 760, y: 600 },
+                { at: b(4), x: row.x, y: row.y, screen: true },
+                { at: b(7), x: more.x, y: more.y },
+                { at: b(9), x: relink.x, y: relink.y },
+              ]}
+            />
+          );
+        }}
+      />
+      <Headline
+        end={dur - HALF}
+        cues={[
+          { at: 6, line: `!${BROKEN}! broken. Home names each one.` },
+          { at: b(5), line: "!A! !link! !points! !nowhere.! _Claude_ _Code_ _skips_ _it._" },
+          { at: b(7), line: "Relink it." },
+          { at: b(9) + 6, line: "+Fixed.+ _The_ _warning_ _is_ _gone._" },
+        ]}
+      />
+    </AbsoluteFill>
+  );
+}
+
+// --- Where each skill came from -------------------------------------------------------
+
+const SOURCES_START = B(5) - HALF;
+const PACK_RECT = rectOf("launch-packs", "skillhub/cloud");
+const PACK_ROW: Lift = {
+  shot: "launch-packs",
+  rect: PACK_RECT,
+  at: local(5, SOURCES_START)(1),
+  out: local(5, SOURCES_START)(5) + 4,
+  scale: 1.3,
+  to: { x: 960, y: 560 },
+  tone: color.accent,
+  pad: 2,
+};
+
+function SourcesScene() {
+  const frame = useCurrentFrame();
+  const b = local(5, SOURCES_START);
+  // Every row has its Remove button in the same column.
+  const column = rectOf("launch-packs", "Remove");
+  const remove = { x: column.x + column.w / 2, y: PACK_RECT.y + PACK_RECT.h / 2 };
+  const confirm = center(rectOf("launch-pack-remove-plan", `Remove ${NPX_SKILLS} skills`));
+  const dur = B(8) + HALF - SOURCES_START;
+  return (
+    <AbsoluteFill>
+      <AppStage
+        dur={dur}
+        enter={-240}
+        stills={[
+          { at: 0, shot: "launch-packs" },
+          { at: b(5) + 4, shot: "launch-pack-remove-plan" },
+          { at: b(9) + 3, shot: "launch-pack-removed" },
+        ]}
+        cams={[
+          { at: 0, x: 833, y: 500, zoom: 1.2 },
+          { at: b(5) + 4, x: 720, y: 440, zoom: 1.5 },
+        ]}
+        lifts={[
+          PACK_ROW,
+          {
+            shot: "launch-pack-remove-plan",
+            rect: rectOf("launch-pack-remove-plan", "dialog-summary"),
+            at: b(6),
+            out: b(9) - 4,
+            scale: 2,
+            to: { x: 960, y: 560 },
+            tone: color.warn,
+            pad: 8,
+          },
+          {
+            shot: "launch-pack-removed",
+            rect: rectOf("launch-pack-removed", "dialog-summary"),
+            at: b(10),
+            scale: 2,
+            to: { x: 960, y: 620 },
+            tone: color.good,
+            pad: 8,
+          },
+        ]}
+        overlay={(toScreen, camScale) => {
+          const target = liftedPoint(frame, PACK_ROW, toScreen, camScale, remove.x, remove.y);
+          return (
+            <Cursor
+              toScreen={toScreen}
+              show={8}
+              hide={b(10)}
+              clicks={[b(5), b(9)]}
+              stops={[
+                { at: 8, x: 900, y: 380 },
+                { at: b(5), x: target.x, y: target.y, screen: true },
+                { at: b(6) + 6, x: 900, y: 660 },
+                { at: b(9), x: confirm.x, y: confirm.y },
+              ]}
+            />
+          );
+        }}
+      />
+      <Headline
+        end={dur - HALF}
+        cues={[
+          { at: 6, line: "See where every skill came from." },
+          { at: b(3), line: `*${NPX_SKILLS}* came from that one npx command.` },
+          { at: b(6), line: "Remove the pack. _The_ _plan_ _comes_ _first._" },
+          { at: b(10), line: `+${NPX_SKILLS}+ skills removed.` },
+        ]}
+      />
+    </AbsoluteFill>
+  );
+}
+
+// --- Park --------------------------------------------------------------------------
+
+const PARK_START = B(8) - HALF;
+const UNUSED_COUNT: Lift = {
+  shot: "park-home-before",
+  rect: rectOf("park-home-before", `${UNUSED} unused`),
+  at: local(8, PARK_START)(1),
+  out: local(8, PARK_START)(3) - 2,
+  scale: 2.4,
+  to: { x: 960, y: 560 },
+  tone: color.warn,
+  pad: 10,
+};
+const SELECTION: Lift = {
+  shot: "park-selected",
+  rect: rectOf("park-selected", "selection-bar"),
+  at: local(8, PARK_START)(6),
+  out: local(8, PARK_START)(8) + 3,
+  scale: 1.7,
+  tone: color.accent,
+  pad: 4,
+};
+const PARKED_TOAST: Lift = {
+  shot: "park-done",
+  rect: rectOf("park-done", "toast"),
+  at: local(8, PARK_START)(9),
+  scale: 1.8,
+  to: { x: 960, y: 660 },
+  tone: color.good,
+  pad: 0,
+};
+
+function ParkScene() {
+  const frame = useCurrentFrame();
+  const b = local(8, PARK_START);
+  const park = center(rectOf("park-selected", `Park ${UNUSED}`));
+  const undo = center(rectOf("park-done", "Undo"));
+  const unusedAt = center(UNUSED_COUNT.rect);
+  const dur = B(11) + HALF - PARK_START;
+  return (
+    <AbsoluteFill>
+      <AppStage
+        dur={dur}
+        enter={-240}
+        stills={[
+          { at: 0, shot: "park-home-before" },
+          { at: b(3) + 3, shot: "park-unused" },
+          { at: b(6), shot: "park-selected" },
+          { at: b(8) + 3, shot: "park-done" },
+        ]}
+        cams={[
+          { at: 0, x: 720, y: 450, zoom: 1 },
+          { at: b(3) + 3, x: 760, y: 470, zoom: 1.1 },
+          { at: b(5), x: 830, y: 640, zoom: 1.3 },
+        ]}
+        lifts={[UNUSED_COUNT, SELECTION, PARKED_TOAST]}
+        overlay={(toScreen, camScale) => {
+          const count = liftedPoint(
+            frame,
+            UNUSED_COUNT,
+            toScreen,
+            camScale,
+            unusedAt.x,
+            unusedAt.y,
+          );
+          const target = liftedPoint(frame, SELECTION, toScreen, camScale, park.x, park.y);
+          const undoAt = liftedPoint(frame, PARKED_TOAST, toScreen, camScale, undo.x, undo.y);
+          return (
+            <Cursor
+              toScreen={toScreen}
+              show={b(1)}
+              clicks={[b(3), b(8)]}
+              stops={[
+                { at: b(1), x: 900, y: 300 },
+                { at: b(3), x: count.x, y: count.y, screen: true },
+                { at: b(6), x: 1000, y: 700 },
+                { at: b(8), x: target.x, y: target.y, screen: true },
+                { at: b(11), x: undoAt.x, y: undoAt.y, screen: true },
+              ]}
+            />
+          );
+        }}
+      />
+      <Headline
+        end={dur - HALF}
+        cues={[
+          { at: 6, line: `~${UNUSED}~ more you did not use in 30 days.` },
+          { at: b(4), line: "Select them all. *Park* them." },
+          { at: b(9), line: "+Parked.+ Out of every agent's list." },
+          { at: b(11), line: "Undo brings them back." },
+        ]}
+      />
+    </AbsoluteFill>
+  );
+}
+
+// --- What Claude Code lists now ---------------------------------------------------------
+
+const PAYOFF_START = B(11) - HALF;
+function summary(shot: ShotName, at: number, out: number | undefined, tone: string): Lift {
+  return {
+    shot,
+    rect: rectOf(shot, "listing-summary"),
+    at,
+    out,
+    scale: 1.3,
+    to: { x: 960, y: 600 },
+    tone,
+    pad: 6,
+  };
+}
+
+function PayoffScene() {
+  const b = local(11, PAYOFF_START);
+  const dur = B(13) + HALF - PAYOFF_START;
+  return (
+    <AbsoluteFill>
+      <AppStage
+        dur={dur}
+        enter={-240}
+        stills={[
+          { at: 0, shot: "launch-listing" },
+          { at: b(4), shot: "park-listing" },
+        ]}
+        cams={[{ at: 0, x: 720, y: 300, zoom: 1.1 }]}
+        lifts={[
+          summary("launch-listing", b(1), b(4) - 4, color.warn),
+          summary("park-listing", b(4) + 2, undefined, color.good),
+        ]}
+      />
+      <Headline
+        end={dur - HALF}
+        cues={[
+          { at: 6, line: `Before: ~${DESCRIBED}~ of ${LISTED} kept a description.` },
+          {
+            at: b(4) + 2,
+            line: `Now: +${LISTED_AFTER}+ of +${LISTED_AFTER}.+ _Every_ _one_ _described._`,
+          },
+        ]}
+      />
+    </AbsoluteFill>
+  );
+}
+
+// --- Agents ------------------------------------------------------------------------
+
+const AGENTS_START = B(13) - HALF;
+const PROMPT = "park the skills I haven't used in 30 days";
+
+function AgentsScene() {
+  const frame = useCurrentFrame();
+  const b = local(13, AGENTS_START);
+  // Two frames per character, on a fixed grid.
+  const typed = Math.max(0, Math.min(PROMPT.length, Math.floor((frame - b(0) - 6) / 2)));
+  const call = settle(frame, b(4));
+  const done = settle(frame, b(5));
+  return (
+    <AbsoluteFill>
+      <Headline
+        end={B(15) + HALF - AGENTS_START}
+        cues={[
+          { at: 0, line: "Or ask your *agent* to clean up." },
+          { at: b(5), line: "In _every_ _agent_ _you_ _use._" },
+        ]}
+      />
+      <div
+        style={{
+          position: "absolute",
+          left: COLUMN,
+          top: 230,
+          width: 1920 - COLUMN - 140,
+          padding: "36px 44px",
+          borderRadius: 20,
+          background: "#0c0c10",
+          border: "1px solid rgba(255,255,255,0.1)",
+          boxShadow: "0 40px 120px rgba(0,0,0,0.6)",
+          fontFamily: mono,
+          fontSize: 38,
+          lineHeight: 1.75,
+          color: color.text,
+        }}
+      >
+        <div>
+          <span style={{ color: color.accent }}>› </span>
+          {PROMPT.slice(0, typed)}
+          {typed < PROMPT.length && <span>▍</span>}
+        </div>
+        <div style={{ opacity: call, color: color.muted }}>
+          <span style={{ color: color.good }}>⏺ </span>skill-studio · park{" "}
+          <span style={{ color: color.text }}>{UNUSED} skills</span>
+        </div>
+        <div style={{ opacity: done }}>
+          <span style={{ color: color.good }}>✓ </span>Parked {UNUSED}.{" "}
+          <span style={{ color: color.muted }}>Undo any time with restore_event.</span>
+        </div>
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: COLUMN,
+          top: 640,
+          display: "flex",
+          gap: 28,
+        }}
+      >
+        {AGENTS.map((agent, i) => {
+          const t = settle(frame, b(1) + i * 5, 170);
+          return (
+            <div
+              key={agent}
+              style={{
+                width: 132,
+                height: 132,
+                borderRadius: 30,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: color.surface,
+                border: `1.5px solid color-mix(in oklch, ${color.accent} 45%, transparent)`,
+                color: color.text,
+                transform: `translate3d(0, ${(1 - t) * 24}px, 0) scale(${mix(t, 0.85, 1)})`,
+                opacity: t,
+              }}
+            >
+              <HarnessIcon harness={agent} size={68} />
+            </div>
+          );
+        })}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+// --- End ---------------------------------------------------------------------------
+
+const END_START = B(15) - HALF;
+function EndScene() {
+  const frame = useCurrentFrame();
+  const hit = B(16) - END_START;
+  const lockup = settle(frame, 0);
+  const url = settle(frame, hit, 200);
+  return (
+    <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", gap: 34 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 34,
+          transform: `scale(${mix(lockup, 0.94, 1)})`,
+        }}
+      >
+        <Img
+          src={staticFile("launch/skill-studio-logo.png")}
+          style={{ width: 168, height: 168, borderRadius: 38 }}
+        />
+        <div
+          style={{
+            fontFamily: sans,
+            fontSize: 150,
+            fontWeight: 750,
+            letterSpacing: "-0.045em",
+            color: color.text,
+          }}
+        >
+          Skill Studio
+        </div>
+      </div>
+      <Kinetic
+        line="Free and open source. _App,_ _CLI_ _and_ _MCP_ _server._"
+        at={10}
+        size={48}
+        style={{ fontWeight: 500 }}
+      />
+      <div
+        style={{
+          marginTop: 14,
+          padding: "18px 40px",
+          borderRadius: 999,
+          background: color.text,
+          color: color.bg,
+          fontFamily: mono,
+          fontSize: 56,
+          fontWeight: 600,
+          transform: `scale(${mix(url, 0.9, 1)})`,
+          opacity: url,
+        }}
+      >
+        useskillstudio.com
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+// --- Composition -------------------------------------------------------------------
+
+const WHIPS = [B(2), B(5), B(8), B(11), B(13), B(15)];
+const AGENT_TYPE_START = AGENTS_START + local(13, AGENTS_START)(0) + 6;
+const fixAt = (n: number) => FIX_START + local(2, FIX_START)(n);
+const sourceAt = (n: number) => SOURCES_START + local(5, SOURCES_START)(n);
+const parkAt = (n: number) => PARK_START + local(8, PARK_START)(n);
+
+const CUES: Cue[] = [
+  { at: WALL_OUT - 14, sfx: "swoosh-up", volume: 0.5 },
+  { at: G.drop, sfx: "impact", volume: 0.6 },
+  ...WHIPS.map((at) => ({ at: at - 12, sfx: "whoosh" as const, volume: 0.45 })),
+  { at: fixAt(4), sfx: "click", volume: 0.8 },
+  { at: fixAt(7), sfx: "click", volume: 0.8 },
+  { at: fixAt(9), sfx: "click", volume: 0.8 },
+  { at: fixAt(9) + 6, sfx: "chime", volume: 0.5 },
+  { at: sourceAt(5), sfx: "click", volume: 0.8 },
+  { at: sourceAt(9), sfx: "click", volume: 0.8 },
+  { at: sourceAt(10), sfx: "pop", volume: 0.55 },
+  { at: parkAt(3), sfx: "click", volume: 0.8 },
+  { at: parkAt(8), sfx: "click", volume: 0.8 },
+  { at: parkAt(9), sfx: "pop", volume: 0.6 },
+  { at: PAYOFF_START + local(11, PAYOFF_START)(4) + 2, sfx: "chime", volume: 0.45 },
+  ...Array.from({ length: Math.ceil(PROMPT.length / 3) }, (_, i) => ({
+    at: AGENT_TYPE_START + i * 6,
+    sfx: "tick" as const,
+    volume: 0.5,
+  })),
+  { at: AGENTS_START + local(13, AGENTS_START)(5), sfx: "chime", volume: 0.45 },
+  { at: B(16), sfx: "impact", volume: 0.4 },
+];
+
+export function LaunchVideo() {
+  return (
+    <AbsoluteFill style={{ background: color.bg }}>
+      <Backdrop />
+      <Scene id="problem" from={0} to={G.drop} inEdge="none" outEdge="cut">
+        <ProblemScene />
+      </Scene>
+      <Scene id="reveal" from={G.drop} to={B(2)} inEdge="cut">
+        <RevealScene />
+      </Scene>
+      <Scene id="fix" from={B(2)} to={B(5)}>
+        <FixScene />
+      </Scene>
+      <Scene id="sources" from={B(5)} to={B(8)}>
+        <SourcesScene />
+      </Scene>
+      <Scene id="park" from={B(8)} to={B(11)}>
+        <ParkScene />
+      </Scene>
+      <Scene id="payoff" from={B(11)} to={B(13)}>
+        <PayoffScene />
+      </Scene>
+      <Scene id="agents" from={B(13)} to={B(15)}>
+        <AgentsScene />
+      </Scene>
+      <Scene id="end" from={B(15)} to={LAUNCH_FRAMES} outEdge="none">
+        <EndScene />
+      </Scene>
+      <Flash at={G.drop} strength={0.2} />
+      <Soundtrack music="launch-music.mp3" trim={230} end={LAUNCH_FRAMES} cues={CUES} />
+    </AbsoluteFill>
+  );
+}

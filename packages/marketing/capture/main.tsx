@@ -13,6 +13,9 @@ import {
   HARNESS_PROJECT,
 } from "../../../apps/desktop/src/dev/harness/skill-fixture.ts";
 import { installMockTauri } from "../../../apps/desktop/src/dev/harness/mock-tauri.ts";
+import { setMockPackCatalog } from "../../../apps/desktop/src/dev/harness/mock-packs.ts";
+import { buildLaunchSnapshot } from "./launch-fixture.ts";
+import { buildTeamSnapshot, EDITED_TEAM_SKILL, teamUpstreamOnly } from "./team-fixture.ts";
 
 type Scene =
   | "map"
@@ -23,7 +26,10 @@ type Scene =
   | "activity"
   | "repair"
   | "listing"
-  | "sessions";
+  | "sessions"
+  | "home"
+  | "skills"
+  | "packs";
 
 const SCENES: readonly Scene[] = [
   "map",
@@ -35,6 +41,9 @@ const SCENES: readonly Scene[] = [
   "repair",
   "listing",
   "sessions",
+  "home",
+  "skills",
+  "packs",
 ];
 
 interface CaptureControl {
@@ -49,7 +58,25 @@ declare global {
   }
 }
 
-const control = installMockTauri(buildHarnessSnapshot());
+const params = new URLSearchParams(location.search);
+// `fixture=launch` grows the Mac to 512 skills; `fixture=team-first` and `fixture=team-later`
+// swap in a coworker's Mac with the team pack.
+const fixture = params.get("fixture");
+const launchFixture = fixture === "launch";
+const teamLater = fixture === "team-later";
+if (fixture === "team-first" || teamLater) {
+  setMockPackCatalog({
+    upstreamOnly: teamUpstreamOnly(teamLater),
+    edited: teamLater ? [EDITED_TEAM_SKILL] : [],
+  });
+}
+const control = installMockTauri(
+  fixture === "team-first" || teamLater
+    ? buildTeamSnapshot(teamLater)
+    : fixture === "launch"
+      ? buildLaunchSnapshot()
+      : buildHarnessSnapshot(),
+);
 
 // The dev fixture names its sessions "Session 1". A video shows prompts a person would type.
 const CAPTURE_PROMPTS = new Map([
@@ -59,6 +86,8 @@ const CAPTURE_PROMPTS = new Map([
 
 // The dev fixture's budget leaves no skill with a description. At this one, about half keep it.
 const CAPTURE_FRACTION = 0.0005;
+// Claude Code's own default when settings.json has no skillListingBudgetFraction.
+const CLAUDE_DEFAULT_FRACTION = 0.01;
 
 function sessionsForCapture(report: SkillSessionsReport): SkillSessionsReport {
   return {
@@ -70,29 +99,55 @@ function sessionsForCapture(report: SkillSessionsReport): SkillSessionsReport {
   };
 }
 
-// Words the Claude Code listing the way the core does, in place of the fixture's "fixture"
-// labels.
-function listingForCapture(report: ListingReport, fraction: number, tried: boolean): ListingReport {
-  const source = tried ? "chosen in Skill Studio" : "~/.claude/settings.json";
+// With hundreds of skills, Codex keeps every one and cuts all descriptions to about the same
+// length; it drops them only when names alone do not fit. The harness mock has no shortened
+// tier, so the launch fixture gets the cut Codex made on the author's Mac (559 skills, about
+// 57 characters each, measured with Skill Studio's listing on 2026-12-01).
+const CODEX_CUT = 57;
+function codexShortened(row: ListingReport["listings"][number]): ListingReport["listings"][number] {
   return {
-    listings: report.listings.map((row) =>
-      row.harness === "claude-code"
+    ...row,
+    entries: row.entries.map((entry) =>
+      entry.state === "name_only" && entry.full_description_chars > 0
         ? {
-            ...row,
-            budget_source: `${fraction} of 1000000 tokens at 3 characters per token (${source})`,
-            context_window_tokens: null,
-            setting: row.setting && {
-              ...row.setting,
-              current: String(CAPTURE_FRACTION),
-              chezmoi_source: null,
-            },
+            ...entry,
+            state: "truncated" as const,
+            observed: "truncated" as const,
+            shown_description_chars: Math.min(entry.full_description_chars, CODEX_CUT),
           }
-        : row,
+        : entry,
     ),
   };
 }
 
-const params = new URLSearchParams(location.search);
+// Words the Claude Code listing the way the core does, in place of the fixture's "fixture"
+// labels. The launch fixture keeps Claude Code's default budget, as on a Mac with no setting.
+function listingForCapture(report: ListingReport, fraction: number, tried: boolean): ListingReport {
+  const source = tried
+    ? "chosen in Skill Studio"
+    : launchFixture
+      ? "Claude Code default (1%)"
+      : "~/.claude/settings.json";
+  return {
+    listings: report.listings.map((row) =>
+      launchFixture && row.harness === "codex"
+        ? codexShortened(row)
+        : row.harness === "claude-code"
+          ? {
+              ...row,
+              budget_source: `${fraction} of 1000000 tokens at 3 characters per token (${source})`,
+              context_window_tokens: null,
+              setting: row.setting && {
+                ...row.setting,
+                current: launchFixture ? null : String(CAPTURE_FRACTION),
+                chezmoi_source: null,
+              },
+            }
+          : row,
+    ),
+  };
+}
+
 const sceneParam = params.get("scene");
 const initialScene = SCENES.find((scene) => scene === sceneParam) ?? "map";
 const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -110,7 +165,9 @@ const { readSkillSessions, readListing } = useAppStore.getState();
 useAppStore.setState({
   readSkillSessions: async (request) => sessionsForCapture(await readSkillSessions(request)),
   readListing: async (request) => {
-    const fraction = request.claude_budget_fraction ?? CAPTURE_FRACTION;
+    const fraction =
+      request.claude_budget_fraction ??
+      (launchFixture ? CLAUDE_DEFAULT_FRACTION : CAPTURE_FRACTION);
     const report = await readListing({ ...request, claude_budget_fraction: fraction });
     return listingForCapture(report, fraction, request.claude_budget_fraction != null);
   },
@@ -131,7 +188,13 @@ function setScene(scene: Scene): void {
     });
   } else if (scene === "activity") {
     useAppStore.setState({ ...common, activeView: { kind: "activity" }, usageWindow: "30d" });
-  } else if (scene === "listing" || scene === "sessions") {
+  } else if (
+    scene === "listing" ||
+    scene === "sessions" ||
+    scene === "home" ||
+    scene === "skills" ||
+    scene === "packs"
+  ) {
     useAppStore.setState({ ...common, activeView: { kind: scene } });
   } else if (scene === "install") {
     useAppStore.setState({
