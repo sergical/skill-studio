@@ -6,8 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.4.2
+
+### Added
+
+- `skill-studio links` (MCP `skill_links`) shows which skills an agent cannot reach: for each skill that calls or needs another skill, the agent affected and the instruction line behind the warning. Before, removing one skill could leave another installed but unable to finish its instructions, with no warning.
+- Desktop: Home leads with one card that names the skills that need you (broken, warnings, updates, unused), each with a short reason, and opens Skills filtered to them. Before, the useful action sat under a long list of totals.
+- Desktop: choose a client to see which global and project skills it lists, compare two clients to find the extra entries and their sources, and preview, save or undo a listing budget override. Before, a skill could show in one client and not another with no explanation.
+- OpenCode and pi: the client page shows the skill guidance each client saves for a session (OpenCode's saved skill list, pi's base prompt skills section).
+- Telemetry, when you opt in: failed commands open a Sentry issue grouped by command and error code, and the app, CLI and MCP server send operation logs and metrics. Error text and paths are not sent.
+
+### Changed
+
+- `sessions` reads transcripts faster: on a real home with 1.29 GB of transcripts, `sessions --sessions 100` went from 30.5 s to 12.9 s. `sessions --time` reports the whole operation and each agent's transcript time.
+- Listing reports say whether Skill Studio found a client's files or can preview its model listing, for example `2 skills found in folders this agent reads, 1 hidden`.
+
 ### Fixed
 
+- Update, Update selection and Update all refuse a skill folder that changed after you confirmed, and write nothing. Before, an update could replace edits made after the confirm.
+- "Unused" counts a skill an agent reads from another agent's folder as used.
+- Desktop Undo: an Undo cut off by a crash can run again after the next write. Before, the change could stay shown as undone for good while its files were never put back.
+- Desktop: Installed skills load from disk when the skills.sh catalog is slow or offline. Before, a slow catalog could hide skills you already had.
+- Desktop: with a project selected, opening a skill opens that project's copy first, then the inherited global copy; a plugin skill under Codex opens read-only as that plugin's copy. Before, another project's copy or an unrelated editable copy could open.
+- Model listing, Sessions and Packs no longer fail with "too many open files" on Macs launched from Finder with many tracked projects, and Listing and Sessions keep the last report while they refresh.
 - `library --source` (MCP `library`) counts only skills on disk in `count`. A lock entry whose folder is missing is still a row, and the new `missing_on_disk` total counts it. Before, `count` included it, so "how many skills from this pack are installed" was one too high.
 - The MCP `invocation_mismatches` tool says it lists both directions, and points to `library` with `modes` to count skills that are manual for one agent and automatic for another. Before, an agent counted every row and gave one skill too many.
 
