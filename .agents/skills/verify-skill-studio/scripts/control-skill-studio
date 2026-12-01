@@ -6,6 +6,8 @@
 #   control-skill-studio launch [--skills N]   start a run; prints its folder
 #   control-skill-studio doctor                is the current run worth driving?
 #   control-skill-studio cli -- <args>...      run the CLI in the run's home; saves evidence
+#   control-skill-studio mcp <tool> [json]     call one MCP tool in the run's home; saves evidence
+#   control-skill-studio dep <skill>           print the deployment id of the skill's shared copy
 #   control-skill-studio track                 write the lock rows npx skills skips for a loopback pack
 #   control-skill-studio bump                  commit a new revision of every pack skill upstream
 #   control-skill-studio state                 skills on disk, lock rows, journal
@@ -172,6 +174,41 @@ cmd_cli() {
   cat "$base.json"
 }
 
+# One MCP tool call through `skill-studio mcp` with SKILL_STUDIO_HOME set to
+# the run's home. Saves the same evidence files as `cli`.
+cmd_mcp() {
+  [[ $# -ge 1 ]] || die "usage: control-skill-studio mcp <tool> [json arguments]"
+  local dir tool=$1 args=${2:-'{}'}
+  dir=$(current_run)
+  local n base
+  n=$(find "$dir/evidence" -name '*.cmd' | wc -l | tr -d ' ')
+  base="$dir/evidence/$(printf '%02d-mcp-%s' "$((n + 1))" "$tool")"
+  : > "$dir/npx.log"
+  printf 'SKILL_STUDIO_HOME=%s %s mcp; tools/call %s %s\n' "$dir/home" "$CLI" "$tool" "$args" > "$base.cmd"
+  local code=0
+  run_env "$dir" SKILL_STUDIO_HOME="$dir/home" python3 "$SCRIPT_DIR/mcp_call.py" "$CLI" "$tool" "$args" \
+    > "$base.json" 2> "$base.stderr" || code=$?
+  echo "$code" > "$base.exit"
+  cp "$dir/npx.log" "$base.npx"
+  echo "exit $code, npx calls $(grep -c . "$base.npx" || true), evidence $base.*"
+  cat "$base.json"
+}
+
+# The deployment id of `skill`'s copy in the run's shared folder
+# (home/.agents/skills), for commands that take --deployment-id or an MCP
+# deployment_id. Read-only; saves no evidence.
+cmd_dep() {
+  [[ $# -eq 1 ]] || die "usage: control-skill-studio dep <skill>"
+  local dir
+  dir=$(current_run)
+  run_env "$dir" "$CLI" scan --home "$dir/home" --json | python3 -c 'import json, sys
+name = sys.argv[1]
+ids = [d["id"] for s in json.load(sys.stdin)["data"]["skills"] if s["name"] == name
+       for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"]
+if not ids: sys.exit(f"{name} has no copy in the shared folder")
+print(ids[0])' "$1"
+}
+
 # `npx skills@1.8.1` writes no lock row for a loopback git URL, so no pack is
 # tracked after an add from the local pack. This writes the rows it writes for
 # a remote git source, with each folder's hash as skills computes it, for journeys
@@ -231,9 +268,11 @@ case "${1:-}" in
   launch) shift; cmd_launch "$@" ;;
   doctor) cmd_doctor ;;
   cli) shift; cmd_cli "$@" ;;
+  mcp) shift; cmd_mcp "$@" ;;
+  dep) shift; cmd_dep "$@" ;;
   track) cmd_track ;;
   bump) cmd_bump ;;
   state) cmd_state ;;
   cleanup) cmd_cleanup ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  *) sed -n '2,14p' "$0"; exit 2 ;;
 esac

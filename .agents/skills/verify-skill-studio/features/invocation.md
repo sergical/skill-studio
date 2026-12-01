@@ -1,0 +1,29 @@
+# Set invocation
+
+Invocation sets whether agents may load a skill on their own (`auto`) or only when the user runs it (`manual`), by writing `disable-model-invocation` into every copy's header. Each set is one journal event.
+
+## Sub-features
+
+- `invocation-check` lists each agent's mode and any mismatch.
+- `invocation-set` writes every copy of one skill.
+- `invocation-undo` puts the header back.
+
+## How to get to it (user POV)
+
+- `skill-studio invocation [skill]`, `skill-studio invocation <skill> --manual` or `--auto`, `skill-studio invocation --mismatches`.
+- MCP `invocation` with `skill` and `policy` (`both`, `user-only`, `model-only`); without `policy` it only checks.
+- Desktop: the skill page's invocation control.
+
+## Driving it with control-skill-studio
+
+Preconditions: pack skills added.
+
+- **Check.** `control-skill-studio cli -- invocation bench-skill-02`: every agent that reads the shared copy is `auto`; Grok Build is `unsupported`.
+- **Set (CLI).** `control-skill-studio cli -- invocation bench-skill-02 --manual`. Exit 0; `data.event_ids` has one id, and the header gains `disable-model-invocation: true`.
+- **Undo.** `control-skill-studio cli -- restore --event-id <id>`. The line is gone.
+- **Set (MCP).** `control-skill-studio mcp invocation '{"skill":"bench-skill-01","policy":"user-only"}'`. Same header change; a check then shows `manual` and `unsupported` only.
+
+## Gotchas
+
+- The id is in `data.event_ids`; the envelope's `event_id` is null for this command.
+- Editing a pack skill's header counts as a local edit, so a later pack update skips it with "has local edits".

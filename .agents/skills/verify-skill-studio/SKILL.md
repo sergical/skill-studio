@@ -18,7 +18,8 @@ Surfaces:
   with Playwright. The harness mocks the Rust backend, so a UI run proves the
   UI flow, not the backend. The real Tauri window (WKWebView) has no
   automation port; no recipe here drives it. Say so in a PR.
-- **MCP server**: the same core ops as the CLI. `apps/cli/tests/pack.rs`
+- **MCP server**: the same core ops as the CLI, driven with
+  `control-skill-studio mcp <tool> '<json>'`. `apps/cli/tests/pack.rs`
   checks that both give the same result.
 
 ## Launch
@@ -68,6 +69,7 @@ $S/control-skill-studio track      # before pack list / pack update / outdated
 $S/control-skill-studio bump       # new upstream revision for an update to fetch
 $S/control-skill-studio cli -- pack update --all
 $S/control-skill-studio cli -- restore --event-id <id from a step's state.event_id>
+$S/control-skill-studio mcp remove "{\"deployment_id\":\"$($S/control-skill-studio dep bench-skill-01)\"}"
 ```
 
 `cli -- <args>` runs `skill-studio <args> --home <run home> --json` and prints
@@ -114,7 +116,8 @@ proof.
 
 ## Helpers
 
-- `scripts/control-skill-studio` - launch, doctor, cli, track, bump, state, cleanup.
+- `scripts/control-skill-studio` - launch, doctor, cli, mcp, dep, track, bump, state, cleanup.
+- `scripts/mcp_call.py` - one MCP `tools/call` over stdio; `mcp` runs it.
 - `scripts/serve_pack.py` - the pack server `launch` starts; it reuses
   `tools/perf-writes.py`, so the benchmark and this skill serve the same pack.
 
