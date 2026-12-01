@@ -581,6 +581,10 @@ fn doctor_error_severity() -> Severity {
 /// command's own rollback logic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DoctorReport {
+    /// What Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,
+    /// network access), each with how to fix it. Empty for a fixture scope.
+    #[serde(default)]
+    pub requirements: Vec<crate::requirements::RequirementCheck>,
     /// Estimated skill listing cost per harness and session scope.
     #[serde(default)]
     pub listing_cost: Vec<crate::listing_cost::ListingCost>,

@@ -2029,6 +2029,109 @@
         "type": "string",
         "x-untrusted": true
       },
+      "RequirementCheck": {
+        "description": "The answer for one requirement.",
+        "properties": {
+          "fix": {
+            "description": "One line that says how to fix it. `None` when it is met.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/$defs/RequirementId",
+            "description": "Which requirement."
+          },
+          "label": {
+            "description": "Its name for a person.",
+            "type": "string"
+          },
+          "needed_for": {
+            "description": "The features that need it.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/RequirementState",
+            "description": "Whether it is met."
+          },
+          "version": {
+            "description": "The version found, when the tool reports one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "needed_for",
+          "state"
+        ],
+        "type": "object"
+      },
+      "RequirementId": {
+        "description": "One thing Skill Studio needs.",
+        "oneOf": [
+          {
+            "const": "node",
+            "description": "Node.js with `npx`.",
+            "type": "string"
+          },
+          {
+            "const": "git",
+            "description": "Git.",
+            "type": "string"
+          },
+          {
+            "const": "github_cli",
+            "description": "The GitHub CLI, signed in.",
+            "type": "string"
+          },
+          {
+            "const": "network",
+            "description": "Network access to npm and GitHub.",
+            "type": "string"
+          }
+        ]
+      },
+      "RequirementState": {
+        "description": "Whether a requirement is met.",
+        "oneOf": [
+          {
+            "const": "ready",
+            "description": "Present and working.",
+            "type": "string"
+          },
+          {
+            "const": "missing",
+            "description": "Not installed.",
+            "type": "string"
+          },
+          {
+            "const": "too_old",
+            "description": "Installed, but older than Skill Studio needs.",
+            "type": "string"
+          },
+          {
+            "const": "not_signed_in",
+            "description": "Installed, but not signed in.",
+            "type": "string"
+          },
+          {
+            "const": "unreachable",
+            "description": "npm or GitHub did not answer.",
+            "type": "string"
+          },
+          {
+            "const": "not_checked",
+            "description": "Not checked: the tools that reach the network are missing.",
+            "type": "string"
+          }
+        ]
+      },
       "RootScope": {
         "description": "Where a root lives.",
         "oneOf": [
@@ -2099,6 +2202,14 @@
         "description": "Estimated skill listing cost per harness and session scope.",
         "items": {
           "$ref": "#/$defs/ListingCost"
+        },
+        "type": "array"
+      },
+      "requirements": {
+        "default": [],
+        "description": "What Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,\nnetwork access), each with how to fix it. Empty for a fixture scope.",
+        "items": {
+          "$ref": "#/$defs/RequirementCheck"
         },
         "type": "array"
       },

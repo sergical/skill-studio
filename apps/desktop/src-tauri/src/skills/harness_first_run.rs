@@ -12,6 +12,7 @@ use skill_studio_core::harness::HarnessReport;
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::{self, Operation};
 use skill_studio_core::ports::OpContext;
+use skill_studio_core::requirements::RequirementCheck;
 use tauri::Manager;
 
 /// The first-run screen's saved choice, round-tripped through the registry.
@@ -86,6 +87,27 @@ async fn detect_harnesses_with_runtime(
     })
     .await;
     crate::timing_log::join_result_to_err("detect_harnesses", joined)
+}
+
+/// Checks what Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,
+/// network access) off the UI thread, for the first-run screen. Uses the
+/// login shell's `PATH`, the same tools the app runs later.
+#[tauri::command]
+pub async fn check_requirements(
+    trace: crate::timing_log::IpcTrace,
+    app: tauri::AppHandle,
+) -> Result<Vec<RequirementCheck>, String> {
+    crate::timing_log::time_command_async(&app, trace, "check_requirements", async {
+        let joined = crate::timing_log::spawn_blocking_in_span(|| {
+            let rt = super::core_runtime::build_runtime_detect()?;
+            let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+            Ok(skill_studio_core::requirements::check(&rt, &ctx))
+        })
+        .await;
+        crate::timing_log::join_result_to_err::<_, String>("check_requirements", joined)
+    })
+    .await
+    .map_err(String::from)
 }
 
 /// The saved first-run choice, or `None` when the screen has never been

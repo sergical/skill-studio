@@ -4,6 +4,14 @@
   "description": "Result of `doctor`: one pass over every lifecycle invariant in\n`docs/flows.md`, over the\nwhole scope (every root `scan` knows, every registry and lockfile\nentry, the quarantine dirs, the journal), independent of any single\ncommand's own rollback logic.",
   "type": "object",
   "properties": {
+    "requirements": {
+      "description": "What Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,\nnetwork access), each with how to fix it. Empty for a fixture scope.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RequirementCheck"
+      },
+      "default": []
+    },
     "listing_cost": {
       "description": "Estimated skill listing cost per harness and session scope.",
       "type": "array",
@@ -31,6 +39,109 @@
     "checked"
   ],
   "$defs": {
+    "RequirementCheck": {
+      "description": "The answer for one requirement.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Which requirement.",
+          "$ref": "#/$defs/RequirementId"
+        },
+        "label": {
+          "description": "Its name for a person.",
+          "type": "string"
+        },
+        "needed_for": {
+          "description": "The features that need it.",
+          "type": "string"
+        },
+        "state": {
+          "description": "Whether it is met.",
+          "$ref": "#/$defs/RequirementState"
+        },
+        "version": {
+          "description": "The version found, when the tool reports one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "fix": {
+          "description": "One line that says how to fix it. `None` when it is met.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "needed_for",
+        "state"
+      ]
+    },
+    "RequirementId": {
+      "description": "One thing Skill Studio needs.",
+      "oneOf": [
+        {
+          "description": "Node.js with `npx`.",
+          "type": "string",
+          "const": "node"
+        },
+        {
+          "description": "Git.",
+          "type": "string",
+          "const": "git"
+        },
+        {
+          "description": "The GitHub CLI, signed in.",
+          "type": "string",
+          "const": "github_cli"
+        },
+        {
+          "description": "Network access to npm and GitHub.",
+          "type": "string",
+          "const": "network"
+        }
+      ]
+    },
+    "RequirementState": {
+      "description": "Whether a requirement is met.",
+      "oneOf": [
+        {
+          "description": "Present and working.",
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "description": "Not installed.",
+          "type": "string",
+          "const": "missing"
+        },
+        {
+          "description": "Installed, but older than Skill Studio needs.",
+          "type": "string",
+          "const": "too_old"
+        },
+        {
+          "description": "Installed, but not signed in.",
+          "type": "string",
+          "const": "not_signed_in"
+        },
+        {
+          "description": "npm or GitHub did not answer.",
+          "type": "string",
+          "const": "unreachable"
+        },
+        {
+          "description": "Not checked: the tools that reach the network are missing.",
+          "type": "string",
+          "const": "not_checked"
+        }
+      ]
+    },
     "ListingCost": {
       "description": "Listing cost for one harness in one session scope.",
       "type": "object",

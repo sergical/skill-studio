@@ -31,4 +31,6 @@ The command prints `skill-studio` and the version number. It printed `skill-stud
 | Save, park, remove or restore files                                 | Write access to the relevant skill and data folders. Removing a managed install needs its installer. Parking or unparking a dotagents install needs dotagents. |
 | Browse the Skill Store                                              | Network access. No personal sign-in is required.                                                                                                               |
 
+The welcome screen and `skill-studio doctor` (the `doctor` tool over MCP) check Node.js 18 or later, Git, a signed-in `gh`, and network access to npm and GitHub. Each one that is missing comes with the command that fixes it. Nothing is blocked: a job that needs a missing tool says so when you reach it.
+
 The app finds many tools through your login shell or common install paths. For `gh` it checks the login shell separately. The CLI and MCP use the environment they started with. If an npm binary is missing or a tool works only in your terminal, see [Troubleshooting](/docs/troubleshooting/).
