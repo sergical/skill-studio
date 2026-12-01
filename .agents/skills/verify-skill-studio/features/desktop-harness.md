@@ -7,6 +7,11 @@ The React app runs in a browser against `src/dev/harness`, which mocks every Tau
 - `ui-add-sheet` the Add Skill sheet, including skills already installed in the scope.
 - `ui-packs` the Packs page: plan, confirm and result dialogs.
 - `ui-selection-bar` the selection bar's bulk actions.
+- `ui-remove` Remove on the skill page, and Restore in Activity (`e2e/remove-restore.e2e.ts`).
+- `ui-turn-off-agent` an agent's switch on the skill page turns the skill off for that agent only, and Restore in Activity turns it back on (`e2e/skill-locations.e2e.ts`).
+- `ui-split` Split into agent folders from the Universal row's menu on the skill page (`e2e/skill-locations.e2e.ts`).
+- `ui-fix` Fix on a Skills row quotes an unquoted colon in the frontmatter, the one problem the core's Fix repairs (`e2e/skill-fix.e2e.ts`). The fixture skill is `release-notes-draft`.
+- `ui-invocation` the skill page's invocation control (`e2e/skill-invocation.e2e.ts`).
 
 ## How to get to it (user POV)
 
