@@ -1818,19 +1818,19 @@
       "w": 171,
       "h": 28
     },
-    "api-contract-diff Link points nowhere \u00b7 Claude Code, Broken": {
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 146,
       "w": 942,
       "h": 32
     },
-    "load-test-plan Link points nowhere \u00b7 Claude Code, Broken": {
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 178,
       "w": 942,
       "h": 32
     },
-    "release-notes Link points nowhere \u00b7 agent-studio \u00b7 Claude Code, Broken": {
+    "release-notes Link points nowhere · agent-studio · Claude Code, Broken": {
       "x": 274,
       "y": 210,
       "w": 942,
@@ -1842,7 +1842,7 @@
       "w": 942,
       "h": 32
     },
-    "api-client-codegen Copy differs \u00b7 agent-studio \u00b7 Universal folder, Warning": {
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
       "x": 274,
       "y": 274,
       "w": 942,
@@ -1932,13 +1932,13 @@
       "w": 472,
       "h": 32
     },
-    "OpenCode \u2013 in its folders 12 uses": {
+    "OpenCode – in its folders 12 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
       "h": 32
     },
-    "pi \u2013 in its folders 0 uses": {
+    "pi – in its folders 0 uses": {
       "x": 761,
       "y": 551,
       "w": 472,
@@ -1950,7 +1950,7 @@
       "w": 472,
       "h": 32
     },
-    "Grok Build \u2013 in its folders 3 uses": {
+    "Grok Build – in its folders 3 uses": {
       "x": 761,
       "y": 615,
       "w": 472,
@@ -2144,31 +2144,31 @@
       "w": 16,
       "h": 16
     },
-    "Codex \u00b7 source in the Universal folder": {
+    "Codex · source in the Universal folder": {
       "x": 887,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "OpenCode \u00b7 source in the Universal folder": {
+    "OpenCode · source in the Universal folder": {
       "x": 903,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "pi \u00b7 source in the Universal folder": {
+    "pi · source in the Universal folder": {
       "x": 919,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "Cursor \u00b7 source in the Universal folder": {
+    "Cursor · source in the Universal folder": {
       "x": 935,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "Grok Build \u00b7 link to the Universal folder": {
+    "Grok Build · link to the Universal folder": {
       "x": 951,
       "y": 196,
       "w": 20,
@@ -2186,13 +2186,13 @@
       "w": 16,
       "h": 16
     },
-    "Claude Code \u00b7 link to the Universal folder": {
+    "Claude Code · link to the Universal folder": {
       "x": 887,
       "y": 228,
       "w": 20,
       "h": 20
     },
-    "Cursor \u00b7 link to the Universal folder": {
+    "Cursor · link to the Universal folder": {
       "x": 951,
       "y": 228,
       "w": 20,
@@ -2210,7 +2210,7 @@
       "w": 16,
       "h": 16
     },
-    "OpenCode \u00b7 link to the Universal folder": {
+    "OpenCode · link to the Universal folder": {
       "x": 919,
       "y": 260,
       "w": 20,
@@ -2240,13 +2240,13 @@
       "w": 16,
       "h": 16
     },
-    "Codex \u00b7 link to the Universal folder": {
+    "Codex · link to the Universal folder": {
       "x": 903,
       "y": 324,
       "w": 20,
       "h": 20
     },
-    "pi \u00b7 link to the Universal folder": {
+    "pi · link to the Universal folder": {
       "x": 935,
       "y": 324,
       "w": 20,
@@ -2372,7 +2372,7 @@
       "w": 16,
       "h": 16
     },
-    "Grok Build \u00b7 source in the Universal folder": {
+    "Grok Build · source in the Universal folder": {
       "x": 951,
       "y": 644,
       "w": 20,
@@ -2782,7 +2782,7 @@
       "w": 1112,
       "h": 28
     },
-    "a11y-audit\u2014Parked": {
+    "a11y-audit—Parked": {
       "x": 265,
       "y": 190,
       "w": 1136,
@@ -2794,7 +2794,7 @@
       "w": 16,
       "h": 16
     },
-    "algolia-audit\u2014Parked": {
+    "algolia-audit—Parked": {
       "x": 265,
       "y": 222,
       "w": 1136,
@@ -2806,7 +2806,7 @@
       "w": 16,
       "h": 16
     },
-    "algolia-debug\u2014Parked": {
+    "algolia-debug—Parked": {
       "x": 265,
       "y": 254,
       "w": 1136,
@@ -2818,7 +2818,7 @@
       "w": 16,
       "h": 16
     },
-    "algolia-migrate\u2014Parked": {
+    "algolia-migrate—Parked": {
       "x": 265,
       "y": 286,
       "w": 1136,
@@ -2830,7 +2830,7 @@
       "w": 16,
       "h": 16
     },
-    "algolia-setup\u2014Parked": {
+    "algolia-setup—Parked": {
       "x": 265,
       "y": 318,
       "w": 1136,
@@ -2842,7 +2842,7 @@
       "w": 16,
       "h": 16
     },
-    "algolia-webhooks\u2014Parked": {
+    "algolia-webhooks—Parked": {
       "x": 265,
       "y": 350,
       "w": 1136,
@@ -2854,7 +2854,7 @@
       "w": 16,
       "h": 16
     },
-    "angular-debug\u2014Parked": {
+    "angular-debug—Parked": {
       "x": 265,
       "y": 382,
       "w": 1136,
@@ -2866,7 +2866,7 @@
       "w": 16,
       "h": 16
     },
-    "angular-perf\u2014Parked": {
+    "angular-perf—Parked": {
       "x": 265,
       "y": 414,
       "w": 1136,
@@ -2878,7 +2878,7 @@
       "w": 16,
       "h": 16
     },
-    "angular-testing\u2014Parked": {
+    "angular-testing—Parked": {
       "x": 265,
       "y": 446,
       "w": 1136,
@@ -2890,7 +2890,7 @@
       "w": 16,
       "h": 16
     },
-    "angular-upgrade\u2014Parked": {
+    "angular-upgrade—Parked": {
       "x": 265,
       "y": 478,
       "w": 1136,
@@ -2902,7 +2902,7 @@
       "w": 16,
       "h": 16
     },
-    "api-docs\u2014Parked": {
+    "api-docs—Parked": {
       "x": 265,
       "y": 510,
       "w": 1136,
@@ -2914,7 +2914,7 @@
       "w": 16,
       "h": 16
     },
-    "astro-debug\u2014Parked": {
+    "astro-debug—Parked": {
       "x": 265,
       "y": 542,
       "w": 1136,
@@ -2926,7 +2926,7 @@
       "w": 16,
       "h": 16
     },
-    "astro-perf\u2014Parked": {
+    "astro-perf—Parked": {
       "x": 265,
       "y": 574,
       "w": 1136,
@@ -2938,7 +2938,7 @@
       "w": 16,
       "h": 16
     },
-    "astro-review\u2014Parked": {
+    "astro-review—Parked": {
       "x": 265,
       "y": 606,
       "w": 1136,
@@ -2950,7 +2950,7 @@
       "w": 16,
       "h": 16
     },
-    "astro-testing\u2014Parked": {
+    "astro-testing—Parked": {
       "x": 265,
       "y": 638,
       "w": 1136,
@@ -2962,7 +2962,7 @@
       "w": 16,
       "h": 16
     },
-    "astro-upgrade\u2014Parked": {
+    "astro-upgrade—Parked": {
       "x": 265,
       "y": 670,
       "w": 1136,
@@ -2974,7 +2974,7 @@
       "w": 16,
       "h": 16
     },
-    "auth-flows\u2014Parked": {
+    "auth-flows—Parked": {
       "x": 265,
       "y": 702,
       "w": 1136,
@@ -2986,7 +2986,7 @@
       "w": 16,
       "h": 16
     },
-    "auth0-audit\u2014Parked": {
+    "auth0-audit—Parked": {
       "x": 265,
       "y": 734,
       "w": 1136,
@@ -2998,7 +2998,7 @@
       "w": 16,
       "h": 16
     },
-    "auth0-debug\u2014Parked": {
+    "auth0-debug—Parked": {
       "x": 265,
       "y": 766,
       "w": 1136,
@@ -3010,7 +3010,7 @@
       "w": 16,
       "h": 16
     },
-    "auth0-migrate\u2014Parked": {
+    "auth0-migrate—Parked": {
       "x": 265,
       "y": 798,
       "w": 1136,
@@ -3022,7 +3022,7 @@
       "w": 16,
       "h": 16
     },
-    "auth0-webhooks\u2014Parked": {
+    "auth0-webhooks—Parked": {
       "x": 265,
       "y": 830,
       "w": 1136,
@@ -3034,7 +3034,7 @@
       "w": 16,
       "h": 16
     },
-    "bigquery-backup\u2014Parked": {
+    "bigquery-backup—Parked": {
       "x": 265,
       "y": 862,
       "w": 1136,
@@ -3046,7 +3046,7 @@
       "w": 16,
       "h": 16
     },
-    "bigquery-indexes\u2014Parked": {
+    "bigquery-indexes—Parked": {
       "x": 265,
       "y": 894,
       "w": 1136,
@@ -3058,7 +3058,7 @@
       "w": 16,
       "h": 16
     },
-    "bigquery-schema\u2014Parked": {
+    "bigquery-schema—Parked": {
       "x": 265,
       "y": 926,
       "w": 1136,
@@ -3070,7 +3070,7 @@
       "w": 16,
       "h": 16
     },
-    "brand-voice\u2014Parked": {
+    "brand-voice—Parked": {
       "x": 265,
       "y": 958,
       "w": 1136,
@@ -3082,7 +3082,7 @@
       "w": 16,
       "h": 16
     },
-    "canvas-design\u2014Parked": {
+    "canvas-design—Parked": {
       "x": 265,
       "y": 990,
       "w": 1136,
@@ -3094,7 +3094,7 @@
       "w": 16,
       "h": 16
     },
-    "changelog\u2014Parked": {
+    "changelog—Parked": {
       "x": 265,
       "y": 1022,
       "w": 1136,
@@ -3106,7 +3106,7 @@
       "w": 16,
       "h": 16
     },
-    "clerk-audit\u2014Parked": {
+    "clerk-audit—Parked": {
       "x": 265,
       "y": 1054,
       "w": 1136,
@@ -3118,7 +3118,7 @@
       "w": 16,
       "h": 16
     },
-    "clerk-migrate\u2014Parked": {
+    "clerk-migrate—Parked": {
       "x": 265,
       "y": 1086,
       "w": 1136,
@@ -3130,7 +3130,7 @@
       "w": 16,
       "h": 16
     },
-    "clerk-setup\u2014Parked": {
+    "clerk-setup—Parked": {
       "x": 265,
       "y": 1118,
       "w": 1136,
@@ -3142,7 +3142,7 @@
       "w": 16,
       "h": 16
     },
-    "zod-schemas\u2014Parked": {
+    "zod-schemas—Parked": {
       "x": 265,
       "y": 10302,
       "w": 1136,
@@ -3348,31 +3348,31 @@
       "w": 16,
       "h": 16
     },
-    "Codex \u00b7 source in the Universal folder": {
+    "Codex · source in the Universal folder": {
       "x": 887,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "OpenCode \u00b7 source in the Universal folder": {
+    "OpenCode · source in the Universal folder": {
       "x": 903,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "pi \u00b7 source in the Universal folder": {
+    "pi · source in the Universal folder": {
       "x": 919,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "Cursor \u00b7 source in the Universal folder": {
+    "Cursor · source in the Universal folder": {
       "x": 935,
       "y": 196,
       "w": 20,
       "h": 20
     },
-    "Grok Build \u00b7 link to the Universal folder": {
+    "Grok Build · link to the Universal folder": {
       "x": 951,
       "y": 196,
       "w": 20,
@@ -3390,13 +3390,13 @@
       "w": 16,
       "h": 16
     },
-    "Claude Code \u00b7 link to the Universal folder": {
+    "Claude Code · link to the Universal folder": {
       "x": 887,
       "y": 228,
       "w": 20,
       "h": 20
     },
-    "Cursor \u00b7 link to the Universal folder": {
+    "Cursor · link to the Universal folder": {
       "x": 951,
       "y": 228,
       "w": 20,
@@ -3414,7 +3414,7 @@
       "w": 16,
       "h": 16
     },
-    "OpenCode \u00b7 link to the Universal folder": {
+    "OpenCode · link to the Universal folder": {
       "x": 919,
       "y": 260,
       "w": 20,
@@ -3444,13 +3444,13 @@
       "w": 16,
       "h": 16
     },
-    "Codex \u00b7 link to the Universal folder": {
+    "Codex · link to the Universal folder": {
       "x": 903,
       "y": 324,
       "w": 20,
       "h": 20
     },
-    "pi \u00b7 link to the Universal folder": {
+    "pi · link to the Universal folder": {
       "x": 935,
       "y": 324,
       "w": 20,
@@ -3576,7 +3576,7 @@
       "w": 16,
       "h": 16
     },
-    "Grok Build \u00b7 source in the Universal folder": {
+    "Grok Build · source in the Universal folder": {
       "x": 951,
       "y": 644,
       "w": 20,
@@ -5108,7 +5108,7 @@
       "w": 118,
       "h": 28
     },
-    "Don\u2019t fit \u00b7 250": {
+    "Don’t fit · 250": {
       "x": 265,
       "y": 467,
       "w": 105,
@@ -5120,7 +5120,7 @@
       "w": 158,
       "h": 28
     },
-    "Skills that don\u2019t fit": {
+    "Skills that don’t fit": {
       "x": 265,
       "y": 505,
       "w": 1136,
@@ -5422,7 +5422,7 @@
       "w": 28,
       "h": 28
     },
-    "CodexShortenedEstimate \u00b7 57 of 64 characters15 uses": {
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
       "x": 265,
       "y": 281,
       "w": 844,
@@ -5446,7 +5446,7 @@
       "w": 760,
       "h": 36
     },
-    "Global \u00b7 Universal folder for every agent": {
+    "Global · Universal folder for every agent": {
       "x": 1037,
       "y": 532,
       "w": 24,
@@ -5616,7 +5616,7 @@
       "w": 28,
       "h": 28
     },
-    "CodexShortenedEstimate \u00b7 57 of 64 characters15 uses": {
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
       "x": 265,
       "y": 281,
       "w": 844,
@@ -5640,7 +5640,7 @@
       "w": 760,
       "h": 36
     },
-    "Global \u00b7 Universal folder for every agent": {
+    "Global · Universal folder for every agent": {
       "x": 1037,
       "y": 532,
       "w": 24,
@@ -5816,7 +5816,7 @@
       "w": 28,
       "h": 28
     },
-    "CodexShortenedEstimate \u00b7 57 of 64 characters15 uses": {
+    "CodexShortenedEstimate · 57 of 64 characters15 uses": {
       "x": 265,
       "y": 247,
       "w": 844,
@@ -5840,7 +5840,7 @@
       "w": 760,
       "h": 36
     },
-    "Global \u00b7 Universal folder for every agent": {
+    "Global · Universal folder for every agent": {
       "x": 1037,
       "y": 498,
       "w": 24,
@@ -6046,13 +6046,13 @@
       "w": 171,
       "h": 28
     },
-    "api-contract-diff Link points nowhere \u00b7 Claude Code, Broken": {
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 146,
       "w": 942,
       "h": 32
     },
-    "load-test-plan Link points nowhere \u00b7 Claude Code, Broken": {
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 178,
       "w": 942,
@@ -6064,7 +6064,7 @@
       "w": 942,
       "h": 32
     },
-    "api-client-codegen Copy differs \u00b7 agent-studio \u00b7 Universal folder, Warning": {
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
       "x": 274,
       "y": 242,
       "w": 942,
@@ -6160,13 +6160,13 @@
       "w": 472,
       "h": 32
     },
-    "OpenCode \u2013 in its folders 12 uses": {
+    "OpenCode – in its folders 12 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
       "h": 32
     },
-    "pi \u2013 in its folders 0 uses": {
+    "pi – in its folders 0 uses": {
       "x": 761,
       "y": 551,
       "w": 472,
@@ -6178,7 +6178,7 @@
       "w": 472,
       "h": 32
     },
-    "Grok Build \u2013 in its folders 3 uses": {
+    "Grok Build – in its folders 3 uses": {
       "x": 761,
       "y": 615,
       "w": 472,
@@ -6656,13 +6656,13 @@
       "w": 171,
       "h": 28
     },
-    "api-contract-diff Link points nowhere \u00b7 Claude Code, Broken": {
+    "api-contract-diff Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 146,
       "w": 942,
       "h": 32
     },
-    "load-test-plan Link points nowhere \u00b7 Claude Code, Broken": {
+    "load-test-plan Link points nowhere · Claude Code, Broken": {
       "x": 274,
       "y": 178,
       "w": 942,
@@ -6674,7 +6674,7 @@
       "w": 942,
       "h": 32
     },
-    "api-client-codegen Copy differs \u00b7 agent-studio \u00b7 Universal folder, Warning": {
+    "api-client-codegen Copy differs · agent-studio · Universal folder, Warning": {
       "x": 274,
       "y": 242,
       "w": 942,
@@ -6770,13 +6770,13 @@
       "w": 472,
       "h": 32
     },
-    "OpenCode \u2013 in its folders 12 uses": {
+    "OpenCode – in its folders 12 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
       "h": 32
     },
-    "pi \u2013 in its folders 0 uses": {
+    "pi – in its folders 0 uses": {
       "x": 761,
       "y": 551,
       "w": 472,
@@ -6788,7 +6788,7 @@
       "w": 472,
       "h": 32
     },
-    "Grok Build \u2013 in its folders 3 uses": {
+    "Grok Build – in its folders 3 uses": {
       "x": 761,
       "y": 615,
       "w": 472,
