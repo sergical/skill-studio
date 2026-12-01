@@ -2561,13 +2561,14 @@ fn run_usage(
         started,
     )];
     let scan_start = clock.monotonic();
+    let now = chrono::Utc::now();
     let result = filter
-        .check_window(days, chrono::Utc::now())
+        .checked_window(days, now)
         .map_err(|message| {
             skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
         })
-        .and_then(|()| ops::scan_for_usage(&rt, &ctx))
-        .map(|inventory| {
+        .and_then(|filter| ops::scan_for_usage(&rt, &ctx).map(|inventory| (filter, inventory)))
+        .map(|(filter, inventory)| {
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "installed_scan",
@@ -2587,13 +2588,8 @@ fn run_usage(
             ));
             let step_start = clock.monotonic();
             usage.set_codex_home(rt.scope.codex_home.clone());
-            let report = usage.report_filtered(
-                &rt.scope.home.canonical,
-                &inventory,
-                days,
-                chrono::Utc::now(),
-                filter,
-            );
+            let report =
+                usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter);
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "history_refresh_and_tally",

@@ -934,24 +934,17 @@ impl SkillStudioServer {
                         message.as_str(),
                     )
                 })?;
-                filter
-                    .check_window(days, chrono::Utc::now())
-                    .map_err(|message| {
-                        CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
-                    })?;
+                let now = chrono::Utc::now();
+                let filter = filter.checked_window(days, now).map_err(|message| {
+                    CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
+                })?;
                 let inventory = ops::scan_for_usage(rt, ctx)?;
                 let mut usage = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
                 let usage = usage.get_or_insert_with(|| {
                     SkillUsage::load_read_only(scope::desktop_usage_cache().as_deref())
                 });
                 usage.set_codex_home(rt.scope.codex_home.clone());
-                Ok(usage.report_filtered(
-                    &rt.scope.home.canonical,
-                    &inventory,
-                    days,
-                    chrono::Utc::now(),
-                    filter,
-                ))
+                Ok(usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter))
             },
         )
         .await

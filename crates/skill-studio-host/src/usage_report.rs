@@ -122,14 +122,25 @@ pub struct UsageFilter {
     pub top: Option<usize>,
 }
 
+/// How far before the history start a window may start and still be
+/// answered, from the history start. An agent that works out "30 days ago"
+/// passes it seconds to minutes later, when that time has slipped out of
+/// the rolling history: agent-bench runs took 20 s at the median and up to
+/// 161 s from the prompt to the answer. Five minutes covers them with room
+/// to spare and is 0.01% of the 30 days, so a start that far back still
+/// means "the whole history".
+pub const HISTORY_START_TOLERANCE: chrono::Duration = chrono::Duration::seconds(5 * 60);
+
 impl UsageFilter {
-    /// Rejects a window that holds no time (`since` at or after `until`, or
-    /// after `now` when there is no `until`), which would report every skill
-    /// as unused. Also rejects a window that starts before the history
-    /// ([`HISTORY_DAYS`] days before `now`, to the second), by `days`, by
-    /// `since` or by an old `until`, which would report uses that are not
-    /// counted.
-    pub fn check_window(&self, days: u32, now: DateTime<Utc>) -> Result<(), String> {
+    /// Returns the filter to count with. Rejects a window that holds no
+    /// time (`since` at or after `until`, or after `now` when there is no
+    /// `until`), which would report every skill as unused. Also rejects a
+    /// window that starts before the history ([`HISTORY_DAYS`] days before
+    /// `now`, to the second), by `days`, by `since` or by an old `until`,
+    /// which would report uses that are not counted. A start up to
+    /// [`HISTORY_START_TOLERANCE`] before the history moves to the history
+    /// start instead, so the window echo names the start that was counted.
+    pub fn checked_window(&self, days: u32, now: DateTime<Utc>) -> Result<UsageFilter, String> {
         let end = self.until.unwrap_or(now);
         if let Some(since) = self.since.filter(|since| *since >= end) {
             return Err(format!(
@@ -158,10 +169,16 @@ impl UsageFilter {
                 .checked_sub_signed(chrono::Duration::days(i64::from(days)))
                 .ok_or_else(too_old)?,
         };
-        if start < history {
+        if start >= history {
+            return Ok(self.clone());
+        }
+        if start < history - HISTORY_START_TOLERANCE || history >= end {
             return Err(too_old());
         }
-        Ok(())
+        Ok(UsageFilter {
+            since: Some(history),
+            ..self.clone()
+        })
     }
 }
 
@@ -473,16 +490,21 @@ pub fn library_report(
     request: &skill_studio_core::library::LibraryRequest,
     cache: Option<&Path>,
 ) -> Result<skill_studio_core::library::LibraryReport, skill_studio_core::CoreError> {
+    let now = rt.ports.clock.now();
+    let days = request.days.unwrap_or(DEFAULT_USAGE_DAYS);
     let filter = UsageFilter {
         since: request.since,
         until: request.until,
         ..Default::default()
-    };
-    let now = rt.ports.clock.now();
-    let days = request.days.unwrap_or(DEFAULT_USAGE_DAYS);
-    filter.check_window(days, now).map_err(|message| {
+    }
+    .checked_window(days, now)
+    .map_err(|message| {
         skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
     })?;
+    let request = skill_studio_core::library::LibraryRequest {
+        since: filter.since,
+        ..request.clone()
+    };
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
     let report = SkillUsage::load_read_only(cache).report_filtered(
         &rt.scope.home.canonical,
@@ -500,7 +522,7 @@ pub fn library_report(
             agents: row.agents,
         })
         .collect();
-    skill_studio_core::library::library(rt, ctx, &inventory, &counts, request, report.partial)
+    skill_studio_core::library::library(rt, ctx, &inventory, &counts, &request, report.partial)
 }
 
 #[cfg(test)]
@@ -817,18 +839,20 @@ mod tests {
             ..UsageFilter::default()
         };
         assert!(window(at("2026-11-01"), at("2026-10-20"))
-            .check_window(30, now)
+            .checked_window(30, now)
             .is_err());
         assert!(window(at("2026-10-20"), at("2026-10-20"))
-            .check_window(30, now)
+            .checked_window(30, now)
             .is_err());
         assert!(window(at("2026-11-15"), None)
-            .check_window(30, now)
+            .checked_window(30, now)
             .is_err());
         assert!(window(at("2026-10-20"), at("2026-11-01"))
-            .check_window(30, now)
+            .checked_window(30, now)
             .is_ok());
-        assert!(window(None, at("2026-11-10")).check_window(7, now).is_ok());
+        assert!(window(None, at("2026-11-10"))
+            .checked_window(7, now)
+            .is_ok());
     }
 
     /// Flow: ask for more than the 30-day history, by `days`, by `since`, or
@@ -847,24 +871,26 @@ mod tests {
             since: Some(parse_usage_time(text).unwrap()),
             ..UsageFilter::default()
         };
-        let error = UsageFilter::default().check_window(31, now).unwrap_err();
+        let error = UsageFilter::default().checked_window(31, now).unwrap_err();
         assert!(error.contains("last 30 days"), "{error}");
-        assert!(UsageFilter::default().check_window(30, now).is_ok());
-        let error = since("2026-10-14").check_window(30, now).unwrap_err();
+        assert!(UsageFilter::default().checked_window(30, now).is_ok());
+        let error = since("2026-10-14").checked_window(30, now).unwrap_err();
         assert!(error.contains("2026-10-15T00:00:00Z or later"), "{error}");
-        assert!(since("2026-10-15").check_window(30, now).is_ok());
+        assert!(since("2026-10-15").checked_window(30, now).is_ok());
         let old_until = UsageFilter {
             until: Some(parse_usage_time("2026-10-20").unwrap()),
             ..UsageFilter::default()
         };
-        let error = old_until.check_window(7, now).unwrap_err();
+        let error = old_until.checked_window(7, now).unwrap_err();
         assert!(error.contains("2026-10-15T00:00:00Z or later"), "{error}");
-        assert!(UsageFilter::default().check_window(u32::MAX, now).is_err());
+        assert!(UsageFilter::default()
+            .checked_window(u32::MAX, now)
+            .is_err());
         let earliest = UsageFilter {
             until: Some(DateTime::<Utc>::MIN_UTC),
             ..UsageFilter::default()
         };
-        assert!(earliest.check_window(1, now).is_err());
+        assert!(earliest.checked_window(1, now).is_err());
         // At noon the history starts at noon 30 days back; midnight that day is before it.
         let noon = parse_usage_time("2026-11-14T12:00:00Z").unwrap();
         let first_morning = UsageFilter {
@@ -872,8 +898,63 @@ mod tests {
             until: Some(parse_usage_time("2026-10-15T11:00:00Z").unwrap()),
             ..UsageFilter::default()
         };
-        assert!(first_morning.check_window(30, noon).is_err());
+        assert!(first_morning.checked_window(30, noon).is_err());
     }
+    /// Flow: an agent works out "30 days ago" and calls `library` with it
+    /// as `since` a few seconds later, when that start has slipped just
+    /// before the rolling history; another asks for a start 10 minutes
+    /// before the history.
+    /// Expectation: the late start answers exactly what a start at the
+    /// history start answers, with that start echoed; the 10-minute-older
+    /// start is still refused with the history start named.
+    /// Failure means agents that pass the start they were given get
+    /// `invalid_request` instead of an answer.
+    #[test]
+    fn a_start_seconds_before_the_history_counts_from_the_history_start() {
+        let fixture = fixture();
+        let mut scope = RuntimeScope::live(
+            fixture.home.clone(),
+            fixture.home.join(".skill-studio/history"),
+        );
+        scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+        let mut ports = crate::default_ports(
+            fixture.home.join(".skill-studio/leases"),
+            Arc::new(HarnessCatalog::builtin()),
+        );
+        let epoch_ms = u64::try_from(now().timestamp_millis()).unwrap();
+        ports.clock = Arc::new(skill_studio_core::testing::FakeClock::at(epoch_ms));
+        let rt = Runtime::new(&scope, ports).unwrap();
+        let ctx = OpContext::uncancellable(CorrelationId("usage-window-tolerance".into()));
+        let history = history_start(now());
+        let library = |since| {
+            let request = skill_studio_core::library::LibraryRequest {
+                since: Some(since),
+                ..Default::default()
+            };
+            library_report(&rt, &ctx, &request, None)
+        };
+
+        let exact = library(history).unwrap();
+        let late = library(history - chrono::Duration::seconds(5)).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&late).unwrap(),
+            serde_json::to_value(&exact).unwrap()
+        );
+        assert_eq!(late.window.since, Some(history.to_rfc3339()));
+        let gamma = late.rows.iter().find(|row| row.name == "gamma").unwrap();
+        assert_eq!(gamma.uses, 2, "{late:?}");
+        let error = library(history - chrono::Duration::minutes(10)).unwrap_err();
+        assert_eq!(error.code, skill_studio_core::ErrorCode::InvalidRequest);
+        assert!(
+            error.message.contains(&format!(
+                "the window must start at {} or later",
+                history.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )),
+            "{error:?}"
+        );
+    }
+
     /// Flow: parse the window bounds a user types.
     /// Expectation: a bare date is the start of that day in UTC, an RFC 3339
     /// time keeps its instant, and other text is refused.
