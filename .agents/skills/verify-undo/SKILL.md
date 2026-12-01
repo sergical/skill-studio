@@ -174,7 +174,9 @@ switches (`Mutations`), each one edit to the real code:
 Every run turns each on and requires the rule it guards to break. Most run
 alone. Recovery now repairs a claim left by either wrong order, so those
 four run paired with the query from before issue 796: the pair must break
-`NoStrandedUndo`, which shows that the wider query is what repairs it. Each
+`NoStrandedUndo`, which shows that the wider query is what repairs it, and
+each of the four alone must hold every rule, which shows that recovery
+repairs it. Each
 of the three rules has a switch that breaks it for the core and one for the
 desktop, and the check fails if that stops being true. A `FAIL mutation …`
 line means a rule stopped being able to fail: the model lost the step that

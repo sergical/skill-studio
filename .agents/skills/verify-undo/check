@@ -81,6 +81,16 @@ MUST_FAIL = (
     (("recovery_releases_done_claims",), "desktop", "FinishedUndoKeepsClaim"),
 )
 
+# Each wrong order alone must hold every rule: recovery repairs the claim it
+# leaves. If the model's recovery went back to the query from before issue
+# 796, these would break, while the pairs above would still be caught.
+MUST_HOLD = (
+    ("core_claim_before_record", "core"),
+    ("core_fail_finish_before_release", "core"),
+    ("desktop_claim_before_record", "desktop"),
+    ("desktop_fail_finish_before_release", "desktop"),
+)
+
 # The one model action that stands for no code: the process dying.
 ACTIONS_WITHOUT_CODE = {"WriterDies"}
 
@@ -241,7 +251,7 @@ def check_rules(java: str, jar: Path, owner: str, words: dict) -> bool:
     return False
 
 
-def check_can_fail(java: str, jar: Path) -> bool:
+def check_can_fail(java: str, jar: Path, words: dict) -> bool:
     """Each mutation must break its rule, or a pass of that rule proves nothing."""
     declared = set(re.findall(r'"(\w+)"', " ".join(spec_block("Mutations == {", "ASSUME Break"))))
     never_run = sorted(declared - {mutation for mutations, _, _ in MUST_FAIL for mutation in mutations})
@@ -262,6 +272,14 @@ def check_can_fail(java: str, jar: Path) -> bool:
         all_fail = all_fail and caught
         got = f"{rule} breaks in {len(run.steps) - 1} steps" if caught else f"got {run.broken or 'a pass'}"
         print(f"{'PASS  ' if caught else 'FAIL  '} mutation {' + '.join(mutations)} ({owner}): {got}.")
+    for mutation, owner in MUST_HOLD:
+        run = run_tlc(java, jar, config(owner, (mutation,)))
+        repaired = run.broken is None
+        all_fail = all_fail and repaired
+        got = f"recovery repairs it in {run.states} states" if repaired else f"{run.broken} breaks"
+        print(f"{'PASS  ' if repaired else 'FAIL  '} mutation {mutation} alone ({owner}): {got}.")
+        if not repaired:
+            print_path(run, words)
     return all_fail
 
 
@@ -325,7 +343,7 @@ def main() -> int:
         check_covered(root, covered),
         check_mirrors(covered),
         *(check_rules(java, jar, owner, words) for owner in OWNERS),
-        check_can_fail(java, jar),
+        check_can_fail(java, jar, words),
     ]
     if all(results):
         print("\nEvery rule holds and the covered code matches.")
