@@ -270,7 +270,10 @@ export function AppStage({
           <Lifted key={`${l.shot}-${l.at}`} lift={l} toScreen={cam.toScreen} camScale={cam.scale} />
         ))}
       </AbsoluteFill>
-      {overlay?.(cam.toScreen, cam.scale)}
+      {/* The overlay gets the window's push-in too, so a cursor stays on its target. */}
+      <AbsoluteFill style={{ transform: `scale(${drift})`, transformOrigin: `${win.left}px 60%` }}>
+        {overlay?.(cam.toScreen, cam.scale)}
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 }
@@ -437,9 +440,10 @@ export function Cursor({
             <div
               key={key.at}
               style={{
+                // Above the cursor, so a click near the bottom edge keeps its key in frame.
                 position: "absolute",
-                left: 52,
-                top: 40,
+                left: 30,
+                top: -70,
                 padding: "6px 16px",
                 borderRadius: 12,
                 background: color.text,

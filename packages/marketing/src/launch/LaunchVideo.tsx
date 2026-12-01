@@ -339,7 +339,7 @@ function RevealScene() {
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              objectPosition: "18% top",
+              objectPosition: "left top",
             }}
           />
         </Panel>
@@ -405,14 +405,9 @@ function RevealScene() {
           gap: 8,
         }}
       >
+        <Kinetic line="Every skill on your Mac." at={lines} out={b(8) - 10} size={72} />
         <Kinetic
-          line="Every skill on your Mac, _in_ _one_ _place._"
-          at={lines}
-          out={b(8) - 10}
-          size={72}
-        />
-        <Kinetic
-          line="For you, *and* *for* *your* *agents.*"
+          line="For you *and* *your* *agents.*"
           at={lines + b(1)}
           out={b(8) - 10}
           size={72}
@@ -430,7 +425,7 @@ const BROKEN_ROWS: Lift = {
   // The four broken rows of Home's lead card.
   rect: { x: 265, y: 142, w: 960, h: 136 },
   at: local(2, FIX_START)(1),
-  out: local(2, FIX_START)(4) - 6,
+  out: local(2, FIX_START)(4) + 2,
   scale: 1.8,
   to: { x: 960, y: 620 },
   tone: color.poor,
@@ -460,19 +455,19 @@ function FixScene() {
       <AppStage
         dur={dur}
         enter={-240}
+        // The camera moves to where Locations will be as the row is clicked, and the skill page
+        // appears once it is there: the Agents rows above Locations, with Codex's estimated
+        // length, are never on screen.
         stills={[
           { at: 0, shot: "launch-home" },
-          { at: b(4) + 3, shot: "launch-skill" },
+          { at: b(5) - 2, shot: "launch-skill" },
           { at: b(7) + 3, shot: "launch-fix-menu" },
-          { at: b(9) + 3, shot: "launch-fixed" },
+          { at: b(8) + 3, shot: "launch-fixed" },
         ]}
-        // On the skill page the camera stays on Locations, where the fix happens.
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          // The camera reaches Locations before the page appears, so the Agents rows above it
-          // (with Codex's estimated length) are never on screen.
-          { at: b(4) - 30, x: 700, y: 640, zoom: 1.7 },
-          { at: b(9) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
+          { at: b(4), x: 700, y: 640, zoom: 1.7 },
+          { at: b(8) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
           BROKEN_ROWS,
@@ -481,7 +476,7 @@ function FixScene() {
             shot: "launch-fixed",
             // The project's Claude Code copy, now with no "Broken link".
             rect: { x: 258, y: fixedRow.y - 44, w: 520, h: 76 },
-            at: b(10),
+            at: b(9),
             scale: 1.1,
             to: { x: 960, y: 620 },
             tone: color.good,
@@ -493,13 +488,15 @@ function FixScene() {
             <Cursor
               toScreen={toScreen}
               show={b(2)}
-              hide={b(10)}
-              clicks={[b(4), b(7), b(9)]}
+              hide={b(9)}
+              clicks={[b(4), b(7), b(8)]}
               stops={[
                 { at: b(2), x: 760, y: 600 },
                 { at: b(4), x: row.x, y: row.y, screen: true },
+                // Waits at a fixed point on screen while the camera moves.
+                { at: b(5), x: 1250, y: 820, screen: true },
                 { at: b(7), x: more.x, y: more.y },
-                { at: b(9), x: relink.x, y: relink.y },
+                { at: b(8), x: relink.x, y: relink.y },
               ]}
             />
           );
@@ -509,7 +506,8 @@ function FixScene() {
         end={dur - HALF}
         cues={[
           { at: 6, line: `Home names the !${BROKEN}! broken skills.` },
-          { at: b(5), line: "Relink one. _The_ _link_ _works_ _again._" },
+          { at: b(5), line: "Relink one." },
+          { at: b(8) + 6, line: "+Fixed.+ _The_ _link_ _works_ _again._" },
         ]}
       />
     </AbsoluteFill>
@@ -929,8 +927,8 @@ const CUES: Cue[] = [
   ...WHIPS.map((at) => ({ at: at - 12, sfx: "whoosh" as const, volume: 0.45 })),
   { at: fixAt(4), sfx: "click", volume: 0.8 },
   { at: fixAt(7), sfx: "click", volume: 0.8 },
-  { at: fixAt(9), sfx: "click", volume: 0.8 },
-  { at: fixAt(10), sfx: "chime", volume: 0.5 },
+  { at: fixAt(8), sfx: "click", volume: 0.8 },
+  { at: fixAt(9), sfx: "chime", volume: 0.5 },
   { at: sourceAt(4), sfx: "click", volume: 0.8 },
   { at: sourceAt(7), sfx: "click", volume: 0.8 },
   { at: sourceAt(8) - 6, sfx: "pop", volume: 0.55 },
