@@ -456,12 +456,19 @@ fn exercise(flow: &str, surface: Surface) {
             let malformed = "---\nname: gamma\ndescription: Use this: when broken\n---\nBody\n";
             std::fs::write(f.path("gamma"), malformed).unwrap();
             if flow == "Fix" {
-                f.call(
+                let fixed = f.call(
                     &["fix", "--skill", "gamma"],
                     "fix",
                     "fix_skill",
                     &json!({"skill":"gamma"}),
                 );
+                // The repair also fixes the YAML error behind it, so nothing is left.
+                assert_eq!(
+                    fixed["data"]["applied"].as_array().unwrap().len(),
+                    1,
+                    "{fixed}"
+                );
+                assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
             } else {
                 let id = f.deployment("universal");
                 let preview = f.call(
