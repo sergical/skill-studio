@@ -64,6 +64,17 @@ export function rectOf(shot: ShotName, label: string): Rect {
 
 export const center = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
+/**
+ * A number from the label of an element in a captured still, so a caption always says what its
+ * screen says. A recapture that changes or loses the label fails the render.
+ */
+export function countIn(shot: ShotName, pattern: RegExp, group = 1): number {
+  const label = Object.keys(shots[shot]).find((key) => pattern.test(key));
+  const match = label?.match(pattern);
+  if (!match?.[group]) throw new Error(`No label matching ${pattern} in ${shot}`);
+  return Number(match[group]);
+}
+
 const STILL = { w: 1440, h: 900 };
 const still = (shot: ShotName) => staticFile(`launch/${shot}.png`);
 
@@ -343,30 +354,37 @@ export function Cursor({
   toScreen,
   show,
   hide = Infinity,
+  keys = [],
 }: {
   stops: CursorStop[];
   clicks: number[];
   toScreen: ToScreen;
   show: number;
   hide?: number;
+  /** A key held for a click, shown beside the cursor (for example "⇧" for a Shift-click). */
+  keys?: { at: number; label: string }[];
 }) {
   const frame = useCurrentFrame();
   const opacity = ramp(frame, show, show + 10) * (1 - ramp(frame, hide, hide + 10));
   if (opacity <= 0) return null;
   const place = (stop: CursorStop) =>
     stop.screen ? { x: stop.x, y: stop.y } : toScreen(stop.x, stop.y);
-  let p = place(stops[0]);
-  for (const stop of stops.slice(1)) {
-    // Each move takes 26 frames and lands exactly on its stop frame, so clicks hit their target.
-    const t = spring({
-      frame: frame - (stop.at - 26),
-      fps: FPS,
-      config: { damping: 200 },
-      durationInFrames: 26,
-    });
-    const q = place(stop);
-    p = { x: mix(t, p.x, q.x), y: mix(t, p.y, q.y) };
-  }
+  const at = (f: number) => {
+    let p = place(stops[0]);
+    for (const stop of stops.slice(1)) {
+      // Each move takes 26 frames and lands exactly on its stop frame, so clicks hit their target.
+      const t = spring({
+        frame: f - (stop.at - 26),
+        fps: FPS,
+        config: { damping: 200 },
+        durationInFrames: 26,
+      });
+      const q = place(stop);
+      p = { x: mix(t, p.x, q.x), y: mix(t, p.y, q.y) };
+    }
+    return p;
+  };
+  const p = at(frame);
   const press = clicks.reduce(
     (acc, c) =>
       Math.max(
@@ -379,57 +397,88 @@ export function Cursor({
     0,
   );
   return (
-    <div
-      style={{
-        position: "absolute",
-        left: 0,
-        top: 0,
-        transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
-        opacity,
-      }}
-    >
+    <>
+      {/* Each ring stays where its click landed. */}
       {clicks.map((c) => {
         const t = ramp(frame, c, c + 30);
         if (frame < c || t >= 1) return null;
-        const r = mix(t, 8, 48);
+        const r = mix(t, 10, 64);
+        const hit = at(c);
         return (
           <div
             key={c}
             style={{
               position: "absolute",
-              left: -r,
-              top: -r,
+              left: hit.x - r,
+              top: hit.y - r,
               width: r * 2,
               height: r * 2,
               borderRadius: "50%",
-              border: `2.5px solid ${color.text}`,
-              opacity: (1 - t) * 0.75,
+              border: `3px solid ${color.text}`,
+              opacity: (1 - t) * 0.75 * opacity,
             }}
           />
         );
       })}
-      <svg
-        width={40}
-        height={40}
-        viewBox="0 0 24 24"
+      <div
         style={{
           position: "absolute",
-          left: -3,
-          top: -2,
-          scale: `${1 - press * 0.15}`,
-          transformOrigin: "3px 2px",
-          filter: "drop-shadow(0 6px 10px rgba(0,0,0,0.55))",
+          left: 0,
+          top: 0,
+          transform: `translate3d(${p.x}px, ${p.y}px, 0)`,
+          opacity,
         }}
       >
-        <path
-          d="M4 2.5 L4 19.5 L8.6 15.4 L11.6 22 L14.6 20.7 L11.7 14.2 L18 14 Z"
-          fill="#fff"
-          stroke="#000"
-          strokeWidth="1.3"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </div>
+        {keys.map((key) => {
+          const t =
+            ramp(frame, key.at - 24, key.at - 12) * (1 - ramp(frame, key.at + 14, key.at + 26));
+          if (t <= 0) return null;
+          return (
+            <div
+              key={key.at}
+              style={{
+                position: "absolute",
+                left: 52,
+                top: 40,
+                padding: "6px 16px",
+                borderRadius: 12,
+                background: color.text,
+                color: color.bg,
+                fontFamily: sans,
+                fontSize: 34,
+                fontWeight: 700,
+                opacity: t,
+                boxShadow: "0 8px 24px rgba(0,0,0,0.5)",
+              }}
+            >
+              {key.label}
+            </div>
+          );
+        })}
+        <svg
+          width={60}
+          height={60}
+          viewBox="0 0 24 24"
+          style={{
+            position: "absolute",
+            // The arrow's tip (4, 2.5 in the 24-unit box) sits on the point.
+            left: -10,
+            top: -6,
+            scale: `${1 - press * 0.15}`,
+            transformOrigin: "10px 6px",
+            filter: "drop-shadow(0 6px 10px rgba(0,0,0,0.55))",
+          }}
+        >
+          <path
+            d="M4 2.5 L4 19.5 L8.6 15.4 L11.6 22 L14.6 20.7 L11.7 14.2 L18 14 Z"
+            fill="#fff"
+            stroke="#000"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    </>
   );
 }
 

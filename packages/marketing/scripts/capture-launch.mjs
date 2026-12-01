@@ -87,6 +87,10 @@ async function shot(page, name, { keepMouse = false } = {}) {
       "plan-first-step": document.querySelector('[role="alertdialog"] li'),
       "dialog-summary": document.querySelector('[role="alertdialog"] p'),
       menu: document.querySelector('[role="menu"]'),
+      "first-checkbox": document.querySelector('[role="row"][aria-rowindex] [role="checkbox"]'),
+      "last-checkbox": [
+        ...document.querySelectorAll('[role="row"][aria-rowindex] [role="checkbox"]'),
+      ].at(-1),
       // The card under "What <agent> sees": the smallest box around "skills keep a description"
       // that is taller than one line.
       "listing-summary": (() => {
@@ -151,6 +155,15 @@ function writeEstate(snapshot) {
     copies: list.reduce((sum, folder) => sum + folder.rows.length, 0),
     npxPack: NPX_PACK,
     npxPackSkills: snapshot.skills.filter((skill) => skill.source === NPX_PACK).length,
+    // Characters of Claude Code's whole listing, sized as the harness's `skill_listing` does: the
+    // number `skill-studio listing` prints as "full listing".
+    claudeFullListing: snapshot.skills
+      .filter((skill) =>
+        skill.deployments.some(
+          (d) => d.scope === "global" && d.agent === "Claude Code" && !d.symlink_is_broken,
+        ),
+      )
+      .reduce((sum, skill) => sum + skill.name.length + (skill.description?.length ?? 0) + 4, 0),
     folders: list,
   };
   writeFileSync(`${output}estate.json`, `${JSON.stringify(estate, null, 2)}\n`);
@@ -209,33 +222,35 @@ const flows = {
     await shot(page, "launch-pack-removed");
     await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
     await page.waitForTimeout(800);
+    await shot(page, "launch-packs-after");
 
     await nav(page, "Home");
     await shot(page, "park-home-before");
     await page.getByRole("button", { name: /^\d+ unused$/ }).click();
     await page.waitForTimeout(900);
     await shot(page, "park-unused");
+    // Check the first row, scroll to the end, and Shift-click the last row: the list selects
+    // the whole range. The list renders only the rows near the viewport.
     const rows = page.locator('[role="row"][aria-rowindex]');
     await rows.nth(0).hover();
     await rows.nth(0).getByRole("checkbox").click();
-    // The list renders only the rows near the viewport: scroll to its end, then
-    // Shift-click the last row to select the whole range.
-    const scroll = (top) =>
-      rows.first().evaluate((row, to) => {
-        let scroller = row.parentElement;
-        while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1) {
-          scroller = scroller.parentElement;
-        }
-        scroller?.scrollTo(0, to ? scroller.scrollHeight : 0);
-      }, top);
-    await scroll(true);
+    await page.waitForTimeout(300);
+    await shot(page, "park-first-checked");
+    await rows.first().evaluate((row) => {
+      let scroller = row.parentElement;
+      while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1) {
+        scroller = scroller.parentElement;
+      }
+      scroller?.scrollTo(0, scroller.scrollHeight);
+    });
     await page.waitForTimeout(600);
     await rows.last().hover();
+    await page.waitForTimeout(300);
+    await shot(page, "park-scrolled", { keepMouse: true });
     await rows
       .last()
       .getByRole("checkbox")
       .click({ modifiers: ["Shift"] });
-    await scroll(false);
     await page.waitForTimeout(600);
     await shot(page, "park-selected");
     await page

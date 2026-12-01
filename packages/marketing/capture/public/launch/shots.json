@@ -1920,7 +1920,7 @@
       "w": 472,
       "h": 32
     },
-    "Claude Code 416 in skill list, 250 name only 226 uses": {
+    "Claude Code 427 in skill list, 262 name only 226 uses": {
       "x": 761,
       "y": 455,
       "w": 472,
@@ -2110,463 +2110,487 @@
     },
     "Not used in 30 days": {
       "x": 265,
-      "y": 118,
+      "y": -9325,
       "w": 151,
       "h": 24
     },
     "Clear all": {
       "x": 422,
-      "y": 118,
+      "y": -9325,
       "w": 65,
       "h": 24
     },
     "Healthy317": {
       "x": 265,
-      "y": 162,
+      "y": 98,
       "w": 1136,
       "h": 28
     },
     "Healthy, 317 skills": {
       "x": 277,
-      "y": 162,
+      "y": 98,
       "w": 1112,
       "h": 28
     },
-    "a11y-audit": {
+    "swift-testing+1: Grok Build": {
       "x": 265,
-      "y": 190,
+      "y": -165,
       "w": 1136,
       "h": 32
     },
-    "Select a11y-audit": {
+    "Select swift-testing": {
       "x": 276,
-      "y": 198,
-      "w": 16,
-      "h": 16
-    },
-    "Codex · source in the Universal folder": {
-      "x": 887,
-      "y": 196,
-      "w": 20,
-      "h": 20
-    },
-    "OpenCode · source in the Universal folder": {
-      "x": 903,
-      "y": 196,
-      "w": 20,
-      "h": 20
-    },
-    "pi · source in the Universal folder": {
-      "x": 919,
-      "y": 196,
-      "w": 20,
-      "h": 20
-    },
-    "Cursor · source in the Universal folder": {
-      "x": 935,
-      "y": 196,
-      "w": 20,
-      "h": 20
-    },
-    "Grok Build · link to the Universal folder": {
-      "x": 951,
-      "y": 196,
-      "w": 20,
-      "h": 20
-    },
-    "algolia-audit+1: Grok Build": {
-      "x": 265,
-      "y": 222,
-      "w": 1136,
-      "h": 32
-    },
-    "Select algolia-audit": {
-      "x": 276,
-      "y": 230,
+      "y": -157,
       "w": 16,
       "h": 16
     },
     "Claude Code · link to the Universal folder": {
       "x": 887,
-      "y": 228,
+      "y": -159,
       "w": 20,
       "h": 20
+    },
+    "Codex · source in the Universal folder": {
+      "x": 903,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 919,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 935,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 951,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "swiftui+1: Grok Build": {
+      "x": 265,
+      "y": -133,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swiftui": {
+      "x": 276,
+      "y": -125,
+      "w": 16,
+      "h": 16
     },
     "Cursor · link to the Universal folder": {
       "x": 951,
-      "y": 228,
+      "y": -127,
       "w": 20,
       "h": 20
     },
-    "algolia-debug+1: Grok Build": {
+    "tailwind+1: Grok Build": {
       "x": 265,
-      "y": 254,
+      "y": -101,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-debug": {
+    "Select tailwind": {
       "x": 276,
-      "y": 262,
+      "y": -93,
       "w": 16,
       "h": 16
     },
-    "OpenCode · link to the Universal folder": {
-      "x": 919,
-      "y": 260,
-      "w": 20,
-      "h": 20
-    },
-    "algolia-migrate+1: Grok Build": {
+    "tauri-debug": {
       "x": 265,
-      "y": 286,
+      "y": -69,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-migrate": {
+    "Select tauri-debug": {
       "x": 276,
-      "y": 294,
-      "w": 16,
-      "h": 16
-    },
-    "algolia-setup+1: Grok Build": {
-      "x": 265,
-      "y": 318,
-      "w": 1136,
-      "h": 32
-    },
-    "Select algolia-setup": {
-      "x": 276,
-      "y": 326,
-      "w": 16,
-      "h": 16
-    },
-    "Codex · link to the Universal folder": {
-      "x": 903,
-      "y": 324,
-      "w": 20,
-      "h": 20
-    },
-    "pi · link to the Universal folder": {
-      "x": 935,
-      "y": 324,
-      "w": 20,
-      "h": 20
-    },
-    "algolia-webhooks+1: Grok Build": {
-      "x": 265,
-      "y": 350,
-      "w": 1136,
-      "h": 32
-    },
-    "Select algolia-webhooks": {
-      "x": 276,
-      "y": 358,
-      "w": 16,
-      "h": 16
-    },
-    "angular-debug+1: Grok Build": {
-      "x": 265,
-      "y": 382,
-      "w": 1136,
-      "h": 32
-    },
-    "Select angular-debug": {
-      "x": 276,
-      "y": 390,
-      "w": 16,
-      "h": 16
-    },
-    "angular-perf+1: Grok Build": {
-      "x": 265,
-      "y": 414,
-      "w": 1136,
-      "h": 32
-    },
-    "Select angular-perf": {
-      "x": 276,
-      "y": 422,
-      "w": 16,
-      "h": 16
-    },
-    "angular-testing+1: Grok Build": {
-      "x": 265,
-      "y": 446,
-      "w": 1136,
-      "h": 32
-    },
-    "Select angular-testing": {
-      "x": 276,
-      "y": 454,
-      "w": 16,
-      "h": 16
-    },
-    "angular-upgrade+1: Grok Build": {
-      "x": 265,
-      "y": 478,
-      "w": 1136,
-      "h": 32
-    },
-    "Select angular-upgrade": {
-      "x": 276,
-      "y": 486,
-      "w": 16,
-      "h": 16
-    },
-    "api-docs+1: Grok Build": {
-      "x": 265,
-      "y": 510,
-      "w": 1136,
-      "h": 32
-    },
-    "Select api-docs": {
-      "x": 276,
-      "y": 518,
-      "w": 16,
-      "h": 16
-    },
-    "astro-debug+1: Grok Build": {
-      "x": 265,
-      "y": 542,
-      "w": 1136,
-      "h": 32
-    },
-    "Select astro-debug": {
-      "x": 276,
-      "y": 550,
-      "w": 16,
-      "h": 16
-    },
-    "astro-perf+1: Grok Build": {
-      "x": 265,
-      "y": 574,
-      "w": 1136,
-      "h": 32
-    },
-    "Select astro-perf": {
-      "x": 276,
-      "y": 582,
-      "w": 16,
-      "h": 16
-    },
-    "astro-review+1: Grok Build": {
-      "x": 265,
-      "y": 606,
-      "w": 1136,
-      "h": 32
-    },
-    "Select astro-review": {
-      "x": 276,
-      "y": 614,
-      "w": 16,
-      "h": 16
-    },
-    "astro-testing": {
-      "x": 265,
-      "y": 638,
-      "w": 1136,
-      "h": 32
-    },
-    "Select astro-testing": {
-      "x": 276,
-      "y": 646,
+      "y": -61,
       "w": 16,
       "h": 16
     },
     "Grok Build · source in the Universal folder": {
       "x": 951,
-      "y": 644,
+      "y": -63,
       "w": 20,
       "h": 20
     },
-    "astro-upgrade+1: Grok Build": {
+    "tauri-patterns+1: Grok Build": {
       "x": 265,
-      "y": 670,
+      "y": -37,
       "w": 1136,
       "h": 32
     },
-    "Select astro-upgrade": {
+    "Select tauri-patterns": {
       "x": 276,
-      "y": 678,
+      "y": -29,
       "w": 16,
       "h": 16
     },
-    "auth-flows+1: Grok Build": {
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": -31,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-perf+1: Grok Build": {
       "x": 265,
-      "y": 702,
+      "y": -5,
       "w": 1136,
       "h": 32
     },
-    "Select auth-flows": {
+    "Select tauri-perf": {
       "x": 276,
-      "y": 710,
+      "y": 3,
       "w": 16,
       "h": 16
     },
-    "auth0-audit+1: Grok Build": {
+    "tauri-setup+1: Grok Build": {
       "x": 265,
-      "y": 734,
+      "y": 27,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-audit": {
+    "Select tauri-setup": {
       "x": 276,
-      "y": 742,
+      "y": 35,
       "w": 16,
       "h": 16
     },
-    "auth0-debug+1: Grok Build": {
+    "tauri-testing+1: Grok Build": {
       "x": 265,
-      "y": 766,
+      "y": 59,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-debug": {
+    "Select tauri-testing": {
       "x": 276,
-      "y": 774,
+      "y": 67,
       "w": 16,
       "h": 16
     },
-    "auth0-migrate+1: Grok Build": {
+    "tauri-upgrade+1: Grok Build": {
       "x": 265,
-      "y": 798,
+      "y": 91,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-migrate": {
+    "Select tauri-upgrade": {
       "x": 276,
-      "y": 806,
+      "y": 99,
       "w": 16,
       "h": 16
     },
-    "auth0-webhooks+1: Grok Build": {
+    "theme-factory+1: Grok Build": {
       "x": 265,
-      "y": 830,
+      "y": 123,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-webhooks": {
+    "Select theme-factory": {
       "x": 276,
-      "y": 838,
+      "y": 131,
       "w": 16,
       "h": 16
     },
-    "bigquery-backup+1: Grok Build": {
+    "twilio-debug": {
       "x": 265,
-      "y": 862,
+      "y": 155,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-backup": {
+    "Select twilio-debug": {
       "x": 276,
-      "y": 870,
+      "y": 163,
       "w": 16,
       "h": 16
     },
-    "bigquery-indexes+1: Grok Build": {
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": 161,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-migrate+1: Grok Build": {
       "x": 265,
-      "y": 894,
+      "y": 187,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-indexes": {
+    "Select twilio-migrate": {
       "x": 276,
-      "y": 902,
+      "y": 195,
       "w": 16,
       "h": 16
     },
-    "bigquery-schema+1: Grok Build": {
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 193,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-setup+1: Grok Build": {
       "x": 265,
-      "y": 926,
+      "y": 219,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-schema": {
+    "Select twilio-setup": {
       "x": 276,
-      "y": 934,
+      "y": 227,
       "w": 16,
       "h": 16
     },
-    "brand-voice+1: Grok Build": {
+    "twilio-webhooks+1: Grok Build": {
       "x": 265,
-      "y": 958,
+      "y": 251,
       "w": 1136,
       "h": 32
     },
-    "Select brand-voice": {
+    "Select twilio-webhooks": {
       "x": 276,
-      "y": 966,
+      "y": 259,
       "w": 16,
       "h": 16
     },
-    "canvas-design+1: Grok Build": {
+    "typescript-errors": {
       "x": 265,
-      "y": 990,
+      "y": 283,
       "w": 1136,
       "h": 32
     },
-    "Select canvas-design": {
+    "Select typescript-errors": {
       "x": 276,
-      "y": 998,
+      "y": 291,
       "w": 16,
       "h": 16
     },
-    "changelog": {
+    "typescript-lint": {
       "x": 265,
-      "y": 1022,
+      "y": 315,
       "w": 1136,
       "h": 32
     },
-    "Select changelog": {
+    "Select typescript-lint": {
       "x": 276,
-      "y": 1030,
+      "y": 323,
       "w": 16,
       "h": 16
     },
-    "clerk-audit+1: Grok Build": {
+    "typescript-perf+1: Grok Build": {
       "x": 265,
-      "y": 1054,
+      "y": 347,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-audit": {
+    "Select typescript-perf": {
       "x": 276,
-      "y": 1062,
+      "y": 355,
       "w": 16,
       "h": 16
     },
-    "clerk-migrate+1: Grok Build": {
+    "typescript-style+1: Grok Build": {
       "x": 265,
-      "y": 1086,
+      "y": 379,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-migrate": {
+    "Select typescript-style": {
       "x": 276,
-      "y": 1094,
+      "y": 387,
       "w": 16,
       "h": 16
     },
-    "clerk-setup+1: Grok Build": {
+    "typescript-testing+1: Grok Build": {
       "x": 265,
-      "y": 1118,
+      "y": 411,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-setup": {
+    "Select typescript-testing": {
       "x": 276,
-      "y": 1126,
+      "y": 419,
+      "w": 16,
+      "h": 16
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 417,
+      "w": 20,
+      "h": 20
+    },
+    "vitest-setup+1: Grok Build": {
+      "x": 265,
+      "y": 443,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vitest-setup": {
+      "x": 276,
+      "y": 451,
+      "w": 16,
+      "h": 16
+    },
+    "vue-debug+1: Grok Build": {
+      "x": 265,
+      "y": 475,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-debug": {
+      "x": 276,
+      "y": 483,
+      "w": 16,
+      "h": 16
+    },
+    "vue-patterns+1: Grok Build": {
+      "x": 265,
+      "y": 507,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-patterns": {
+      "x": 276,
+      "y": 515,
+      "w": 16,
+      "h": 16
+    },
+    "vue-perf+1: Grok Build": {
+      "x": 265,
+      "y": 539,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-perf": {
+      "x": 276,
+      "y": 547,
+      "w": 16,
+      "h": 16
+    },
+    "vue-setup": {
+      "x": 265,
+      "y": 571,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-setup": {
+      "x": 276,
+      "y": 579,
+      "w": 16,
+      "h": 16
+    },
+    "vue-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 603,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-upgrade": {
+      "x": 276,
+      "y": 611,
+      "w": 16,
+      "h": 16
+    },
+    "webapp-testing+1: Grok Build": {
+      "x": 265,
+      "y": 635,
+      "w": 1136,
+      "h": 32
+    },
+    "Select webapp-testing": {
+      "x": 276,
+      "y": 643,
+      "w": 16,
+      "h": 16
+    },
+    "writing-skills+1: Grok Build": {
+      "x": 265,
+      "y": 667,
+      "w": 1136,
+      "h": 32
+    },
+    "Select writing-skills": {
+      "x": 276,
+      "y": 675,
+      "w": 16,
+      "h": 16
+    },
+    "zig-docs": {
+      "x": 265,
+      "y": 699,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-docs": {
+      "x": 276,
+      "y": 707,
+      "w": 16,
+      "h": 16
+    },
+    "zig-errors+1: Grok Build": {
+      "x": 265,
+      "y": 731,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-errors": {
+      "x": 276,
+      "y": 739,
+      "w": 16,
+      "h": 16
+    },
+    "zig-perf+1: Grok Build": {
+      "x": 265,
+      "y": 763,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-perf": {
+      "x": 276,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style+1: Grok Build": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing+1: Grok Build": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
       "w": 16,
       "h": 16
     },
     "zod-schemas+1: Grok Build": {
       "x": 265,
-      "y": 10302,
+      "y": 859,
       "w": 1136,
       "h": 32
     },
     "Select zod-schemas": {
       "x": 276,
-      "y": 10310,
+      "y": 867,
       "w": 16,
       "h": 16
     },
@@ -2605,6 +2629,18 @@
       "y": 839,
       "w": 482,
       "h": 36
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
     },
     "home-lead": {
       "x": 241,
@@ -2760,397 +2796,421 @@
     },
     "Not used in 30 days": {
       "x": 265,
-      "y": 118,
+      "y": -9325,
       "w": 151,
       "h": 24
     },
     "Clear all": {
       "x": 422,
-      "y": 118,
+      "y": -9325,
       "w": 65,
       "h": 24
     },
     "Healthy0": {
       "x": 265,
-      "y": 162,
+      "y": 98,
       "w": 1136,
       "h": 28
     },
     "Healthy, 0 skills": {
       "x": 277,
-      "y": 162,
+      "y": 98,
       "w": 1112,
       "h": 28
     },
-    "a11y-audit—Parked": {
+    "swift-testing—Parked": {
       "x": 265,
-      "y": 190,
+      "y": -165,
       "w": 1136,
       "h": 32
     },
-    "Select a11y-audit": {
+    "Select swift-testing": {
       "x": 276,
-      "y": 198,
+      "y": -157,
       "w": 16,
       "h": 16
     },
-    "algolia-audit—Parked": {
+    "swiftui—Parked": {
       "x": 265,
-      "y": 222,
+      "y": -133,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-audit": {
+    "Select swiftui": {
       "x": 276,
-      "y": 230,
+      "y": -125,
       "w": 16,
       "h": 16
     },
-    "algolia-debug—Parked": {
+    "tailwind—Parked": {
       "x": 265,
-      "y": 254,
+      "y": -101,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-debug": {
+    "Select tailwind": {
       "x": 276,
-      "y": 262,
+      "y": -93,
       "w": 16,
       "h": 16
     },
-    "algolia-migrate—Parked": {
+    "tauri-debug—Parked": {
       "x": 265,
-      "y": 286,
+      "y": -69,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-migrate": {
+    "Select tauri-debug": {
       "x": 276,
-      "y": 294,
+      "y": -61,
       "w": 16,
       "h": 16
     },
-    "algolia-setup—Parked": {
+    "tauri-patterns—Parked": {
       "x": 265,
-      "y": 318,
+      "y": -37,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-setup": {
+    "Select tauri-patterns": {
       "x": 276,
-      "y": 326,
+      "y": -29,
       "w": 16,
       "h": 16
     },
-    "algolia-webhooks—Parked": {
+    "tauri-perf—Parked": {
       "x": 265,
-      "y": 350,
+      "y": -5,
       "w": 1136,
       "h": 32
     },
-    "Select algolia-webhooks": {
+    "Select tauri-perf": {
       "x": 276,
-      "y": 358,
+      "y": 3,
       "w": 16,
       "h": 16
     },
-    "angular-debug—Parked": {
+    "tauri-setup—Parked": {
       "x": 265,
-      "y": 382,
+      "y": 27,
       "w": 1136,
       "h": 32
     },
-    "Select angular-debug": {
+    "Select tauri-setup": {
       "x": 276,
-      "y": 390,
+      "y": 35,
       "w": 16,
       "h": 16
     },
-    "angular-perf—Parked": {
+    "tauri-testing—Parked": {
       "x": 265,
-      "y": 414,
+      "y": 59,
       "w": 1136,
       "h": 32
     },
-    "Select angular-perf": {
+    "Select tauri-testing": {
       "x": 276,
-      "y": 422,
+      "y": 67,
       "w": 16,
       "h": 16
     },
-    "angular-testing—Parked": {
+    "tauri-upgrade—Parked": {
       "x": 265,
-      "y": 446,
+      "y": 91,
       "w": 1136,
       "h": 32
     },
-    "Select angular-testing": {
+    "Select tauri-upgrade": {
       "x": 276,
-      "y": 454,
+      "y": 99,
       "w": 16,
       "h": 16
     },
-    "angular-upgrade—Parked": {
+    "theme-factory—Parked": {
       "x": 265,
-      "y": 478,
+      "y": 123,
       "w": 1136,
       "h": 32
     },
-    "Select angular-upgrade": {
+    "Select theme-factory": {
       "x": 276,
-      "y": 486,
+      "y": 131,
       "w": 16,
       "h": 16
     },
-    "api-docs—Parked": {
+    "twilio-debug—Parked": {
       "x": 265,
-      "y": 510,
+      "y": 155,
       "w": 1136,
       "h": 32
     },
-    "Select api-docs": {
+    "Select twilio-debug": {
       "x": 276,
-      "y": 518,
+      "y": 163,
       "w": 16,
       "h": 16
     },
-    "astro-debug—Parked": {
+    "twilio-migrate—Parked": {
       "x": 265,
-      "y": 542,
+      "y": 187,
       "w": 1136,
       "h": 32
     },
-    "Select astro-debug": {
+    "Select twilio-migrate": {
       "x": 276,
-      "y": 550,
+      "y": 195,
       "w": 16,
       "h": 16
     },
-    "astro-perf—Parked": {
+    "twilio-setup—Parked": {
       "x": 265,
-      "y": 574,
+      "y": 219,
       "w": 1136,
       "h": 32
     },
-    "Select astro-perf": {
+    "Select twilio-setup": {
       "x": 276,
-      "y": 582,
+      "y": 227,
       "w": 16,
       "h": 16
     },
-    "astro-review—Parked": {
+    "twilio-webhooks—Parked": {
       "x": 265,
-      "y": 606,
+      "y": 251,
       "w": 1136,
       "h": 32
     },
-    "Select astro-review": {
+    "Select twilio-webhooks": {
       "x": 276,
-      "y": 614,
+      "y": 259,
       "w": 16,
       "h": 16
     },
-    "astro-testing—Parked": {
+    "typescript-errors—Parked": {
       "x": 265,
-      "y": 638,
+      "y": 283,
       "w": 1136,
       "h": 32
     },
-    "Select astro-testing": {
+    "Select typescript-errors": {
       "x": 276,
-      "y": 646,
+      "y": 291,
       "w": 16,
       "h": 16
     },
-    "astro-upgrade—Parked": {
+    "typescript-lint—Parked": {
       "x": 265,
-      "y": 670,
+      "y": 315,
       "w": 1136,
       "h": 32
     },
-    "Select astro-upgrade": {
+    "Select typescript-lint": {
       "x": 276,
-      "y": 678,
+      "y": 323,
       "w": 16,
       "h": 16
     },
-    "auth-flows—Parked": {
+    "typescript-perf—Parked": {
       "x": 265,
-      "y": 702,
+      "y": 347,
       "w": 1136,
       "h": 32
     },
-    "Select auth-flows": {
+    "Select typescript-perf": {
       "x": 276,
-      "y": 710,
+      "y": 355,
       "w": 16,
       "h": 16
     },
-    "auth0-audit—Parked": {
+    "typescript-style—Parked": {
       "x": 265,
-      "y": 734,
+      "y": 379,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-audit": {
+    "Select typescript-style": {
       "x": 276,
-      "y": 742,
+      "y": 387,
       "w": 16,
       "h": 16
     },
-    "auth0-debug—Parked": {
+    "typescript-testing—Parked": {
       "x": 265,
-      "y": 766,
+      "y": 411,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-debug": {
+    "Select typescript-testing": {
       "x": 276,
-      "y": 774,
+      "y": 419,
       "w": 16,
       "h": 16
     },
-    "auth0-migrate—Parked": {
+    "vitest-setup—Parked": {
       "x": 265,
-      "y": 798,
+      "y": 443,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-migrate": {
+    "Select vitest-setup": {
       "x": 276,
-      "y": 806,
+      "y": 451,
       "w": 16,
       "h": 16
     },
-    "auth0-webhooks—Parked": {
+    "vue-debug—Parked": {
       "x": 265,
-      "y": 830,
+      "y": 475,
       "w": 1136,
       "h": 32
     },
-    "Select auth0-webhooks": {
+    "Select vue-debug": {
       "x": 276,
-      "y": 838,
+      "y": 483,
       "w": 16,
       "h": 16
     },
-    "bigquery-backup—Parked": {
+    "vue-patterns—Parked": {
       "x": 265,
-      "y": 862,
+      "y": 507,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-backup": {
+    "Select vue-patterns": {
       "x": 276,
-      "y": 870,
+      "y": 515,
       "w": 16,
       "h": 16
     },
-    "bigquery-indexes—Parked": {
+    "vue-perf—Parked": {
       "x": 265,
-      "y": 894,
+      "y": 539,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-indexes": {
+    "Select vue-perf": {
       "x": 276,
-      "y": 902,
+      "y": 547,
       "w": 16,
       "h": 16
     },
-    "bigquery-schema—Parked": {
+    "vue-setup—Parked": {
       "x": 265,
-      "y": 926,
+      "y": 571,
       "w": 1136,
       "h": 32
     },
-    "Select bigquery-schema": {
+    "Select vue-setup": {
       "x": 276,
-      "y": 934,
+      "y": 579,
       "w": 16,
       "h": 16
     },
-    "brand-voice—Parked": {
+    "vue-upgrade—Parked": {
       "x": 265,
-      "y": 958,
+      "y": 603,
       "w": 1136,
       "h": 32
     },
-    "Select brand-voice": {
+    "Select vue-upgrade": {
       "x": 276,
-      "y": 966,
+      "y": 611,
       "w": 16,
       "h": 16
     },
-    "canvas-design—Parked": {
+    "webapp-testing—Parked": {
       "x": 265,
-      "y": 990,
+      "y": 635,
       "w": 1136,
       "h": 32
     },
-    "Select canvas-design": {
+    "Select webapp-testing": {
       "x": 276,
-      "y": 998,
+      "y": 643,
       "w": 16,
       "h": 16
     },
-    "changelog—Parked": {
+    "writing-skills—Parked": {
       "x": 265,
-      "y": 1022,
+      "y": 667,
       "w": 1136,
       "h": 32
     },
-    "Select changelog": {
+    "Select writing-skills": {
       "x": 276,
-      "y": 1030,
+      "y": 675,
       "w": 16,
       "h": 16
     },
-    "clerk-audit—Parked": {
+    "zig-docs—Parked": {
       "x": 265,
-      "y": 1054,
+      "y": 699,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-audit": {
+    "Select zig-docs": {
       "x": 276,
-      "y": 1062,
+      "y": 707,
       "w": 16,
       "h": 16
     },
-    "clerk-migrate—Parked": {
+    "zig-errors—Parked": {
       "x": 265,
-      "y": 1086,
+      "y": 731,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-migrate": {
+    "Select zig-errors": {
       "x": 276,
-      "y": 1094,
+      "y": 739,
       "w": 16,
       "h": 16
     },
-    "clerk-setup—Parked": {
+    "zig-perf—Parked": {
       "x": 265,
-      "y": 1118,
+      "y": 763,
       "w": 1136,
       "h": 32
     },
-    "Select clerk-setup": {
+    "Select zig-perf": {
       "x": 276,
-      "y": 1126,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style—Parked": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing—Parked": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
       "w": 16,
       "h": 16
     },
     "zod-schemas—Parked": {
       "x": 265,
-      "y": 10302,
+      "y": 859,
       "w": 1136,
       "h": 32
     },
     "Select zod-schemas": {
       "x": 276,
-      "y": 10310,
+      "y": 867,
       "w": 16,
       "h": 16
     },
@@ -3165,6 +3225,18 @@
       "y": 818,
       "w": 356,
       "h": 58
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
     },
     "home-lead": {
       "x": 241,
@@ -3757,6 +3829,18 @@
       "h": 32
     },
     "Select clerk-setup": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
       "x": 276,
       "y": 1126,
       "w": 16,
@@ -5090,7 +5174,7 @@
       "w": 180,
       "h": 24
     },
-    "Full description 166, Name only 250": {
+    "Full description 165, Name only 262": {
       "x": 282,
       "y": 218,
       "w": 1102,
@@ -5108,10 +5192,10 @@
       "w": 118,
       "h": 28
     },
-    "Don’t fit · 250": {
+    "Don’t fit · 262": {
       "x": 265,
       "y": 467,
-      "w": 105,
+      "w": 104,
       "h": 24
     },
     "Copy agent prompt": {
@@ -5126,55 +5210,55 @@
       "w": 1136,
       "h": 289
     },
-    "rust-lint": {
+    "express-review": {
       "x": 255,
       "y": 510,
       "w": 974,
       "h": 28
     },
-    "nextjs-review": {
+    "solid-review": {
       "x": 255,
       "y": 546,
       "w": 974,
       "h": 28
     },
-    "cpp-review": {
+    "redis-queries": {
       "x": 255,
       "y": 582,
       "w": 974,
       "h": 28
     },
-    "expo-upgrade": {
+    "phoenix-testing": {
       "x": 255,
       "y": 618,
       "w": 974,
       "h": 28
     },
-    "aws-costs": {
+    "rust-lint": {
       "x": 255,
       "y": 654,
       "w": 974,
       "h": 28
     },
-    "redis-indexes": {
+    "nextjs-review": {
       "x": 255,
       "y": 690,
       "w": 974,
       "h": 28
     },
-    "docker-costs": {
+    "cpp-review": {
       "x": 255,
       "y": 726,
       "w": 974,
       "h": 28
     },
-    "remix-debug": {
+    "expo-upgrade": {
       "x": 255,
       "y": 762,
       "w": 974,
       "h": 28
     },
-    "Show all 250": {
+    "Show all 262": {
       "x": 255,
       "y": 798,
       "w": 100,
@@ -5192,112 +5276,112 @@
       "w": 1110,
       "h": 800
     },
-    "postgres-schema": {
+    "sendgrid-migrate": {
       "x": 278,
-      "y": 1221,
+      "y": 997,
       "w": 1110,
       "h": 32
     },
-    "vercel-review": {
+    "electron-testing": {
       "x": 278,
-      "y": 1253,
+      "y": 1093,
       "w": 1110,
       "h": 32
     },
-    "phoenix-upgrade": {
+    "aws-costs": {
       "x": 278,
       "y": 1285,
       "w": 1110,
       "h": 32
     },
-    "swift-testing": {
+    "redis-indexes": {
       "x": 278,
       "y": 1317,
       "w": 1110,
       "h": 32
     },
-    "astro-review": {
+    "docker-costs": {
       "x": 278,
       "y": 1349,
       "w": 1110,
       "h": 32
     },
-    "mongo-indexes": {
+    "remix-debug": {
       "x": 278,
       "y": 1381,
       "w": 1110,
       "h": 32
     },
-    "vue-testing": {
+    "postgres-schema": {
       "x": 278,
       "y": 1413,
       "w": 1110,
       "h": 32
     },
-    "typescript-perf": {
+    "vercel-review": {
       "x": 278,
       "y": 1445,
       "w": 1110,
       "h": 32
     },
-    "algolia-webhooks": {
+    "phoenix-upgrade": {
       "x": 278,
       "y": 1477,
       "w": 1110,
       "h": 32
     },
-    "electron-setup": {
+    "swift-testing": {
       "x": 278,
       "y": 1509,
       "w": 1110,
       "h": 32
     },
-    "auth0-migrate": {
+    "astro-review": {
       "x": 278,
       "y": 1541,
       "w": 1110,
       "h": 32
     },
-    "spring-setup": {
+    "mongo-indexes": {
       "x": 278,
       "y": 1573,
       "w": 1110,
       "h": 32
     },
-    "astro-setup": {
+    "vue-testing": {
       "x": 278,
       "y": 1605,
       "w": 1110,
       "h": 32
     },
-    "clerk-debug": {
+    "typescript-perf": {
       "x": 278,
       "y": 1637,
       "w": 1110,
       "h": 32
     },
-    "launchdarkly-audit": {
+    "algolia-webhooks": {
       "x": 278,
       "y": 1669,
       "w": 1110,
       "h": 32
     },
-    "nuxt-patterns": {
+    "electron-setup": {
       "x": 278,
       "y": 1701,
       "w": 1110,
       "h": 32
     },
-    "snowflake-review": {
+    "auth0-migrate": {
       "x": 278,
       "y": 1733,
       "w": 1110,
       "h": 32
     },
-    "Show more (25 of 416)": {
+    "Show more (25 of 427)": {
       "x": 278,
       "y": 1765,
-      "w": 161,
+      "w": 162,
       "h": 28
     },
     "Compare": {
@@ -5312,10 +5396,10 @@
       "w": 83,
       "h": 32
     },
-    "Show more (10 of 98)": {
+    "Show more (10 of 87)": {
       "x": 278,
       "y": 1603,
-      "w": 154,
+      "w": 153,
       "h": 28
     },
     "listing-summary": {
@@ -6799,6 +6883,1716 @@
       "y": 415,
       "w": 456,
       "h": 295
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "launch-packs-after": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Check upstream": {
+      "x": 1039,
+      "y": 17,
+      "w": 136,
+      "h": 28
+    },
+    "Update all": {
+      "x": 1181,
+      "y": 17,
+      "w": 80,
+      "h": 28
+    },
+    "Add from a repo": {
+      "x": 1267,
+      "y": 17,
+      "w": 134,
+      "h": 28
+    },
+    "skills.sh 5": {
+      "x": 265,
+      "y": 76,
+      "w": 79,
+      "h": 24
+    },
+    "skills.sh": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 160
+    },
+    "community/skills": {
+      "x": 265,
+      "y": 114,
+      "w": 1136,
+      "h": 32
+    },
+    "Update": {
+      "x": 1262,
+      "y": 116,
+      "w": 63,
+      "h": 28
+    },
+    "Remove": {
+      "x": 1330,
+      "y": 116,
+      "w": 67,
+      "h": 28
+    },
+    "skillhub/databases": {
+      "x": 265,
+      "y": 146,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/frameworks": {
+      "x": 265,
+      "y": 178,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/languages": {
+      "x": 265,
+      "y": 210,
+      "w": 1136,
+      "h": 32
+    },
+    "skillhub/services": {
+      "x": 265,
+      "y": 242,
+      "w": 1136,
+      "h": 32
+    },
+    "dotagents 29": {
+      "x": 265,
+      "y": 308,
+      "w": 105,
+      "h": 24
+    },
+    "dotagents": {
+      "x": 265,
+      "y": 346,
+      "w": 1136,
+      "h": 928
+    },
+    "anthropics/skills": {
+      "x": 265,
+      "y": 346,
+      "w": 1136,
+      "h": 32
+    },
+    "changesets/changesets": {
+      "x": 265,
+      "y": 378,
+      "w": 1136,
+      "h": 32
+    },
+    "conventional-changelog/commitlint": {
+      "x": 265,
+      "y": 410,
+      "w": 1136,
+      "h": 32
+    },
+    "dependabot/dependabot-core": {
+      "x": 265,
+      "y": 442,
+      "w": 1136,
+      "h": 32
+    },
+    "docker/buildx": {
+      "x": 265,
+      "y": 474,
+      "w": 1136,
+      "h": 32
+    },
+    "eslint/eslint": {
+      "x": 265,
+      "y": 506,
+      "w": 1136,
+      "h": 32
+    },
+    "figma/plugin-samples": {
+      "x": 265,
+      "y": 538,
+      "w": 1136,
+      "h": 32
+    },
+    "getsentry/skills": {
+      "x": 265,
+      "y": 570,
+      "w": 1136,
+      "h": 32
+    },
+    "google/sre-workbook": {
+      "x": 265,
+      "y": 602,
+      "w": 1136,
+      "h": 32
+    },
+    "grafana/k6": {
+      "x": 265,
+      "y": 634,
+      "w": 1136,
+      "h": 32
+    },
+    "graphql/graphql-js": {
+      "x": 265,
+      "y": 666,
+      "w": 1136,
+      "h": 32
+    },
+    "hashicorp/terraform": {
+      "x": 265,
+      "y": 698,
+      "w": 1136,
+      "h": 32
+    },
+    "kubernetes/kubectl": {
+      "x": 265,
+      "y": 730,
+      "w": 1136,
+      "h": 32
+    },
+    "launchdarkly/ldcli": {
+      "x": 265,
+      "y": 762,
+      "w": 1136,
+      "h": 32
+    },
+    "modelcontextprotocol/servers": {
+      "x": 265,
+      "y": 794,
+      "w": 1136,
+      "h": 32
+    },
+    "openai/codex": {
+      "x": 265,
+      "y": 826,
+      "w": 1136,
+      "h": 32
+    },
+    "openapi-generator/openapi-generator": {
+      "x": 265,
+      "y": 858,
+      "w": 1136,
+      "h": 32
+    },
+    "othneildrew/best-readme-template": {
+      "x": 265,
+      "y": 890,
+      "w": 1136,
+      "h": 32
+    },
+    "planetscale/cli": {
+      "x": 265,
+      "y": 922,
+      "w": 1136,
+      "h": 32
+    },
+    "prisma/prisma": {
+      "x": 265,
+      "y": 954,
+      "w": 1136,
+      "h": 32
+    },
+    "renovatebot/renovate": {
+      "x": 265,
+      "y": 986,
+      "w": 1136,
+      "h": 32
+    },
+    "robfig/cron": {
+      "x": 265,
+      "y": 1018,
+      "w": 1136,
+      "h": 32
+    },
+    "stoplightio/spectral": {
+      "x": 265,
+      "y": 1050,
+      "w": 1136,
+      "h": 32
+    },
+    "storybookjs/storybook": {
+      "x": 265,
+      "y": 1082,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel-labs/agent-browser": {
+      "x": 265,
+      "y": 1114,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/ai": {
+      "x": 265,
+      "y": 1146,
+      "w": 1136,
+      "h": 32
+    },
+    "vercel/turborepo": {
+      "x": 265,
+      "y": 1178,
+      "w": 1136,
+      "h": 32
+    },
+    "vitest-dev/vitest": {
+      "x": 265,
+      "y": 1210,
+      "w": 1136,
+      "h": 32
+    },
+    "webpack/webpack": {
+      "x": 265,
+      "y": 1242,
+      "w": 1136,
+      "h": 32
+    },
+    "Plugins 2": {
+      "x": 265,
+      "y": 1308,
+      "w": 74,
+      "h": 24
+    },
+    "Plugins": {
+      "x": 265,
+      "y": 1346,
+      "w": 1136,
+      "h": 64
+    },
+    "changelog-formatter@community-plugins": {
+      "x": 265,
+      "y": 1346,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update changelog-formatter@community-plugins": {
+      "x": 1220,
+      "y": 1348,
+      "w": 177,
+      "h": 28
+    },
+    "git-worktree-helper@anthropic-plugins": {
+      "x": 265,
+      "y": 1378,
+      "w": 1136,
+      "h": 32
+    },
+    "Copy update command: claude plugin update git-worktree-helper@anthropic-plugins": {
+      "x": 1220,
+      "y": 1380,
+      "w": 177,
+      "h": 28
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-first-checked": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": 118,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": 118,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 162,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 162,
+      "w": 1112,
+      "h": 28
+    },
+    "a11y-audit": {
+      "x": 265,
+      "y": 190,
+      "w": 1136,
+      "h": 32
+    },
+    "Select a11y-audit": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · source in the Universal folder": {
+      "x": 887,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 903,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 919,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 935,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": 196,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-audit+1: Grok Build": {
+      "x": 265,
+      "y": 222,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-audit": {
+      "x": 276,
+      "y": 230,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": 228,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-debug+1: Grok Build": {
+      "x": 265,
+      "y": 254,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-debug": {
+      "x": 276,
+      "y": 262,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 260,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 286,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-migrate": {
+      "x": 276,
+      "y": 294,
+      "w": 16,
+      "h": 16
+    },
+    "algolia-setup+1: Grok Build": {
+      "x": 265,
+      "y": 318,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-setup": {
+      "x": 276,
+      "y": 326,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 324,
+      "w": 20,
+      "h": 20
+    },
+    "algolia-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 350,
+      "w": 1136,
+      "h": 32
+    },
+    "Select algolia-webhooks": {
+      "x": 276,
+      "y": 358,
+      "w": 16,
+      "h": 16
+    },
+    "angular-debug+1: Grok Build": {
+      "x": 265,
+      "y": 382,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-debug": {
+      "x": 276,
+      "y": 390,
+      "w": 16,
+      "h": 16
+    },
+    "angular-perf+1: Grok Build": {
+      "x": 265,
+      "y": 414,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-perf": {
+      "x": 276,
+      "y": 422,
+      "w": 16,
+      "h": 16
+    },
+    "angular-testing+1: Grok Build": {
+      "x": 265,
+      "y": 446,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-testing": {
+      "x": 276,
+      "y": 454,
+      "w": 16,
+      "h": 16
+    },
+    "angular-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 478,
+      "w": 1136,
+      "h": 32
+    },
+    "Select angular-upgrade": {
+      "x": 276,
+      "y": 486,
+      "w": 16,
+      "h": 16
+    },
+    "api-docs+1: Grok Build": {
+      "x": 265,
+      "y": 510,
+      "w": 1136,
+      "h": 32
+    },
+    "Select api-docs": {
+      "x": 276,
+      "y": 518,
+      "w": 16,
+      "h": 16
+    },
+    "astro-debug+1: Grok Build": {
+      "x": 265,
+      "y": 542,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-debug": {
+      "x": 276,
+      "y": 550,
+      "w": 16,
+      "h": 16
+    },
+    "astro-perf+1: Grok Build": {
+      "x": 265,
+      "y": 574,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-perf": {
+      "x": 276,
+      "y": 582,
+      "w": 16,
+      "h": 16
+    },
+    "astro-review+1: Grok Build": {
+      "x": 265,
+      "y": 606,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-review": {
+      "x": 276,
+      "y": 614,
+      "w": 16,
+      "h": 16
+    },
+    "astro-testing": {
+      "x": 265,
+      "y": 638,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-testing": {
+      "x": 276,
+      "y": 646,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": 644,
+      "w": 20,
+      "h": 20
+    },
+    "astro-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 670,
+      "w": 1136,
+      "h": 32
+    },
+    "Select astro-upgrade": {
+      "x": 276,
+      "y": 678,
+      "w": 16,
+      "h": 16
+    },
+    "auth-flows+1: Grok Build": {
+      "x": 265,
+      "y": 702,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth-flows": {
+      "x": 276,
+      "y": 710,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-audit+1: Grok Build": {
+      "x": 265,
+      "y": 734,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-audit": {
+      "x": 276,
+      "y": 742,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-debug+1: Grok Build": {
+      "x": 265,
+      "y": 766,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-debug": {
+      "x": 276,
+      "y": 774,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 798,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-migrate": {
+      "x": 276,
+      "y": 806,
+      "w": 16,
+      "h": 16
+    },
+    "auth0-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 830,
+      "w": 1136,
+      "h": 32
+    },
+    "Select auth0-webhooks": {
+      "x": 276,
+      "y": 838,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-backup+1: Grok Build": {
+      "x": 265,
+      "y": 862,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-backup": {
+      "x": 276,
+      "y": 870,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-indexes+1: Grok Build": {
+      "x": 265,
+      "y": 894,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-indexes": {
+      "x": 276,
+      "y": 902,
+      "w": 16,
+      "h": 16
+    },
+    "bigquery-schema+1: Grok Build": {
+      "x": 265,
+      "y": 926,
+      "w": 1136,
+      "h": 32
+    },
+    "Select bigquery-schema": {
+      "x": 276,
+      "y": 934,
+      "w": 16,
+      "h": 16
+    },
+    "brand-voice+1: Grok Build": {
+      "x": 265,
+      "y": 958,
+      "w": 1136,
+      "h": 32
+    },
+    "Select brand-voice": {
+      "x": 276,
+      "y": 966,
+      "w": 16,
+      "h": 16
+    },
+    "canvas-design+1: Grok Build": {
+      "x": 265,
+      "y": 990,
+      "w": 1136,
+      "h": 32
+    },
+    "Select canvas-design": {
+      "x": 276,
+      "y": 998,
+      "w": 16,
+      "h": 16
+    },
+    "changelog": {
+      "x": 265,
+      "y": 1022,
+      "w": 1136,
+      "h": 32
+    },
+    "Select changelog": {
+      "x": 276,
+      "y": 1030,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-audit+1: Grok Build": {
+      "x": 265,
+      "y": 1054,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-audit": {
+      "x": 276,
+      "y": 1062,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 1086,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-migrate": {
+      "x": 276,
+      "y": 1094,
+      "w": 16,
+      "h": 16
+    },
+    "clerk-setup+1: Grok Build": {
+      "x": 265,
+      "y": 1118,
+      "w": 1136,
+      "h": 32
+    },
+    "Select clerk-setup": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "Open": {
+      "x": 667,
+      "y": 843,
+      "w": 51,
+      "h": 28
+    },
+    "Park": {
+      "x": 724,
+      "y": 843,
+      "w": 45,
+      "h": 28
+    },
+    "Set invocation on 1 skills": {
+      "x": 776,
+      "y": 843,
+      "w": 92,
+      "h": 28
+    },
+    "Pack": {
+      "x": 874,
+      "y": 843,
+      "w": 48,
+      "h": 28
+    },
+    "Remove": {
+      "x": 927,
+      "y": 843,
+      "w": 67,
+      "h": 28
+    },
+    "Cancel": {
+      "x": 1011,
+      "y": 843,
+      "w": 64,
+      "h": 28
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": 198,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 1126,
+      "w": 16,
+      "h": 16
+    },
+    "home-lead": {
+      "x": 241,
+      "y": 9,
+      "w": 1190,
+      "h": 882
+    }
+  },
+  "park-scrolled": {
+    "Search": {
+      "x": 184,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Add skill": {
+      "x": 210,
+      "y": 19,
+      "w": 24,
+      "h": 24
+    },
+    "Home": {
+      "x": 8,
+      "y": 63,
+      "w": 224,
+      "h": 26
+    },
+    "Skills433": {
+      "x": 8,
+      "y": 90,
+      "w": 224,
+      "h": 26
+    },
+    "Plugins2": {
+      "x": 8,
+      "y": 117,
+      "w": 224,
+      "h": 26
+    },
+    "Packs": {
+      "x": 8,
+      "y": 144,
+      "w": 224,
+      "h": 26
+    },
+    "Agents": {
+      "x": 8,
+      "y": 171,
+      "w": 224,
+      "h": 26
+    },
+    "Activity": {
+      "x": 8,
+      "y": 198,
+      "w": 224,
+      "h": 26
+    },
+    "Sync installed skills": {
+      "x": 8,
+      "y": 870,
+      "w": 61,
+      "h": 24
+    },
+    "Learn": {
+      "x": 156,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Settings": {
+      "x": 182,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Switch to light theme": {
+      "x": 208,
+      "y": 870,
+      "w": 24,
+      "h": 24
+    },
+    "Skills": {
+      "x": 265,
+      "y": 19,
+      "w": 40,
+      "h": 24
+    },
+    "Filter skills": {
+      "x": 265,
+      "y": 59,
+      "w": 192,
+      "h": 28
+    },
+    "Scope": {
+      "x": 465,
+      "y": 59,
+      "w": 182,
+      "h": 28
+    },
+    "All": {
+      "x": 466,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Global": {
+      "x": 502,
+      "y": 60,
+      "w": 61,
+      "h": 26
+    },
+    "Project: Project": {
+      "x": 563,
+      "y": 59,
+      "w": 84,
+      "h": 28
+    },
+    "Filter, 0 active": {
+      "x": 655,
+      "y": 59,
+      "w": 72,
+      "h": 28
+    },
+    "Sort": {
+      "x": 1203,
+      "y": 57,
+      "w": 115,
+      "h": 32
+    },
+    "View": {
+      "x": 1326,
+      "y": 59,
+      "w": 75,
+      "h": 28
+    },
+    "List view": {
+      "x": 1327,
+      "y": 60,
+      "w": 36,
+      "h": 26
+    },
+    "Coverage matrix view": {
+      "x": 1363,
+      "y": 60,
+      "w": 37,
+      "h": 26
+    },
+    "Not used in 30 days": {
+      "x": 265,
+      "y": -9325,
+      "w": 151,
+      "h": 24
+    },
+    "Clear all": {
+      "x": 422,
+      "y": -9325,
+      "w": 65,
+      "h": 24
+    },
+    "Healthy317": {
+      "x": 265,
+      "y": 98,
+      "w": 1136,
+      "h": 28
+    },
+    "Healthy, 317 skills": {
+      "x": 277,
+      "y": 98,
+      "w": 1112,
+      "h": 28
+    },
+    "a11y-audit": {
+      "x": 265,
+      "y": -9253,
+      "w": 1136,
+      "h": 32
+    },
+    "Select a11y-audit": {
+      "x": 276,
+      "y": -9245,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · source in the Universal folder": {
+      "x": 887,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "OpenCode · source in the Universal folder": {
+      "x": 903,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "pi · source in the Universal folder": {
+      "x": 919,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "Cursor · source in the Universal folder": {
+      "x": 935,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "Grok Build · link to the Universal folder": {
+      "x": 951,
+      "y": -9247,
+      "w": 20,
+      "h": 20
+    },
+    "swift-testing+1: Grok Build": {
+      "x": 265,
+      "y": -165,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swift-testing": {
+      "x": 276,
+      "y": -157,
+      "w": 16,
+      "h": 16
+    },
+    "Claude Code · link to the Universal folder": {
+      "x": 887,
+      "y": -159,
+      "w": 20,
+      "h": 20
+    },
+    "swiftui+1: Grok Build": {
+      "x": 265,
+      "y": -133,
+      "w": 1136,
+      "h": 32
+    },
+    "Select swiftui": {
+      "x": 276,
+      "y": -125,
+      "w": 16,
+      "h": 16
+    },
+    "Cursor · link to the Universal folder": {
+      "x": 951,
+      "y": -127,
+      "w": 20,
+      "h": 20
+    },
+    "tailwind+1: Grok Build": {
+      "x": 265,
+      "y": -101,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tailwind": {
+      "x": 276,
+      "y": -93,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-debug": {
+      "x": 265,
+      "y": -69,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-debug": {
+      "x": 276,
+      "y": -61,
+      "w": 16,
+      "h": 16
+    },
+    "Grok Build · source in the Universal folder": {
+      "x": 951,
+      "y": -63,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-patterns+1: Grok Build": {
+      "x": 265,
+      "y": -37,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-patterns": {
+      "x": 276,
+      "y": -29,
+      "w": 16,
+      "h": 16
+    },
+    "Codex · link to the Universal folder": {
+      "x": 903,
+      "y": -31,
+      "w": 20,
+      "h": 20
+    },
+    "tauri-perf+1: Grok Build": {
+      "x": 265,
+      "y": -5,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-perf": {
+      "x": 276,
+      "y": 3,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-setup+1: Grok Build": {
+      "x": 265,
+      "y": 27,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-setup": {
+      "x": 276,
+      "y": 35,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-testing+1: Grok Build": {
+      "x": 265,
+      "y": 59,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-testing": {
+      "x": 276,
+      "y": 67,
+      "w": 16,
+      "h": 16
+    },
+    "tauri-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 91,
+      "w": 1136,
+      "h": 32
+    },
+    "Select tauri-upgrade": {
+      "x": 276,
+      "y": 99,
+      "w": 16,
+      "h": 16
+    },
+    "theme-factory+1: Grok Build": {
+      "x": 265,
+      "y": 123,
+      "w": 1136,
+      "h": 32
+    },
+    "Select theme-factory": {
+      "x": 276,
+      "y": 131,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-debug": {
+      "x": 265,
+      "y": 155,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-debug": {
+      "x": 276,
+      "y": 163,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-migrate+1: Grok Build": {
+      "x": 265,
+      "y": 187,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-migrate": {
+      "x": 276,
+      "y": 195,
+      "w": 16,
+      "h": 16
+    },
+    "OpenCode · link to the Universal folder": {
+      "x": 919,
+      "y": 193,
+      "w": 20,
+      "h": 20
+    },
+    "twilio-setup+1: Grok Build": {
+      "x": 265,
+      "y": 219,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-setup": {
+      "x": 276,
+      "y": 227,
+      "w": 16,
+      "h": 16
+    },
+    "twilio-webhooks+1: Grok Build": {
+      "x": 265,
+      "y": 251,
+      "w": 1136,
+      "h": 32
+    },
+    "Select twilio-webhooks": {
+      "x": 276,
+      "y": 259,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-errors": {
+      "x": 265,
+      "y": 283,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-errors": {
+      "x": 276,
+      "y": 291,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-lint": {
+      "x": 265,
+      "y": 315,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-lint": {
+      "x": 276,
+      "y": 323,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-perf+1: Grok Build": {
+      "x": 265,
+      "y": 347,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-perf": {
+      "x": 276,
+      "y": 355,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-style+1: Grok Build": {
+      "x": 265,
+      "y": 379,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-style": {
+      "x": 276,
+      "y": 387,
+      "w": 16,
+      "h": 16
+    },
+    "typescript-testing+1: Grok Build": {
+      "x": 265,
+      "y": 411,
+      "w": 1136,
+      "h": 32
+    },
+    "Select typescript-testing": {
+      "x": 276,
+      "y": 419,
+      "w": 16,
+      "h": 16
+    },
+    "pi · link to the Universal folder": {
+      "x": 935,
+      "y": 417,
+      "w": 20,
+      "h": 20
+    },
+    "vitest-setup+1: Grok Build": {
+      "x": 265,
+      "y": 443,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vitest-setup": {
+      "x": 276,
+      "y": 451,
+      "w": 16,
+      "h": 16
+    },
+    "vue-debug+1: Grok Build": {
+      "x": 265,
+      "y": 475,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-debug": {
+      "x": 276,
+      "y": 483,
+      "w": 16,
+      "h": 16
+    },
+    "vue-patterns+1: Grok Build": {
+      "x": 265,
+      "y": 507,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-patterns": {
+      "x": 276,
+      "y": 515,
+      "w": 16,
+      "h": 16
+    },
+    "vue-perf+1: Grok Build": {
+      "x": 265,
+      "y": 539,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-perf": {
+      "x": 276,
+      "y": 547,
+      "w": 16,
+      "h": 16
+    },
+    "vue-setup": {
+      "x": 265,
+      "y": 571,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-setup": {
+      "x": 276,
+      "y": 579,
+      "w": 16,
+      "h": 16
+    },
+    "vue-upgrade+1: Grok Build": {
+      "x": 265,
+      "y": 603,
+      "w": 1136,
+      "h": 32
+    },
+    "Select vue-upgrade": {
+      "x": 276,
+      "y": 611,
+      "w": 16,
+      "h": 16
+    },
+    "webapp-testing+1: Grok Build": {
+      "x": 265,
+      "y": 635,
+      "w": 1136,
+      "h": 32
+    },
+    "Select webapp-testing": {
+      "x": 276,
+      "y": 643,
+      "w": 16,
+      "h": 16
+    },
+    "writing-skills+1: Grok Build": {
+      "x": 265,
+      "y": 667,
+      "w": 1136,
+      "h": 32
+    },
+    "Select writing-skills": {
+      "x": 276,
+      "y": 675,
+      "w": 16,
+      "h": 16
+    },
+    "zig-docs": {
+      "x": 265,
+      "y": 699,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-docs": {
+      "x": 276,
+      "y": 707,
+      "w": 16,
+      "h": 16
+    },
+    "zig-errors+1: Grok Build": {
+      "x": 265,
+      "y": 731,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-errors": {
+      "x": 276,
+      "y": 739,
+      "w": 16,
+      "h": 16
+    },
+    "zig-perf+1: Grok Build": {
+      "x": 265,
+      "y": 763,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-perf": {
+      "x": 276,
+      "y": 771,
+      "w": 16,
+      "h": 16
+    },
+    "zig-style+1: Grok Build": {
+      "x": 265,
+      "y": 795,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-style": {
+      "x": 276,
+      "y": 803,
+      "w": 16,
+      "h": 16
+    },
+    "zig-testing+1: Grok Build": {
+      "x": 265,
+      "y": 827,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zig-testing": {
+      "x": 276,
+      "y": 835,
+      "w": 16,
+      "h": 16
+    },
+    "zod-schemas+1: Grok Build": {
+      "x": 265,
+      "y": 859,
+      "w": 1136,
+      "h": 32
+    },
+    "Select zod-schemas": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
+    },
+    "Open": {
+      "x": 667,
+      "y": 843,
+      "w": 51,
+      "h": 28
+    },
+    "Park": {
+      "x": 724,
+      "y": 843,
+      "w": 45,
+      "h": 28
+    },
+    "Set invocation on 1 skills": {
+      "x": 776,
+      "y": 843,
+      "w": 92,
+      "h": 28
+    },
+    "Pack": {
+      "x": 874,
+      "y": 843,
+      "w": 48,
+      "h": 28
+    },
+    "Remove": {
+      "x": 927,
+      "y": 843,
+      "w": 67,
+      "h": 28
+    },
+    "Cancel": {
+      "x": 1011,
+      "y": 843,
+      "w": 64,
+      "h": 28
+    },
+    "first-checkbox": {
+      "x": 276,
+      "y": -9245,
+      "w": 16,
+      "h": 16
+    },
+    "last-checkbox": {
+      "x": 276,
+      "y": 867,
+      "w": 16,
+      "h": 16
     },
     "home-lead": {
       "x": 241,

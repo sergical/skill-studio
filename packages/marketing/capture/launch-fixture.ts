@@ -8,7 +8,7 @@
 // `npx skills add` run two weeks ago.
 // ============================================================================
 
-import type { SkillSnapshot } from "../../lib/src/index.ts";
+import type { InstalledSkill, SkillSnapshot } from "../../lib/src/index.ts";
 import {
   buildHarnessSnapshot,
   deployment,
@@ -283,8 +283,8 @@ const AGENT_LINKS = [
   { agent: "Claude Code", dir: ".claude", share: 0.85 },
   { agent: "Codex", dir: ".codex", share: 0.45 },
   { agent: "Cursor", dir: ".cursor", share: 0.3 },
-  { agent: "OpenCode", dir: ".opencode", share: 0.2 },
-  { agent: "pi", dir: ".pi", share: 0.12 },
+  { agent: "OpenCode", dir: ".config/opencode", share: 0.2 },
+  { agent: "pi", dir: ".pi/agent", share: 0.12 },
   { agent: "Grok Build", dir: ".grok", share: 0.1 },
 ];
 
@@ -304,7 +304,10 @@ function addedSkill(name: string) {
     description_tokens: 14 + (name.length % 5) * 4,
     deployments: [
       deployment({ agent: "shared", scope: "global", path: library, owner_kind: "skills-sh" }),
-      ...AGENT_LINKS.filter((link) => unit(name, link.agent) < link.share).map((link) =>
+      // `npx skills add -g --all` links a pack into every agent's folder.
+      ...AGENT_LINKS.filter(
+        (link) => source === NPX_PACK || unit(name, link.agent) < link.share,
+      ).map((link) =>
         deployment({
           agent: link.agent,
           scope: "global",
@@ -347,9 +350,30 @@ function usedRecently(name: string, count: number, daysAgo: number) {
   };
 }
 
+/** The harness puts a few OpenCode and pi copies in older folders; move them to the global
+ * folders those agents read (`register_agents!` in skill-studio-core). */
+const FOLDER_MOVES: [string, string][] = [
+  [`${HARNESS_HOME}/.opencode/skills/`, `${HARNESS_HOME}/.config/opencode/skills/`],
+  [`${HARNESS_HOME}/.pi/skills/`, `${HARNESS_HOME}/.pi/agent/skills/`],
+];
+
+function atRegisteredFolders(item: InstalledSkill): InstalledSkill {
+  const move = (path: string) => {
+    const hit = FOLDER_MOVES.find(([from]) => path.startsWith(from));
+    return hit ? hit[1] + path.slice(hit[0].length) : path;
+  };
+  return {
+    ...item,
+    deployments: item.deployments.map((d) => ({ ...d, path: move(d.path) })),
+  };
+}
+
 export function buildLaunchSnapshot(): SkillSnapshot {
   const harness = buildHarnessSnapshot();
-  const base = { ...harness, skills: harness.skills.filter((item) => !item.parked) };
+  const base = {
+    ...harness,
+    skills: harness.skills.filter((item) => !item.parked).map(atRegisteredFolders),
+  };
   const taken = new Set(base.skills.map((item) => item.name));
   const names = [...new Set([...SINGLE_NAMES, ...FAMILY_NAMES])]
     .filter((name) => !taken.has(name))
