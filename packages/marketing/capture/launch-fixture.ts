@@ -278,6 +278,12 @@ function describe(name: string): string {
   return lead + extra;
 }
 
+/**
+ * The agents whose own folder `npx skills add -g --all` (1.9.1) links a skill into. Codex, Cursor,
+ * OpenCode and pi read the shared ~/.agents/skills folder, so they get no link of their own.
+ */
+const NPX_LINKED = new Set(["Claude Code", "Grok Build"]);
+
 /** Each agent's global folder, and the share of skills linked into it. */
 const AGENT_LINKS = [
   { agent: "Claude Code", dir: ".claude", share: 0.85 },
@@ -304,9 +310,8 @@ function addedSkill(name: string) {
     description_tokens: 14 + (name.length % 5) * 4,
     deployments: [
       deployment({ agent: "shared", scope: "global", path: library, owner_kind: "skills-sh" }),
-      // `npx skills add -g --all` links a pack into every agent's folder.
-      ...AGENT_LINKS.filter(
-        (link) => source === NPX_PACK || unit(name, link.agent) < link.share,
+      ...AGENT_LINKS.filter((link) =>
+        source === NPX_PACK ? NPX_LINKED.has(link.agent) : unit(name, link.agent) < link.share,
       ).map((link) =>
         deployment({
           agent: link.agent,

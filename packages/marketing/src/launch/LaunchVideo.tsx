@@ -191,14 +191,19 @@ function ProblemScene() {
 
 // --- Drop: the app for you, the CLI and MCP server for your agents ------------------------
 
-/** The first line `skill-studio listing` prints (0.4.1), with the launch fixture's numbers. */
+/**
+ * The line `skill-studio listing` prints for Claude Code (format of `apps/cli/src/output.rs`),
+ * filled from the listing the capture read off the Agents page.
+ */
+const CLI = estate.claudeListing;
 const CLI_LINE: { text: string; strong?: boolean }[] = [
-  { text: "claude-code global: budget 30000 characters, full listing " },
-  { text: `${estate.claudeFullListing} characters. ` },
-  { text: `Described ${DESCRIBED},`, strong: true },
-  { text: " truncated 0, " },
-  { text: `name only ${NAME_ONLY},`, strong: true },
-  { text: " omitted 0, hidden 0." },
+  {
+    text: `claude-code global: budget ${CLI.budget} ${CLI.unit}, full listing ${CLI.fullSize} ${CLI.unit}. `,
+  },
+  { text: `Described ${CLI.described},`, strong: true },
+  { text: ` truncated ${CLI.truncated}, ` },
+  { text: `name only ${CLI.nameOnly},`, strong: true },
+  { text: ` omitted ${CLI.omitted}, hidden ${CLI.hidden}.` },
 ];
 
 function Panel({
@@ -464,7 +469,9 @@ function FixScene() {
         // On the skill page the camera stays on Locations, where the fix happens.
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          { at: b(4) + 3, x: 700, y: 640, zoom: 1.7 },
+          // The camera reaches Locations before the page appears, so the Agents rows above it
+          // (with Codex's estimated length) are never on screen.
+          { at: b(4) - 30, x: 700, y: 640, zoom: 1.7 },
           { at: b(9) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
