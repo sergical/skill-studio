@@ -94,9 +94,8 @@ answer and at most 2,048 output bytes. The table
 shows missing answers, wrong counts and output over the limit. MCP bytes count
 the complete tool result, including text and structured content, without the
 JSON-RPC envelope or handshake. CLI bytes count stdout, including its newline.
-Both include the temporary home path: CLI output twice, MCP output four
-times. On a Linux runner (`/tmp`) the same answer is 88 CLI or 176 MCP bytes
-smaller than on macOS (`/var/folders/...`).
+Both include the temporary home path, so the runner always makes it under
+`/tmp`: the same answer has the same byte count on macOS and Linux.
 
 The JSON report goes to `results/contracts.json`. Use `--json-out PATH` to
 change it. It records calls, byte counts, reasons and total run time, including
