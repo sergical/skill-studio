@@ -203,7 +203,11 @@ use, heatmap day and window uses this one horizon. A use older than 30 days
 counts nowhere. A resumed session still counts once, at its first load: the
 session dedupe runs before the history cut. CLI `usage` and `library` and MCP
 `skill_usage` and `library` refuse `days` above 30 and a `since` before the
-first day of the history with `invalid_request`.
+first day of the history with `invalid_request`. A start at most 5 minutes
+before the history start (`HISTORY_START_TOLERANCE` in
+`crates/skill-studio-host/src/usage_report.rs`) counts from the history start
+instead, and the answer echoes that start: an agent that works out "30 days
+ago" passes it seconds or minutes later, when it is already slightly too old.
 
 Each skill use has one of three triggers. The names follow Grok Build's own
 telemetry (`SkillTrigger` in xai-org/grok-build
