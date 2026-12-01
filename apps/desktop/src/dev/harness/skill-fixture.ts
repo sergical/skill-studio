@@ -692,11 +692,17 @@ const specViolationSkillB = specViolationSkill(
 const COLON_YAML_SKILL = "release-notes-draft";
 const COLON_YAML_VIOLATION =
   "invalid YAML frontmatter at line 3, column 33: mapping values are not allowed in this context (unquoted colon in a value)";
+const COLON_YAML_DESCRIPTION = "Draft release notes: features, fixes and breaking changes.";
+// As the scanner reports a header YAML cannot parse (core golden
+// `manual_repairable_frontmatter.inventory.json`): no description and no spec, while the lenient
+// field read still finds the description.
 const colonYamlSkill = skill({
   name: COLON_YAML_SKILL,
   source: "manual",
   source_kind: "manual",
-  description: "Draft release notes: features, fixes and breaking changes.",
+  description: null,
+  has_spec: false,
+  frontmatter_fields: { name: COLON_YAML_SKILL, description: COLON_YAML_DESCRIPTION },
   deployments: [
     {
       ...ownGlobal(COLON_YAML_SKILL, "Claude Code", ".claude", "v1"),
@@ -1366,7 +1372,7 @@ export function buildHarnessSnapshot(skillCount = 0): SkillSnapshot {
 export const harnessSkillContent = new Map<string, string>([
   [
     `${HARNESS_HOME}/.claude/skills/${COLON_YAML_SKILL}/SKILL.md`,
-    `---\nname: ${COLON_YAML_SKILL}\ndescription: Draft release notes: features, fixes and breaking changes.\n---\n\n# Release notes draft\n\n- Group merged changes by kind.\n- Call out breaking changes first.\n`,
+    `---\nname: ${COLON_YAML_SKILL}\ndescription: ${COLON_YAML_DESCRIPTION}\n---\n\n# Release notes draft\n\n- Group merged changes by kind.\n- Call out breaking changes first.\n`,
   ],
   [
     `${HARNESS_HOME}/.agents/skills/commit/SKILL.md`,

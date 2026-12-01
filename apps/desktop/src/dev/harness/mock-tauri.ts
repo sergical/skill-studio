@@ -120,6 +120,8 @@ interface HarnessControl {
   answerNextAsk(answer: boolean): void;
   /** Replaces a SKILL.md on "disk", like an edit made outside the app. */
   writeSkillMd(path: string, content: string): void;
+  /** The SKILL.md on "disk" at `path`, as the app reads it. */
+  readSkillMd(path: string): string;
   /** Holds every later answer `ms` long, like `?latency=<ms>`, without slowing the app's start. */
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
@@ -228,13 +230,53 @@ export function installMockTauri(
   let currentSnapshot = initial;
   let configuredTokens: string | null = null;
   // Mirrors the event store: newest first, as `list_skill_events` returns it. An event Activity
-  // can undo keeps the skill as it was before, and the SKILL.md files it rewrote, so restoring
-  // that event puts them back.
+  // can undo keeps its own inverse, as the core's journal does: the copies it wrote, the copies
+  // it took away, and each SKILL.md it wrote with the text that was there before. Restoring it
+  // reverses those and leaves later changes to the skill alone.
   const events: SkillEvent[] = [];
-  const beforeEvent = new Map<
-    string,
-    { skill: InstalledSkill; files: Map<string, string | undefined> }
-  >();
+  interface EventInverse {
+    /** The skill as it was, put back whole when the event removed it. */
+    skill: InstalledSkill;
+    written: Set<string>;
+    takenAway: Deployment[];
+    files: Map<string, string | undefined>;
+  }
+  const inverses = new Map<string, EventInverse>();
+
+  /** Records how to undo the event that turned `before` into `after` (`null`: removed). */
+  function rememberInverse(
+    eventId: string,
+    before: InstalledSkill,
+    after: InstalledSkill | null,
+    files = new Map<string, string | undefined>(),
+  ): void {
+    const kept = new Set(after?.deployments);
+    const was = new Set(before.deployments);
+    inverses.set(eventId, {
+      skill: before,
+      written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
+      takenAway: before.deployments.filter((d) => !kept.has(d)),
+      files,
+    });
+  }
+
+  /** `item` with `inverse` applied: what the event wrote goes, what it took away comes back. */
+  function applyInverse(item: InstalledSkill, inverse: EventInverse): InstalledSkill {
+    const deployments = [
+      ...item.deployments.filter((d) => !inverse.written.has(d.id)),
+      ...inverse.takenAway,
+    ];
+    const allParked = deployments.every((d) => d.scope === "parked");
+    return {
+      ...item,
+      deployments,
+      spec_violations: [...new Set(deployments.flatMap((d) => d.spec_violations))],
+      description: inverse.skill.description,
+      has_spec: inverse.skill.has_spec,
+      parked: allParked,
+      parked_at: allParked ? item.parked_at : null,
+    };
+  }
   // What each parked folder was before it moved, keyed by the parked deployment's id, so unpark
   // puts back the same folder and the links that pointed at it.
   const parkedFrom = new Map<string, Deployment[]>();
@@ -474,7 +516,6 @@ export function installMockTauri(
     return { ...item, deployments, parked: false, parked_at: null };
   }
 
-  /** The skill and its copy with this id, or a harness error naming the id. */
   function findCopy(deploymentId: string) {
     for (const item of currentSnapshot.skills) {
       const copy = item.deployments.find((d) => d.id === deploymentId);
@@ -538,9 +579,10 @@ export function installMockTauri(
     };
   }
 
-  /** Mirrors the core's `split`: a real copy for each agent in `harnesses`, in the folder that
-   * agent reads; the shared folder moves to quarantine and every link to it goes. A folder already
-   * there that is not one of those links refuses the split. */
+  /** Mirrors the core's `split`: a real copy of the shared folder for each agent in `harnesses`,
+   * in the folder that agent reads, recorded as a Skill Studio copy; the shared folder moves to
+   * quarantine and every link to it goes. A folder already there that is not one of those links
+   * refuses the split. Returns each SKILL.md it wrote with the text that was there before. */
   function splitShared(item: InstalledSkill, shared: Deployment, harnesses: string[]) {
     const copies: SplitCopy[] = harnesses.map((harness) => ({
       harness,
@@ -560,17 +602,24 @@ export function installMockTauri(
       }
     }
     const kept = item.deployments.filter((d) => d.id !== shared.id && !linkIds.has(d.id));
-    const written = copies.map((copy) =>
-      deployment({
+    const content = skillMdOnDisk(`${shared.path}/SKILL.md`);
+    const files = new Map<string, string | undefined>();
+    const written = copies.map((copy) => {
+      const path = `${copy.path}/SKILL.md`;
+      files.set(path, harnessSkillContent.get(path));
+      harnessSkillContent.set(path, content);
+      return deployment({
         agent: deploymentLabelFromAgentId(copy.harness),
         scope: shared.scope,
         path: copy.path,
         project_path: shared.project_path,
+        owner_kind: "copy",
         content_hash: shared.content_hash,
-      }),
-    );
+      });
+    });
     return {
       next: { ...item, deployments: [...kept, ...written] },
+      files,
       copies,
       removedLinks: links.map((d) => d.path),
       quarantinePath: `${shared.path.slice(0, shared.path.lastIndexOf("/"))}/.skill-studio-quarantine/${item.name}-${events.length + 1}`,
@@ -995,34 +1044,51 @@ export function installMockTauri(
             conflicts: [],
           };
           if (!item) return outcome;
-          const files = new Map<string, string | undefined>();
+          const repairs: {
+            before: Deployment;
+            after: Deployment;
+            path: string;
+            previous: string | undefined;
+          }[] = [];
           const deployments = item.deployments.map((copy) => {
             const writable = ["manual", "copy", "fork"].includes(copy.owner_kind);
             if (!writable || !copy.spec_violations.some(isUnquotedColonYaml)) return copy;
             const path = `${copy.path}/SKILL.md`;
             const repaired = quoteColonScalar(skillMdOnDisk(path));
             if (repaired === null) return copy;
-            files.set(path, harnessSkillContent.get(path));
-            harnessSkillContent.set(path, repaired);
-            const event = recordEvent("repair_skill_frontmatter", name, true);
-            outcome.applied.push({
-              kind: "frontmatter_repair",
-              deployment_id: copy.id,
-              event_id: event.id,
-            });
-            return {
+            const after = {
               ...copy,
               spec_violations: copy.spec_violations.filter((v) => !isUnquotedColonYaml(v)),
             };
+            repairs.push({ before: copy, after, path, previous: harnessSkillContent.get(path) });
+            harnessSkillContent.set(path, repaired);
+            return after;
           });
-          for (const { event_id } of outcome.applied)
-            beforeEvent.set(event_id, { skill: item, files });
-          if (outcome.applied.length > 0) {
-            await updateSkill(name, (current) => ({
-              ...current,
+          if (repairs.length > 0) {
+            // The rescan after the write reads the header the parser could not read before.
+            const left = [...new Set(deployments.flatMap((d) => d.spec_violations))];
+            const next = {
+              ...item,
               deployments,
-              spec_violations: [...new Set(deployments.flatMap((d) => d.spec_violations))],
-            }));
+              spec_violations: left,
+              description: item.frontmatter_fields.description ?? item.description,
+              has_spec: left.length === 0,
+            };
+            for (const { before, after, path, previous } of repairs) {
+              const event = recordEvent("repair_skill_frontmatter", name, true);
+              rememberInverse(
+                event.id,
+                { ...item, deployments: [before] },
+                { ...next, deployments: [after] },
+                new Map([[path, previous]]),
+              );
+              outcome.applied.push({
+                kind: "frontmatter_repair",
+                deployment_id: before.id,
+                event_id: event.id,
+              });
+            }
+            await updateSkill(name, () => next);
           }
           for (const copy of deployments) {
             for (const message of copy.spec_violations) {
@@ -1296,7 +1362,7 @@ export function installMockTauri(
           const split = splitShared(item, shared, harnesses);
           await updateSkill(item.name, () => split.next);
           const event = recordEvent("split", item.name, true);
-          beforeEvent.set(event.id, { skill: item, files: new Map() });
+          rememberInverse(event.id, item, split.next, split.files);
           return {
             event_id: event.id,
             deployment_id,
@@ -1335,7 +1401,7 @@ export function installMockTauri(
           const next = parkCopies(split.next, new Set([agentCopy.id]));
           await updateSkill(item.name, () => next);
           const event = recordEvent("split", item.name, true, agent);
-          beforeEvent.set(event.id, { skill: item, files: new Map() });
+          rememberInverse(event.id, item, next, split.files);
           recordEvent("park", item.name, false, agent);
           const parked = next.deployments.find((d) => d.parked_origin?.kind === agent);
           if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
@@ -1440,7 +1506,7 @@ export function installMockTauri(
             skills: currentSnapshot.skills.filter((s) => s.name !== name),
           });
           const event = recordEvent("remove", name, true);
-          if (removed) beforeEvent.set(event.id, { skill: removed, files: new Map() });
+          if (removed) rememberInverse(event.id, removed, null);
           return {
             event_id: event.id,
             deployment_id: deploymentId,
@@ -1777,25 +1843,24 @@ export function installMockTauri(
           const eventId = z.string().parse(payload.eventId);
           const event = events.find((each) => each.id === eventId);
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
-          const before = beforeEvent.get(eventId);
-          for (const [path, content] of before?.files ?? []) {
+          const inverse = inverses.get(eventId);
+          for (const [path, content] of inverse?.files ?? []) {
             if (content === undefined) harnessSkillContent.delete(path);
             else harnessSkillContent.set(path, content);
           }
-          const others = currentSnapshot.skills.filter((each) => each.name !== event.skill);
-          const isThere = others.length < currentSnapshot.skills.length;
-          await publish(
-            before
-              ? {
-                  ...currentSnapshot,
-                  skills: isThere
-                    ? currentSnapshot.skills.map((each) =>
-                        each.name === event.skill ? before.skill : each,
-                      )
-                    : [...others, before.skill],
-                }
-              : currentSnapshot,
-          );
+          if (inverse) {
+            const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
+            await publish({
+              ...currentSnapshot,
+              skills: isThere
+                ? currentSnapshot.skills.map((each) =>
+                    each.name === event.skill ? applyInverse(each, inverse) : each,
+                  )
+                : [...currentSnapshot.skills, inverse.skill],
+            });
+          } else {
+            await publish(currentSnapshot);
+          }
           const restore = recordEvent("restore", event.skill, false);
           event.restorable = false;
           event.reverted_by = restore.id;
@@ -1865,6 +1930,7 @@ export function installMockTauri(
     answerNextAsk: (answer) => {
       askAnswers.push(answer);
     },
+    readSkillMd: (path) => skillMdOnDisk(path),
     writeSkillMd: (path, content) => {
       harnessSkillContent.set(path, content);
       editedOutsideApp.add(path);
