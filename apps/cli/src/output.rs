@@ -119,10 +119,18 @@ fn print_inventory(inventory: &Inventory) {
     }
 }
 
+/// What the inventory, use and skill list reports cover, printed above each
+/// one so a count is never read as including skills an MCP server serves.
+const COVERS_FOLDERS: &str =
+    "Skill folders on this Mac. Skills that MCP servers serve are not included.";
+const COVERS_USES: &str = "Uses of skills in folders on this Mac, from agent history recorded here. Skills that MCP servers serve are not counted.";
+const COVERS_ESTIMATE: &str = "Estimated from skill folders and recorded sessions on this Mac. Skill Studio does not ask MCP servers for the skills they serve.";
+
 /// Prints `scan`'s table: one line per skill, then each copy's path and id.
 pub fn print_scan_table(envelope: &ResultEnvelope<Inventory>) {
     print_errors(envelope);
     if let Some(inventory) = &envelope.data {
+        println!("{COVERS_FOLDERS}");
         print_inventory(inventory);
     }
 }
@@ -356,6 +364,7 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
         return;
     };
     print_requirements(&report.requirements);
+    println!("{COVERS_ESTIMATE}");
     for row in &report.listing_cost {
         println!(
             "{} {:?}: {} skills, ~{} tokens (chars/4), limit {} [{}]{}",
@@ -436,6 +445,7 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
     let Some(report) = &envelope.data else {
         return;
     };
+    println!("{COVERS_USES}");
     let (unused, used): (Vec<_>, Vec<_>) = report.rows.iter().partition(|row| row.recent_uses == 0);
     let width = report
         .rows
@@ -1119,6 +1129,7 @@ pub fn print_listing_table(
     use skill_studio_core::listing_visibility::{ListingEvidence, ListingState};
     print_errors(envelope);
     let Some(report) = &envelope.data else { return };
+    println!("{COVERS_ESTIMATE}");
     for row in &report.listings {
         let scope = match &row.scope {
             skill_studio_core::identity::RootScope::Global => "global".to_string(),
@@ -1511,6 +1522,7 @@ pub fn print_library(envelope: &ResultEnvelope<skill_studio_core::library::Libra
     let Some(report) = &envelope.data else {
         return;
     };
+    println!("{COVERS_FOLDERS}");
     let missing = match report.missing_on_disk {
         0 => String::new(),
         n => format!(", {n} in a lock file but missing on disk"),
