@@ -333,9 +333,11 @@ const threeHarnessSkill = skill({
   name: "test-flake-hunt",
   source: "vitest-dev/vitest",
   source_url: "https://github.com/vitest-dev/vitest",
+  source_kind: "skills-sh",
   description: "Reproduce and isolate a flaky test from its CI history.",
+  // Installed with `npx skills`, so Turn off for one agent can split it; dotagents would refuse.
   deployments: [
-    globalUniversal("test-flake-hunt", "flake-v1"),
+    { ...globalUniversal("test-flake-hunt", "flake-v1"), owner_kind: "skills-sh" },
     globalLinked("test-flake-hunt", "Claude Code", ".claude", "flake-v1"),
     ownGlobal("test-flake-hunt", "Codex", ".codex", "flake-v1"),
     ownGlobal("test-flake-hunt", "OpenCode", ".opencode", "flake-v1"),
@@ -683,6 +685,32 @@ const specViolationSkillB = specViolationSkill(
     updated_at: "2026-11-01T15:10:00.000Z",
   },
 );
+
+/** A manual copy whose description holds an unquoted `: `, the one frontmatter problem Fix
+ * repairs (`propose_colon_scalar_repair`). The violation is the scanner's text for its SKILL.md
+ * below; most agents still load it, so the row shows a spec warning with Fix. */
+const COLON_YAML_SKILL = "release-notes-draft";
+const COLON_YAML_VIOLATION =
+  "invalid YAML frontmatter at line 3, column 33: mapping values are not allowed in this context (unquoted colon in a value)";
+const colonYamlSkill = skill({
+  name: COLON_YAML_SKILL,
+  source: "manual",
+  source_kind: "manual",
+  description: "Draft release notes: features, fixes and breaking changes.",
+  deployments: [
+    {
+      ...ownGlobal(COLON_YAML_SKILL, "Claude Code", ".claude", "v1"),
+      spec_violations: [COLON_YAML_VIOLATION],
+    },
+  ],
+  spec_violations: [COLON_YAML_VIOLATION],
+  skill_md_tokens: 310,
+  description_tokens: 11,
+  folder_bytes: 6_400,
+  file_count: 1,
+  installed_at: "2026-10-21T09:30:00.000Z",
+  updated_at: "2026-10-21T09:30:00.000Z",
+});
 
 function pluginSkill(
   name: string,
@@ -1273,6 +1301,7 @@ const allSkills: InstalledSkill[] = [
   updateAvailableSkillB,
   specViolationSkillA,
   specViolationSkillB,
+  colonYamlSkill,
   pluginSkillA,
   pluginSkillB,
   manualSkill,
@@ -1335,6 +1364,10 @@ export function buildHarnessSnapshot(skillCount = 0): SkillSnapshot {
 // --- SKILL.md bodies -------------------------------------------------------
 
 export const harnessSkillContent = new Map<string, string>([
+  [
+    `${HARNESS_HOME}/.claude/skills/${COLON_YAML_SKILL}/SKILL.md`,
+    `---\nname: ${COLON_YAML_SKILL}\ndescription: Draft release notes: features, fixes and breaking changes.\n---\n\n# Release notes draft\n\n- Group merged changes by kind.\n- Call out breaking changes first.\n`,
+  ],
   [
     `${HARNESS_HOME}/.agents/skills/commit/SKILL.md`,
     `---\nname: commit\ndescription: Create clear commits\n---\n\n# Commit\n\n- Inspect the diff.\n- Stage one focused change.\n- Use a conventional commit message.\n`,

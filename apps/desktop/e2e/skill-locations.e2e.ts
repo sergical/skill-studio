@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSkillPage } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -42,4 +42,50 @@ test("Cancel on Turn off for an agent that reads the Universal folder leaves its
   await expect(dialog).toHaveCount(0);
   await expect(claude).toBeChecked();
   await expect(claude).toBeEnabled();
+});
+
+test("Turn off for Claude Code turns off only its switch, keeps the other agents on, and Restore in Activity turns it back on", async ({
+  page,
+}) => {
+  await page.getByRole("switch", { name: "Global · Claude Code" }).click();
+  const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Claude Code?` });
+  await dialog.getByRole("button", { name: "Turn off for Claude Code" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: /^Global · Claude Code/ })).not.toBeChecked();
+  for (const agent of ["Codex", "OpenCode", "Cursor"]) {
+    await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
+  }
+
+  await openSidebarPage(page, "Activity");
+  const history = page.getByRole("main");
+  const turnedOff = history.getByText("Turned off for Claude Code", { exact: true });
+  // A History row shows Restore while the pointer is on the row.
+  await turnedOff.hover();
+  await history.getByRole("button", { name: "Restore" }).click();
+  await expect(toasts(page).getByText("Restored")).toBeVisible();
+
+  await openSkillPage(page, SKILL);
+  await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
+});
+
+test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "More actions for Global" }).click();
+  await page.getByRole("menuitem", { name: "Split into agent folders…" }).click();
+  const dialog = page.getByRole("dialog", { name: `Split ${SKILL} into agent folders?` });
+  const keep = ["Claude Code", "Cursor"];
+  for (const agent of ["Claude Code", "Codex", "OpenCode", "pi", "Cursor", "Grok Build"]) {
+    await dialog
+      .getByRole("checkbox", { name: agent, exact: true })
+      .setChecked(keep.includes(agent));
+  }
+  await dialog.getByRole("button", { name: "Split" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toHaveCount(0);
+  for (const agent of keep) {
+    await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
+  }
 });
