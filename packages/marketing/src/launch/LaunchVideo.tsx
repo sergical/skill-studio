@@ -763,8 +763,14 @@ function AgentsScene() {
   const call = settle(frame, b(3) + 4);
   const done = settle(frame, b(4));
   const icons = b(4) + 6;
+  // A slow push-in, so the frame never sits still while the icons are read.
+  const push = mix(
+    ramp(frame, 0, B(15) + HALF - AGENTS_START, (t) => t),
+    1,
+    1.04,
+  );
   return (
-    <AbsoluteFill>
+    <AbsoluteFill style={{ transform: `scale(${push})`, transformOrigin: "50% 55%" }}>
       <Headline
         end={B(15) + HALF - AGENTS_START}
         cues={[
