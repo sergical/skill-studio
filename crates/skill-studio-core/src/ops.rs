@@ -8954,7 +8954,7 @@ mod tests {
             let rt = runtime_with(fs, Arc::clone(&telemetry));
             let ctx = OpContext::uncancellable(CorrelationId("c-doctor".into()));
 
-            crate::ops_doctor::doctor(&rt, &ctx, &crate::dto::DoctorRequest {}).unwrap();
+            crate::ops_doctor::doctor(&rt, &ctx, &crate::dto::DoctorRequest::default()).unwrap();
 
             let records = telemetry.records();
             assert_eq!(

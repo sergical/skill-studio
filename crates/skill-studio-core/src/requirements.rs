@@ -6,7 +6,7 @@
 //! `docs/capabilities.md` lists every feature's needs; this list covers the
 //! ones a new user is most likely to lack.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -90,7 +90,7 @@ pub fn check(rt: &Runtime, ctx: &OpContext) -> Vec<RequirementCheck> {
         let gh = probe.gh();
         (join(node), join(git), gh)
     });
-    let network = probe.network(&node, &gh);
+    let network = network(node.reached, gh.reached);
     vec![node.check, git, gh.check, network]
 }
 
@@ -106,15 +106,25 @@ struct Probe<'a> {
     ctx: &'a OpContext,
 }
 
-/// A check plus the binary that a later network check can use.
+/// A tool's check, and whether that tool reached its service: `None` when
+/// the tool could not try.
 struct Found {
     check: RequirementCheck,
-    binary: Option<PathBuf>,
+    reached: Option<bool>,
+}
+
+impl Found {
+    fn without_network(check: RequirementCheck) -> Self {
+        Found {
+            check,
+            reached: None,
+        }
+    }
 }
 
 impl Probe<'_> {
-    /// Stdout of `program args`, or `None` when it did not exit 0.
-    fn run(&self, program: &Path, args: &[&str]) -> Option<String> {
+    /// Stdout of `program args` when it exits 0, else its stderr.
+    fn run(&self, program: &Path, args: &[&str]) -> Result<String, String> {
         let spec = ProcessSpec {
             program: program.display().to_string(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
@@ -122,8 +132,20 @@ impl Probe<'_> {
             env: Vec::new(),
             timeout_ms: PROBE_TIMEOUT_MS,
         };
-        let output = self.spawner.run(&spec, self.ctx.cancel.as_ref()).ok()?;
-        (output.status == Some(0)).then_some(output.stdout)
+        let output = self
+            .spawner
+            .run(&spec, self.ctx.cancel.as_ref())
+            .map_err(|error| error.message)?;
+        if output.status == Some(0) {
+            Ok(output.stdout)
+        } else {
+            Err(output.stderr)
+        }
+    }
+
+    fn run_found(&self, name: &str, args: &[&str]) -> Option<String> {
+        let binary = self.tools.find_binary(name)?;
+        self.run(&binary, args).ok()
     }
 
     fn node(&self) -> Found {
@@ -132,18 +154,11 @@ impl Probe<'_> {
             "Node.js",
             "Installing, updating and removing skills, and the MCP server",
         );
-        let node = self.tools.find_binary("node");
-        let npx = self.tools.find_binary("npx");
-        let version = node
-            .as_deref()
-            .filter(|_| npx.is_some())
-            .and_then(|node| self.run(node, &["--version"]))
-            .map(|out| out.trim().trim_start_matches('v').to_string());
-        let Some(version) = version else {
-            return Found {
-                check: check.failed(RequirementState::Missing, NODE_MISSING),
-                binary: None,
-            };
+        let Some(version) = self
+            .run_found("node", &["--version"])
+            .map(|out| out.trim().trim_start_matches('v').to_string())
+        else {
+            return Found::without_network(check.failed(RequirementState::Missing, NODE_MISSING));
         };
         let major = version
             .split('.')
@@ -151,17 +166,24 @@ impl Probe<'_> {
             .and_then(|major| major.parse::<u32>().ok());
         check.version = Some(version);
         if major.is_none_or(|major| major < MIN_NODE_MAJOR) {
-            return Found {
-                check: check.failed(
-                    RequirementState::TooOld,
-                    format!("Update Node.js to {MIN_NODE_MAJOR} or later from nodejs.org."),
-                ),
-                binary: None,
-            };
+            return Found::without_network(check.failed(
+                RequirementState::TooOld,
+                format!("Update Node.js to {MIN_NODE_MAJOR} or later from nodejs.org."),
+            ));
         }
+        if self.run_found("npx", &["--version"]).is_none() {
+            return Found::without_network(check.failed(
+                RequirementState::Missing,
+                "npx did not run. Install Node.js again from nodejs.org; it includes npx.",
+            ));
+        }
+        // `npm ping` uses the registry npm is set up with, the one npx uses.
         Found {
             check,
-            binary: self.tools.find_binary("npm"),
+            reached: self
+                .tools
+                .find_binary("npm")
+                .map(|npm| self.run(&npm, &["ping"]).is_ok()),
         }
     }
 
@@ -174,11 +196,7 @@ impl Probe<'_> {
         // On macOS without the command line tools, /usr/bin/git opens an
         // install dialog instead of running.
         if cfg!(target_os = "macos") {
-            let tools_installed = self
-                .tools
-                .find_binary("xcode-select")
-                .and_then(|select| self.run(&select, &["-p"]))
-                .is_some();
+            let tools_installed = self.run_found("xcode-select", &["-p"]).is_some();
             let git_is_apple_stub = self
                 .tools
                 .find_binary("git")
@@ -187,11 +205,7 @@ impl Probe<'_> {
                 return check.failed(RequirementState::Missing, GIT_MISSING);
             }
         }
-        let version = self
-            .tools
-            .find_binary("git")
-            .and_then(|git| self.run(&git, &["--version"]));
-        match version {
+        match self.run_found("git", &["--version"]) {
             Some(out) => RequirementCheck {
                 version: out.split_whitespace().nth(2).map(str::to_string),
                 ..check
@@ -207,68 +221,65 @@ impl Probe<'_> {
             "Update checks, and Fork and Pull upstream",
         );
         let Some(gh) = self.tools.find_binary("gh") else {
-            return Found {
-                check: check.failed(
-                    RequirementState::Missing,
-                    "Install it with brew install gh, then run gh auth login.",
-                ),
-                binary: None,
-            };
+            return Found::without_network(check.failed(
+                RequirementState::Missing,
+                "Install it with brew install gh, then run gh auth login.",
+            ));
         };
-        // `gh auth token` reads the saved sign-in without the network, so
-        // an offline Mac shows as offline, not as signed out.
-        if self.run(&gh, &["auth", "token"]).is_none() {
-            return Found {
-                check: check.failed(
-                    RequirementState::NotSignedIn,
-                    "Run gh auth login in Terminal.",
-                ),
-                binary: None,
-            };
+        if self.run(&gh, &["auth", "token"]).is_err() {
+            return Found::without_network(check.failed(
+                RequirementState::NotSignedIn,
+                "Run gh auth login in Terminal.",
+            ));
         }
-        Found {
-            check,
-            binary: Some(gh),
+        match self.run(&gh, &["api", "rate_limit", "--silent"]) {
+            Ok(_) => Found {
+                check,
+                reached: Some(true),
+            },
+            // GitHub answered and refused the saved token.
+            Err(stderr) if stderr.contains("HTTP 401") => Found::without_network(check.failed(
+                RequirementState::NotSignedIn,
+                "GitHub no longer accepts your gh sign-in. Run gh auth login in Terminal.",
+            )),
+            Err(_) => Found {
+                check,
+                reached: Some(false),
+            },
         }
     }
+}
 
-    /// Reaches npm and GitHub through the tools that use them, so it checks
-    /// the registry and the sign-in those tools are set up with.
-    fn network(&self, node: &Found, gh: &Found) -> RequirementCheck {
-        let check = requirement(
-            RequirementId::Network,
-            "Network access to npm and GitHub",
-            "Installs, update checks and the Skill Store",
-        );
-        let npm = node.binary.as_deref();
-        let gh = gh.binary.as_deref();
-        if npm.is_none() && gh.is_none() {
-            return RequirementCheck {
-                state: RequirementState::NotChecked,
-                ..check
-            };
-        }
-        let (npm_ok, gh_ok) = std::thread::scope(|threads| {
-            let npm_ok = threads.spawn(|| npm.map(|npm| self.run(npm, &["ping"]).is_some()));
-            let gh_ok = gh.map(|gh| self.run(gh, &["api", "rate_limit", "--silent"]).is_some());
-            (join(npm_ok), gh_ok)
-        });
-        let unreachable: Vec<&str> = [("npm", npm_ok), ("GitHub", gh_ok)]
-            .into_iter()
-            .filter(|(_, ok)| *ok == Some(false))
-            .map(|(host, _)| host)
-            .collect();
-        if unreachable.is_empty() {
-            return check;
-        }
-        check.failed(
+/// Ready only when both npm and GitHub answered: a service that no tool
+/// could try is not known to be reachable.
+fn network(npm: Option<bool>, github: Option<bool>) -> RequirementCheck {
+    let check = requirement(
+        RequirementId::Network,
+        "Network access to npm and GitHub",
+        "Installs, update checks and the Skill Store",
+    );
+    let services = [("npm", npm), ("GitHub", github)];
+    let unreachable: Vec<&str> = services
+        .iter()
+        .filter(|(_, reached)| *reached == Some(false))
+        .map(|(service, _)| *service)
+        .collect();
+    if !unreachable.is_empty() {
+        return check.failed(
             RequirementState::Unreachable,
             format!(
                 "Could not reach {}. Check your connection, or ask whoever runs your network to allow it.",
                 unreachable.join(" or ")
             ),
-        )
+        );
     }
+    if services.iter().any(|(_, reached)| reached.is_none()) {
+        return RequirementCheck {
+            state: RequirementState::NotChecked,
+            ..check
+        };
+    }
+    check
 }
 
 fn requirement(id: RequirementId, label: &str, needed_for: &str) -> RequirementCheck {
@@ -304,6 +315,7 @@ mod tests {
         FakeClock, FakeIds, FakeLease, FakeToolLookup, FixtureBuilder, NoHistory, RecordingSink,
     };
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     fn runtime(
@@ -331,21 +343,41 @@ mod tests {
         OpContext::uncancellable(CorrelationId("requirements".into()))
     }
 
-    /// Canned stdout per `program args`; a missing entry exits 1.
+    /// Answers per `program args`: stdout and exit 0, or, for an answer
+    /// that starts with `!`, that stderr and exit 1. No answer exits 1.
     struct Machine(BTreeMap<String, String>);
 
     impl ProcessSpawner for Machine {
         fn run(&self, spec: &ProcessSpec, _: &dyn CancelToken) -> Result<ProcessOutput, CoreError> {
             let key = format!("{} {}", spec.program, spec.args.join(" "));
-            let stdout = self.0.get(&key);
+            let answer = self.0.get(&key).map_or("!", String::as_str);
+            let (status, stdout, stderr) = match answer.strip_prefix('!') {
+                Some(stderr) => (1, "", stderr),
+                None => (0, answer, ""),
+            };
             Ok(ProcessOutput {
-                status: Some(if stdout.is_some() { 0 } else { 1 }),
-                stdout: stdout.cloned().unwrap_or_default(),
-                stderr: String::new(),
+                status: Some(status),
+                stdout: stdout.to_string(),
+                stderr: stderr.to_string(),
                 timed_out: false,
             })
         }
     }
+
+    const ALL_TOOLS: &[&str] = &["xcode-select", "node", "npx", "npm", "git", "gh"];
+
+    const EVERYTHING: &[(&str, &str)] = &[
+        (
+            "/bin/xcode-select -p",
+            "/Library/Developer/CommandLineTools",
+        ),
+        ("/bin/node --version", "v22.11.0\n"),
+        ("/bin/npx --version", "10.9.0\n"),
+        ("/bin/npm ping", ""),
+        ("/bin/git --version", "git version 2.47.1\n"),
+        ("/bin/gh auth token", "gho_x\n"),
+        ("/bin/gh api rate_limit --silent", ""),
+    ];
 
     fn check_on(binaries: &[&str], answers: &[(&str, &str)]) -> Vec<RequirementCheck> {
         let tools = FakeToolLookup {
@@ -366,17 +398,18 @@ mod tests {
         )
     }
 
-    const EVERYTHING: &[(&str, &str)] = &[
-        (
-            "/bin/xcode-select -p",
-            "/Library/Developer/CommandLineTools",
-        ),
-        ("/bin/node --version", "v22.11.0\n"),
-        ("/bin/git --version", "git version 2.47.1\n"),
-        ("/bin/gh auth token", "gho_x\n"),
-        ("/bin/npm ping", ""),
-        ("/bin/gh api rate_limit --silent", ""),
-    ];
+    /// `EVERYTHING`, with each command in `changes` answered differently.
+    fn with(changes: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+        EVERYTHING
+            .iter()
+            .map(|(command, out)| {
+                changes
+                    .iter()
+                    .find(|(changed, _)| changed == command)
+                    .map_or((*command, *out), |change| *change)
+            })
+            .collect()
+    }
 
     fn states(checks: &[RequirementCheck]) -> Vec<(RequirementId, RequirementState)> {
         checks.iter().map(|check| (check.id, check.state)).collect()
@@ -384,10 +417,7 @@ mod tests {
 
     #[test]
     fn a_mac_with_every_tool_signed_in_and_online_is_ready_with_versions() {
-        let checks = check_on(
-            &["xcode-select", "node", "npx", "npm", "git", "gh"],
-            EVERYTHING,
-        );
+        let checks = check_on(ALL_TOOLS, EVERYTHING);
         assert!(checks
             .iter()
             .all(|check| check.state == RequirementState::Ready && check.fix.is_none()));
@@ -416,45 +446,68 @@ mod tests {
     }
 
     #[test]
-    fn gh_without_a_saved_sign_in_says_to_run_gh_auth_login() {
-        let answers: Vec<_> = EVERYTHING
-            .iter()
-            .copied()
-            .filter(|(command, _)| !command.starts_with("/bin/gh"))
-            .collect();
+    fn gh_without_a_saved_sign_in_says_to_run_gh_auth_login_and_github_goes_unchecked() {
         let checks = check_on(
-            &["xcode-select", "node", "npx", "npm", "git", "gh"],
-            &answers,
+            ALL_TOOLS,
+            &with(&[("/bin/gh auth token", "!not logged in")]),
         );
         assert_eq!(checks[2].state, RequirementState::NotSignedIn);
         assert_eq!(
             checks[2].fix.as_deref(),
             Some("Run gh auth login in Terminal.")
         );
-        assert_eq!(checks[3].state, RequirementState::Ready);
-    }
-
-    #[test]
-    fn node_older_than_18_is_too_old_and_does_not_count_for_the_network() {
-        let mut answers = EVERYTHING.to_vec();
-        answers[1] = ("/bin/node --version", "v16.20.2\n");
-        let checks = check_on(&["xcode-select", "node", "npx", "npm", "git"], &answers);
-        assert_eq!(checks[0].state, RequirementState::TooOld);
-        assert_eq!(checks[0].version.as_deref(), Some("16.20.2"));
         assert_eq!(checks[3].state, RequirementState::NotChecked);
     }
 
     #[test]
-    fn an_offline_mac_names_the_hosts_it_could_not_reach() {
-        let answers: Vec<_> = EVERYTHING
-            .iter()
-            .copied()
-            .filter(|(command, _)| !command.ends_with("ping") && !command.contains("rate_limit"))
-            .collect();
+    fn a_token_github_refuses_is_a_sign_in_problem_not_a_network_one() {
         let checks = check_on(
-            &["xcode-select", "node", "npx", "npm", "git", "gh"],
-            &answers,
+            ALL_TOOLS,
+            &with(&[(
+                "/bin/gh api rate_limit --silent",
+                "!gh: Bad credentials (HTTP 401)",
+            )]),
         );
+        assert_eq!(checks[2].state, RequirementState::NotSignedIn);
+        assert!(checks[2].fix.as_deref().unwrap().contains("gh auth login"));
+        assert_eq!(checks[3].state, RequirementState::NotChecked);
+    }
+
+    #[test]
+    fn node_without_a_working_npx_says_to_reinstall_node() {
+        let checks = check_on(
+            ALL_TOOLS,
+            &with(&[("/bin/npx --version", "!dyld: missing")]),
+        );
+        assert_eq!(checks[0].state, RequirementState::Missing);
+        assert_eq!(checks[0].version.as_deref(), Some("22.11.0"));
+        assert!(checks[0]
+            .fix
+            .as_deref()
+            .unwrap()
+            .starts_with("npx did not run"));
+    }
+
+    #[test]
+    fn node_older_than_18_is_too_old() {
+        let checks = check_on(ALL_TOOLS, &with(&[("/bin/node --version", "v16.20.2\n")]));
+        assert_eq!(checks[0].state, RequirementState::TooOld);
+        assert_eq!(checks[0].version.as_deref(), Some("16.20.2"));
+    }
+
+    #[test]
+    fn an_offline_mac_names_the_services_it_could_not_reach() {
+        let checks = check_on(
+            ALL_TOOLS,
+            &with(&[
+                ("/bin/npm ping", "!npm error network request failed"),
+                (
+                    "/bin/gh api rate_limit --silent",
+                    "!error connecting to api.github.com",
+                ),
+            ]),
+        );
+        assert_eq!(checks[2].state, RequirementState::Ready);
         assert_eq!(checks[3].state, RequirementState::Unreachable);
         assert!(checks[3]
             .fix

@@ -24,15 +24,15 @@ export function mockRequirements(search: string): RequirementCheck[] {
   const gh: RequirementCheck = missing.has("gh")
     ? { ...GH, state: "missing", fix: "Install it with brew install gh, then run gh auth login." }
     : { ...GH, state: "ready" };
-  const reachable = !missing.has("node") || !missing.has("gh");
-  const network: RequirementCheck = !reachable
-    ? { ...NETWORK, state: "not_checked" }
-    : missing.has("offline")
-      ? {
-          ...NETWORK,
-          state: "unreachable",
-          fix: "Could not reach npm or GitHub. Check your connection, or ask whoever runs your network to allow it.",
-        }
+  // Like the core: ready only when both npm and GitHub could be tried and answered.
+  const network: RequirementCheck = missing.has("offline")
+    ? {
+        ...NETWORK,
+        state: "unreachable",
+        fix: "Could not reach npm or GitHub. Check your connection, or ask whoever runs your network to allow it.",
+      }
+    : missing.has("node") || missing.has("gh")
+      ? { ...NETWORK, state: "not_checked" }
       : { ...NETWORK, state: "ready" };
   return [node, git, gh, network];
 }

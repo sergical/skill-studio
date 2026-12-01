@@ -107,7 +107,6 @@ pub async fn check_requirements(
         crate::timing_log::join_result_to_err::<_, String>("check_requirements", joined)
     })
     .await
-    .map_err(String::from)
 }
 
 /// The saved first-run choice, or `None` when the screen has never been

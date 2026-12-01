@@ -216,8 +216,7 @@ const STATE_WORDS = {
 } satisfies Record<RequirementState, string>;
 
 /** What Skill Studio needs on this Mac, each with its fix. Nothing here
- * blocks Continue: a feature that needs a missing tool says so again when
- * the user reaches it. */
+ * blocks Continue. */
 function Requirements() {
   const { checks, error } = useRequirements();
   return (

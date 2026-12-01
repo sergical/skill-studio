@@ -49,14 +49,24 @@ impl Fixture {
     }
     fn raw(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        self.raw_with_env(args, tool, operation, input, &env)
+    }
+    fn raw_with_env(
+        &self,
+        args: &[&str],
+        tool: &str,
+        operation: &str,
+        input: &Value,
+        env: &[(String, String)],
+    ) -> Value {
         match self.surface {
             Surface::Cli if operation == "scan" => headless::cli(self.home.path(), args),
-            Surface::Cli => headless::cli_with_env(self.home.path(), args, &env),
+            Surface::Cli => headless::cli_with_env(self.home.path(), args, env),
             Surface::Mcp => {
                 let rpc = if operation == "scan" {
                     headless::mcp(self.home.path(), tool, input)
                 } else {
-                    headless::mcp_with_env(self.home.path(), tool, input, &env)
+                    headless::mcp_with_env(self.home.path(), tool, input, env)
                 };
                 assert!(rpc["error"].is_null(), "{tool}: {rpc}");
                 assert!(
@@ -221,8 +231,10 @@ fn exercise(flow: &str, surface: Surface) {
                 .any(|h| h["id"] == "codex"));
         }
         "First launch requirements" => {
-            // `call` runs with PATH=/usr/bin:/bin: no Node.js and no gh.
-            let result = f.call(&["doctor"], "doctor", "doctor", &json!({}));
+            // An empty PATH: no Node.js and no gh, whatever this machine has.
+            let empty = tempfile::tempdir().unwrap();
+            let env = [("PATH".to_string(), empty.path().display().to_string())];
+            let result = f.raw_with_env(&["doctor"], "doctor", "doctor", &json!({}), &env);
             let state = |id: &str| {
                 result["data"]["requirements"]
                     .as_array()

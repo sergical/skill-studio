@@ -42,7 +42,7 @@ pub fn doctor(
 fn doctor_body(
     rt: &Runtime,
     ctx: &OpContext,
-    _req: &DoctorRequest,
+    req: &DoctorRequest,
 ) -> Result<DoctorReport, CoreError> {
     ctx.checkpoint()?;
     let diagnosis = crate::ops::diagnose_inspect(rt, ctx, &ScanRequest::default())?;
@@ -94,11 +94,12 @@ fn doctor_body(
     ));
     ctx.take_timing();
     // A fixture scope is test data, not this Mac: it probes no tools.
-    let requirements = if rt.scope.raw.kind == crate::scope::ScopeKind::Live {
-        crate::requirements::check(rt, ctx)
-    } else {
-        Vec::new()
-    };
+    let requirements =
+        if rt.scope.raw.kind == crate::scope::ScopeKind::Live && !req.skip_requirements {
+            crate::requirements::check(rt, ctx)
+        } else {
+            Vec::new()
+        };
     Ok(DoctorReport {
         requirements,
         listing_cost: crate::listing_cost::listing_cost(rt, &diagnosis.inventory)?,

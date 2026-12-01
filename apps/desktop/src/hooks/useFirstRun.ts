@@ -263,8 +263,7 @@ interface RequirementsState {
 }
 
 /** Checks once on mount what Skill Studio needs on this Mac. A missing
- * requirement never blocks Continue: the features that need it fail later
- * with the same fix. */
+ * requirement never blocks Continue. */
 export function useRequirements(): RequirementsState {
   const [state, setState] = useState<RequirementsState>({ checks: null, error: null });
   useEffect(() => {

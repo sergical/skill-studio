@@ -2230,7 +2230,14 @@
   },
   "crates/skill-studio-core/schema/doctor_request.schema.json": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Request for `doctor`. Empty: a doctor pass always runs over the whole\nscope the running `Runtime` already knows, not one skill at a time.",
+    "description": "Request for `doctor`. A doctor pass always runs over the whole scope the\nrunning `Runtime` already knows, not one skill at a time.",
+    "properties": {
+      "skip_requirements": {
+        "default": false,
+        "description": "Leave out `requirements`, which runs tools and reaches npm and\nGitHub. The desktop's startup pass sets it: the first-run screen\nchecks requirements on its own.",
+        "type": "boolean"
+      }
+    },
     "title": "DoctorRequest",
     "type": "object"
   },

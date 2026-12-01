@@ -72,7 +72,7 @@ fn doctor_core_preserves_complete_empty_and_populated_trees_or_creates_and_trunc
         ops::doctor(
             &rt,
             &OpContext::uncancellable(CorrelationId("readonly".into())),
-            &DoctorRequest {},
+            &DoctorRequest::default(),
         )
         .unwrap();
         assert_eq!(before, complete_tree(dir.path()));

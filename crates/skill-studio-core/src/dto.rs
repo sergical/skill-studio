@@ -544,11 +544,16 @@ pub struct ConflictReport {
     pub conflicts: Vec<ConflictSummary>,
 }
 
-/// Request for `doctor`. Empty: a doctor pass always runs over the whole
-/// scope the running `Runtime` already knows, not one skill at a time.
+/// Request for `doctor`. A doctor pass always runs over the whole scope the
+/// running `Runtime` already knows, not one skill at a time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
-pub struct DoctorRequest {}
+pub struct DoctorRequest {
+    /// Leave out `requirements`, which runs tools and reaches npm and
+    /// GitHub. The desktop's startup pass sets it: the first-run screen
+    /// checks requirements on its own.
+    pub skip_requirements: bool,
+}
 
 /// One violation of a [`crate::doctor::DoctorInvariant`] found by `doctor`,
 /// projected from `crate::doctor::DoctorViolation` into a serializable
