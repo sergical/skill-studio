@@ -8,7 +8,8 @@ this index, then use the matching feature file as the recipe.
 - A run from `control-skill-studio launch`, and `control-skill-studio doctor` passes.
 - The run's home starts empty: no skills, no lock file, no journal.
 - The pack at `pack-url` holds `bench-skill-00` to `bench-skill-NN`.
-- Never drive the real home: every CLI call goes through `control-skill-studio cli`, which passes `--home`.
+- Never drive the real home: every CLI call goes through `control-skill-studio cli`, which passes `--home`, and every MCP call through `control-skill-studio mcp`, which refuses a path argument outside the run.
+- `R=$(cat "${TMPDIR}/skill-studio-verify/current")` is the run folder; recipes write fixtures and check files under `$R/home`.
 
 ## Driving conventions
 

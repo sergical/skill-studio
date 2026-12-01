@@ -17,12 +17,12 @@ Split replaces a skill's shared folder with one real copy per chosen agent. Agen
 
 Preconditions: pack skills added and tracked.
 
-- **Split (CLI).** Run `control-skill-studio cli -- split --deployment-id "$(control-skill-studio dep bench-skill-00)" --harness claude-code --harness codex`. Exit 0, 0 `npx` calls; `data.copies` names `home/.claude/skills/bench-skill-00` and `home/.codex/skills/bench-skill-00`.
-- **Second view.** `find home -name 'bench-skill-00*'`: the two copies and a quarantine copy; no shared folder.
+- **Split (CLI).** Run `control-skill-studio cli -- split --deployment-id "$(control-skill-studio dep bench-skill-00)" --harness claude-code --harness codex`. Exit 0, 0 `npx` calls; `data.copies` names `$R/home/.claude/skills/bench-skill-00` and `$R/home/.codex/skills/bench-skill-00`.
+- **Second view.** `find $R/home -path '*/.npm' -prune -o -name 'bench-skill-00*' -print`: the two copies and a quarantine copy; no shared folder.
 - **Undo.** `control-skill-studio cli -- restore --event-id <data.event_id>`. The shared folder is back and both copies are gone.
 - **MCP.** `control-skill-studio mcp split "{\"deployment_id\":\"$(control-skill-studio dep bench-skill-01)\",\"harnesses\":[\"claude-code\"]}"`, then `mcp restore_event`. Same result for one agent.
 
 ## Gotchas
 
 - `split` takes `--deployment-id`, not a skill name.
-- The lock row stays after a split, so pack update skips the skill (see turn-off.md).
+- The lock row stays after a split. With [PR #PACKPR](https://github.com/sergical/skill-studio/pull/PACKPR), pack update skips the skill; before it, the step fails (see turn-off.md).

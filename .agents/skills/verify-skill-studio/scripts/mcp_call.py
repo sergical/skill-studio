@@ -1,20 +1,57 @@
 """One MCP tool call against `skill-studio mcp` over stdio.
 
-Usage: mcp_call.py <cli> <tool> <json arguments>
+Usage: mcp_call.py <run folder> <cli> <tool> <json arguments>
 
-Sends initialize, initialized and tools/call, prints the tool result's
-structured content (or its text) as one JSON document, and exits 1 when the
-call is an error. control-skill-studio runs it in the run's environment.
+Refuses a `project_path`, `project` or `path` argument outside the run
+folder, so a call never reaches a real checkout. Sends initialize,
+initialized and tools/call, waits up to TIMEOUT_S for the answer, prints the
+result's structured content (or its text) as one JSON document, and exits 1
+when the call is an error. Every failure still prints one JSON document.
+control-skill-studio runs it in the run's environment.
 """
 
 import json
+import os
+import queue
 import subprocess
 import sys
+import threading
+
+TIMEOUT_S = 300
+PATH_KEYS = {"project_path", "project", "path"}
+
+
+def inside(run: str, path: str) -> bool:
+    run, path = os.path.realpath(run), os.path.realpath(path)
+    return path == run or path.startswith(run + os.sep)
+
+
+def outside_paths(run: str, value) -> list:
+    """Every path-valued argument, at any depth, that resolves outside `run`."""
+    found = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in PATH_KEYS and isinstance(item, str) and not inside(run, item):
+                found.append(f"{key}={item}")
+            else:
+                found.extend(outside_paths(run, item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(outside_paths(run, item))
+    return found
+
+
+def fail(message: str) -> int:
+    print(json.dumps({"error": message}))
+    return 1
 
 
 def main() -> int:
-    cli, tool, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+    run, cli, tool, raw = sys.argv[1:5]
     arguments = json.loads(raw)
+    escaping = outside_paths(run, arguments)
+    if escaping:
+        return fail(f"refused: {', '.join(escaping)} is outside the run folder {run}")
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize",
          "params": {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -25,25 +62,39 @@ def main() -> int:
     ]
     server = subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True)
-    assert server.stdin and server.stdout
-    for message in messages:
-        server.stdin.write(json.dumps(message) + "\n")
-        server.stdin.flush()
-    answer = None
-    for line in server.stdout:
-        reply = json.loads(line)
-        if reply.get("id") == 2:
-            answer = reply
-            break
-    server.stdin.close()
-    server.wait(timeout=60)
-    if answer is None:
-        print(json.dumps({"error": "the server closed without answering the call"}))
+    replies: "queue.Queue[str | None]" = queue.Queue()
+
+    def read() -> None:
+        for line in server.stdout:
+            replies.put(line)
+        replies.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        try:
+            for message in messages:
+                server.stdin.write(json.dumps(message) + "\n")
+                server.stdin.flush()
+        except BrokenPipeError:
+            return fail(f"the server exited before the call was sent (exit {server.wait()})")
+        while True:
+            try:
+                line = replies.get(timeout=TIMEOUT_S)
+            except queue.Empty:
+                return fail(f"no answer within {TIMEOUT_S} s")
+            if line is None:
+                return fail(f"the server exited without answering (exit {server.wait()})")
+            reply = json.loads(line)
+            if reply.get("id") == 2:
+                break
+    finally:
+        if server.poll() is None:
+            server.kill()
+        server.wait()
+    if "error" in reply:
+        print(json.dumps(reply["error"]))
         return 1
-    if "error" in answer:
-        print(json.dumps(answer["error"]))
-        return 1
-    result = answer["result"]
+    result = reply["result"]
     body = result.get("structuredContent")
     if body is None:
         text = "".join(part.get("text", "") for part in result.get("content", []))

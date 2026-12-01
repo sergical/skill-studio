@@ -186,7 +186,7 @@ cmd_mcp() {
   : > "$dir/npx.log"
   printf 'SKILL_STUDIO_HOME=%s %s mcp; tools/call %s %s\n' "$dir/home" "$CLI" "$tool" "$args" > "$base.cmd"
   local code=0
-  run_env "$dir" SKILL_STUDIO_HOME="$dir/home" python3 "$SCRIPT_DIR/mcp_call.py" "$CLI" "$tool" "$args" \
+  run_env "$dir" SKILL_STUDIO_HOME="$dir/home" python3 "$SCRIPT_DIR/mcp_call.py" "$dir" "$CLI" "$tool" "$args" \
     > "$base.json" 2> "$base.stderr" || code=$?
   echo "$code" > "$base.exit"
   cp "$dir/npx.log" "$base.npx"
@@ -195,16 +195,17 @@ cmd_mcp() {
 }
 
 # The deployment id of `skill`'s copy in the run's shared folder
-# (home/.agents/skills), for commands that take --deployment-id or an MCP
+# (home/.agents/skills, global scope), for commands that take --deployment-id or an MCP
 # deployment_id. Read-only; saves no evidence.
 cmd_dep() {
   [[ $# -eq 1 ]] || die "usage: control-skill-studio dep <skill>"
   local dir
   dir=$(current_run)
-  run_env "$dir" "$CLI" scan --home "$dir/home" --json | python3 -c 'import json, sys
+  run_env "$dir" "$CLI" scan --skill "$1" --home "$dir/home" --json | python3 -c 'import json, sys
 name = sys.argv[1]
 ids = [d["id"] for s in json.load(sys.stdin)["data"]["skills"] if s["name"] == name
-       for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"]
+       for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"
+       and d["root"]["scope"]["scope"] == "global"]
 if not ids: sys.exit(f"{name} has no copy in the shared folder")
 print(ids[0])' "$1"
 }

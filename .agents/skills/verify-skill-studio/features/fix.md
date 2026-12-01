@@ -17,11 +17,11 @@ Fix repairs what it can in one skill (today: a header whose YAML breaks on an un
 
 Preconditions: a run from `launch`.
 
-- **Break a skill.** Write `home/.agents/skills/broken-yaml/SKILL.md` with `description: Use when: the user asks: for things`. `control-skill-studio cli -- diagnose` lists a `repairable_frontmatter` and a `spec_violation` issue for it.
-- **Fix (CLI).** Run `control-skill-studio cli -- fix --skill broken-yaml`. Exit 0, 0 `npx` calls, one `applied` entry with an `event_id`, `unrepaired` empty. The file now has `description: |-`.
+- **Break a skill.** Run `mkdir -p $R/home/.agents/skills/broken-yaml && printf -- '---\nname: broken-yaml\ndescription: Use when: the user asks: for things\n---\n\nBody.\n' > $R/home/.agents/skills/broken-yaml/SKILL.md`. `control-skill-studio cli -- diagnose` lists a `repairable_frontmatter` and a `spec_violation` issue for it.
+- **Fix (CLI).** Run `control-skill-studio cli -- fix --skill broken-yaml`. With [PR #817](https://github.com/sergical/skill-studio/pull/817): exit 0, 0 `npx` calls, one `applied` entry with an `event_id`, `unrepaired` empty. The file now has `description: |-`.
 - **Second view.** `control-skill-studio cli -- diagnose` lists no issue for `broken-yaml`.
-- **Fix (MCP).** Break a second skill the same way and run `control-skill-studio mcp fix '{"skill":"broken-mcp"}'`. Same result.
+- **Fix (MCP).** Break a second skill the same way, named `broken-mcp`, and run `control-skill-studio mcp fix '{"skill":"broken-mcp"}'`. Same result.
 
 ## Gotchas
 
-- Before [PR #817](https://github.com/sergical/skill-studio/pull/817), the CLI printed "could not repair" for the file it had just repaired and exited 1.
+- Before [PR #817](https://github.com/sergical/skill-studio/pull/817), `unrepaired` still listed the YAML error it had just repaired, and the CLI without `--json` printed "could not repair" and exited 1.
