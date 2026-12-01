@@ -184,9 +184,9 @@ skill it covered.
 `dotagents install` refreshes every declared skill in its scope, so the
 dotagents skills of one scope share one event, and restoring it undoes all of
 them. Update and remove skip plugin and npm packs, and skills with local
-edits, which the owner tool would overwrite. Update also skips a skill with
-no shared copy in `.agents/skills` (parked, turned off for an agent, split,
-or deleted), because the owner tool updates only that copy.
+edits, which the owner tool would overwrite. Update also skips a skills.sh skill
+with no shared copy in `.agents/skills` (turned off for an agent, split, or
+deleted), because `npx skills update` updates only that copy.
 
 CLI and MCP pack updates count planned updates across all selected scopes,
 including in a dry run. More than 100 planned updates returns

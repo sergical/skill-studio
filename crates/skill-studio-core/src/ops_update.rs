@@ -984,8 +984,9 @@ fn shared_root(rt: &Runtime, scope: &RootScope) -> PathBuf {
 }
 
 /// True when `skill` has no shared folder at `scope` for an update to
-/// rewrite: it was turned off for an agent, split, or deleted. A name that
-/// is not one plain folder name is never probed and returns false.
+/// rewrite: it was turned off for an agent, split, or deleted. Any other read
+/// error is left for the update to report. A name that is not one plain
+/// folder name is never probed and returns false.
 pub(crate) fn has_no_shared_copy(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> bool {
     let mut parts = Path::new(&skill.0).components();
     if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
@@ -994,7 +995,7 @@ pub(crate) fn has_no_shared_copy(rt: &Runtime, skill: &SkillName, scope: &RootSc
     rt.ports
         .fs
         .symlink_metadata(&shared_root(rt, scope).join(&skill.0))
-        .is_err()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// True when `skill`'s Universal copy at `scope` is parked, so Update must
