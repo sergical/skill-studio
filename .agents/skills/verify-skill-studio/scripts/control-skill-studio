@@ -8,6 +8,7 @@
 #   control-skill-studio cli -- <args>...      run the CLI in the run's home; saves evidence
 #   control-skill-studio mcp <tool> [json]     call one MCP tool in the run's home; saves evidence
 #   control-skill-studio dep <skill>           print the deployment id of the skill's shared copy
+#   control-skill-studio run                   print the current run folder
 #   control-skill-studio track                 write the lock rows npx skills skips for a loopback pack
 #   control-skill-studio bump                  commit a new revision of every pack skill upstream
 #   control-skill-studio state                 skills on disk, lock rows, journal
@@ -271,9 +272,10 @@ case "${1:-}" in
   cli) shift; cmd_cli "$@" ;;
   mcp) shift; cmd_mcp "$@" ;;
   dep) shift; cmd_dep "$@" ;;
+  run) current_run ;;
   track) cmd_track ;;
   bump) cmd_bump ;;
   state) cmd_state ;;
   cleanup) cmd_cleanup ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

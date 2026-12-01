@@ -116,7 +116,7 @@ proof.
 
 ## Helpers
 
-- `scripts/control-skill-studio` - launch, doctor, cli, mcp, dep, track, bump, state, cleanup.
+- `scripts/control-skill-studio` - launch, doctor, cli, mcp, dep, run, track, bump, state, cleanup.
 - `scripts/mcp_call.py` - one MCP `tools/call` over stdio; `mcp` runs it.
 - `scripts/serve_pack.py` - the pack server `launch` starts; it reuses
   `tools/perf-writes.py`, so the benchmark and this skill serve the same pack.

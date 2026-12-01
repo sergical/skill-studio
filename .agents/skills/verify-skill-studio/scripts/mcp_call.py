@@ -16,6 +16,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 
 TIMEOUT_S = 300
 PATH_KEYS = {"project_path", "project", "path"}
@@ -48,7 +49,10 @@ def fail(message: str) -> int:
 
 def main() -> int:
     run, cli, tool, raw = sys.argv[1:5]
-    arguments = json.loads(raw)
+    try:
+        arguments = json.loads(raw)
+    except json.JSONDecodeError as error:
+        return fail(f"the tool arguments are not JSON: {error}")
     escaping = outside_paths(run, arguments)
     if escaping:
         return fail(f"refused: {', '.join(escaping)} is outside the run folder {run}")
@@ -60,8 +64,11 @@ def main() -> int:
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
          "params": {"name": tool, "arguments": arguments}},
     ]
-    server = subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True)
+    try:
+        server = subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True)
+    except OSError as error:
+        return fail(f"could not start {cli} mcp: {error}")
     replies: "queue.Queue[str | None]" = queue.Queue()
 
     def read() -> None:
@@ -76,15 +83,19 @@ def main() -> int:
                 server.stdin.write(json.dumps(message) + "\n")
                 server.stdin.flush()
         except BrokenPipeError:
-            return fail(f"the server exited before the call was sent (exit {server.wait()})")
+            return fail(f"the server closed its input before the call was sent (exit {server.poll()})")
+        deadline = time.monotonic() + TIMEOUT_S
         while True:
             try:
-                line = replies.get(timeout=TIMEOUT_S)
+                line = replies.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
                 return fail(f"no answer within {TIMEOUT_S} s")
             if line is None:
-                return fail(f"the server exited without answering (exit {server.wait()})")
-            reply = json.loads(line)
+                return fail(f"the server closed its output without answering (exit {server.poll()})")
+            try:
+                reply = json.loads(line)
+            except json.JSONDecodeError:
+                return fail(f"the server wrote a line that is not JSON: {line[:200]}")
             if reply.get("id") == 2:
                 break
     finally:
