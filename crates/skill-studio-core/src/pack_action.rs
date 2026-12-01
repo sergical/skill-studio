@@ -297,7 +297,8 @@ fn pack_update_with_limit(
                         pack.source
                     )),
                     PackKind::SkillsSh | PackKind::Dotagents => edited_reason(skill)
-                        .or_else(|| parked_reason(rt, skill)),
+                        .or_else(|| parked_reason(rt, skill))
+                        .or_else(|| no_shared_copy_reason(rt, skill)),
                 };
                 steps.push(step(pack, skill, PackStepAction::Update, skip));
                 methods.push(match pack.kind {
@@ -594,6 +595,20 @@ fn edited_reason(skill: &PackSkill) -> Option<String> {
 fn parked_reason(rt: &Runtime, skill: &PackSkill) -> Option<String> {
     crate::ops_update::is_parked(rt, &SkillName(skill.name.clone()), &skill.scope)
         .then(|| "parked, so Update leaves it alone; turn it on first".to_string())
+}
+
+/// The skills CLI and dotagents update only the shared folder, so a skill
+/// without one is skipped, not failed. Copies left by Turn off for one agent
+/// or Split are updated from the skill's page instead.
+fn no_shared_copy_reason(rt: &Runtime, skill: &PackSkill) -> Option<String> {
+    if !crate::ops_update::has_no_shared_copy(rt, &SkillName(skill.name.clone()), &skill.scope) {
+        return None;
+    }
+    Some(if skill.path.is_some() {
+        "turned off for an agent or split into a copy per agent, so there is no shared copy to update; Update on its skill page updates the copies".to_string()
+    } else {
+        "not on disk, so there is nothing to update; add it again to install it".to_string()
+    })
 }
 
 fn planned_or_skipped(skip: Option<String>) -> PackStepState {

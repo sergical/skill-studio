@@ -977,6 +977,26 @@ fn refuse_parked(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The shared skills folder at `scope`. The skills CLI and dotagents update
+/// only the copy in it, so an update needs that copy on disk.
+fn shared_root(rt: &Runtime, scope: &RootScope) -> PathBuf {
+    ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE)
+}
+
+/// True when `skill` has no shared folder at `scope` for an update to
+/// rewrite: it was turned off for an agent, split, or deleted. A name that
+/// is not one plain folder name is never probed and returns false.
+pub(crate) fn has_no_shared_copy(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> bool {
+    let mut parts = Path::new(&skill.0).components();
+    if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
+        return false;
+    }
+    rt.ports
+        .fs
+        .symlink_metadata(&shared_root(rt, scope).join(&skill.0))
+        .is_err()
+}
+
 /// True when `skill`'s Universal copy at `scope` is parked, so Update must
 /// leave it alone. A name that is not one folder name, such as one read from
 /// a lock file, is never parked, so the check never looks outside the parked
@@ -1084,8 +1104,7 @@ fn prepare_update(
     on_stage: &mut dyn FnMut(UpdateStage<'_>),
 ) -> Result<PreparedUpdate, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let root = ops_install::scope_root(rt, &req.scope);
-    let universal_root = root.join(UNIVERSAL_ROOT_RELATIVE);
+    let universal_root = shared_root(rt, &req.scope);
     let destination = universal_root.join(&req.skill.0);
     if fs.symlink_metadata(&destination).is_err() {
         return Err(CoreError::new(
