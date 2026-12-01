@@ -43,7 +43,11 @@ Session and usage data is local and covers the last 30 days. A disabled discover
 
 ## What the counts cover
 
-The inventory (Skills, `scan`, `library`), use counts (Activity, `usage`, `skill_usage`) and the skill list estimate (Agents › What it sees, `listing`, `doctor`) cover skill folders on this Mac. The estimate also uses what recorded sessions show. Skill Studio does not ask MCP servers for the skills they serve ([MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)), so a skill that only a server serves is not counted, and an agent that loads served skills can list more than the estimate says. Each of these reports says so beside it. [#770](https://github.com/sergical/skill-studio/issues/770)
+Skill Studio does not ask MCP servers for the skills they serve ([MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)). Each report says what it reads instead:
+
+- The inventory (Skills, `scan`, `library`) reads skill folders on this Mac. A skill that only a server serves is not in it.
+- The use counts read agent sessions recorded on this Mac. `usage` and `skill_usage` count only skills in those folders. Activity also keeps uses of skills whose folder is gone.
+- The skill list estimate (Agents › What it sees, `listing`, `doctor`) reads skill folders and recorded sessions. A recorded session can add entries without a folder, such as bundled skills or MCP prompts it saw. An agent that loads served skills can list more than the estimate says. [#770](https://github.com/sergical/skill-studio/issues/770)
 
 ## macOS open-file limit
 

@@ -696,7 +696,6 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
   return (
     <PageShell
       title="Agents"
-      subtitle="From this Mac's skill folders. Skills that MCP servers serve are not counted."
       refreshing={refreshing}
       toolbar={<AgentTabs tab="listing" harness={harness} />}
       actions={
@@ -734,6 +733,10 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
         </>
       }
     >
+      <p className="m-0 text-small text-text-tertiary">
+        Estimated from skill folders and recorded sessions on this Mac. Skill Studio does not ask
+        MCP servers for the skills they serve.
+      </p>
       {error && (
         <p role="alert" className="m-0 text-small text-destructive-text">
           {error}
