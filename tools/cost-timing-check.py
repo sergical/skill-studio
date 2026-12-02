@@ -16,9 +16,9 @@ has no timings for a group (a measuring job failed). No main run yet passes.
 Re-tune the thresholds:
   tools/cost-timing-check.py tune <dir> [<dir> ...]
 
-Orders the runs by run id and compares each with the median of the 5 runs
-before it, as `check` judges a pull request, and prints the smallest pair per
-group (ratio in steps of 0.25, floor in steps
+Orders the runs by run id and compares each with the median of the 5 pushes
+to main before it (`--main` names them), as `check` judges a pull request,
+and prints the smallest pair per group (ratio in steps of 0.25, floor in steps
 of 50 ms) under which no run fails, plus one step of each as margin. Run it
 over the last 30 runs whenever the gate fails a change that did not touch a
 flow, or the runner image changes, and commit the printed thresholds.
@@ -75,28 +75,30 @@ def failures(now, main, thresholds):
     return sorted(out, reverse=True)
 
 
-def tune(runs, window=5):
+def tune(runs, main=None, window=5):
     """{group: {ratio, floor_ms}}: the smallest pair no run fails, plus one step each.
 
-    `runs` are in the order they ran. Each is compared with the median of the
-    up to `window` runs before it, as `check` compares a pull request with the
-    last main runs. Raises ValueError when a group has no comparable pair."""
+    `runs` and `main` are (run id, timings) pairs. Each run is compared, per
+    group, with the median of the up to `window` main runs before it that
+    measured that group, as `check` judges a pull request against the last
+    pushes to main. `main` defaults to `runs`. Raises ValueError when a group
+    has no comparable pair."""
+    main = sorted(runs if main is None else main)
     pairs = {group: [] for group in GROUPS}
-    for i, run in enumerate(runs):
-        earlier = runs[max(0, i - window):i]
-        if not earlier:
-            continue
-        before = baseline(earlier)
-        for key, ms in run.items():
-            was = before.get(key)
-            if was:
-                pairs[key[0]].append((ms / was, ms - was))
+    for run_id, run in sorted(runs):
+        for group in GROUPS:
+            earlier = [t for i, t in main if i < run_id and any(k[0] == group for k in t)]
+            before = baseline(earlier[-window:])
+            for key, ms in run.items():
+                was = before.get(key) if key[0] == group else None
+                if was:
+                    pairs[group].append((ms / was, ms - was))
     empty = [group for group, seen in pairs.items() if not seen]
     if empty:
         raise ValueError(f"no run could be compared with an earlier one for: {', '.join(empty)}")
     result = {}
     for group, seen in pairs.items():
-        steps = sorted(ms for key, ms in baseline(runs).items() if key[0] == group)
+        steps = sorted(ms for key, ms in baseline([t for _, t in runs]).items() if key[0] == group)
         best = None
         for floor in range(FLOOR_STEP, 5001, FLOOR_STEP):
             # The smallest ratio step that clears every pair at or above this floor.
@@ -121,14 +123,21 @@ def main():
     check.add_argument("--main", nargs="+", required=True)
     check.add_argument("--thresholds", type=Path, default=THRESHOLDS)
     tune_cmd = sub.add_parser("tune")
-    tune_cmd.add_argument("runs", nargs="+", help="run folders; ordered by their numeric run id")
+    tune_cmd.add_argument("runs", nargs="+",
+                          help="run folders named by their numeric run id: every run to judge")
+    tune_cmd.add_argument("--main", nargs="+",
+                          help="the folders among them that are pushes to main, the only runs "
+                               "the gate compares with (default: all)")
     args = parser.parse_args()
 
     if args.command == "tune":
-        folders = sorted(args.runs, key=lambda d: int("".join(filter(str.isdigit, Path(d).name)) or 0))
-        runs = [r for r in (timings(d) for d in folders) if r]
+        def load(folders):
+            loaded = ((int("".join(filter(str.isdigit, Path(d).name)) or 0), timings(d))
+                      for d in folders)
+            return [(run_id, t) for run_id, t in loaded if t]
         try:
-            print(json.dumps(tune(runs), indent=2))
+            print(json.dumps(tune(load(args.runs), load(args.main) if args.main else None),
+                             indent=2))
         except ValueError as error:
             print(f"Cannot tune: {error}.", file=sys.stderr)
             return 2

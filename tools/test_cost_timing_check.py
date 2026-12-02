@@ -51,15 +51,26 @@ class TimingGate(unittest.TestCase):
     def test_tuned_limits_fail_no_run_against_the_runs_before_it(self):
         # A step that settles at a new level: the first slow run is judged by
         # the fast runs before it, as CI would judge it.
+        # Comparing each run with all the others instead would let run 3 through
+        # against a median the later slow runs pull up.
         runs = [{("cli_mcp", "cli.remove"): ms, ("desktop", "webkit:skills-open"): ui}
-                for ms, ui in ((700, 220), (720, 230), (1_600, 300), (1_650, 210), (690, 225))]
-        tuned = gate.tune(runs)
+                for ms, ui in ((700, 220), (720, 230), (1_600, 300), (1_650, 210), (1_640, 225))]
+        tuned = gate.tune(list(enumerate(runs)))
         for i, run in enumerate(runs[1:], start=1):
             self.assertEqual(gate.failures(run, gate.baseline(runs[max(0, i - 5):i]), tuned), [])
 
+    def test_tune_compares_only_with_earlier_pushes_to_main(self):
+        # A slow pull request run must not become the baseline the next run is judged by.
+        main = [(1, {("cli_mcp", "cli.remove"): 700, ("desktop", "webkit:app-open"): 500}),
+                (3, {("cli_mcp", "cli.remove"): 710, ("desktop", "webkit:app-open"): 505})]
+        pr = [(2, {("cli_mcp", "cli.remove"): 2_000, ("desktop", "webkit:app-open"): 510}),
+              (4, {("cli_mcp", "cli.remove"): 720, ("desktop", "webkit:app-open"): 500})]
+        tuned = gate.tune(main + pr, main)
+        self.assertGreater(tuned["cli_mcp"]["worst_ratio"], 2.8)
+
     def test_tune_refuses_when_a_group_has_nothing_to_compare(self):
         with self.assertRaises(ValueError):
-            gate.tune([{("cli_mcp", "cli.remove"): 700}, {("cli_mcp", "cli.remove"): 720}])
+            gate.tune([(1, {("cli_mcp", "cli.remove"): 700}), (2, {("cli_mcp", "cli.remove"): 720})])
 
     def test_check_reads_run_folders_and_exits_1_on_a_slowdown(self):
         with tempfile.TemporaryDirectory() as tmp:
