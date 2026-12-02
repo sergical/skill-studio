@@ -265,12 +265,9 @@ pub fn run_stdio() -> anyhow::Result<()> {
 fn build_runtime(
     operation: Operation,
     with_history: bool,
-    extra_project: Option<&std::path::Path>,
+    runtime_scope: &skill_studio_core::RuntimeScope,
+    lease_root: std::path::PathBuf,
 ) -> Result<Runtime, CoreError> {
-    let (mut runtime_scope, lease_root) = scope::resolve();
-    if let Some(project) = extra_project {
-        scope::add_project(&mut runtime_scope, project);
-    }
     if with_history
         && !matches!(operation, Operation::ListEvents | Operation::Outdated)
         && runtime_scope.kind == skill_studio_core::scope::ScopeKind::Fixture
@@ -281,7 +278,7 @@ fn build_runtime(
         ));
     }
     let catalog = Arc::new(HarnessCatalog::builtin());
-    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
+    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     ports.history = if with_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
         Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path))
@@ -295,7 +292,7 @@ fn build_runtime(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope::process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
+    Runtime::new(runtime_scope, ports).map(skill_studio_host::with_fork_remote)
 }
 
 fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
@@ -331,13 +328,19 @@ pub fn run_op_envelope_in_project<
     call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> McpEnvelope<T> {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
-    let envelope = match build_runtime(operation, with_history, project) {
+    let (mut runtime_scope, lease_root) = scope::resolve();
+    if let Some(project) = project {
+        scope::add_project(&mut runtime_scope, project);
+    }
+    let envelope = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
         Ok(rt) => {
             let ctx = OpContext::uncancellable(correlation_id);
             let result = call(&rt, &ctx);
             ResultEnvelope::from_result(operation, &rt.scope, &ctx, result)
         }
-        Err(err) => scope_error_envelope(operation, err, correlation_id),
+        Err(err) => {
+            ResultEnvelope::from_scope_error(operation, &runtime_scope, correlation_id, &err)
+        }
     };
     McpEnvelope {
         untrusted_paths: untrusted_paths::<T>(),
@@ -443,43 +446,6 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
         CallToolResult::structured_error(value)
     } else {
         CallToolResult::structured(value)
-    }
-}
-
-/// Builds an envelope for a scope-construction failure (a fixture that does
-/// not exist, a lease held elsewhere), before a `NormalizedScope` exists to
-/// hand `ResultEnvelope::from_result`. Matches
-/// `apps/cli/src/main.rs::error_envelope`.
-fn scope_error_envelope<T: Outcome>(
-    operation: Operation,
-    err: CoreError,
-    correlation_id: CorrelationId,
-) -> ResultEnvelope<T> {
-    use skill_studio_core::scope::EffectiveScope;
-    let (runtime_scope, _) = scope::resolve();
-    ResultEnvelope {
-        schema_version: skill_studio_core::SCHEMA_VERSION,
-        operation,
-        scope: EffectiveScope {
-            id: skill_studio_core::ScopeId::for_canonical_home(&runtime_scope.home_root),
-            kind: runtime_scope.kind,
-            home: runtime_scope.home_root.clone(),
-            projects: Vec::new(),
-            history_root: runtime_scope.history_root.clone(),
-        },
-        status: skill_studio_core::OpStatus::Error,
-        data: None,
-        errors: vec![skill_studio_core::ErrorEntry {
-            code: err.code,
-            message: err.message,
-            path: err.path.map(|p| p.display().to_string()),
-            detail: err.detail,
-        }],
-        correlation_id,
-        event_id: None,
-        // No `OpContext` exists yet at this point: the scope failed to
-        // normalize before any op function ran.
-        timings: None,
     }
 }
 

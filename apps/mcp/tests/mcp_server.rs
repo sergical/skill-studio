@@ -274,6 +274,7 @@ async fn a_nonexistent_fixture_maps_to_an_invalid_scope_envelope() {
     let envelope = result.structured_content.expect("error envelope payload");
     assert_eq!(envelope["status"], "error");
     assert_eq!(envelope["errors"][0]["code"], "invalid_scope");
+    assert_eq!(envelope["errors"][0]["path"], "~/");
 }
 
 /// A call with a progress token receives at least one progress
@@ -2180,6 +2181,27 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     .unwrap();
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
+    {
+        use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
+        let leases = skill_studio_host::FileLease::new(home.join(".skill-studio/leases"));
+        let _writer = leases
+            .acquire(
+                &[LeaseKey {
+                    canonical_root: home.clone(),
+                }],
+                LeaseMode::Exclusive,
+                std::time::Duration::ZERO,
+            )
+            .unwrap();
+        let blocked = call_tool_result(&client, "overview", serde_json::json!({})).await;
+        assert_eq!(blocked.is_error, Some(true));
+        let answer = schema_2_answer(&blocked);
+        assert_eq!(
+            answer["error"]["busy"]["pid"],
+            std::process::id(),
+            "{answer}"
+        );
+    }
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
     assert!(overview.to_string().len() <= 4096, "{overview}");
