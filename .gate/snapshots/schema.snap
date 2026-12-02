@@ -6453,7 +6453,7 @@
       },
       "dry_run": {
         "default": false,
-        "description": "Preview without calling an installer or recording an event.",
+        "description": "Preview without writing to the selected project or recording an event.",
         "type": "boolean"
       },
       "project_path": {

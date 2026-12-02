@@ -777,7 +777,7 @@ impl SkillStudioServer {
             true,
             Some(&req.project_path),
             &context,
-            |rt, ctx| skill_studio_core::pack_restore::pack_restore(rt, ctx, &req),
+            |rt, ctx| skill_studio_host::pack_restore(rt, ctx, &req),
         )
         .await
     }

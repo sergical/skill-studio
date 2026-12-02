@@ -51,6 +51,8 @@ mod lease;
 mod opencode_db;
 mod opencode_guidance;
 mod pack_remote;
+mod pack_restore;
+pub use pack_restore::pack_restore;
 mod probe_cache;
 #[cfg(feature = "served-skills")]
 pub mod served_skills;
