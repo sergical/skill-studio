@@ -43,7 +43,10 @@ function SkillDetailsContent({
   onUpdateComplete,
   onRemoveComplete,
 }: SkillDetailPanelProps) {
-  const hasRemoteSource = skill.id.split("/").length >= 3;
+  const parts = skill.id.split("/");
+  const hasRemoteSource =
+    parts.every(Boolean) &&
+    (parts.length === 3 || (parts.length === 2 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(parts[0])));
   const getSkillDetails = useAppStore((state) => state.getSkillDetails);
   // One load per panel: the panel is keyed by the skill, so a new skill mounts a new one. An id
   // that only changes its letter case keeps the result it has; Retry reads with the current id.

@@ -84,14 +84,15 @@ it.each([
 );
 
 it("changing the Browse selection clears its old source while loading or offers the wrong repository", async () => {
+  const wellKnown = { ...skill, id: "mintlify.com/sample", top_source: "mintlify.com" };
   let finish: ((details: SkillDetails) => void) | undefined;
   mockIPC((command, args) => {
     if (command === "get_skill_details") {
-      if (args && "skillId" in args && args.skillId === skill.id)
+      if (args && "skillId" in args && args.skillId === wellKnown.id)
         return {
-          id: skill.id,
+          id: wellKnown.id,
           slug: skill.name,
-          source: "owner/repo",
+          source: wellKnown.top_source,
           installs: 0,
           hash: "one",
           skill_md: "First skill body",
@@ -111,7 +112,7 @@ it("changing the Browse selection clears its old source while loading or offers 
     throw new Error(`Unexpected ${command}`);
   });
   const user = userEvent.setup();
-  const view = render(<Details />);
+  const view = render(<Details selected={wellKnown} />);
   expect(await screen.findByText("First skill body")).toBeTruthy();
   view.rerender(
     <Details selected={{ ...skill, id: "second/repo/next", name: "next", top_source: null }} />,

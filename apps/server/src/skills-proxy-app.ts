@@ -219,14 +219,23 @@ export function isAllowedRawRequestTarget(rawTarget: string | undefined): boolea
   const isSkillsRoute = segments[3] === "skills";
   const isListRoute = isSkillsRoute && segments.length === 4;
   const isSearchRoute = isSkillsRoute && segments.length === 5 && segments[4] === "search";
-  const isDetailRoute = isSkillsRoute && segments.length === 7;
+  const isDetailRoute = isSkillsRoute && isDetailId(segments.slice(4));
   return isListRoute || isSearchRoute || isDetailRoute;
+}
+
+/** skills.sh serves GitHub sources as owner/repo and well-known sources as a domain. */
+function isDetailId(segments: string[]): boolean {
+  return (
+    segments.every(Boolean) &&
+    (segments.length === 3 ||
+      (segments.length === 2 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(segments[0])))
+  );
 }
 
 /** Detects malformed first-pass percent encoding before Hono's tolerant parameter decoding hides it. */
 function hasMalformedSkillDetailEncoding(url: string): boolean {
   const encodedSegments = new URL(url).pathname.split("/").slice(4);
-  if (encodedSegments.length !== 3) return true;
+  if (!isDetailId(encodedSegments)) return true;
   return encodedSegments.some((segment) => {
     try {
       decodeURIComponent(segment);
@@ -305,7 +314,11 @@ export function proxyRouteFor(path: string): ProxyRoute {
   if (path === PROXY_ROUTE_TEMPLATES.health) return "health";
   if (path === PROXY_ROUTE_TEMPLATES.list) return "list";
   if (path === PROXY_ROUTE_TEMPLATES.search) return "search";
-  if (/^\/api\/v1\/skills\/[^/]+\/[^/]+\/[^/]+$/.test(path)) return "detail";
+  if (
+    path.startsWith("/api/v1/skills/") &&
+    isDetailId(path.slice("/api/v1/skills/".length).split("/"))
+  )
+    return "detail";
   return "other";
 }
 
@@ -565,9 +578,9 @@ export function createSkillsProxyApp({
     return Response.json(body, { status });
   });
 
-  app.get("/api/v1/skills/:owner/:repo/:slug", async (c) => {
-    const { owner, repo, slug } = c.req.param();
-    const segments = [owner, repo, slug];
+  app.get("/api/v1/skills/:source/:name/:slug?", async (c) => {
+    const { source, name, slug } = c.req.param();
+    const segments = slug === undefined ? [source, name] : [source, name, slug];
     if (hasMalformedSkillDetailEncoding(c.req.url) || !segments.every(decodesToSafePathSegment)) {
       return c.json({ error: "Invalid skill detail path" }, 400);
     }
