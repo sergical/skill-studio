@@ -1400,6 +1400,9 @@ fn scan_one_plugin_target(
         if !sc.req.skills.is_empty() && !sc.req.skills.iter().any(|s| s.0 == plugin_skill.name) {
             continue;
         }
+        if let Some(links) = &mut accum.watched_links {
+            watched_roots::remember_links(sc.fs, links, &plugin_skill.skill_dir.join("SKILL.md"));
+        }
         match read_skill_md(
             sc.fs,
             sc.ctx,
@@ -1659,14 +1662,13 @@ fn process_entries(
             None
         };
 
-        // A directory without SKILL.md still depends on its link target: the
-        // next event there can turn it back into an installed skill.
-        if let (Some(links), Some(target)) = (&mut accum.watched_links, &link_target) {
-            links.insert(if unresolved_link {
-                watched_roots::physical_path(cx.fs, target)
-            } else {
-                target.clone()
-            });
+        if let Some(links) = &mut accum.watched_links {
+            if is_link {
+                watched_roots::remember_links(cx.fs, links, &skill_dir);
+            }
+            // A real agent directory can contain just a symlinked SKILL.md.
+            // Its row must follow edits to the shared document too.
+            watched_roots::remember_links(cx.fs, links, &skill_dir.join("SKILL.md"));
         }
         // A non-link entry's own canonicalized path, computed once and
         // reused below for `canonical_key`, `resolved_path`, and

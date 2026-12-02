@@ -742,6 +742,13 @@ fn a_relative_agent_link_follows_its_recreated_shared_skill() {
         claude.join("shared-skill"),
     )
     .unwrap();
+    let codex = home.join(".codex/skills/shared-skill");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::os::unix::fs::symlink(
+        "../../../.agents/skills/shared-skill/SKILL.md",
+        codex.join("SKILL.md"),
+    )
+    .unwrap();
     let rt = memo_runtime(
         &home,
         &[],
@@ -768,4 +775,25 @@ fn a_relative_agent_link_follows_its_recreated_shared_skill() {
             scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
         );
     }
+    // An editable source checkout can also be linked into the shared folder.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let checkout = home.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(
+        checkout.join("SKILL.md"),
+        "---\nname: shared-skill\ndescription: Checkout copy\n---\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&checkout, &folder).unwrap();
+    watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([folder.clone()])))
+        .unwrap();
+    std::fs::remove_file(&folder).unwrap();
+    let removed = watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([folder])))
+        .unwrap();
+    assert_eq!(
+        removed.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
 }

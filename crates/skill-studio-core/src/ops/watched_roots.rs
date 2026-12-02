@@ -40,6 +40,22 @@ pub(super) fn physical_path(fs: &dyn ScopeFs, path: &Path) -> PathBuf {
         .unwrap_or_else(|| crate::fsops::join_lexical(Path::new(""), path))
 }
 
+/// Remember both where a link points and where it resolves. Replacing a link
+/// in the middle of a shared installation changes all agents that follow it.
+pub(super) fn remember_links(fs: &dyn ScopeFs, links: &mut BTreeSet<PathBuf>, path: &Path) {
+    let mut current = path.to_owned();
+    while let Ok(target) = fs.read_link(&current) {
+        let parent = current.parent().unwrap_or(Path::new(""));
+        let immediate = crate::fsops::join_lexical(parent, &target);
+        if !links.insert(immediate.clone()) {
+            break;
+        }
+        let resolved = physical_path(fs, &immediate);
+        links.insert(resolved);
+        current = immediate;
+    }
+}
+
 impl WatchedRoots {
     /// Reads an entire snapshot. Pass `None` for a full check, including after
     /// a change to settings, ownership ledgers or the project's watched roots.

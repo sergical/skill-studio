@@ -874,7 +874,9 @@ fn rebuild_snapshot_with(
 
     let built = store_skill_snapshot(state, built)?;
     publish(&built)?;
-    state.mark_built_at(now);
+    if reindex {
+        state.mark_built_at(now);
+    }
     Ok(built)
 }
 
@@ -1464,7 +1466,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                 // re-walks the same `OpenCode` data directory once per event
                 // instead of once per batch.
                 let opencode_databases = skill_studio_host::opencode_databases(&home);
-                let known =
+                let mut known =
                     state.snapshot.read().ok().and_then(|guard| {
                         guard.as_ref().map(|s| KnownSkills::from_snapshot(&home, s))
                     });
@@ -1480,21 +1482,20 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                             .collect()
                     })
                     .unwrap_or_default();
-                let paths = events
-                    .into_iter()
-                    .map(|event| {
-                        aliases
-                            .iter()
-                            .find_map(|(physical, lexical)| {
-                                event
-                                    .path
-                                    .strip_prefix(physical)
-                                    .ok()
-                                    .map(|rest| lexical.join(rest))
-                            })
-                            .unwrap_or(event.path)
-                    })
-                    .collect::<Vec<_>>();
+                let mut paths = BTreeSet::new();
+                for event in events {
+                    for (physical, lexical) in &aliases {
+                        if let Ok(rest) = event.path.strip_prefix(physical) {
+                            paths.insert(lexical.join(rest));
+                        }
+                    }
+                    paths.insert(event.path);
+                }
+                if let Some(known) = &mut known {
+                    known
+                        .roots
+                        .extend(aliases.into_iter().map(|(physical, _)| physical));
+                }
                 let plan = plan_watch_batch(
                     paths.iter().map(PathBuf::as_path),
                     &home,
@@ -3053,6 +3054,24 @@ fn plan_watch_batch<'a>(
 ) -> WatchBatchPlan {
     let mut plan = WatchBatchPlan::default();
     for path in paths {
+        if known.is_some()
+            && path.ends_with("plugins/installed_plugins.json")
+            && path == skill_studio_host::agent_path(home, ".claude/plugins/installed_plugins.json")
+        {
+            plan.changed_paths
+                .insert(skill_studio_host::agent_path(home, ".claude/plugins/cache"));
+            continue;
+        }
+        if known.is_some()
+            && path.ends_with(".origin")
+            && path.starts_with(
+                home.join(skill_studio_core::identity::PARKED_ROOT_RELATIVE)
+                    .join("projects"),
+            )
+        {
+            plan.changed_paths.insert(path.to_owned());
+            continue;
+        }
         // The scan hashes dotfiles inside a skill folder, so an edit there
         // changes that skill's row even though `classify_watch_event` treats
         // a bare dotfile as noise.
