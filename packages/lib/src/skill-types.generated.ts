@@ -3119,10 +3119,18 @@ export interface ListingCost {
    */
   estimated_model_tokens?: number | null;
   /**
-   * Budget in the same units as estimated_model_tokens (or estimated_tokens_chars_div_4 when absent).
+   * Budget in the same units as `estimated_model_tokens` (or `estimated_tokens_chars_div_4` when absent).
    * Null when the budget is unknown.
    */
   limit_tokens: number | null;
+  /**
+   * Budget in the legacy four-character units when the model uses a different conversion.
+   */
+  limit_tokens_chars_div_4?: number | null;
+  /**
+   * Model and catalog path, or the reason for the default context window.
+   */
+  context_window_source?: string | null;
   /**
    * Setting file path, default, or reason the limit is unknown.
    */
