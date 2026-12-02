@@ -98,6 +98,26 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
 }
 
 #[test]
+fn undo_of_a_sidecar_only_change_keeps_a_later_edit_to_the_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".agents/skills/gamma");
+    std::fs::create_dir_all(&dir).unwrap();
+    let md = dir.join("SKILL.md");
+    let manual = MD.replace("license:", "disable-model-invocation: true\nlicense:");
+    std::fs::write(&md, &manual).unwrap();
+
+    let set = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    let event = set["data"]["event_ids"][0].as_str().unwrap();
+    assert!(dir.join("agents/openai.yaml").is_file());
+    let edited = format!("{manual}New instructions.\n");
+    std::fs::write(&md, &edited).unwrap();
+    let undo = headless::cli(home.path(), &["restore", "--event-id", event]);
+    assert_eq!(undo["status"], "ok", "{undo}");
+    assert_eq!(std::fs::read_to_string(md).unwrap(), edited);
+    assert!(!dir.join("agents").exists());
+}
+
+#[test]
 fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
     let cli_home = fixture();
     let mcp_home = fixture();

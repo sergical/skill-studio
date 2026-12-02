@@ -186,11 +186,27 @@ pub fn invocation(
                 if writes.is_empty() {
                     continue;
                 }
+                // Undo owns only the location this edit replaces. A newly created
+                // agents folder is removed as a unit when its contents still match.
+                let agents_dir = dir.join("agents");
+                let undo_path = match writes.as_slice() {
+                    [(path, _, _)]
+                        if path.parent() == Some(&agents_dir)
+                            && fs.symlink_metadata(&agents_dir).is_err_and(|error| {
+                                error.kind() == std::io::ErrorKind::NotFound
+                            }) =>
+                    {
+                        agents_dir.clone()
+                    }
+                    [(path, _, _)] => path.clone(),
+                    _ => dir.clone(),
+                };
                 let id = rt.ports.ids.next_event_id();
-                let manifest =
-                    session
-                        .store
-                        .backup_paths(&session.guard, &id, std::slice::from_ref(&dir))?;
+                let manifest = session.store.backup_paths(
+                    &session.guard,
+                    &id,
+                    std::slice::from_ref(&undo_path),
+                )?;
                 let fingerprint = manifest
                     .entries
                     .first()
@@ -208,7 +224,7 @@ pub fn invocation(
                         project_path: None,
                         payload: serde_json::json!({"deployment_id":d.id, "policy":policy}),
                         inverse: Some(crate::events::restore_backup_inverse(
-                            &dir,
+                            &undo_path,
                             fingerprint,
                             None,
                         )),
@@ -231,7 +247,6 @@ pub fn invocation(
                     dir.clone(),
                     Vec::new(),
                 )?;
-                let agents_dir = dir.join("agents");
                 if writes
                     .iter()
                     .any(|(path, _, _)| path.parent() == Some(&agents_dir))
@@ -253,7 +268,7 @@ pub fn invocation(
                     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
                 }
                 plan.finish(PlanStatus::Done)?;
-                let post = crate::events::fingerprint_path(fs, &dir)?;
+                let post = crate::events::fingerprint_path(fs, &undo_path)?;
                 session.store.finish(
                     &session.guard,
                     &id,
