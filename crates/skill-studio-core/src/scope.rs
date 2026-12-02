@@ -112,6 +112,33 @@ pub struct RuntimeScope {
     pub scan_budget_ms: Option<u64>,
 }
 
+/// Formats paths using the home available at this stage of scope resolution.
+pub trait ScopePathDisplay {
+    /// Folds the home prefix when the path is inside it.
+    fn display_path(&self, path: &Path) -> String;
+}
+
+fn display_under_home(path: &Path, homes: &[&Path]) -> String {
+    for base in homes.iter().filter(|base| base.is_absolute()) {
+        if let Ok(rest) = path.strip_prefix(base) {
+            return format!("~/{}", rest.display());
+        }
+    }
+    path.display().to_string()
+}
+
+impl ScopePathDisplay for RuntimeScope {
+    fn display_path(&self, path: &Path) -> String {
+        display_under_home(path, &[&self.home_root])
+    }
+}
+
+impl ScopePathDisplay for NormalizedScope {
+    fn display_path(&self, path: &Path) -> String {
+        self.display_path(path)
+    }
+}
+
 impl RuntimeScope {
     /// Builds a live scope with default timeouts and discovered projects.
     pub fn live(home_root: impl Into<PathBuf>, history_root: impl Into<PathBuf>) -> Self {
@@ -451,12 +478,7 @@ impl NormalizedScope {
     /// Rewrites a path for display: `~/...` under the home, absolute
     /// otherwise.
     pub fn display_path(&self, path: &Path) -> String {
-        for base in [&self.home.lexical, &self.home.canonical] {
-            if let Ok(rest) = path.strip_prefix(base) {
-                return format!("~/{}", rest.display());
-            }
-        }
-        path.display().to_string()
+        display_under_home(path, &[&self.home.lexical, &self.home.canonical])
     }
 
     /// The wire form carried by every result envelope.

@@ -10,7 +10,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scope::NormalizedScope;
+use crate::scope::ScopePathDisplay;
 
 /// Stable error code.
 ///
@@ -103,7 +103,7 @@ impl ErrorCode {
 /// A [`LeaseProvider`](crate::ports::LeaseProvider) fills this in when it
 /// finds the lease already held; a caller decides whether to retry or
 /// surface the holder to a person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseBusy {
     /// Process id of the current holder.
     pub pid: u32,
@@ -248,11 +248,12 @@ impl CoreError {
 
     /// Builds the wire form. Absolute paths under the scope home become
     /// `~/...`; paths outside the home stay absolute.
-    pub fn sanitized(&self, scope: &NormalizedScope) -> ErrorEntry {
+    pub fn sanitized(&self, scope: &impl ScopePathDisplay) -> ErrorEntry {
         ErrorEntry {
             code: self.code,
             message: self.message.clone(),
-            path: self.path.as_ref().map(|p| scope.display_path(p)),
+            path: self.path.as_deref().map(|path| scope.display_path(path)),
+            busy: self.busy,
             detail: self.detail.clone(),
         }
     }
@@ -268,6 +269,9 @@ fn error_text(message: &str, detail: Option<&str>) -> String {
 /// Wire form of a [`CoreError`], as carried by the result envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorEntry {
+    /// Current lease holder, when known. Its age is a duration in seconds and nanoseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<LeaseBusy>,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message. It can quote names and paths from disk.
@@ -284,7 +288,16 @@ pub struct ErrorEntry {
 
 impl std::fmt::Display for ErrorEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&error_text(&self.message, self.detail.as_deref()))
+        f.write_str(&error_text(&self.message, self.detail.as_deref()))?;
+        if let Some(holder) = self.busy {
+            write!(
+                f,
+                " (PID {}, held for {}s)",
+                holder.pid,
+                holder.age.as_secs()
+            )?;
+        }
+        Ok(())
     }
 }
 
