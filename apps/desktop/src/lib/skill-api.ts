@@ -24,6 +24,7 @@ import type {
   BulkTargetResult,
   DiscoverySourceSetting,
   EditorChoices,
+  ServedCatalog,
   FixSkillOutcome,
   ForkRecord,
   FrontmatterRepairApplyMode,
@@ -302,6 +303,10 @@ export async function getHarnessesChoice(): Promise<HarnessesChoice | null> {
 
 export async function setHarnessEnabled(id: string, enabled: boolean): Promise<HarnessesChoice> {
   return callCommand("set_harness_enabled", { id, enabled });
+}
+
+export function listServedSkills(url: string): Promise<ServedCatalog> {
+  return callCommand("list_served_skills", { url });
 }
 
 /** Agent ids whose user-level config already declares the Skill Studio MCP server. */

@@ -127,6 +127,8 @@ interface HarnessControl {
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
   updateCommandsStarted(): number;
+  catalogRequests(): number;
+  setCatalogOnline(online: boolean): void;
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
   holdUpdateCommands(): void;
   releaseUpdateCommands(): void;
@@ -895,6 +897,8 @@ export function installMockTauri(
   /** "Update all" batches asked to stop; like the real op, a stop sent before its batch starts still applies. */
   const stoppedBatches = new Set<string>();
   let updateCommandsStarted = 0;
+  let catalogRequests = 0;
+  let catalogOnline = true;
   let commandGate: { promise: Promise<void>; release: () => void } | null = null;
   mockIPC(
     async (command, rawPayload) => {
@@ -909,6 +913,21 @@ export function installMockTauri(
             update_check: { ...currentSnapshot.update_check, checked_at: new Date().toISOString() },
           };
           return currentSnapshot.update_check;
+        case "list_served_skills": {
+          catalogRequests++;
+          if (!catalogOnline) throw new Error("Connection refused");
+          const url = new URL(String(payload.url));
+          if (url.pathname === "/unsupported") return { status: "unsupported" };
+          const skills =
+            url.pathname === "/empty"
+              ? []
+              : ["served-check", "served-notes"].map((name) => ({
+                  name,
+                  description: `Description of ${name}`,
+                  uri: `catalog://fixture/${name}/SKILL.md`,
+                }));
+          return { status: "listed", skills };
+        }
         case "get_background_status":
           return currentBackgroundStatus;
         // `?fullscreen=1` shows the layout of a window in macOS full screen.
@@ -2029,6 +2048,10 @@ export function installMockTauri(
       latency = ms;
     },
     updateCommandsStarted: () => updateCommandsStarted,
+    catalogRequests: () => catalogRequests,
+    setCatalogOnline: (online) => {
+      catalogOnline = online;
+    },
     holdUpdateCommands: () => {
       let release = () => {};
       const promise = new Promise<void>((resolve) => {

@@ -236,7 +236,7 @@ fn hour_key(now: DateTime<Utc>) -> (NaiveDate, u32) {
 /// cache load, and the loop itself - every one of those touches
 /// `app_data_dir`, and the blocking screen means nothing reads
 /// `state.snapshot` in a way that matters.
-pub fn init(app: &AppHandle) -> SkillRefreshState {
+pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
     let writable = super::data_folder_status::data_folder_writable(app);
     let cache_path = invocation_cache_path(app);
 
@@ -264,7 +264,7 @@ pub fn init(app: &AppHandle) -> SkillRefreshState {
                 let _ = std::fs::remove_file(path.with_file_name("skill-invocations.json"));
                 SkillInvocationIndex::load_or_empty(path)
             },
-            move |state| run_refresh_loop(app_handle, state),
+            move |state| run_refresh_loop(app_handle, state, launched),
         );
     }
 
@@ -1361,7 +1361,7 @@ fn invocation_cache_path(app: &AppHandle) -> PathBuf {
 // `app` and `state` must be owned: the sole caller moves both into a
 // `thread::spawn` closure, which needs a `'static` capture.
 #[allow(clippy::needless_pass_by_value)]
-fn run_refresh_loop(app: AppHandle, state: SkillRefreshState) {
+fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant) {
     let Some(home) = dirs::home_dir() else {
         super::background_work::record_failure(
             &app,
@@ -1416,6 +1416,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState) {
                         .map(|deployment| &deployment.agent)
                         .collect();
                     skill_studio_host::telemetry::record_desktop_startup(
+                        launched.elapsed(),
                         snapshot.skills.len(),
                         agents.len(),
                         snapshot.projects.len(),
