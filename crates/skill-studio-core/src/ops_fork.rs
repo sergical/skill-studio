@@ -1041,7 +1041,7 @@ fn merge_files(
     for (path, [base, mine, theirs]) in paths {
         let name = path.to_string_lossy().into_owned();
         let selected = match (base, mine, theirs) {
-            (_, Some(local), Some(upstream)) if local == upstream => {
+            (_, Some(local), Some(upstream)) if local.bytes == upstream.bytes => {
                 result.unchanged += 1;
                 Some(local)
             }
@@ -1049,15 +1049,15 @@ fn merge_files(
                 result.added.push(name);
                 Some(upstream)
             }
-            (Some(original), Some(local), None) if local == original => {
+            (Some(original), Some(local), None) if local.bytes == original.bytes => {
                 result.removed.push(name);
                 None
             }
-            (Some(original), Some(local), Some(upstream)) if original == local => {
+            (Some(original), Some(local), Some(upstream)) if original.bytes == local.bytes => {
                 result.merged.push(name);
                 Some(upstream)
             }
-            (original, local, upstream) if original == upstream => local,
+            (Some(original), local, Some(upstream)) if original.bytes == upstream.bytes => local,
             (None, Some(local), None) => Some(local),
             (Some(_), None, None) => None,
             (_, Some(local), Some(upstream)) => {
@@ -1277,6 +1277,23 @@ mod pull_tests {
                 mode: Some(0o644),
             }
         }
+        // Installers can use a different umask than Git. Pull compares contents.
+        let base = file(b"original");
+        let mut local = base.clone();
+        local.mode = Some(0o664);
+        let upstream = file(b"new instructions");
+        let mut clean = PullResult::default();
+        assert_eq!(
+            merge_files(
+                &[base],
+                &[local],
+                std::slice::from_ref(&upstream),
+                &mut clean
+            ),
+            [upstream]
+        );
+        assert!(clean.conflicts.is_empty());
+
         let cases: &[(_, _, _, _, bool)] = &[
             (Some("v1"), Some("v1"), Some("v2"), Some("v2"), false),
             (Some("v1"), Some("mine"), Some("v1"), Some("mine"), false),

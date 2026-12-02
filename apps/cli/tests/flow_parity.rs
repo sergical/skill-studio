@@ -359,13 +359,16 @@ esac
                 .unwrap()
                 .success());
         }
-        let pulled = f.raw_with_env(
-            &["fork", "pull", "editable"],
-            "pull_upstream",
-            "pull_upstream",
-            &json!({"skill":"editable"}),
-            &env,
-        );
+        let pull = || {
+            f.raw_with_env(
+                &["fork", "pull", "editable"],
+                "pull_upstream",
+                "pull_upstream",
+                &json!({"skill":"editable"}),
+                &env,
+            )
+        };
+        let pulled = pull();
         assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
         let markers = std::fs::read_to_string(f.path("editable")).unwrap();
         assert!(
@@ -388,6 +391,16 @@ esac
         assert_eq!(reverted["status"], "ok", "{reverted}");
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
+        let repeated = pull();
+        assert_eq!(
+            repeated["data"]["conflicts"],
+            json!(["SKILL.md"]),
+            "{repeated}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&guide).unwrap(),
+            "A new upstream guide"
+        );
         return;
     }
     let event = fork["event_id"].as_str().unwrap();

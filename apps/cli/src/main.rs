@@ -248,6 +248,7 @@ enum Command {
         action: Option<ForkCommand>,
         #[command(flatten)]
         scope: ScopeArgs,
+        /// Print the result as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -807,6 +808,7 @@ struct ForkActionArgs {
     skill: String,
     #[command(flatten)]
     scope: ScopeArgs,
+    /// Print the result as JSON.
     #[arg(long)]
     json: bool,
 }
@@ -1146,7 +1148,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                     skill_studio_host::fork,
                     output::print_fork,
                 ),
-                None => ExitCode::from(2),
+                None => unreachable!("clap requires a skill name or a fork action"),
             },
         },
         Command::Pack { action } => run_pack(action, time),
