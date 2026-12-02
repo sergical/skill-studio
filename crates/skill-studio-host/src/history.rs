@@ -4,6 +4,7 @@
 //! (`apps/desktop/src-tauri/src/skills/event_store.rs`), so a user
 //! upgrading from the shipped app keeps every existing event restorable.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -82,9 +83,7 @@ impl HistoryOpener for GuardedNoHistoryOpener {
     }
 }
 
-/// Schema shared with the desktop's `event_store::open`. Kept in sync by
-/// hand; the round-trip test in this module opens a database seeded with
-/// the desktop's own `CREATE TABLE` statements to catch drift.
+/// Schema for the history database used by desktop, CLI and MCP writers.
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS events (
     id          TEXT PRIMARY KEY,
@@ -128,6 +127,211 @@ CREATE TABLE IF NOT EXISTS materialized_disabled (
     PRIMARY KEY (root_path, skill)
 );
 ";
+
+/// A history connection holds its data-folder version lease until the last query finishes.
+pub struct GuardedHistoryConnection {
+    conn: Connection,
+    guard: crate::DataFolderGuard,
+}
+
+impl std::ops::Deref for GuardedHistoryConnection {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for GuardedHistoryConnection {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+impl GuardedHistoryConnection {
+    /// Opens history for a writer. A desktop writer also keeps its backup folder
+    /// compatible while its connection and journal are in use.
+    pub fn open(db_path: &Path, app_data: Option<&Path>) -> Result<Self, CoreError> {
+        let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+        let guard = if let Some(app_data) = app_data {
+            crate::lock_data_folders(&[parent, app_data])
+        } else {
+            crate::lock_data_folders(&[parent])
+        }
+        .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+        let mut conn = Connection::open(db_path).map_err(|err| sql_err(err).at(db_path))?;
+        // Switching to WAL can itself need the writer lock. Install the timeout first.
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(sql_err)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(sql_err)?;
+        // Old desktop databases can contain restore claims that precede their event rows.
+        conn.pragma_update(None, "foreign_keys", "OFF")
+            .map_err(sql_err)?;
+        conn.pragma_update(None, "synchronous", "FULL")
+            .map_err(sql_err)?;
+        conn.execute_batch(SCHEMA_SQL).map_err(sql_err)?;
+        if !has_current_event_columns(&conn).map_err(sql_err)? {
+            // Two writers can open the old database together. Re-read each column
+            // while holding SQLite's write transaction before attempting ALTER.
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(sql_err)?;
+            for (name, ddl) in [
+                (
+                    "restorable",
+                    "ALTER TABLE events ADD COLUMN restorable INTEGER NOT NULL DEFAULT 1",
+                ),
+                (
+                    "backup_dir",
+                    "ALTER TABLE events ADD COLUMN backup_dir TEXT",
+                ),
+            ] {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name = ?1)",
+                        [name],
+                        |row| row.get(0),
+                    )
+                    .map_err(sql_err)?;
+                if !exists {
+                    tx.execute_batch(ddl).map_err(sql_err)?;
+                }
+            }
+            tx.commit().map_err(sql_err)?;
+        }
+        Ok(Self { conn, guard })
+    }
+
+    /// One-time import of the desktop's pre-migration event log
+    /// (`<app_data>/events.sqlite3`, from before the desktop and core shared
+    /// one history file) into the database this store already has open.
+    /// Skips rows whose id already exists (so a second run imports nothing
+    /// new), runs as one transaction, and renames the legacy file to
+    /// `events.sqlite3.migrated` only once every row has copied over -
+    /// leaving it in place (for the next launch to retry) if anything
+    /// failed. A missing file is a no-op. Errors leave the source in place for retry.
+    pub fn import_legacy_events(&self, app_data: &Path) -> Result<usize, String> {
+        let legacy_path = app_data.join("events.sqlite3");
+        if !legacy_path.exists() {
+            return Ok(0);
+        }
+        if let Some(current) = self.conn.path() {
+            if Path::new(current) == legacy_path {
+                // The connection this store already holds *is* the legacy
+                // file (no shared history database configured) - nothing to
+                // import from itself.
+                return Ok(0);
+            }
+        }
+        // Opening the legacy file first applies any pending schema
+        // migrations (e.g. the `restorable`/`backup_dir` ALTER TABLEs) to it,
+        // so the ATTACHed copy below has the same columns as the live table.
+        // A corrupt legacy file fails here, before anything is attached or
+        // touched, and is reported without blocking startup.
+        drop(Self::open(&legacy_path, None).map_err(|error| error.to_string())?);
+        let legacy_str = legacy_path.to_str().ok_or_else(|| {
+            format!(
+                "Non-UTF-8 legacy event store path: {}",
+                legacy_path.display()
+            )
+        })?;
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS legacy", params![legacy_str])
+            .map_err(|e| format!("Failed to attach legacy event store: {e}"))?;
+        let import_result = (|| -> Result<usize, String> {
+            self.conn
+                .execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| format!("Failed to begin legacy import transaction: {e}"))?;
+            let imported = self
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO events
+                        (id, ts, kind, skill, harness, scope, project_path, payload,
+                         inverse, backup_dir, status, reverted_by, restorable)
+                     SELECT id, ts, kind, skill, harness, scope, project_path, payload,
+                            inverse, backup_dir, status, reverted_by, restorable
+                     FROM legacy.events",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy events: {e}"))?;
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO materialized_roots
+                        (root_path, harness, shared_root, created_by)
+                     SELECT root_path, harness, shared_root, created_by
+                     FROM legacy.materialized_roots",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy converted-folder records: {e}"))?;
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO materialized_disabled (root_path, skill)
+                     SELECT root_path, skill FROM legacy.materialized_disabled",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy converted-folder switches: {e}"))?;
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| format!("Failed to commit legacy import transaction: {e}"))?;
+            Ok(imported)
+        })();
+        if import_result.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        let _ = self.conn.execute_batch("DETACH DATABASE legacy");
+        let imported = import_result?;
+        let migrated_path = app_data.join("events.sqlite3.migrated");
+        fs::rename(&legacy_path, &migrated_path)
+            .map_err(|e| format!("Failed to rename legacy event store: {e}"))?;
+        // Best-effort: WAL/SHM sidecars only exist if the legacy connection
+        // was left open mid-checkpoint. Their absence is not an error.
+        for ext in ["-wal", "-shm"] {
+            let mut sidecar = legacy_path.clone().into_os_string();
+            sidecar.push(ext);
+            let sidecar = PathBuf::from(sidecar);
+            if sidecar.exists() {
+                let mut migrated_sidecar = migrated_path.clone().into_os_string();
+                migrated_sidecar.push(ext);
+                let _ = fs::rename(&sidecar, PathBuf::from(migrated_sidecar));
+            }
+        }
+        Ok(imported)
+    }
+}
+
+fn has_current_event_columns(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT COUNT(*) = 2 FROM pragma_table_info('events') WHERE name IN ('restorable', 'backup_dir')", [], |row| row.get(0))
+}
+
+/// The most recent completed park for each visible destination. An absent or
+/// busy database contributes no timestamps; a newer data folder is refused.
+pub fn park_event_times(
+    db_path: &Path,
+    paths: &[&str],
+) -> Result<BTreeMap<String, String>, String> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let _guard = crate::guard_read_data_folder(parent)?;
+    let read = || -> rusqlite::Result<BTreeMap<String, String>> {
+        let db = rusqlite::Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(std::time::Duration::from_millis(50))?;
+        let mut query = db.prepare(
+            "SELECT json_extract(payload, '$.to'), MAX(ts) FROM events
+             WHERE kind = 'park' AND status = 'done'
+             AND json_extract(payload, '$.to') IN (SELECT value FROM json_each(?1))
+             GROUP BY json_extract(payload, '$.to')",
+        )?;
+        let paths = serde_json::json!(paths).to_string();
+        let rows = query.query_map([paths], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    };
+    Ok(read().unwrap_or_default())
+}
 
 /// Opens the `SQLite` event log at a fixed path.
 ///
@@ -302,30 +506,10 @@ impl SqliteHistoryStore {
 
     fn open_with_backup_roots(db_path: &Path, legacy_roots: &[PathBuf]) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let folder_guard = crate::lock_data_folders(&[parent])
-            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
-        let conn = Connection::open(db_path).map_err(sql_err)?;
-        // The desktop's `EventStore` opens this same file from a second
-        // connection (`core_runtime::history_db_path`); WAL lets both read
-        // concurrently, but a `busy_timeout` keeps a losing writer waiting
-        // instead of failing immediately with `SQLITE_BUSY` - matches the
-        // desktop's `event_store::open`. Set before `journal_mode = WAL`
-        // itself, since that pragma is its own write that can hit a busy
-        // database - a desktop write in flight at CLI/MCP startup could
-        // otherwise fail this whole open instead of just waiting.
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(sql_err)?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(sql_err)?;
-        // Earlier desktop builds claimed `reverted_by` before the restore
-        // row existed, so a database can hold an id that
-        // names no row. Foreign key enforcement on that column must stay
-        // off - matches the desktop's `event_store::open`.
-        conn.pragma_update(None, "foreign_keys", "OFF")
-            .map_err(sql_err)?;
-        conn.pragma_update(None, "synchronous", "FULL")
-            .map_err(sql_err)?;
-        conn.execute_batch(SCHEMA_SQL).map_err(sql_err)?;
+        let GuardedHistoryConnection {
+            conn,
+            guard: folder_guard,
+        } = GuardedHistoryConnection::open(db_path, None)?;
         Ok(SqliteHistoryStore {
             conn,
             root: parent.to_path_buf(),
@@ -1255,10 +1439,16 @@ fn row_from(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
     let project_path: Option<String> = row.get("project_path")?;
     let payload_str: String = row.get("payload")?;
     let inverse_str: Option<String> = row.get("inverse")?;
-    let backup_dir: Option<String> = row.get("backup_dir")?;
+    let backup_dir: Option<String> = match row.get("backup_dir") {
+        Err(rusqlite::Error::InvalidColumnName(_)) => None,
+        other => other?,
+    };
     let status: String = row.get("status")?;
     let reverted_by: Option<String> = row.get("reverted_by")?;
-    let restorable: bool = row.get("restorable")?;
+    let restorable: bool = match row.get("restorable") {
+        Err(rusqlite::Error::InvalidColumnName(_)) => true,
+        other => other?,
+    };
 
     let ts = DateTime::parse_from_rfc3339(&ts)
         .map(|dt| dt.with_timezone(&Utc))
@@ -2574,12 +2764,12 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_desktop_schema_database_opens_without_migration() {
+    fn opening_legacy_desktop_history_keeps_the_original_event_available_to_core() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = tmp.path().join("history").join("events.sqlite3");
         fs::create_dir_all(db_path.parent().unwrap()).unwrap();
 
-        // Copied verbatim from the desktop's `event_store::open`.
+        // Old desktop releases predate both byte backups and non-restorable rows.
         let legacy = Connection::open(&db_path).unwrap();
         legacy
             .execute_batch(
@@ -2593,10 +2783,8 @@ mod tests {
                     project_path TEXT,
                     payload     TEXT NOT NULL,
                     inverse     TEXT,
-                    backup_dir  TEXT,
                     status      TEXT NOT NULL,
-                    reverted_by TEXT REFERENCES events(id),
-                    restorable  INTEGER NOT NULL DEFAULT 1
+                    reverted_by TEXT REFERENCES events(id)
                 );
                 CREATE INDEX idx_events_skill ON events(skill, ts DESC);
 
@@ -2617,6 +2805,16 @@ mod tests {
             .unwrap();
         drop(legacy);
 
+        let reader = SqliteHistoryStore::open_read_only(
+            &db_path,
+            crate::guard_read_data_folder(db_path.parent().unwrap()).unwrap(),
+            &[],
+        )
+        .unwrap();
+        let row = reader.get(&EventId("legacy".to_owned())).unwrap().unwrap();
+        assert!(row.restorable);
+        assert!(row.backup_dir.is_none());
+        drop(reader);
         let store = SqliteHistoryStore::open(&db_path).unwrap();
         let rows = store
             .list(&EventFilter {
@@ -2628,6 +2826,8 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, EventId("legacy".to_string()));
         assert_eq!(rows[0].kind, "install");
+        assert!(rows[0].restorable);
+        assert!(rows[0].backup_dir.is_none());
     }
 
     #[test]

@@ -29,131 +29,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skill_studio_core::events::EventStatus as CoreEventStatus;
-use skill_studio_host::{open_confined_child, write_confined_file, ConfinedDir};
+use skill_studio_host::{
+    open_confined_child, write_confined_file, ConfinedDir, GuardedHistoryConnection,
+};
 
 use super::skill_md_write::{begin_skill_md_write_transaction, SkillMdWriteTransaction};
 use super::undo_files::{canonical_undo_parent, UndoFiles, UndoPath};
 use super::write_lease::WriteLeaseGuard;
 
 const UNDO_LINKED_PARENTS: &str = "undo_linked_parents";
-
-/// Opens (creating if absent) the event store DB at `db_path` and ensures
-/// its schema exists.
-pub fn open(db_path: &Path) -> Result<GuardedConnection, String> {
-    let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-    let guard = skill_studio_host::lock_data_folders(&[parent])?;
-    Ok(GuardedConnection {
-        conn: open_locked(db_path)?,
-        _guard: guard,
-    })
-}
-
-pub struct GuardedConnection {
-    conn: Connection,
-    _guard: skill_studio_host::DataFolderGuard,
-}
-
-impl std::ops::Deref for GuardedConnection {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        &self.conn
-    }
-}
-
-impl std::ops::DerefMut for GuardedConnection {
-    fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.conn
-    }
-}
-
-fn open_locked(db_path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open(db_path)
-        .map_err(|e| format!("Failed to open {}: {e}", db_path.display()))?;
-    // The desktop's `EventStore` and the core's `SqliteHistoryStore`
-    // (`skill-studio-host/src/history.rs`) now open this same file from two
-    // separate connections (one per process' worth of core `ops` calls, one
-    // for the desktop's own direct writes). WAL lets both read concurrently,
-    // but a writer still briefly locks the file; without a `busy_timeout`
-    // the loser gets `SQLITE_BUSY` immediately instead of waiting its turn.
-    // Set before `journal_mode = WAL` itself, since switching journal modes
-    // is its own write that can hit a busy database - a CLI or MCP write in
-    // flight at app launch could otherwise fail this whole open instead of
-    // just waiting, leaving the app running its entire session with no
-    // event store.
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|e| format!("Failed to set busy timeout: {e}"))?;
-    conn.pragma_update(None, "journal_mode", "WAL")
-        .map_err(|e| format!("Failed to set WAL mode: {e}"))?;
-    // Earlier desktop builds claimed `reverted_by` before the
-    // restore row existed, and an app that died in between left an id that
-    // names no row. Foreign key enforcement on that column must stay off.
-    conn.pragma_update(None, "foreign_keys", "OFF")
-        .map_err(|e| format!("Failed to disable foreign keys: {e}"))?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS events (
-            id          TEXT PRIMARY KEY,
-            ts          TEXT NOT NULL,
-            kind        TEXT NOT NULL,
-            skill       TEXT NOT NULL,
-            harness     TEXT,
-            scope       TEXT,
-            project_path TEXT,
-            payload     TEXT NOT NULL,
-            inverse     TEXT,
-            backup_dir  TEXT,
-            status      TEXT NOT NULL,
-            reverted_by TEXT REFERENCES events(id),
-            restorable  INTEGER NOT NULL DEFAULT 1
-        );
-        CREATE INDEX IF NOT EXISTS idx_events_skill ON events(skill, ts DESC);
-        CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
-
-        CREATE TABLE IF NOT EXISTS materialized_roots (
-            root_path   TEXT PRIMARY KEY,
-            harness     TEXT NOT NULL,
-            shared_root TEXT NOT NULL,
-            created_by  TEXT REFERENCES events(id)
-        );
-        CREATE TABLE IF NOT EXISTS materialized_disabled (
-            root_path   TEXT NOT NULL REFERENCES materialized_roots(root_path),
-            skill       TEXT NOT NULL,
-            PRIMARY KEY (root_path, skill)
-        );",
-    )
-    .map_err(|e| format!("Failed to create event store schema: {e}"))?;
-    let has_restorable = conn
-        .prepare("SELECT restorable FROM events LIMIT 0")
-        .is_ok();
-    if !has_restorable {
-        conn.execute(
-            "ALTER TABLE events ADD COLUMN restorable INTEGER NOT NULL DEFAULT 1",
-            [],
-        )
-        .map_err(|e| format!("Failed to add events.restorable: {e}"))?;
-    }
-    let has_backup_dir = {
-        let mut statement = conn
-            .prepare("PRAGMA table_info(events)")
-            .map_err(|e| format!("Failed to inspect event store schema: {e}"))?;
-        let has_backup_dir = statement
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|e| format!("Failed to query event store columns: {e}"))?
-            .try_fold(false, |found, column| {
-                column.map(|column| found || column == "backup_dir")
-            })
-            .map_err(|e| format!("Failed to read event store columns: {e}"))?;
-        has_backup_dir
-    };
-    if !has_backup_dir {
-        conn.execute("ALTER TABLE events ADD COLUMN backup_dir TEXT", [])
-            .map_err(|e| format!("Failed to add events.backup_dir: {e}"))?;
-    }
-    Ok(conn)
-}
 
 #[cfg(test)]
 type HistoryObserver = Box<dyn Fn(&str) + Send>;
@@ -176,7 +64,7 @@ type HistoryObserver = Box<dyn Fn(&str) + Send>;
 /// reconciliation now calls `skill_studio_core::journal::reconcile`
 /// against this store directly.
 pub struct EventStore {
-    pub conn: GuardedConnection,
+    pub conn: GuardedHistoryConnection,
     pub app_data: PathBuf,
     journal: skill_studio_core::journal::FsJournal,
     #[cfg(test)]
@@ -200,12 +88,8 @@ impl EventStore {
     /// history_db_path`), so Activity and Undo see every core `ops` mutation
     /// alongside the desktop's own.
     pub fn open_with_db(app_data: &Path, db_path: &Path) -> Result<Self, String> {
-        let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let guard = skill_studio_host::lock_data_folders(&[app_data, parent])?;
-        let conn = GuardedConnection {
-            conn: open_locked(db_path)?,
-            _guard: guard,
-        };
+        let conn = GuardedHistoryConnection::open(db_path, Some(app_data))
+            .map_err(|error| error.to_string())?;
         let journal = skill_studio_core::journal::FsJournal::new(
             app_data.join("journal"),
             std::sync::Arc::new(skill_studio_host::RealFs::new()),
@@ -219,101 +103,9 @@ impl EventStore {
         })
     }
 
-    /// One-time import of the desktop's pre-migration event log
-    /// (`<app_data>/events.sqlite3`, from before the desktop and core shared
-    /// one history file) into the database this store already has open.
-    /// Skips rows whose id already exists (so a second run imports nothing
-    /// new), runs as one transaction, and renames the legacy file to
-    /// `events.sqlite3.migrated` only once every row has copied over -
-    /// leaving it in place (for the next launch to retry) if anything
-    /// failed. A missing or corrupt legacy file is not an error: this
-    /// returns `Ok(0)` rather than block startup.
+    /// Import the pre-shared desktop database into the current history.
     pub fn import_legacy_events(&self) -> Result<usize, String> {
-        let legacy_path = self.app_data.join("events.sqlite3");
-        if !legacy_path.exists() {
-            return Ok(0);
-        }
-        if let Some(current) = self.conn.path() {
-            if Path::new(current) == legacy_path {
-                // The connection this store already holds *is* the legacy
-                // file (no shared history database configured) - nothing to
-                // import from itself.
-                return Ok(0);
-            }
-        }
-        // Opening the legacy file first applies any pending schema
-        // migrations (e.g. the `restorable`/`backup_dir` ALTER TABLEs) to it,
-        // so the ATTACHed copy below has the same columns as the live table.
-        // A corrupt legacy file fails here, before anything is attached or
-        // touched, and is reported without blocking startup.
-        drop(open(&legacy_path)?);
-        let legacy_str = legacy_path.to_str().ok_or_else(|| {
-            format!(
-                "Non-UTF-8 legacy event store path: {}",
-                legacy_path.display()
-            )
-        })?;
-        self.conn
-            .execute("ATTACH DATABASE ?1 AS legacy", params![legacy_str])
-            .map_err(|e| format!("Failed to attach legacy event store: {e}"))?;
-        let import_result = (|| -> Result<usize, String> {
-            self.conn
-                .execute_batch("BEGIN IMMEDIATE")
-                .map_err(|e| format!("Failed to begin legacy import transaction: {e}"))?;
-            let imported = self
-                .conn
-                .execute(
-                    "INSERT OR IGNORE INTO events
-                        (id, ts, kind, skill, harness, scope, project_path, payload,
-                         inverse, backup_dir, status, reverted_by, restorable)
-                     SELECT id, ts, kind, skill, harness, scope, project_path, payload,
-                            inverse, backup_dir, status, reverted_by, restorable
-                     FROM legacy.events",
-                    [],
-                )
-                .map_err(|e| format!("Failed to import legacy events: {e}"))?;
-            self.conn
-                .execute(
-                    "INSERT OR IGNORE INTO materialized_roots
-                        (root_path, harness, shared_root, created_by)
-                     SELECT root_path, harness, shared_root, created_by
-                     FROM legacy.materialized_roots",
-                    [],
-                )
-                .map_err(|e| format!("Failed to import legacy converted-folder records: {e}"))?;
-            self.conn
-                .execute(
-                    "INSERT OR IGNORE INTO materialized_disabled (root_path, skill)
-                     SELECT root_path, skill FROM legacy.materialized_disabled",
-                    [],
-                )
-                .map_err(|e| format!("Failed to import legacy converted-folder switches: {e}"))?;
-            self.conn
-                .execute_batch("COMMIT")
-                .map_err(|e| format!("Failed to commit legacy import transaction: {e}"))?;
-            Ok(imported)
-        })();
-        if import_result.is_err() {
-            let _ = self.conn.execute_batch("ROLLBACK");
-        }
-        let _ = self.conn.execute_batch("DETACH DATABASE legacy");
-        let imported = import_result?;
-        let migrated_path = self.app_data.join("events.sqlite3.migrated");
-        fs::rename(&legacy_path, &migrated_path)
-            .map_err(|e| format!("Failed to rename legacy event store: {e}"))?;
-        // Best-effort: WAL/SHM sidecars only exist if the legacy connection
-        // was left open mid-checkpoint. Their absence is not an error.
-        for ext in ["-wal", "-shm"] {
-            let mut sidecar = legacy_path.clone().into_os_string();
-            sidecar.push(ext);
-            let sidecar = PathBuf::from(sidecar);
-            if sidecar.exists() {
-                let mut migrated_sidecar = migrated_path.clone().into_os_string();
-                migrated_sidecar.push(ext);
-                let _ = fs::rename(&sidecar, PathBuf::from(migrated_sidecar));
-            }
-        }
-        Ok(imported)
+        self.conn.import_legacy_events(&self.app_data)
     }
 
     fn bind_backup(&self, id: &str) -> Result<UndoPath, String> {
@@ -1615,7 +1407,7 @@ mod tests {
     fn desktop_history_open_indexes_timestamp_pages_and_keeps_tie_order_or_sorts_the_whole_store() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("events.sqlite3");
-        let conn = open(&path).unwrap();
+        let conn = GuardedHistoryConnection::open(&path, None).unwrap();
         conn.execute("DROP INDEX IF EXISTS idx_events_ts", [])
             .unwrap();
         let fixtures = [
@@ -1841,7 +1633,7 @@ mod tests {
         let app_data = tmp.path().join("app_data");
         fs::create_dir_all(&app_data).unwrap();
         let db_path = app_data.join("events.sqlite3");
-        let connection = Connection::open(&db_path).unwrap();
+        let connection = rusqlite::Connection::open(&db_path).unwrap();
         connection
             .execute_batch(
                 "CREATE TABLE events (
@@ -1867,7 +1659,7 @@ mod tests {
         let app_data = tmp.path().join("app_data");
         fs::create_dir_all(&app_data).unwrap();
         let db_path = app_data.join("events.sqlite3");
-        let legacy = Connection::open(&db_path).unwrap();
+        let legacy = rusqlite::Connection::open(&db_path).unwrap();
         legacy
             .execute_batch(
                 "CREATE TABLE events (
