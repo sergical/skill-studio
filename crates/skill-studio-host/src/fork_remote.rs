@@ -39,7 +39,7 @@ impl GitPackRemote {
         let path = if path == "." { "" } else { path };
         let reference = match revision {
             ForkRevision::Commit(sha) => sha,
-            ForkRevision::Latest(reference) | ForkRevision::Installed { reference, .. } => {
+            ForkRevision::Latest { reference, .. } | ForkRevision::Installed { reference, .. } => {
                 reference.unwrap_or("HEAD")
             }
         };
@@ -114,7 +114,7 @@ impl GitPackRemote {
             return Err(invalid("The installed skill path is not a Git directory"));
         }
         let tree_id = git(&["rev-parse", &tree])?.trim().to_owned();
-        if tree_only {
+        if tree_only || matches!(revision, ForkRevision::Latest { since, .. } if since == commit) {
             return Ok(ForkTree {
                 commit,
                 tree_id,

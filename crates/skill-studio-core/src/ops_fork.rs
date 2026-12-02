@@ -89,7 +89,12 @@ pub enum ForkRevision<'a> {
         folder_hash: &'a str,
     },
     /// The current tip of a branch, tag or the default branch.
-    Latest(Option<&'a str>),
+    Latest {
+        /// Branch, tag or the default branch when absent.
+        reference: Option<&'a str>,
+        /// A current fork needs no file contents.
+        since: &'a str,
+    },
 }
 
 /// A plain skill tree at an exact upstream commit, including binary files and executable modes.
@@ -842,5 +847,480 @@ impl ForkOwnerUndo {
         guard: &crate::ports::ExclusiveGuard,
     ) -> Result<(), CoreError> {
         restore_links(rt, guard, &self.links)
+    }
+}
+
+/// What changed when the saved fork, local edits and upstream were compared.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PullResult {
+    /// Undo event. A pull at the current base writes no event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<EventId>,
+    /// Previous upstream revision.
+    pub from_commit: String,
+    /// Newly checked upstream revision.
+    pub to_commit: String,
+    /// Files that received an upstream edit.
+    #[schemars(extend("x-untrusted" = true))]
+    pub merged: Vec<String>,
+    /// Relative files that need a person's attention.
+    #[schemars(extend("x-untrusted" = true))]
+    pub conflicts: Vec<String>,
+    /// Files introduced upstream.
+    #[schemars(extend("x-untrusted" = true))]
+    pub added: Vec<String>,
+    /// Unedited files removed upstream.
+    #[schemars(extend("x-untrusted" = true))]
+    pub removed: Vec<String>,
+    /// Count of files whose local and upstream contents agree.
+    pub unchanged: usize,
+    /// An already-current result or desktop editor error.
+    pub message: Option<String>,
+}
+
+impl ops::Outcome for PullResult {
+    fn event_id(&self) -> Option<EventId> {
+        self.event_id.clone()
+    }
+}
+
+struct RecordedFork {
+    record: ForkRecord,
+    original: serde_json::Value,
+    live: PathBuf,
+    base: PathBuf,
+}
+
+fn recorded_fork(
+    rt: &Runtime,
+    session: &MutationSession,
+    req: &ForkRequest,
+) -> Result<RecordedFork, CoreError> {
+    let name = &req.skill.0;
+    let home = &rt.scope.home.lexical;
+    let fs = rt.ports.fs.as_ref();
+    let live = home.join(".agents/skills").join(name);
+    let deployment = session
+        .fresh
+        .skills
+        .iter()
+        .find(|skill| skill.name == req.skill)
+        .and_then(|skill| {
+            skill.deployments.iter().find(|d| {
+                d.root.scope == RootScope::Global
+                    && d.root.kind == RootKind::Universal
+                    && d.path == live
+                    && d.backing == BackingRelationship::Canonical
+            })
+        })
+        .ok_or_else(|| unsupported("This action needs the forked global Universal skill folder"))?;
+    let document = ops_install::read_registry_document(fs, home)?;
+    let original = document
+        .get("forks")
+        .and_then(|rows| rows.get(name))
+        .cloned()
+        .ok_or_else(|| unsupported(format!("{name} is not forked")))?;
+    let mut record: ForkRecord = serde_json::from_value(original.clone())
+        .map_err(|e| unsupported(format!("Cannot read the fork: {e}")))?;
+    if (!record.skill_dir.as_os_str().is_empty() && record.skill_dir != live)
+        || (!record.deployment_id.is_empty() && record.deployment_id != deployment.id.as_str())
+        || req
+            .deployment_id
+            .as_ref()
+            .is_some_and(|id| id != &deployment.id)
+    {
+        return Err(CoreError::new(
+            ErrorCode::OwnershipChanged,
+            "The selected fork folder changed",
+        )
+        .at(&live));
+    }
+    record.skill_dir.clone_from(&live);
+    let base = crate::scope::desktop_fork_storage_root(
+        home,
+        rt.scope
+            .data_root
+            .as_deref()
+            .unwrap_or(&rt.scope.history_root),
+    )
+    .join(name)
+    .join("base");
+    for dir in [&live, &base] {
+        ops_install::confine_planned(rt, fs, dir)?;
+        if dir == &base
+            && fs
+                .symlink_metadata(dir)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        if fs
+            .symlink_metadata(dir)
+            .map_err(|e| CoreError::io(dir, e))?
+            .kind
+            != FileKind::Dir
+        {
+            return Err(
+                unsupported("The fork needs a real folder and its saved upstream base").at(dir),
+            );
+        }
+        if let Some(link) = ops_remove::find_nested_symlink(fs, dir) {
+            return Err(
+                unsupported("This folder contains a link that cannot be safely replaced").at(link),
+            );
+        }
+    }
+    Ok(RecordedFork {
+        record,
+        original,
+        live,
+        base,
+    })
+}
+
+fn replace_fork_record(
+    rt: &Runtime,
+    session: &MutationSession,
+    name: &str,
+    previous: &serde_json::Value,
+    next: Option<&serde_json::Value>,
+) -> Result<(), CoreError> {
+    let home = &rt.scope.home.lexical;
+    let fs = rt.ports.fs.as_ref();
+    let mut document = ops_install::read_registry_document(fs, home)?;
+    let forks = document
+        .get_mut("forks")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| unsupported("The fork record is missing"))?;
+    if forks.get(name) != Some(previous) {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The fork record changed. Check the skill again.",
+        ));
+    }
+    match next {
+        Some(next) => {
+            forks.insert(name.into(), next.clone());
+        }
+        None => {
+            forks.remove(name);
+        }
+    }
+    ops_install::write_registry_document(&session.guard, fs, home, document)
+}
+
+fn text_conflict(mine: &[u8], theirs: &[u8]) -> Vec<u8> {
+    let mut merged = b"<<<<<<< mine\n".to_vec();
+    merged.extend_from_slice(mine);
+    if !mine.is_empty() && !mine.ends_with(b"\n") {
+        merged.push(b'\n');
+    }
+    merged.extend_from_slice(b"=======\n");
+    merged.extend_from_slice(theirs);
+    if !theirs.is_empty() && !theirs.ends_with(b"\n") {
+        merged.push(b'\n');
+    }
+    merged.extend_from_slice(b">>>>>>> theirs\n");
+    merged
+}
+
+fn merge_files(
+    base: &[StageFile],
+    mine: &[StageFile],
+    theirs: &[StageFile],
+    result: &mut PullResult,
+) -> Vec<StageFile> {
+    use std::collections::BTreeMap;
+    let mut paths = BTreeMap::new();
+    for (side, files) in [base, mine, theirs].into_iter().enumerate() {
+        for file in files {
+            paths.entry(&file.relative).or_insert([None; 3])[side] = Some(file);
+        }
+    }
+    let mut merged = Vec::new();
+    for (path, [base, mine, theirs]) in paths {
+        let name = path.to_string_lossy().into_owned();
+        let selected = match (base, mine, theirs) {
+            (_, Some(local), Some(upstream)) if local.bytes == upstream.bytes => {
+                result.unchanged += 1;
+                Some(local)
+            }
+            (None, None, Some(upstream)) => {
+                result.added.push(name);
+                Some(upstream)
+            }
+            (Some(original), Some(local), None) if local.bytes == original.bytes => {
+                result.removed.push(name);
+                None
+            }
+            (Some(original), Some(local), Some(upstream)) if original.bytes == local.bytes => {
+                result.merged.push(name);
+                Some(upstream)
+            }
+            (Some(original), local, Some(upstream)) if original.bytes == upstream.bytes => local,
+            (None, Some(local), None) => Some(local),
+            (Some(_), None, None) => None,
+            (_, Some(local), Some(upstream)) => {
+                result.conflicts.push(name);
+                if local.bytes != upstream.bytes
+                    && ![base, Some(local), Some(upstream)]
+                        .into_iter()
+                        .flatten()
+                        .any(|f| f.bytes.contains(&0))
+                {
+                    merged.push(StageFile {
+                        relative: local.relative.clone(),
+                        bytes: text_conflict(&local.bytes, &upstream.bytes),
+                        mode: local.mode,
+                    });
+                    None
+                } else {
+                    Some(local)
+                }
+            }
+            (_, local, upstream) => {
+                result.conflicts.push(name);
+                local.or(upstream)
+            }
+        };
+        if let Some(file) = selected {
+            merged.push(file.clone());
+        }
+    }
+    merged
+}
+
+/// Pull the latest version of a fork's upstream and keep both local and upstream changes.
+pub fn pull_upstream(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ForkRequest,
+) -> Result<PullResult, CoreError> {
+    rt.run(Operation::PullUpstream, ctx, || {
+        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
+        let target = recorded_fork(rt, &session, req)?;
+        let fs = rt.ports.fs.as_ref();
+        if !fs
+            .symlink_metadata(&target.base)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir)
+        {
+            return Err(unsupported(
+                "The saved upstream base is missing. Un-fork can reinstall the skill.",
+            )
+            .at(&target.base));
+        }
+        let paths = [target.live.clone(), target.base.clone()];
+        let before = paths
+            .iter()
+            .map(|p| crate::events::fingerprint_path(fs, p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let remote = rt
+            .fork_remote
+            .as_deref()
+            .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+        let tree = remote.fetch_dir(
+            &scope_git(&target.record.repo)?,
+            &target.record.path,
+            ForkRevision::Latest {
+                reference: target.record.declared_ref.as_deref(),
+                since: &target.record.base_commit,
+            },
+            ctx.cancel.as_ref(),
+        )?;
+        let mut result = PullResult {
+            from_commit: target.record.base_commit.clone(),
+            to_commit: tree.commit.clone(),
+            ..PullResult::default()
+        };
+        if result.from_commit == result.to_commit {
+            result.message = Some("Already up to date".into());
+            return Ok(result);
+        }
+        let id = rt.ports.ids.next_event_id();
+        let manifest = session.store.backup_paths(&session.guard, &id, &paths)?;
+        let backup = |index: usize| {
+            let entry = manifest
+                .entries
+                .iter()
+                .find(|e| {
+                    e.original == paths[index]
+                        && e.fingerprint.is_some()
+                        && e.fingerprint == before[index]
+                })
+                .ok_or_else(|| {
+                    CoreError::new(
+                        ErrorCode::DriftConflict,
+                        "The fork changed while fetching upstream",
+                    )
+                    .at(&paths[index])
+                })?;
+            session
+                .store
+                .read_backup_files(&manifest.backup_dir, &entry.relative)
+        };
+        let local = backup(0)?;
+        let base = backup(1)?;
+        let upstream = tree
+            .files
+            .into_iter()
+            .map(|file| StageFile {
+                relative: file.relative_path,
+                bytes: file.contents,
+                mode: file.mode,
+            })
+            .collect::<Vec<_>>();
+        let merged = merge_files(&base, &local, &upstream, &mut result);
+        let mut next = target.original.clone();
+        next["base_commit"] = serde_json::json!(tree.commit);
+        let mut inverse =
+            crate::events::restore_backup_inverse(&target.live, before[0].as_ref(), None);
+        let registry = ops_install::guarded_registry_undo(
+            &rt.scope.home.lexical,
+            "forks",
+            &req.skill.0,
+            Some(&target.original),
+            Some(&next),
+        );
+        inverse["registry_undo"] = serde_json::json!([registry]);
+        session.store.record(
+            &session.guard,
+            &id,
+            &EventDraft {
+                kind: EventKind::Update,
+                skill: req.skill.clone(),
+                harness: None,
+                scope: Some("global".into()),
+                project_path: None,
+                payload: serde_json::json!({
+                    "method": "fork",
+                    "from_commit": result.from_commit,
+                    "to_commit": result.to_commit,
+                    "conflicts": result.conflicts,
+                }),
+                inverse: Some(inverse),
+                backup_dir: Some(manifest.backup_dir.clone()),
+            },
+        )?;
+        let mut swapped = 0;
+        let change = (|| {
+            for ((path, expected), files) in paths.iter().zip(&before).zip([&merged, &upstream]) {
+                if crate::events::fingerprint_path(fs, path)? != *expected {
+                    return Err(CoreError::new(
+                        ErrorCode::DriftConflict,
+                        "The fork changed before the pull could be applied",
+                    )
+                    .at(path));
+                }
+                ops::restore_write_dir(rt, &session.guard, path, files)?;
+                swapped += 1;
+            }
+            let primary = crate::events::fingerprint_path(fs, &target.live)?;
+            let secondary = crate::events::fingerprint_path(fs, &target.base)?;
+            let patch = crate::events::with_secondary_post(
+                crate::events::restore_backup_inverse(
+                    &target.live,
+                    before[0].as_ref(),
+                    primary.as_ref(),
+                ),
+                &[(target.base.clone(), Ok(secondary))],
+            );
+            session.store.patch_inverse(&session.guard, &id, patch)?;
+            replace_fork_record(rt, &session, &req.skill.0, &target.original, Some(&next))?;
+            Ok::<_, CoreError>(primary)
+        })();
+        let primary = match change {
+            Ok(hash) => hash,
+            Err(error) => {
+                for (path, files) in paths.iter().zip([&local, &base]).take(swapped).rev() {
+                    if let Err(rollback) = ops::restore_write_dir(rt, &session.guard, path, files) {
+                        let _ =
+                            session
+                                .store
+                                .finish(&session.guard, &id, EventStatus::Failed, None);
+                        return Err(rollback.with_detail(format!(
+                            "Pull failed: {}. Your original files are in {}.",
+                            error.text(),
+                            manifest.backup_dir
+                        )));
+                    }
+                }
+                session.store.patch_payload(
+                    &session.guard,
+                    &id,
+                    serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+                )?;
+                session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Failed, None)?;
+                return Err(error);
+            }
+        };
+        session
+            .store
+            .finish(&session.guard, &id, EventStatus::Done, primary)?;
+        session.finish(rt, ctx);
+        result.event_id = Some(id);
+        Ok(result)
+    })
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+
+    #[test]
+    fn pull_preserves_local_changes_and_marks_files_that_need_resolution() {
+        fn file(bytes: &[u8]) -> StageFile {
+            StageFile {
+                relative: PathBuf::from("guide"),
+                bytes: bytes.to_vec(),
+                mode: Some(0o644),
+            }
+        }
+        // Installers can use a different umask than Git. Pull compares contents.
+        let base = file(b"original");
+        let mut local = base.clone();
+        local.mode = Some(0o664);
+        let upstream = file(b"new instructions");
+        let mut clean = PullResult::default();
+        assert_eq!(
+            merge_files(
+                &[base],
+                &[local],
+                std::slice::from_ref(&upstream),
+                &mut clean
+            ),
+            [upstream]
+        );
+        assert!(clean.conflicts.is_empty());
+
+        let cases: &[(_, _, _, _, bool)] = &[
+            (Some("v1"), Some("v1"), Some("v2"), Some("v2"), false),
+            (Some("v1"), Some("mine"), Some("v1"), Some("mine"), false),
+            (Some("v1"), None, Some("v1"), None, false),
+            (Some("v1"), Some("v1"), None, None, false),
+            (Some("v1"), None, Some("v2"), Some("v2"), true),
+            (Some("v1"), Some("mine"), None, Some("mine"), true),
+            (None, Some("mine"), None, Some("mine"), false),
+            (
+                Some("base\0"),
+                Some("mine\0"),
+                Some("new\0"),
+                Some("mine\0"),
+                true,
+            ),
+        ];
+        for &(base, mine, upstream, expected, conflict) in cases {
+            let files = |value: Option<&str>| {
+                value
+                    .map(|v| file(v.as_bytes()))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+            let mut report = PullResult::default();
+            let merged = merge_files(&files(base), &files(mine), &files(upstream), &mut report);
+            assert_eq!(merged, files(expected), "{base:?}, {mine:?}, {upstream:?}");
+            assert_eq!(!report.conflicts.is_empty(), conflict);
+        }
     }
 }

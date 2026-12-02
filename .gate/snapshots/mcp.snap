@@ -1705,6 +1705,36 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "deployment_id": {
+          "anyOf": [
+            {
+              "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact deployment selected when the user opened the action."
+        },
+        "skill": {
+          "description": "Name of the installed skill.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "skill"
+      ],
+      "type": "object"
+    },
+    "name": "pull_upstream"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
         "plan_id": {
           "description": "ID from `recovery list`.",
           "type": "string"

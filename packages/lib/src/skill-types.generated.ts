@@ -1812,19 +1812,43 @@ export interface ForkRecord {
   base_commit: string;
 }
 /**
- * What one `pull_fork_upstream` call did.
+ * What changed when the saved fork, local edits and upstream were compared.
  */
 export interface PullResult {
+  /**
+   * Undo event. A pull at the current base writes no event.
+   */
+  event_id?: EventId | null;
+  /**
+   * Previous upstream revision.
+   */
   from_commit: string;
+  /**
+   * Newly checked upstream revision.
+   */
   to_commit: string;
+  /**
+   * Files that received an upstream edit.
+   */
   merged: string[];
+  /**
+   * Relative files that need a person's attention.
+   */
   conflicts: string[];
+  /**
+   * Files introduced upstream.
+   */
   added: string[];
+  /**
+   * Unedited files removed upstream.
+   */
   removed: string[];
+  /**
+   * Count of files whose local and upstream contents agree.
+   */
   unchanged: number;
   /**
-   * Set to "Already up to date" when `to_commit == from_commit`; `None`
-   * otherwise.
+   * An already-current result or desktop editor error.
    */
   message: string | null;
 }
