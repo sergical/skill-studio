@@ -3,29 +3,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use tauri::Manager;
-
-use super::commands::dotagents_add_args;
-use super::skill_fork_registry::{
-    fork_snapshot_dir, read_fork_registry, write_fork_registry_locked, ForkRecord, OriginTool,
-};
+use super::skill_fork_registry::ForkRecord;
 use super::skill_fs::copy_dir_all;
 use super::skill_process::{
     run_controlled_command_to_file, AddOperationControl, ControlledProcessError,
     MAX_PROCESS_OUTPUT_BYTES,
 };
-use super::skill_refresh::{self, SkillRefreshState};
 use skill_studio_core::ops_fork::ForkRequest;
 pub use skill_studio_core::ops_fork::PullResult;
 
 // ============================================================================
 // Traits - real implementations shell out / hit the network; tests use fakes.
 // ============================================================================
-
-/// Reinstalls a local fork from its recorded origin through the owning CLI.
-pub trait LedgerTool {
-    fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String>;
-}
 
 /// Fetches a skill's directory out of its upstream repo at a specific
 /// commit, read-only. The real implementation runs `gh api
@@ -102,97 +91,6 @@ pub trait RepoSnapshot {
 }
 
 /// Real `LedgerTool`, shelling out to `npx`.
-pub struct RealLedgerTool;
-
-/// The skills.sh argv that reinstalls a fork's origin into the global
-/// Universal folder. Fork only ever applies to a global-scope skill (see
-/// `skill_refresh::build_snapshot`), so this is always `--global` and runs
-/// with no process cwd. `ops_install_cli.rs` builds the argv for every new
-/// install; this reinstall-from-origin call is one `ops::install` does not
-/// cover.
-fn skills_sh_unfork_add_args(rec: &ForkRecord, name: &str) -> Vec<String> {
-    [
-        skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE,
-        "add",
-        &rec.origin_source,
-        "--yes",
-        "--global",
-        "--skill",
-        name,
-        "--agent",
-        "universal",
-    ]
-    .map(str::to_string)
-    .to_vec()
-}
-
-/// Timeout for the un-fork `npx` remove/reinstall, matching
-/// `ops_install_cli`/`ops_update`/`ops_remove`'s own `npx` deadline in
-/// `skill-studio-core` so this desktop-only spawn isn't a special case.
-const NPX_TIMEOUT_MS: u64 = 120_000;
-
-fn run_npx(args: &[String], cwd: Option<&Path>) -> Result<(), String> {
-    // Un-fork runs outside `core_runtime`'s `Runtime`/`Ports`, so it needs
-    // its own search dirs: launched from Finder, this process only has
-    // `launchd`'s minimal `PATH`, which has neither `npx` nor the `node` its
-    // shebang needs (see `core_runtime::build_runtime_write_at`).
-    // `LoginShellToolLookup::new()` reads the same process-wide login-shell
-    // `PATH` cache `core_runtime` does, so this doesn't spawn a second real
-    // shell when a `Runtime` has already probed one this launch.
-    let search_dirs = skill_studio_host::LoginShellToolLookup::new()
-        .dirs()
-        .to_vec();
-    let spawner = skill_studio_host::RealProcessSpawner::with_search_path(search_dirs);
-    run_npx_with_spawner(&spawner, args, cwd)
-}
-
-/// [`run_npx`], but taking `spawner` directly - a testable seam so a test
-/// can give it a `RealProcessSpawner::with_search_path` over a fake `npx`
-/// script instead of paying for a real login-shell spawn or mutating the
-/// process's own `PATH`.
-fn run_npx_with_spawner(
-    spawner: &dyn skill_studio_core::ports::ProcessSpawner,
-    args: &[String],
-    cwd: Option<&Path>,
-) -> Result<(), String> {
-    use skill_studio_core::ports::{NeverCancel, ProcessSpec};
-
-    let spec = ProcessSpec {
-        program: "npx".to_string(),
-        args: args.to_vec(),
-        cwd: cwd.map(Path::to_path_buf),
-        env: Vec::new(),
-        timeout_ms: NPX_TIMEOUT_MS,
-    };
-    let output = spawner
-        .run(&spec, &NeverCancel)
-        .map_err(|e| format!("Failed to execute npx: {}", e.message))?;
-    if output.timed_out {
-        return Err("npx timed out".to_string());
-    }
-    if output.status == Some(0) {
-        Ok(())
-    } else {
-        Err(if output.stderr.is_empty() {
-            output.stdout
-        } else {
-            output.stderr
-        })
-    }
-}
-
-impl LedgerTool for RealLedgerTool {
-    fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String> {
-        let args = match rec.origin_tool {
-            OriginTool::Dotagents => {
-                dotagents_add_args(&rec.origin_source, name, rec.declared_ref.as_deref())
-            }
-            OriginTool::SkillsSh => skills_sh_unfork_add_args(rec, name),
-        };
-        run_npx(&args, None)
-    }
-}
-
 /// Real `UpstreamFetch`, via `gh api .../tarball/<sha>` + `tar -xzf`.
 pub struct RealUpstreamFetch {
     pub gh_bin: PathBuf,
@@ -596,29 +494,6 @@ pub async fn pull_fork_upstream(
 // Un-fork
 // ============================================================================
 
-/// `unfork_skill`'s logic, taking `home`/`app_data` and the trait directly.
-pub fn unfork_skill_with(
-    guard: &super::write_lease::WriteLeaseGuard,
-    home: &Path,
-    app_data: &Path,
-    name: &str,
-    ledger: &dyn LedgerTool,
-) -> Result<(), String> {
-    let mut registry = read_fork_registry(home)?;
-    let record = registry
-        .forks
-        .get(name)
-        .cloned()
-        .ok_or_else(|| format!("`{name}` is not forked"))?;
-
-    ledger.reinstall(&record, name)?;
-
-    registry.forks.remove(name);
-    write_fork_registry_locked(guard, home, &mut registry)?;
-    let _ = fs::remove_dir_all(fork_snapshot_dir(app_data, name));
-    Ok(())
-}
-
 #[tauri::command]
 pub async fn unfork_skill(
     trace: crate::timing_log::IpcTrace,
@@ -627,67 +502,17 @@ pub async fn unfork_skill(
 ) -> Result<(), String> {
     let timing_app = app.clone();
     crate::timing_log::time_command_blocking(&timing_app, trace, "unfork_skill", move || {
-        let refresh_state = app.state::<SkillRefreshState>();
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let write_lease = super::write_lease::WriteLease::default();
-        let guard = write_lease.try_acquire(&home)?;
-        let app_data = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
-
-        let resolved = super::skill_lifecycle::resolve_fresh_lifecycle_target(
-            &app,
-            &refresh_state,
-            &target,
-            "Unfork",
-        )?;
-        let (name, _) = resolve_recorded_fork_target(&resolved.snapshot, &target, &home)?;
-        let result = unfork_skill_with(&guard, &home, &app_data, &name, &RealLedgerTool);
-        skill_refresh::request_snapshot_rebuild(&app);
-        result
+        use skill_studio_core::ops::Operation;
+        let request = fork_target(&target)?;
+        let rt = super::core_runtime::build_runtime_write()?;
+        let ctx = fork_context();
+        let result = skill_studio_core::ops_fork::unfork(&rt, &ctx, &request);
+        super::core_runtime::finish_core_command(Operation::Unfork, &rt, &ctx, result)
+            .map_err(|e| e.to_string())?;
+        super::skill_park::emit_snapshot_for_names(&app, "unfork_skill", vec![request.skill.0]);
+        Ok(())
     })
     .await
-}
-
-fn resolve_recorded_fork_target(
-    snapshot: &super::skill_refresh::SkillSnapshot,
-    target: &super::skill_dto::LifecycleTarget,
-    home: &Path,
-) -> Result<(String, ForkRecord), String> {
-    let id = target
-        .deployment_id
-        .as_deref()
-        .ok_or("Fork lifecycle needs one Global Universal folder copy")?;
-    if target.owner_id.is_some() {
-        return Err(
-            "Fork lifecycle targets one Global Universal folder, not a group of copies".to_string(),
-        );
-    }
-    let (skill, deployment) = super::skill_lifecycle::find_deployment(snapshot, id)?;
-    super::skill_lifecycle::revalidate_deployment(deployment, id)?;
-    super::skill_lifecycle::require_global_universal_park_target(deployment).map_err(|_| {
-        "Fork lifecycle is only available for the Global Universal folder.".to_string()
-    })?;
-    let registry = read_fork_registry(home)?;
-    let record = registry
-        .forks
-        .get(&skill.name)
-        .cloned()
-        .ok_or_else(|| format!("`{}` is not forked", skill.name))?;
-    let expected_path = if record.skill_dir.as_os_str().is_empty() {
-        home.join(".agents/skills").join(&skill.name)
-    } else {
-        record.skill_dir.clone()
-    };
-    if (!record.deployment_id.is_empty() && record.deployment_id != id)
-        || Path::new(&deployment.path) != expected_path
-    {
-        return Err(
-            "The fork record does not belong to the selected Global Universal folder".to_string(),
-        );
-    }
-    Ok((skill.name.clone(), record))
 }
 
 // ============================================================================
@@ -696,141 +521,12 @@ fn resolve_recorded_fork_target(
 
 #[cfg(test)]
 mod tests {
-    use super::super::skill_fork_registry::write_fork_registry;
     use super::*;
     use std::process::Command;
-    use std::sync::Mutex;
-
-    fn test_guard(home: &Path) -> super::super::write_lease::WriteLeaseGuard {
-        super::super::write_lease::WriteLease::default()
-            .try_acquire(home)
-            .unwrap()
-    }
-
-    /// Records every `remove`/`reinstall` call so tests can assert "called
-    /// once with the right `OriginTool`" without shelling out to `npx`.
-    #[derive(Default)]
-    struct FakeLedger {
-        reinstall_calls: Mutex<Vec<(ForkRecord, String)>>,
-    }
-
-    impl LedgerTool for FakeLedger {
-        fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String> {
-            self.reinstall_calls
-                .lock()
-                .unwrap()
-                .push((rec.clone(), name.to_string()));
-            Ok(())
-        }
-    }
 
     fn write_file(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
-    }
-
-    #[test]
-    fn skills_sh_unfork_argv_keeps_source_ref_skill_and_global_scope() {
-        let record = ForkRecord {
-            deployment_id: String::new(),
-            skill_dir: PathBuf::new(),
-            forked_at: "2026-01-01T00:00:00Z".to_string(),
-            origin_tool: OriginTool::SkillsSh,
-            origin_source: "obra/find-bugs@v1.2.3".to_string(),
-            repo: "obra/find-bugs".to_string(),
-            path: "skills/find-bugs".to_string(),
-            declared_ref: None,
-            base_commit: "a".repeat(40),
-        };
-
-        let args = skills_sh_unfork_add_args(&record, "find-bugs");
-        assert_eq!(
-            args,
-            vec![
-                skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE,
-                "add",
-                "obra/find-bugs@v1.2.3",
-                "--yes",
-                "--global",
-                "--skill",
-                "find-bugs",
-                "--agent",
-                "universal",
-            ]
-        );
-    }
-
-    /// `run_npx(args, Some(cwd))` must run the child process itself in
-    /// `cwd`, not just log it - a fake `npx` (`touch` with a relative name)
-    /// creates its marker in its own working directory, so this asserts the
-    /// real `Command::current_dir` call, not the argv this function builds.
-    /// Goes through `run_npx_with_spawner`, over a `RealProcessSpawner`
-    /// scoped to the fake `npx`'s own dir: `run_npx` itself now resolves
-    /// `npx` off a real login-shell probe, which a fake on this process's
-    /// `PATH` can no longer intercept.
-    #[cfg(unix)]
-    #[test]
-    fn run_npx_with_a_cwd_runs_the_process_there_or_names_the_ignored_cwd() {
-        let bin_dir = tempfile::tempdir().expect("fake bin dir");
-        // A link to the system shell, not a freshly written script: running a
-        // just-written script can stall for minutes on macOS hosts that scan
-        // new executables. Not `touch` either: uutils multi-call coreutils
-        // (Ubuntu CI) refuse to run under another name.
-        std::os::unix::fs::symlink("/bin/sh", bin_dir.path().join("npx")).expect("link fake npx");
-
-        let target_dir = tempfile::tempdir().expect("target cwd");
-        let spawner =
-            skill_studio_host::RealProcessSpawner::with_search_path(vec![bin_dir.path().into()]);
-        let result = run_npx_with_spawner(
-            &spawner,
-            &["-c".to_string(), ": > cwd-marker".to_string()],
-            Some(target_dir.path()),
-        );
-
-        assert!(result.is_ok(), "{result:?}");
-        assert!(
-            target_dir.path().join("cwd-marker").exists(),
-            "run_npx must launch the process in the given cwd, not wherever the test process runs"
-        );
-    }
-
-    #[test]
-    fn unfork_removes_record_and_snapshot_and_reinstalls_with_declared_ref() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        let mut registry = read_fork_registry(&home).unwrap();
-        registry.forks.insert(
-            "find-bugs".to_string(),
-            ForkRecord {
-                deployment_id: String::new(),
-                skill_dir: PathBuf::new(),
-                forked_at: "2026-01-01T00:00:00Z".to_string(),
-                origin_tool: OriginTool::Dotagents,
-                origin_source: "getsentry/find-bugs".to_string(),
-                repo: "getsentry/find-bugs".to_string(),
-                path: "skills/find-bugs".to_string(),
-                declared_ref: Some("v1.2.3".to_string()),
-                base_commit: "a".repeat(40),
-            },
-        );
-        write_fork_registry(&home, &mut registry).unwrap();
-        write_file(
-            &fork_snapshot_dir(&app_data, "find-bugs").join("SKILL.md"),
-            "body",
-        );
-
-        let ledger = FakeLedger::default();
-        unfork_skill_with(&test_guard(&home), &home, &app_data, "find-bugs", &ledger).unwrap();
-
-        assert!(!read_fork_registry(&home)
-            .unwrap()
-            .forks
-            .contains_key("find-bugs"));
-        assert!(!fork_snapshot_dir(&app_data, "find-bugs").exists());
-        let calls = ledger.reinstall_calls.lock().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0.declared_ref.as_deref(), Some("v1.2.3"));
     }
 
     // ------------------------------------------------------------------

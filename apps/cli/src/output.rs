@@ -880,6 +880,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("pull_upstream_outcome", || {
             schemars::schema_for!(skill_studio_core::ops_fork::PullResult)
         }),
+        ("unfork_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::UnforkOutcome)
+        }),
         ("fork_outcome", || {
             schemars::schema_for!(skill_studio_core::ops_fork::ForkOutcome)
         }),
@@ -1654,5 +1657,16 @@ pub fn print_pull_upstream(envelope: &ResultEnvelope<skill_studio_core::ops_fork
         if let Some(message) = &result.message {
             println!("{message}");
         }
+    }
+}
+
+/// Reinstall the fork from its original source and restore its original installer.
+pub fn print_unfork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::UnforkOutcome>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!(
+            "Reinstalled {}. Undo with skill-studio restore --event-id {}.",
+            result.skill.0, result.event_id.0
+        );
     }
 }

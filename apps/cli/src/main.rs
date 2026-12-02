@@ -800,6 +800,8 @@ enum RecoveryCommand {
 enum ForkCommand {
     /// Pull upstream changes into a local fork and list files that need resolution.
     Pull(ForkActionArgs),
+    /// Reinstall a fork from its original source. Activity Undo recovers the editable copy.
+    Undo(ForkActionArgs),
 }
 
 #[derive(clap::Args)]
@@ -1129,6 +1131,15 @@ fn dispatch(cli: Cli) -> ExitCode {
             scope,
             json,
         } => match action {
+            Some(ForkCommand::Undo(args)) => run_fork_job(
+                args.skill,
+                &args.scope,
+                args.json,
+                time,
+                Operation::Unfork,
+                skill_studio_core::ops_fork::unfork,
+                output::print_unfork,
+            ),
             Some(ForkCommand::Pull(args)) => run_fork_job(
                 args.skill,
                 &args.scope,

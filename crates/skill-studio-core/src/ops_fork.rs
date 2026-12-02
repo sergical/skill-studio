@@ -1324,3 +1324,191 @@ mod pull_tests {
         }
     }
 }
+
+/// The reinstall that can be undone to recover the user's editable copy.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct UnforkOutcome {
+    /// Activity event that can put the fork and local files back.
+    pub event_id: EventId,
+    /// The installed skill.
+    pub skill: SkillName,
+    /// The installer that manages the skill again.
+    pub owner: OriginTool,
+}
+
+impl ops::Outcome for UnforkOutcome {
+    fn event_id(&self) -> Option<EventId> {
+        Some(self.event_id.clone())
+    }
+}
+
+/// Reinstall a local fork through its original tool, with its saved source and ref.
+pub fn unfork(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ForkRequest,
+) -> Result<UnforkOutcome, CoreError> {
+    rt.run(Operation::Unfork, ctx, || reinstall_fork(rt, ctx, req))
+}
+
+fn reinstall_fork(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ForkRequest,
+) -> Result<UnforkOutcome, CoreError> {
+    let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
+    let target = recorded_fork(rt, &session, req)?;
+    let fs = rt.ports.fs.as_ref();
+    let name = &req.skill.0;
+    let id = rt.ports.ids.next_event_id();
+    let manifest = session.store.backup_paths(
+        &session.guard,
+        &id,
+        &[target.live.clone(), target.base.clone()],
+    )?;
+    let saved = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.original == target.live && entry.fingerprint.is_some())
+        .ok_or_else(|| unsupported("Could not back up the local fork"))?;
+    let live_files = session
+        .store
+        .read_backup_files(&manifest.backup_dir, &saved.relative)?;
+    let skill = session
+        .fresh
+        .skills
+        .iter()
+        .find(|s| &s.name.0 == name)
+        .ok_or_else(|| unsupported("The local fork is no longer installed"))?;
+    let links = ops::find_all_links(skill, &target.live, fs)
+        .into_iter()
+        .map(|copy| {
+            let path = &copy.path;
+            fs.read_link(path)
+                .map(|to| (path.clone(), to))
+                .map_err(|e| CoreError::io(path, e))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut inverse =
+        crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
+    let registry = ops_install::guarded_registry_undo(
+        &rt.scope.home.lexical,
+        "forks",
+        name,
+        Some(&target.original),
+        None,
+    );
+    inverse["registry_undo"] = serde_json::json!([registry]);
+    inverse["fork_owner"] = serde_json::json!({
+        "restore_managed": false, "record": target.record, "links": links
+    });
+    session.store.record(&session.guard,&id,&EventDraft{
+            kind:EventKind::Install,skill:req.skill.clone(),harness:None,scope:Some("global".into()),project_path:None,
+            payload:serde_json::json!({
+                "method": "unfork", "source": target.record.origin_source, "ref": target.record.declared_ref
+            }),
+            inverse:Some(inverse),backup_dir:Some(manifest.backup_dir.clone()),
+        })?;
+    let retired = target.base.with_file_name(format!("retired-base-{}", id.0));
+    let mut moved_base = false;
+    let mut attempted_owner = false;
+    let change = (|| {
+        if crate::events::fingerprint_path(fs, &target.live)? != saved.fingerprint {
+            return Err(CoreError::new(
+                ErrorCode::DriftConflict,
+                "The local fork changed before reinstall. Retry Un-fork.",
+            ));
+        }
+        if manifest
+            .entries
+            .iter()
+            .any(|e| e.original == target.base && e.fingerprint.is_some())
+        {
+            let from = crate::ports::confine(&rt.scope, fs, &target.base)?;
+            let to = crate::ports::confine(&rt.scope, fs, &retired)?;
+            fs.rename(&session.guard, &from, &to)
+                .map_err(|e| CoreError::io(&target.base, e))?;
+            moved_base = true;
+        }
+        attempted_owner = true;
+        target.record.set_owner(rt, ctx, name, true)?;
+        let post = crate::events::fingerprint_path(fs, &target.live)?
+            .ok_or_else(|| unsupported("The installer did not restore the skill folder"))?;
+        if !fs
+            .symlink_metadata(&target.live.join("SKILL.md"))
+            .is_ok_and(|info| info.kind == FileKind::File)
+        {
+            return Err(unsupported("The installer did not restore SKILL.md"));
+        }
+        restore_links(rt, &session.guard, &links)?;
+        let primary = crate::events::restore_backup_inverse(
+            &target.live,
+            saved.fingerprint.as_ref(),
+            Some(&post),
+        );
+        let patch = crate::events::with_secondary_post(primary, &[(target.base.clone(), Ok(None))]);
+        session.store.patch_inverse(&session.guard, &id, patch)?;
+        replace_fork_record(rt, &session, name, &target.original, None)?;
+        Ok::<_, CoreError>(post)
+    })();
+    let post = match change {
+        Ok(post) => post,
+        Err(error) => {
+            let mut recovery = Vec::new();
+            if attempted_owner {
+                if let Err(e) = target.record.set_owner(rt, ctx, name, false) {
+                    recovery.push(e.text());
+                }
+                if let Err(e) =
+                    ops::restore_write_dir(rt, &session.guard, &target.live, &live_files)
+                {
+                    recovery.push(e.text());
+                }
+                if let Err(e) = restore_links(rt, &session.guard, &links) {
+                    recovery.push(e.text());
+                }
+            }
+            if moved_base {
+                let undo = (|| {
+                    let from = crate::ports::confine(&rt.scope, fs, &retired)?;
+                    let to = crate::ports::confine(&rt.scope, fs, &target.base)?;
+                    fs.rename(&session.guard, &from, &to)
+                        .map_err(|e| CoreError::io(&retired, e))
+                })();
+                if let Err(e) = undo {
+                    recovery.push(e.text());
+                }
+            }
+            session
+                .store
+                .finish(&session.guard, &id, EventStatus::Failed, None)?;
+            if recovery.is_empty() {
+                session.store.patch_payload(
+                    &session.guard,
+                    &id,
+                    serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+                )?;
+                return Err(error);
+            }
+            let detail = format!(
+                "{}. Recovery: {}. The original files are in {}.",
+                error.text(),
+                recovery.join(". "),
+                manifest.backup_dir
+            );
+            return Err(error.with_detail(detail));
+        }
+    };
+    session
+        .store
+        .finish(&session.guard, &id, EventStatus::Done, Some(post))?;
+    if moved_base {
+        ops_remove::remove_tree_best_effort(fs, &retired);
+    }
+    session.finish(rt, ctx);
+    Ok(UnforkOutcome {
+        event_id: id,
+        skill: req.skill.clone(),
+        owner: target.record.origin_tool,
+    })
+}
