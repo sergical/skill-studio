@@ -1,8 +1,10 @@
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { page, server, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import * as stylex from "@stylexjs/stylex";
 import { lightSiteTheme } from "../../../../packages/marketing/src/SiteTheme.stylex";
+import { LiveScenarioPreview } from "../../../../packages/marketing/src/home/JobsLivePreviews";
+import { SCENARIOS } from "../../../../packages/marketing/src/home/jobs-scenarios";
 import { FaqSection } from "../../../../packages/marketing/src/home/FaqSection";
 import { HeroSurfaceShowcase } from "../../../../packages/marketing/src/home/listing-calc/HeroSurfaceShowcase";
 import "../../../../packages/marketing/src/marketing-site.css";
@@ -94,3 +96,23 @@ it.each(["dark", "light"] as const)(
     await expect.element(result).not.toBeInTheDocument();
   },
 );
+
+it("previews just the selected pack skills and clears copy feedback when the selection changes", async () => {
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const share = SCENARIOS.find((scenario) => scenario.id === "share")!;
+  await render(<LiveScenarioPreview scenario={share} resolved />);
+  await page.getByRole("button", { name: `Copy ${share.command}`, exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: `Copied ${share.command}`, exact: true }))
+    .toBeVisible();
+
+  await page.getByRole("checkbox", { name: /fixture-greeting/ }).click();
+  const selected = page.getByRole("button", { name: /^Copy .*--dry-run/ });
+  await expect.element(selected).toBeVisible();
+  expect(clipboard).toHaveBeenCalledTimes(1);
+  expect(clipboard).toHaveBeenLastCalledWith(share.command);
+  await selected.click();
+  expect(clipboard).toHaveBeenLastCalledWith(
+    `${share.command} --skill fixture-changelog --skill fixture-notes`,
+  );
+});

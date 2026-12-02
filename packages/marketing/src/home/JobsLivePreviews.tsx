@@ -15,7 +15,8 @@ import type { Scenario } from "./jobs-scenarios";
 import { useCopyFlash } from "./useCopyFlash";
 
 export function CopyCliButton({ command }: { command: string }) {
-  const { copied, copy } = useCopyFlash();
+  const { copiedText, copy } = useCopyFlash();
+  const copied = copiedText === command;
   return (
     <button
       type="button"
@@ -289,13 +290,15 @@ function SharePreview({ command }: { command: string }) {
         })}
       </ul>
       {selected.length > 0 && (
-        <CopyCliButton
-          command={
-            selected.length === skills.length
-              ? command
-              : [command, ...selected.map((name) => `--skill ${name}`)].join(" ")
-          }
-        />
+        <div {...stylex.props(styles.packCommand)}>
+          <CopyCliButton
+            command={
+              selected.length === skills.length
+                ? command
+                : [command, ...selected.map((name) => `--skill ${name}`)].join(" ")
+            }
+          />
+        </div>
       )}
     </div>
   );
@@ -540,6 +543,7 @@ const styles = stylex.create({
     width: 15,
   },
   checkboxOn: { backgroundColor: siteTokens.text, borderColor: siteTokens.text },
+  packCommand: { padding: 12 },
   cmdButton: {
     alignItems: "center",
     backgroundColor: siteTokens.background,
@@ -553,13 +557,11 @@ const styles = stylex.create({
     fontFamily: "inherit",
     gap: 8,
     maxWidth: "100%",
-    minHeight: 36,
+    minHeight: 44,
     minWidth: 0,
     padding: "0 10px 0 11px",
-    position: "relative",
-    transition: `border-color 150ms ease, color 150ms ease, transform 150ms ${PRESS_EASE}`,
-    "::before": { content: '""', inset: "-4px 0", position: "absolute" },
-    ":active": { transform: "scale(.97)" },
+    transition: "background-color 150ms ease, border-color 150ms ease, color 150ms ease",
+    ":active": { backgroundColor: siteTokens.surface },
     ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
   },
   cmdButtonCopied: {
