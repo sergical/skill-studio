@@ -10,13 +10,15 @@ main is the median of its medians across the main runs given, so one slow
 main run does not make a pull request look fast or slow. A step fails only
 when its median is at least `ratio` times main AND at least `floor_ms`
 slower, with the pair for its group (cli_mcp or desktop) from
-docs/perf/timing-thresholds.json. Exit 1 when a step fails.
+docs/perf/timing-thresholds.json. Exit 1 when a step fails, or when this run
+has no timings for a group (a measuring job failed). No main run yet passes.
 
 Re-tune the thresholds:
   tools/cost-timing-check.py tune <dir> [<dir> ...]
 
-Compares each run with the median of all the others, as `check` would, and
-prints the smallest pair per group (ratio in steps of 0.25, floor in steps
+Orders the runs by run id and compares each with the median of the 5 runs
+before it, as `check` judges a pull request, and prints the smallest pair per
+group (ratio in steps of 0.25, floor in steps
 of 50 ms) under which no run fails, plus one step of each as margin. Run it
 over the last 30 runs whenever the gate fails a change that did not touch a
 flow, or the runner image changes, and commit the printed thresholds.
@@ -73,15 +75,25 @@ def failures(now, main, thresholds):
     return sorted(out, reverse=True)
 
 
-def tune(runs):
-    """{group: {ratio, floor_ms}}: the smallest pair no run fails, plus one step each."""
-    pairs = {}
+def tune(runs, window=5):
+    """{group: {ratio, floor_ms}}: the smallest pair no run fails, plus one step each.
+
+    `runs` are in the order they ran. Each is compared with the median of the
+    up to `window` runs before it, as `check` compares a pull request with the
+    last main runs. Raises ValueError when a group has no comparable pair."""
+    pairs = {group: [] for group in GROUPS}
     for i, run in enumerate(runs):
-        others = baseline(runs[:i] + runs[i + 1:])
-        for (group, _), ms in run.items():
-            was = others.get((group, _))
+        earlier = runs[max(0, i - window):i]
+        if not earlier:
+            continue
+        before = baseline(earlier)
+        for key, ms in run.items():
+            was = before.get(key)
             if was:
-                pairs.setdefault(group, []).append((ms / was, ms - was))
+                pairs[key[0]].append((ms / was, ms - was))
+    empty = [group for group, seen in pairs.items() if not seen]
+    if empty:
+        raise ValueError(f"no run could be compared with an earlier one for: {', '.join(empty)}")
     result = {}
     for group, seen in pairs.items():
         steps = sorted(ms for key, ms in baseline(runs).items() if key[0] == group)
@@ -96,7 +108,7 @@ def tune(runs):
                 best = (caught, ratio, floor)
         _, ratio, floor = best
         result[group] = {"ratio": ratio + RATIO_STEP, "floor_ms": floor + FLOOR_STEP,
-                         "runs": len(runs), "worst_ratio": round(max(r for r, _ in seen), 2),
+                         "compared": len(seen), "worst_ratio": round(max(r for r, _ in seen), 2),
                          "worst_delta_ms": round(max(d for _, d in seen))}
     return result
 
@@ -109,27 +121,45 @@ def main():
     check.add_argument("--main", nargs="+", required=True)
     check.add_argument("--thresholds", type=Path, default=THRESHOLDS)
     tune_cmd = sub.add_parser("tune")
-    tune_cmd.add_argument("runs", nargs="+")
+    tune_cmd.add_argument("runs", nargs="+", help="run folders; ordered by their numeric run id")
     args = parser.parse_args()
 
     if args.command == "tune":
-        runs = [timings(d) for d in args.runs]
-        print(json.dumps(tune([r for r in runs if r]), indent=2))
+        folders = sorted(args.runs, key=lambda d: int("".join(filter(str.isdigit, Path(d).name)) or 0))
+        runs = [r for r in (timings(d) for d in folders) if r]
+        try:
+            print(json.dumps(tune(runs), indent=2))
+        except ValueError as error:
+            print(f"Cannot tune: {error}.", file=sys.stderr)
+            return 2
         return 0
 
     thresholds = {group: limit for group, limit in json.loads(args.thresholds.read_text()).items()
                   if group in GROUPS}
     now = timings(args.now)
+    # This PR's own results must be complete: a measurement that failed would
+    # otherwise pass the gate by having nothing to compare.
+    missing = [group for group in GROUPS if not any(key[0] == group for key in now)]
+    if missing:
+        print(f"Timing gate: this run measured nothing for {', '.join(missing)}; "
+              "a measuring job failed.")
+        return 1
     main_runs = [r for r in (timings(d) for d in args.main) if r]
-    if not now or not main_runs:
-        print("Timing gate: nothing to compare (no results now, or no main run yet).")
+    if not main_runs:
+        print("Timing gate: no main run has results yet, so nothing to compare (a first run).")
         return 0
-    failed = failures(now, baseline(main_runs), thresholds)
+    main = baseline(main_runs)
+    failed = failures(now, main, thresholds)
     limits = ", ".join(f"{g} ≥ {t['ratio']}× and ≥ +{t['floor_ms']} ms"
                        for g, t in thresholds.items())
     print(f"Timing gate against the median of {len(main_runs)} main runs ({limits}):")
+    for group in GROUPS:
+        steps = [key for key in now if key[0] == group]
+        unmatched = sorted(step for g, step in steps if (g, step) not in main)
+        print(f"- {group}: {len(steps) - len(unmatched)} of {len(steps)} steps compared"
+              + (f"; new or renamed, not judged: {', '.join(unmatched)}" if unmatched else ""))
     if not failed:
-        print("no step is past its limit.")
+        print("No step is past its limit.")
         return 0
     print("| Step | Main | Now | Change |\n| --- | --: | --: | --: |")
     for ratio, group, step, was, ms in failed:

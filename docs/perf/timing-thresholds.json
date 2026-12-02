@@ -1,11 +1,20 @@
 {
-  "cli_mcp": { "ratio": 2.75, "floor_ms": 350 },
-  "desktop": { "ratio": 2.0, "floor_ms": 100 },
+  "cli_mcp": {
+    "ratio": 2.5,
+    "floor_ms": 350
+  },
+  "desktop": {
+    "ratio": 2.0,
+    "floor_ms": 100
+  },
   "tuned": {
     "date": "2026-12-02",
     "runs": 18,
-    "from": "every finished Cost run (11 pull request, 6 push to main, 1 manual) since the workflow started",
-    "worst_seen": { "cli_mcp": "14.96x, +931 ms", "desktop": "1.67x, +174 ms" },
+    "from": "every finished Cost run (11 pull request, 6 push to main, 1 manual) since the workflow started, each compared with the median of the 5 runs before it",
+    "worst_seen": {
+      "cli_mcp": "12.87x, +908 ms",
+      "desktop": "1.88x, +269 ms"
+    },
     "command": "tools/cost-timing-check.py tune <run folders>"
   }
 }

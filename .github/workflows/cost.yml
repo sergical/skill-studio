@@ -132,8 +132,13 @@ jobs:
           # A lookup failure is reported, not failed on: the gate judges
           # timings, not GitHub's availability.
           for artifact in cost-flows cost-ui; do
-            tools/cost-earlier-results.sh main "$artifact" main-runs 5 > /dev/null \
-              || echo "::warning::Could not fetch $artifact from main runs; the gate skips it."
+            if ! tools/cost-earlier-results.sh main "$artifact" main-runs 5 > /dev/null; then
+              # Exit 1 (no main run has it yet) leaves nothing behind. Exit 2
+              # can leave some runs downloaded; drop them so one run never
+              # decides the verdict.
+              rm -rf main-runs/*/"$artifact"
+              echo "::warning::Could not fetch $artifact from 5 main runs; the gate does not judge it."
+            fi
           done
           python3 tools/cost-timing-check.py check --now now --main main-runs/*/ | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"

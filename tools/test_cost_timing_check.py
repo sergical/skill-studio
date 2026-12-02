@@ -41,12 +41,25 @@ class TimingGate(unittest.TestCase):
         self.assertEqual(gate.failures(noisy, gate.baseline(
             [{("cli_mcp", "mcp.split"): 20, ("desktop", "webkit:app-open"): 500}]), LIMITS), [])
 
-    def test_tuned_limits_fail_none_of_the_runs_they_were_tuned_on(self):
+    def test_a_desktop_step_judged_by_desktop_limits_against_the_median_of_main(self):
+        main = [{("desktop", "webkit:row-fix"): ms} for ms in (100, 100, 500)]
+        # 2.5x and +150 ms over the median: past desktop's 2.0x and +100 ms,
+        # though under cli_mcp's 2.75x and under the slowest main run.
+        failed = gate.failures({("desktop", "webkit:row-fix"): 250}, gate.baseline(main), LIMITS)
+        self.assertEqual([step for _, _, step, _, _ in failed], ["webkit:row-fix"])
+
+    def test_tuned_limits_fail_no_run_against_the_runs_before_it(self):
+        # A step that settles at a new level: the first slow run is judged by
+        # the fast runs before it, as CI would judge it.
         runs = [{("cli_mcp", "cli.remove"): ms, ("desktop", "webkit:skills-open"): ui}
-                for ms, ui in ((700, 220), (1_600, 230), (650, 300), (720, 210), (690, 225))]
+                for ms, ui in ((700, 220), (720, 230), (1_600, 300), (1_650, 210), (690, 225))]
         tuned = gate.tune(runs)
-        for i, run in enumerate(runs):
-            self.assertEqual(gate.failures(run, gate.baseline(runs[:i] + runs[i + 1:]), tuned), [])
+        for i, run in enumerate(runs[1:], start=1):
+            self.assertEqual(gate.failures(run, gate.baseline(runs[max(0, i - 5):i]), tuned), [])
+
+    def test_tune_refuses_when_a_group_has_nothing_to_compare(self):
+        with self.assertRaises(ValueError):
+            gate.tune([{("cli_mcp", "cli.remove"): 700}, {("cli_mcp", "cli.remove"): 720}])
 
     def test_check_reads_run_folders_and_exits_1_on_a_slowdown(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,6 +77,20 @@ class TimingGate(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertIn("cli.remove", done.stdout)
+
+    def test_check_fails_when_this_run_measured_no_desktop_timings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            mains = [write_run(tmp / "main", {"cli.remove": 740}, {"app-open": 500})]
+            now = write_run(tmp / "now", {"cli.remove": 740})
+            import subprocess
+            import sys
+            done = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("cost-timing-check.py")), "check",
+                 "--now", str(now), "--main", *map(str, mains)],
+                capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertIn("desktop", done.stdout)
 
 
 if __name__ == "__main__":

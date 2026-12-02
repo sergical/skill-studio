@@ -276,9 +276,13 @@ and Mondays:
   times main **and** at least its floor slower, against the median of the
   last 5 main runs. The limits are in
   [`timing-thresholds.json`](timing-thresholds.json): CLI and MCP steps
-  2.75× and +350 ms, desktop interactions 2.0× and +100 ms (set 2026-12-02
-  from all 18 runs so far; the worst run seen was 14.96× but only +275 ms on
-  a 20 ms MCP step, and +931 ms at 2.25× on Remove, which runs `npx`).
+  2.5× and +350 ms, desktop interactions 2.0× and +100 ms. They were set on
+  2026-12-02 from all 18 runs so far, each compared with the 5 runs before
+  it. The worst CLI or MCP run seen was 12.87× on a 20 ms step and +908 ms on
+  Remove, which runs `npx`; the worst desktop run was 1.88× and +269 ms.
+  `compare` also fails when this run measured nothing for a group (a
+  measuring job failed), and lists steps that are new or renamed and so not
+  judged. A first run, with no main history, passes.
 
 ### Re-tuning the timing limits
 
@@ -287,8 +291,8 @@ runs (download `cost-flows` and `cost-ui` from each with
 `tools/cost-earlier-results.sh main <artifact> <folder> 30`) and commit what
 it prints to `timing-thresholds.json`, with the date and run count. Do this
 when the gate fails a change that did not touch a flow, or when the runner
-image changes. The rule, in code: compare each run with the median of the
-others, find the smallest ratio (steps of 0.25) and floor (steps of 50 ms)
+image changes. The rule, in code: in the order the runs ran, compare each
+with the median of the 5 before it (as the gate judges a pull request), find the smallest ratio (steps of 0.25) and floor (steps of 50 ms)
 under which no run fails, choosing the pair that catches the smallest
 slowdown of a typical step, then add one step of each as margin.
 
