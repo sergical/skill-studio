@@ -192,7 +192,8 @@ export function AppStage({
   dur = 400,
   children,
 }: {
-  stills: { at: number; shot: ShotName }[];
+  /** `cut` swaps without the dissolve, for a still that arrives with a camera cut. */
+  stills: { at: number; shot: ShotName; cut?: boolean }[];
   cams: Cam[];
   lifts?: Lift[];
   overlay?: (toScreen: ToScreen, camScale: number) => ReactNode;
@@ -248,7 +249,7 @@ export function AppStage({
             {stills.map((s, i) => {
               const next = stills[i + 1];
               if (i > 0 && frame < s.at) return null;
-              if (next && frame >= next.at + 5) return null;
+              if (next && frame >= next.at + (next.cut ? 0 : 5)) return null;
               return (
                 <Img
                   key={`${s.shot}-${s.at}`}
@@ -258,7 +259,7 @@ export function AppStage({
                     inset: 0,
                     width: STILL.w,
                     height: STILL.h,
-                    opacity: i === 0 ? 1 : ramp(frame, s.at, s.at + 5),
+                    opacity: i === 0 || s.cut ? 1 : ramp(frame, s.at, s.at + 5),
                   }}
                 />
               );

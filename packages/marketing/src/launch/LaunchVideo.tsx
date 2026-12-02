@@ -294,14 +294,14 @@ function PanelText({ at, children }: { at: number; children: ReactNode }) {
 }
 
 function RevealScene() {
-  // Local frame 0 is the drop. The logo holds 2.6 beats, then the three ways in.
+  // Local frame 0 is the drop. The logo holds 2.4 beats, then the three ways in.
   const frame = useCurrentFrame();
   const b = (n: number) => Math.round(n * G.beat);
   const end = b(SCENE.fix);
   const land = settle(frame, 0, 160);
-  const leave = settle(frame, b(2.6), 150);
-  const panels = b(2.9);
-  const lines = b(2.8);
+  const leave = settle(frame, b(2.4), 150);
+  const panels = b(2.7);
+  const lines = b(2.6);
   return (
     <AbsoluteFill>
       <div
@@ -397,8 +397,13 @@ function RevealScene() {
           gap: 8,
         }}
       >
-        <Kinetic line="Every skill folder on your Mac." at={lines} out={end - 10} size={72} />
-        <Kinetic line="For you *and* *your* *agents.*" at={lines + b(1)} out={end - 10} size={72} />
+        <Kinetic line="Skill folders on this Mac." at={lines} out={end - 10} size={72} />
+        <Kinetic
+          line="For you *and* *your* *agents.*"
+          at={lines + b(0.4)}
+          out={end - 10}
+          size={72}
+        />
       </div>
     </AbsoluteFill>
   );
@@ -456,14 +461,14 @@ function FixScene() {
         // with Codex's estimated length, are never on screen.
         stills={[
           { at: 0, shot: "launch-home" },
-          { at: b(5) + 18, shot: "launch-skill" },
+          { at: b(6) - 2, shot: "launch-skill", cut: true },
           { at: b(8) + 3, shot: "launch-fix-menu" },
           { at: b(10) + 3, shot: "launch-fixed" },
         ]}
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          // After the clicked card has settled back into Home.
-          { at: b(5) + 18, x: 700, y: 640, zoom: 1.7, cut: true },
+          // After the clicked card has settled back into Home (a spring settles in ~24 frames).
+          { at: b(6) - 2, x: 700, y: 640, zoom: 1.7, cut: true },
           { at: b(10) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
