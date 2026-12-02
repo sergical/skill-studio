@@ -9,7 +9,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Plus, RefreshCw } from "lucide-react";
-import { Button } from "@skill-studio/ui";
+import { Button, cn } from "@skill-studio/ui";
 import type { Pack, PackReport } from "@skill-studio/lib";
 import { PageSection } from "../Shell/PageSection";
 import { PageShell } from "../Shell/PageShell";
@@ -211,8 +211,16 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) 
 }
 
 function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => void }) {
+  const subagents = pack.subagents_not_installed ?? [];
   return (
-    <li className={`${ROW_CLASS} ${PACK_ROW_GRID}`} aria-label={pack.source}>
+    <li
+      className={cn(
+        ROW_CLASS,
+        PACK_ROW_GRID,
+        subagents.length > 0 && "h-auto min-h-8 gap-y-1 py-1",
+      )}
+      aria-label={pack.source}
+    >
       <ClippedTooltip content={pack.source} mono>
         <span className="min-w-0 truncate text-body text-text-primary">{pack.source}</span>
       </ClippedTooltip>
@@ -220,6 +228,29 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => v
       <span className="flex items-center justify-end gap-1.5">
         <PackActions pack={pack} onAct={onAct} />
       </span>
+      {subagents.length > 0 && (
+        <details className="col-span-full text-small text-text-secondary">
+          <summary>{plural(subagents.length, "subagent")} outside the skills.sh install</summary>
+          <p className="my-1">
+            Add a <code>[[subagents]]</code> entry to <code>agents.toml</code> for each name below.
+            Set <code>source</code> to{" "}
+            <code>{pack.git_url ? `git:${pack.git_url}` : pack.source}</code>
+            {pack.ref_pin && (
+              <>
+                {" "}
+                and <code>ref</code> to <code>{pack.ref_pin}</code>
+              </>
+            )}
+            . Run <code>npx @sentry/dotagents install</code> for a global install or{" "}
+            <code>npx @sentry/dotagents --project install</code> in the project.
+          </p>
+          <ul aria-label="Subagents">
+            {subagents.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </li>
   );
 }

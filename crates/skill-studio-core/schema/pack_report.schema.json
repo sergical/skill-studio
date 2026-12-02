@@ -79,6 +79,14 @@
           },
           "x-untrusted": true
         },
+        "subagents_not_installed": {
+          "description": "Subagents upstream ships that `npx skills` does not install, for a\nskills.sh pack after a remote check. dotagents `[[subagents]]` installs them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-untrusted": true
+        },
         "edited_count": {
           "description": "Skills with local edits.",
           "type": "integer",

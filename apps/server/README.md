@@ -46,8 +46,7 @@ npm run deploy -w @skill-studio/server
 
 When `SENTRY_DSN` is set, a failed skills.sh request, a skills.sh 5xx or non-JSON answer,
 and an unhandled route error are sent to Sentry - never the user block, request headers,
-cookies, query strings, request body, breadcrumbs, or the timezone context, and tracing
-stays off.
+cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
 The optional second path is `.github/workflows/deploy-server.yml`, which
 redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
