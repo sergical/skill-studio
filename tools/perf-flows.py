@@ -38,12 +38,15 @@ _spec.loader.exec_module(pw)
 # perf:baseline's middle fixture: between a new user's 20 and the owner's 529
 # skills, and large enough that the scan each command runs shows in its time.
 FILLER_SKILLS = 378
-# Where the filler skills live: the shared folder, Claude Code's and Codex's own.
 FILLER_ROOTS = [(".agents/skills", 240), (".claude/skills", 90), (".codex/skills", 48)]
 # The pack: the CLI steps use the first four skills, the MCP steps the last four.
 PACK_SKILLS = 8
 METRICS = ("npx_calls", "journal_events", "answer_bytes")
-ULID = re.compile(r"\b[0-9A-HJKMNP-TV-Z]{26}\b")
+# Answers name the home and the pack; these stand in for the temp path and
+# the loopback URL, so answer bytes are those of a typical home and pack.
+STAND_IN_HOME = "/Users/someone"
+STAND_IN_PACK = "http://127.0.0.1:65535/pack"
+STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -69,16 +72,17 @@ def make_home(home):
 
 
 class Normaliser:
-    """Replaces what belongs to one run (the home path, the pack URL, ids and
-    times) with fixed text, so answer bytes do not depend on the temp path,
-    the server port or the clock."""
+    """Replaces what belongs to one run (the home path, the pack URL and
+    times, whose width varies) with the stand-ins, so answer bytes do not
+    depend on the temp path, the server port or the clock."""
 
     def __init__(self, home, source):
-        paths = {str(home), str(home.resolve())}
+        pairs = {str(home): STAND_IN_HOME, str(home.resolve()): STAND_IN_HOME}
         # Deployment ids carry the folder path percent-encoded.
-        paths |= {urllib.parse.quote(p, safe="") for p in paths}
-        self.pairs = [(p, "<home>") for p in sorted(paths, key=len, reverse=True)]
-        self.pairs.insert(0, (source.removesuffix(".git"), "<pack>"))
+        pairs |= {urllib.parse.quote(old, safe=""): urllib.parse.quote(new, safe="")
+                  for old, new in pairs.items()}
+        self.pairs = sorted(pairs.items(), key=lambda pair: len(pair[0]), reverse=True)
+        self.pairs.insert(0, (source.removesuffix(".git"), STAND_IN_PACK))
         self.run_folder = home.parent.name
 
     def __call__(self, text):
@@ -87,7 +91,7 @@ class Normaliser:
         if self.run_folder in text:
             sys.exit(f"an answer still names the temporary folder {self.run_folder}, so its "
                      f"size would depend on the temp path; normalise that form too:\n{text[:800]}")
-        return TIMESTAMP.sub("<time>", ULID.sub("<id>", text))
+        return TIMESTAMP.sub(STAND_IN_TIME, text)
 
 
 def journal_rows(home):
@@ -106,6 +110,14 @@ def event_ids(envelope):
     if not ids:
         sys.exit(f"no event id in {json.dumps(envelope)[:400]}")
     return ids
+
+
+def repaired(envelope):
+    """Stops the run unless Fix repaired the header, so a Fix that finds
+    nothing cannot pass the check with fewer events and bytes."""
+    data = envelope["data"]
+    if not data["applied"] or data["unrepaired"]:
+        sys.exit(f"fix did not repair the header: {json.dumps(data)[:800]}")
 
 
 class Mcp:
@@ -231,7 +243,7 @@ class Run:
         out = self.cli("split", ["split", "--deployment-id", self.deployment(c),
                                  "--harness", "claude-code", "--harness", "codex"])
         self.cli("split_restore", ["restore", "--event-id", event_ids(out)[0]])
-        self.cli("fix", ["fix", "--skill", "broken-yaml-cli"])
+        repaired(self.cli("fix", ["fix", "--skill", "broken-yaml-cli"]))
         self.cli("invocation_check", ["invocation", d])
         out = self.cli("invocation_set", ["invocation", d, "--manual"])
         self.cli("invocation_restore", ["restore", "--event-id", event_ids(out)[0]])
@@ -248,7 +260,7 @@ class Run:
         out = self.mcp(server, "split", "split", {"deployment_id": self.deployment(c),
                                                   "harnesses": ["claude-code", "codex"]})
         self.mcp(server, "split_restore", "restore_event", {"event_id": event_ids(out)[0]})
-        self.mcp(server, "fix", "fix", {"skill": "broken-yaml-mcp"})
+        repaired(self.mcp(server, "fix", "fix", {"skill": "broken-yaml-mcp"}))
         self.mcp(server, "invocation_check", "invocation", {"skill": d})
         out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
         self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})
@@ -275,10 +287,10 @@ def summarise(runs):
 
 
 def regressions(baseline, current):
-    """Every deterministic metric higher than its baseline value, as
-    (metric, old, new). A metric the baseline lacks is not a regression."""
-    return [(metric, baseline[metric], value) for metric, value in sorted(current.items())
-            if metric in baseline and value > baseline[metric]]
+    """Every baseline metric that is higher now, or no longer measured (new
+    is None), as (metric, old, new). A metric the baseline lacks is not one."""
+    return [(metric, old, current.get(metric)) for metric, old in sorted(baseline.items())
+            if metric not in current or current[metric] > old]
 
 
 def markdown(result):
@@ -295,7 +307,8 @@ def markdown(result):
                      f"{timing['p95_ms']:,.0f} ms |")
     lines += ["", "Tokens are an estimate: answer bytes / 4. Answer bytes count the CLI's raw "
               "`--json` stdout and the whole MCP `tools/call` response line the server writes, "
-              "with the home path, pack URL, ids and times replaced by fixed text."]
+              "with the temporary home path, pack URL and times replaced by a fixed home "
+              f"(`{STAND_IN_HOME}`), URL and time."]
     if result["varies"]:
         lines += ["", "Differed between runs (the table shows the highest): " +
                   ", ".join(f"{m} {v}" for m, v in result["varies"].items())]
@@ -304,14 +317,20 @@ def markdown(result):
 
 def compare_timings(earlier, result):
     lines = ["", f"Timings against {earlier.get('label')} (reported, never a failure):", "",
-             "| Step | Median before | Median now | Change |", "| --- | --: | --: | --: |"]
+             "| Step | Median before → now | Change | p95 before → now | Change |",
+             "| --- | --: | --: | --: | --: |"]
+
+    def cell(was, now):
+        change = f"{(now - was) / was * 100:+.0f}%" if was else "-"
+        return f"{was:,.0f} → {now:,.0f} ms | {change}"
+
     for step, now in result["timings"].items():
         was = earlier.get("timings", {}).get(step)
         if was is None:
-            lines.append(f"| {step} | - | {now['median_ms']:,.0f} ms | new |")
+            lines.append(f"| {step} | {now['median_ms']:,.0f} ms | new | {now['p95_ms']:,.0f} ms | new |")
             continue
-        change = (now["median_ms"] - was["median_ms"]) / was["median_ms"] * 100 if was["median_ms"] else 0
-        lines.append(f"| {step} | {was['median_ms']:,.0f} ms | {now['median_ms']:,.0f} ms | {change:+.0f}% |")
+        lines.append(f"| {step} | {cell(was['median_ms'], now['median_ms'])} | "
+                     f"{cell(was['p95_ms'], now['p95_ms'])} |")
     return "\n".join(lines)
 
 
@@ -357,6 +376,8 @@ def main():
     parser.add_argument("--from-results", type=Path,
                         help="check or compare a saved results JSON instead of measuring")
     args = parser.parse_args()
+    if args.check and args.update_baseline:
+        parser.error("--check compares with the baseline that --update-baseline would replace; pick one")
     if not args.from_results and not (args.cli and args.label):
         parser.error("--cli and --label are needed to measure (or pass --from-results)")
 
@@ -396,10 +417,10 @@ def main():
         if missing:
             print("not in the baseline (not checked): " + ", ".join(missing))
         for metric, old, new in worse:
-            print(f"REGRESSION {metric}: {old} -> {new}")
+            print(f"REGRESSION {metric}: {old} -> {'not measured' if new is None else new}")
         if worse:
-            print(f"{len(worse)} deterministic metric(s) went up. If the increase is intended, "
-                  "run with --update-baseline and give the reason in the PR.")
+            print(f"{len(worse)} deterministic metric(s) went up or were not measured. If that "
+                  "is intended, run with --update-baseline and give the reason in the PR.")
             return 1
         print(f"check passed: no deterministic metric is above {args.baseline.name}")
     return 0
