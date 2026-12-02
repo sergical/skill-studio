@@ -110,8 +110,9 @@ it("a moved pack's row keeps what the check found about its original source", as
   render(<PacksView />);
 
   const movedRow = await screen.findByRole("listitem", { name: "me/fork" });
-  expect(within(movedRow).getByText("1 differ from the original")).toBeTruthy();
-  expect(within(movedRow).getByText("2 only in the original")).toBeTruthy();
+  await userEvent.click(within(movedRow).getByText("Differences from owner/repo"));
+  expect(within(movedRow).getByText(/Changed in the fork or original: one/)).toBeTruthy();
+  expect(within(movedRow).getByText(/Only in the original: two, three/)).toBeTruthy();
   const failedRow = screen.getByRole("listitem", { name: "me/other-fork" });
   expect(within(failedRow).getByText(/repository not found/)).toBeTruthy();
 });

@@ -22,6 +22,8 @@ Preconditions: baseline, then `pack add` of three pack skills, then `control-ski
 - **Update.** Run `control-skill-studio cli -- pack update --all`. Three steps `done` with different `event_id`s and 1 `npx` call: `skills@1.8.1 update <three names> --global`.
 - **Second view.** Run `control-skill-studio state`. The journal has three `update` rows, and each skill's `SKILL.md` under `home/.agents/skills` says `Revision 1.`
 
+- **Move to a fork.** Use a second Git pack with the same skill names. In Packs, open Move to fork on a skills.sh pack, enter the second source, preview, and confirm the move. The new source shows the original. Check upstream and open the differences to see the skill names. The CLI equivalent is `pack switch-source <source> <fork>`, followed by `pack show <fork> --remote`.
+
 ## Gotchas
 
 - Without `track`, `pack update --all` plans no step: no pack is tracked for a loopback URL.
