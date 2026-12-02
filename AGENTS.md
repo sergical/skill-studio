@@ -233,6 +233,14 @@ removed; do not list individual source files here.
   prove a change against the real `npx skills` and real files, use the
   `verify-skill-studio` skill (`.agents/skills/verify-skill-studio/`): a
   disposable home, a local git pack, and saved evidence for each command.
+- Cost: a change to a user flow shows what that flow costs before and after
+  the change, from the same runner on both builds: wall time for CLI and MCP,
+  `npx` calls, journal events, and the bytes of the CLI `--json` and MCP
+  answer (the token proxy; tokens ≈ bytes / 4). A desktop change adds
+  click-to-result time on the dev harness. The runners and how to compare two
+  builds are in [docs/perf/README.md](docs/perf/README.md). A cost that goes
+  up needs a reason in the PR; a cost that can go down without losing what
+  the user sees is a finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
   between any two. When you change `restore_event_body`,
   `recover_interrupted`, `EventStore::restore` or a write of `reverted_by`,

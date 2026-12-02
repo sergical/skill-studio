@@ -8,6 +8,14 @@
      Behavior: the call path or command output before and after, as short
      pseudo-code or a small diagram. Do not list files or checks; GitHub shows them. -->
 
+## Cost
+
+<!-- For a change to a user flow: the flow's cost before and after, from the
+     same runner on both builds (docs/perf/README.md). Wall time (median of at
+     least 5), npx calls, answer bytes for CLI --json and MCP, and for desktop
+     changes click-to-result time. Say why any cost goes up. Delete this
+     section only when no user flow changed. -->
+
 ## Proof
 
 <!-- The command you ran and the part of its real output that shows the change works. -->
