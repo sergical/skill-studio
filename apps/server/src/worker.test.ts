@@ -8,8 +8,9 @@
 // ============================================================================
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_readRawConfig } from "wrangler";
 
-import worker from "./worker";
+import worker, { RATE_LIMITS } from "./worker";
 
 import type { Env } from "./worker";
 
@@ -72,6 +73,7 @@ async function callWorker({
     SKILLS_SH_API_KEY: API_KEY,
     SENTRY_ENVIRONMENT: "staging",
     RATE_LIMITER: { limit: async () => ({ success: true }) },
+    DETAIL_RATE_LIMITER: { limit: async () => ({ success: true }) },
     SENTRY_DSN: "https://examplePublicKey@o0.ingest.sentry.io/0",
     ...overrides,
   };
@@ -175,5 +177,32 @@ describe("Worker tracing", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(upstreamCalls[0].headers.has("sentry-trace")).toBe(false);
     expect(upstreamCalls[0].headers.has("baggage")).toBe(false);
+  });
+});
+
+/** One entry under `ratelimits` in `wrangler.jsonc`. */
+interface DeclaredRateLimit {
+  name: string;
+  simple: { limit: number; period: number };
+}
+
+describe("rate limit numbers", () => {
+  // Flow: someone changes a limit in wrangler.jsonc and deploys.
+  // Expectation: the X-RateLimit-* headers still report the limits the
+  // bindings enforce, since the bindings cannot say what they are.
+  // Failure: clients pace themselves on a limit the Worker no longer has.
+  it("match the ratelimits bindings declared in wrangler.jsonc", () => {
+    const { rawConfig } = experimental_readRawConfig({
+      config: new URL("../wrangler.jsonc", import.meta.url).pathname,
+    });
+
+    const declared = Object.fromEntries(
+      rawConfig.ratelimits?.map(({ name, simple }: DeclaredRateLimit) => [
+        name,
+        { limit: simple.limit, periodSeconds: simple.period },
+      ]) ?? [],
+    );
+
+    expect(declared).toEqual(RATE_LIMITS);
   });
 });
