@@ -19,6 +19,7 @@ pub mod frontmatter;
 pub mod gh_cli;
 pub mod github_skill_listing;
 pub mod harness_first_run;
+pub mod served_skills;
 pub mod skill_add_operation;
 pub mod skill_assembly;
 pub mod skill_create;

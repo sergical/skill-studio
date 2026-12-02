@@ -286,11 +286,12 @@ Copy status uses CLI `scan --json --copy-status <link|same|differs|stale>` and M
 
 The CLI `library` command and MCP `library` tool return one table of sources, windowed uses, modes and copy statuses. The default includes real shared-library folders; `--all` (MCP `all`) includes outside skills with `library: false`. A source filter also shows matching lock entries with `missing_on_disk: true` when their folders are absent; `count` leaves them out and `missing_on_disk` counts them. `outdated` reports those entries with `currency: "missing_on_disk"`. Source, skill-name and copy-status filters apply before top selection. `apps/cli/tests/library.rs` checks the table and filters on both surfaces. Explicit date bounds omit the rolling `days` field on library and usage answers. `--mode <agent>=<mode>` (MCP `modes`) keeps rows by each agent's read mode. Every read command and MCP read tool keeps each default answer near 32 KB by paging its lists and takes `--limit`, `--cursor`, `--fields` and `--count-by` (MCP `limit`, `cursor`, `fields`, `count_by`); `apps/cli/tests/short_answers.rs::library_views_page_project_and_count_the_same_on_the_cli_and_mcp`, `an_unknown_view_field_is_refused_on_the_cli_and_mcp` `default_read_answers_stay_bounded_at_500_skills` and `doctor_conflicts_and_extras_answers_stay_bounded` check both surfaces. CLI `invocation --mismatches` and MCP `invocation_mismatches` remain available. The top-level help provides worked commands; `apps/cli/tests/help.rs::every_common_question_example_runs` runs them.
 
-## Read a served catalog (CLI only)
+## Read a served catalog
 
-| Flow                                          | CLI                                                       | Verification                                              |
-| --------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
-| List the skills one running server advertises | `served-skills --server <name> --url <loopback-http-url>` | [CLI catalog journey](../apps/cli/tests/served_skills.rs) |
+| Entry point | Action                                                                                      | Verification                                                        |
+| ----------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Settings    | Enter a server name and loopback HTTP URL and choose **List skills** (`list_served_skills`) | [Desktop catalog journey](../apps/desktop/e2e/served-skills.e2e.ts) |
+| CLI         | `served-skills --server <name> --url <loopback-http-url>`                                   | [CLI catalog journey](../apps/cli/tests/served_skills.rs)           |
 
-The server address comes from the person running the command. A catalog entry
-carries its opaque URI, name and description. It has no local deployment.
+Each request reads one server chosen by the user. A catalog entry carries its
+opaque URI, name and description. It has no local deployment.

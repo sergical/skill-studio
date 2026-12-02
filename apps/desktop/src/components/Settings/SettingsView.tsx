@@ -10,6 +10,7 @@ import { AgentsSection } from "./AgentsSection";
 import { AppVersionCard } from "./AppVersionCard";
 import { EditorCard } from "./EditorCard";
 import { ProjectFoldersCard, useDiscoverySources } from "./ProjectFoldersCard";
+import { ServedSkillsSection } from "./ServedSkillsSection";
 import { TelemetryCard } from "./TelemetryCard";
 
 interface SettingsViewProps {
@@ -23,6 +24,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
       <div className="flex flex-col gap-8">
         <AgentsSection sources={discovery.sources} onToggleSource={discovery.toggle} />
         <ProjectFoldersCard snapshot={snapshot} discovery={discovery} />
+        <ServedSkillsSection />
         <EditorCard />
         <TelemetryCard />
         <AppVersionCard />
