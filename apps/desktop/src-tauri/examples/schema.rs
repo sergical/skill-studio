@@ -78,6 +78,7 @@ struct WireTypes {
     pack_add_request: skill_studio_core::pack_action::PackAddRequest,
     pack_update_request: skill_studio_core::pack_action::PackUpdateRequest,
     pack_remove_request: skill_studio_core::pack_action::PackRemoveRequest,
+    pack_switch_source_request: skill_studio_core::pack_action::PackSwitchSourceRequest,
     pack_action_report: skill_studio_core::pack_action::PackActionReport,
     pack_export_request: skill_studio_core::pack_export::PackExportRequest,
     pack_export_report: skill_studio_core::pack_export::PackExportReport,
