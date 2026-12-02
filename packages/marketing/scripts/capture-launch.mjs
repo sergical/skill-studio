@@ -1,4 +1,4 @@
-// Captures 2x stills of the real desktop UI for the launch and team-pack
+// Captures 2x stills of the real desktop UI for the launch and pack author
 // videos (src/launch). Needs the desktop Vite dev server; see capture/README.md.
 // `node scripts/capture-launch.mjs` runs the launch flow; pass a flow name to run another.
 // Writes capture/public/launch/<shot>.png, capture/public/launch/shots.json

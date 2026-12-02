@@ -389,11 +389,7 @@ export function PackAuthorVideo() {
         <SendScene />
       </Scene>
       <Scene id="add" from={B(7)} to={B(14)}>
-        <TeamInstallScene
-          opening="*3.* They open *Packs.*"
-          beat={local(7, ADD_START)}
-          duration={B(14) + HALF - ADD_START}
-        />
+        <TeamInstallScene beat={local(7, ADD_START)} duration={B(14) + HALF - ADD_START} />
       </Scene>
       <Scene id="push" from={B(14)} to={B(16)}>
         <PushScene />

@@ -1,8 +1,6 @@
 // ============================================================================
 // Skill Studio - team video pieces
-// Chat bubbles, a typed terminal, a checklist, role cards and a file tree for
-// the two team-pack videos. Each one eases in from a given frame, with no bounce. People
-// and the acme/team-skills pack are fictional.
+// The people and the acme/team-skills pack in the author walkthrough are fictional.
 // ============================================================================
 
 import type { ReactNode } from "react";
@@ -236,68 +234,6 @@ export function Checklist({
         );
       })}
     </AbsoluteFill>
-  );
-}
-
-/** One team's card: role, skill name and what it does. */
-export function RoleCard({
-  icon,
-  role,
-  skill,
-  text,
-  at,
-  x,
-  y,
-}: {
-  icon: ReactNode;
-  role: string;
-  skill: string;
-  text: string;
-  at: number;
-  x: number;
-  y: number;
-}) {
-  const frame = useCurrentFrame();
-  const t = settle(frame, at);
-  return (
-    <div
-      style={{
-        position: "absolute",
-        left: x,
-        top: y,
-        width: 520,
-        height: 236,
-        padding: "28px 32px",
-        borderRadius: 22,
-        background: color.surface,
-        border: `1.5px solid color-mix(in oklch, ${color.accent} 12%, rgba(255,255,255,0.1))`,
-        opacity: t,
-        transform: `translate3d(0, ${(1 - t) * 30}px, 0)`,
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-        boxShadow: "0 30px 80px rgba(0,0,0,0.45)",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 14,
-          color: color.accent,
-          fontFamily: sans,
-          fontSize: 28,
-          fontWeight: 650,
-        }}
-      >
-        {icon}
-        {role}
-      </div>
-      <div style={{ fontFamily: mono, fontSize: 38, color: color.text }}>{skill}</div>
-      <div style={{ fontFamily: sans, fontSize: 27, lineHeight: 1.3, color: color.muted }}>
-        {text}
-      </div>
-    </div>
   );
 }
 

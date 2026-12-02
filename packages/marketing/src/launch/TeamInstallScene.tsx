@@ -9,11 +9,9 @@ export const TEAM_INSTALL_CLICKS = { open: 2, install: 17, trust: 23 };
 interface TeamInstallProps {
   beat: (n: number) => number;
   duration: number;
-  opening?: string;
 }
 
-/** Both coworkers install the same pack through the same sheet, at 120 BPM. */
-export function TeamInstallScene({ beat, duration, opening = "Open *Packs.*" }: TeamInstallProps) {
+export function TeamInstallScene({ beat, duration }: TeamInstallProps) {
   const open = center(rectOf("team-packs-before", "Add from a repo"));
   const install = center(rectOf("team-add-plan", `Install ${COUNT} skills`));
   const trust = center(rectOf("team-repo-trust", "Trust repository and retry"));
@@ -75,7 +73,7 @@ export function TeamInstallScene({ beat, duration, opening = "Open *Packs.*" }: 
       <Headline
         end={duration - WHIP / 2}
         cues={[
-          { at: 0, line: opening },
+          { at: 0, line: "*3.* They open *Packs.*" },
           { at: beat(4), line: "Paste your team's repo." },
           { at: beat(8), line: `*${COUNT}* skills selected.` },
           { at: beat(13), line: "Choose destinations." },

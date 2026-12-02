@@ -1,6 +1,6 @@
 // ============================================================================
 // Skill Studio - team pack capture fixture
-// A coworker's Mac for the "share a skill pack with your team" videos: a few
+// A coworker's Mac for the pack author walkthrough: a few
 // personal skills, and a fictional team pack (acme/team-skills) with skills
 // for marketing, sales, support, finance, design and engineering.
 // ============================================================================
