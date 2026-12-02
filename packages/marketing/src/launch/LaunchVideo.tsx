@@ -340,8 +340,11 @@ function RevealScene() {
               Issues:
               {CLI_ERRORS.map((issue) => (
                 <div key={issue.skill}>
-                  <span style={{ color: color.poor }}>[error]</span> {issue.kind},{" "}
-                  <span style={{ color: color.text, fontWeight: 700 }}>{issue.skill}</span>
+                  <span style={{ color: color.poor }}>[error]</span> {issue.kind},
+                  {/* The panel is narrower than the line: the name wraps whole, never at a hyphen. */}
+                  <div style={{ color: color.text, fontWeight: 700, whiteSpace: "nowrap" }}>
+                    {issue.skill}
+                  </div>
                 </div>
               ))}
               <div>… {CLI_WARNINGS} warnings</div>
