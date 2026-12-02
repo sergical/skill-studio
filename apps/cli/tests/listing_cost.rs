@@ -239,7 +239,8 @@ fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
     assert_eq!(claude["limit_tokens"], 3000);
     assert_eq!(claude["context_window_tokens"], 1_000_000);
     assert_eq!(claude["uses_default_context_window"], false);
-    assert!(claude["limit_source"]
+    assert_eq!(claude["limit_tokens_chars_div_4"], 2250);
+    assert!(claude["context_window_source"]
         .as_str()
         .unwrap()
         .contains("claude-opus-5-5"));

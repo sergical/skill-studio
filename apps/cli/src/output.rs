@@ -382,6 +382,9 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
                 ""
             }
         );
+        if let Some(source) = &row.context_window_source {
+            println!("Context window: {source}");
+        }
         if let Some(note) = &row.coverage_note {
             println!("{note}");
         }

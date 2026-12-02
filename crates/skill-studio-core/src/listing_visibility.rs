@@ -737,8 +737,21 @@ impl ClaudeRecordings {
 }
 
 fn read_recorded_listing(rt: &Runtime, path: &Path) -> Option<RecordedListing> {
+    let (header, truncated) = rt.ports.fs.read_prefix(path, 64 * 1024).ok()?;
+    let recording = parse_recorded_listing(path, &header);
+    if !truncated
+        || recording
+            .as_ref()
+            .is_some_and(|r| r.session.model.is_some())
+    {
+        return recording;
+    }
     let (bytes, _) = rt.ports.fs.read_prefix(path, 2 * 1024 * 1024).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
+    parse_recorded_listing(path, &bytes)
+}
+
+fn parse_recorded_listing(path: &Path, bytes: &[u8]) -> Option<RecordedListing> {
+    let text = String::from_utf8_lossy(bytes);
     let mut listing = None;
     let mut model = None;
     for line in text.lines() {
@@ -1198,8 +1211,7 @@ fn claude_listing(
     ];
     if unscanned_count > 0 {
         notes.push(format!(
-            "{} entries that Skill Studio does not scan (bundled skills, plugin commands, MCP prompts) are sized from the last 20 recorded sessions. One never seen with a description stays a name.",
-            unscanned_count
+            "{unscanned_count} entries that Skill Studio does not scan (bundled skills, plugin commands, MCP prompts) are sized from the last 20 recorded sessions. One never seen with a description stays a name."
         ));
     }
     if recorded.is_none() {

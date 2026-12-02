@@ -38,9 +38,15 @@ pub struct ListingCost {
     /// Estimated tokens in the model's units when its conversion differs from four characters per token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_model_tokens: Option<u64>,
-    /// Budget in the same units as estimated_model_tokens (or estimated_tokens_chars_div_4 when absent).
+    /// Budget in the same units as `estimated_model_tokens` (or `estimated_tokens_chars_div_4` when absent).
     /// Null when the budget is unknown.
     pub limit_tokens: Option<u64>,
+    /// Budget in the legacy four-character units when the model uses a different conversion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_tokens_chars_div_4: Option<u64>,
+    /// Model and catalog path, or the reason for the default context window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_source: Option<String>,
     /// Setting file path, default, or reason the limit is unknown.
     pub limit_source: String,
     /// Known limits on which listing entries were counted.
@@ -1002,6 +1008,8 @@ pub(crate) fn listing_cost(
             let mut source = "no known limit".to_string();
             let mut context = None;
             let mut fallback = false;
+            let mut context_window_source = None;
+            let mut limit_tokens_chars_div_4 = None;
             let mut chars_per_token = 4;
             let mut total_join_chars = 0;
             let mut coverage_note = None;
@@ -1015,10 +1023,10 @@ pub(crate) fn listing_cost(
                 )?;
                 coverage_note = listing.coverage_note;
                 let budget = listing.budget;
-                source = format!(
-                    "{} at {} characters per token, fraction from {}",
-                    budget.context_source, budget.chars_per_token, budget.fraction_source
-                );
+                source = budget.fraction_source;
+                context_window_source = Some(budget.context_source);
+                limit_tokens_chars_div_4 =
+                    (budget.chars_per_token != 4).then(|| budget.chars.div_ceil(4));
                 context = Some(budget.context_tokens);
                 fallback = budget.default_context;
                 chars_per_token = budget.chars_per_token;
@@ -1098,6 +1106,8 @@ pub(crate) fn listing_cost(
                 coverage_note,
                 limit_tokens: limit,
                 limit_source: source,
+                limit_tokens_chars_div_4,
+                context_window_source,
                 context_window_tokens: context,
                 uses_default_context_window: fallback,
                 warning,
