@@ -32,7 +32,7 @@ export function ServedSkillsSection() {
   }
 
   return (
-    <PageSection title="Skills served by an MCP server">
+    <PageSection title="Skills served by an MCP server" meta="Experimental">
       <form
         onChange={() => setRequest(null)}
         onSubmit={submit}
@@ -62,6 +62,7 @@ export function ServedSkillsSection() {
         <Button
           type="submit"
           variant="outline"
+          className="aria-disabled:opacity-50"
           aria-disabled={pending || undefined}
           disabled={!server.trim() || !url.trim()}
         >
