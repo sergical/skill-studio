@@ -181,23 +181,26 @@ pub fn pick_skill_md(files: &[SkillFileEntry]) -> Option<String> {
         .map(|f| f.contents.clone())
 }
 
-fn browse_quota_wait(access: &SkillsShAccess) -> Duration {
-    match access {
-        SkillsShAccess::Server { .. } => Duration::from_mins(1),
-        SkillsShAccess::Direct { .. } => DEFAULT_RATE_LIMIT_WAIT,
-    }
+#[derive(Clone, Copy)]
+enum CatalogRequest {
+    Browse,
+    InstallCount,
 }
 
 /// Status failures share one path across search, lists and detail lookups.
 async fn status_error(
     access: &SkillsShAccess,
     mut response: reqwest::Response,
-    fallback: Duration,
+    request: CatalogRequest,
 ) -> DetailsFailure {
     let status = response.status();
     let through_proxy = matches!(access, SkillsShAccess::Server { .. });
     let rate_limit_wait = match status {
         reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            let fallback = match (request, through_proxy) {
+                (CatalogRequest::Browse, true) => Duration::from_mins(1),
+                _ => DEFAULT_RATE_LIMIT_WAIT,
+            };
             Some(rate_limit_wait_or(response.headers(), fallback))
         }
         reqwest::StatusCode::SERVICE_UNAVAILABLE => retry_after(response.headers()),
@@ -211,7 +214,8 @@ async fn status_error(
             "skills.sh API key is invalid or expired".into()
         }
     } else {
-        let reason = if through_proxy {
+        // The count scheduler must receive the cooldown before its own request deadline.
+        let reason = if through_proxy && matches!(request, CatalogRequest::Browse) {
             proxy_error_text(&mut response).await
         } else {
             None
@@ -365,7 +369,7 @@ pub async fn search_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response, browse_quota_wait(access))
+        return Err(status_error(access, response, CatalogRequest::Browse)
             .await
             .message);
     }
@@ -409,7 +413,7 @@ pub async fn get_popular_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response, browse_quota_wait(access))
+        return Err(status_error(access, response, CatalogRequest::Browse)
             .await
             .message);
     }
@@ -486,14 +490,14 @@ pub async fn get_skill_details_by_segments(
     skill: &str,
 ) -> Result<SkillDetails, DetailsFailure> {
     let url = skill_details_url(access, owner, repo, skill)?;
-    send_skill_details(access, url, DEFAULT_RATE_LIMIT_WAIT).await
+    send_skill_details(access, url, CatalogRequest::InstallCount).await
 }
 
 async fn fetch_skill_details(
     access: &SkillsShAccess,
     url: reqwest::Url,
 ) -> Result<SkillDetails, String> {
-    send_skill_details(access, url, browse_quota_wait(access))
+    send_skill_details(access, url, CatalogRequest::Browse)
         .await
         .map_err(|failure| failure.message)
 }
@@ -559,7 +563,7 @@ const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_mins(15);
 async fn send_skill_details(
     access: &SkillsShAccess,
     url: reqwest::Url,
-    fallback: Duration,
+    request: CatalogRequest,
 ) -> Result<SkillDetails, DetailsFailure> {
     let (client, headers) = client_for(access)?;
     let response = client
@@ -574,7 +578,7 @@ async fn send_skill_details(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response, fallback).await);
+        return Err(status_error(access, response, request).await);
     }
 
     let data: SkillDetailsResponse = response
@@ -693,10 +697,18 @@ mod tests {
             let err = search_skills(&access, "", None).await.unwrap_err();
             assert_eq!(err, expected);
         }
-        let (access, _) = fake_skills_server("429 Too Many Requests", "{}").await;
-        let Err(failure) = get_skill_details_by_segments(&access, "owner", "repo", "skill").await
-        else {
-            panic!("the upstream refused the count");
+        // The background scheduler has the same deadline as the HTTP client.
+        // It needs the cooldown even if the proxy never finishes the body.
+        let (access, held) = stalled_skills_server("HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n").await;
+        let result = tokio::time::timeout(
+            REQUEST_TIMEOUT,
+            get_skill_details_by_segments(&access, "owner", "repo", "skill"),
+        )
+        .await
+        .expect("the quota headers must reach the scheduler before its deadline");
+        held.abort();
+        let Err(failure) = result else {
+            panic!("the upstream refused the count")
         };
         assert_eq!(failure.rate_limit_wait, Some(DEFAULT_RATE_LIMIT_WAIT));
     }
