@@ -475,8 +475,9 @@ function FixScene() {
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
           // On the beat after the click, once the clicked card has settled back into Home.
-          { at: b(6), x: 700, y: 640, zoom: 1.7, cut: true },
-          { at: b(10) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
+          // Wide enough for the headings at the left (x 265) and the ⋯ buttons at the right (x 1109).
+          { at: b(6), x: 687, y: 640, zoom: 1.65, cut: true },
+          { at: b(10) + 3, x: 687, y: fixedRow.y + 40, zoom: 1.65 },
         ]}
         lifts={[
           BROKEN_ROWS,
