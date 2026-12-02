@@ -41,5 +41,13 @@ class CheckTest(unittest.TestCase):
             self.assertIn("mcp.fix.npx_calls: 0 -> not measured", unmeasured.stdout)
 
 
+class ModelViewTest(unittest.TestCase):
+    def test_the_model_reads_structured_content_and_on_an_error_the_text_block(self):
+        ok = {"content": [{"type": "text", "text": '{ "a": "é" }'}], "structuredContent": {"a": "é"}}
+        self.assertEqual(perf_flows.model_view(ok), '{"a":"é"}')
+        error = {**ok, "isError": True}
+        self.assertEqual(perf_flows.model_view(error), '{ "a": "é" }')
+
+
 if __name__ == "__main__":
     unittest.main()

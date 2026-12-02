@@ -11,12 +11,15 @@ Usage:
 Reads the results of tools/perf-flows.py (CLI and MCP cleanup flows) and of
 `pnpm --filter skill-studio run perf:ui` (desktop interactions). Every
 increase since the earlier results is listed. The pick is the largest
-deterministic increase (process calls, journal events, answer bytes), else
-the largest timing increase past NOISE_PCT, else the largest MCP answer,
-because answer bytes are what an agent pays for on every call. A shared
-runner moves timings by tens of percent between runs, so a smaller timing
-increase is listed but not picked. Without earlier results the report says
-it is the first one: its numbers are the baseline.
+deterministic increase (process calls, journal events, answer and model
+bytes, tool count, connect bytes), else the largest timing increase past
+NOISE_PCT, else the largest thing an agent reads over MCP: the model bytes
+of one answer, or the tool definitions and instructions it reads at
+connect, whichever is larger. Model bytes are what Claude Code, VS Code and
+Codex direct calls give the model (`structuredContent`). A shared runner
+moves timings by tens of percent between runs, so a smaller timing increase
+is listed but not picked. Without earlier results the report says it is the
+first one: its numbers are the baseline.
 """
 
 import argparse
@@ -67,11 +70,30 @@ def ui_rises(now, before):
     return rises
 
 
+def answers(det):
+    """(model bytes, step, whole answer bytes) per step, largest first. The
+    model reads the CLI's stdout whole; results from before model bytes
+    were measured count the whole answer."""
+    rows = []
+    for metric, whole in det.items():
+        if metric.endswith(".answer_bytes"):
+            step = metric.rsplit(".", 1)[0]
+            rows.append((det.get(f"{step}.model_bytes", whole), step, whole))
+    return sorted(rows, reverse=True)
+
+
+def connect_bytes(det):
+    """What an agent reads before its first call: tool definitions and
+    server instructions, or None for results from before they were measured."""
+    if "mcp.connect.tools_list_bytes" not in det:
+        return None
+    return det["mcp.connect.tools_list_bytes"] + det.get("mcp.connect.instructions_bytes", 0)
+
+
 def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     lines = ["# Weekly cost report", ""]
     det = flows["deterministic"]
-    answers = sorted(((v, m.rsplit(".", 1)[0]) for m, v in det.items()
-                      if m.endswith(".answer_bytes")), reverse=True)
+    sizes = answers(det)
     rises = []
     if flows_before:
         rises += flow_rises(flows, flows_before)
@@ -84,13 +106,19 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     if picks:
         pick = f"Bring back down: {picks[0][2]}."
     else:
-        mcp = [(v, s) for v, s in answers if s.startswith("mcp.")]
-        size, step = mcp[0] if mcp else answers[0]
+        mcp = [(v, s) for v, s, _ in sizes if s.startswith("mcp.")]
+        size, step = mcp[0] if mcp else sizes[0][:2]
         why = ("This is the first report, so its numbers are the baseline." if first else
                f"No process call, journal event or answer size rose, and no timing rose past "
                f"+{NOISE_PCT}%.")
-        pick = (f"{why} Make `{step}` cheaper: its answer is {size:,} bytes "
-                f"(~{size // 4:,} tokens), the largest an agent receives in these flows.")
+        connect = connect_bytes(det)
+        if connect is not None and connect > size:
+            pick = (f"{why} Make connecting cheaper: the {det['mcp.connect.tools']} tool definitions "
+                    f"and the instructions are {connect:,} bytes (~{connect // 4:,} tokens), more than "
+                    f"any one answer, and an agent reads them in every session.")
+        else:
+            pick = (f"{why} Make `{step}` cheaper: the model reads {size:,} bytes "
+                    f"(~{size // 4:,} tokens) of its answer, the most an agent receives in these flows.")
     lines += ["## Pick for this week", "", pick, ""]
 
     lines += ["## Rose since the earlier run", ""]
@@ -111,10 +139,17 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             lines += ["Nothing rose.", ""]
 
     lines += ["## Largest answers (bytes; tokens ≈ bytes / 4)", "",
-              "| Step | Bytes | Tokens (estimate) |", "| --- | --: | --: |"]
-    lines += [f"| {s} | {v:,} | ~{v // 4:,} |" for v, s in answers[:TOP]] + [""]
+              "Model bytes are what the model reads (`structuredContent` for MCP, stdout for the "
+              "CLI); whole bytes are the whole MCP response, which Codex code mode and ChatGPT read.", "",
+              "| Step | Model bytes | Tokens (estimate) | Whole bytes |", "| --- | --: | --: | --: |"]
+    lines += [f"| {s} | {v:,} | ~{v // 4:,} | {w:,} |" for v, s, w in sizes[:TOP]] + [""]
+    connect = connect_bytes(det)
+    if connect is not None:
+        lines += [f"MCP connect: {det['mcp.connect.tools']} tools; tool definitions and instructions "
+                  f"are {connect:,} bytes (~{connect // 4:,} tokens).", ""]
 
-    slow = sorted(((t["median_ms"], s) for s, t in flows["timings"].items()), reverse=True)
+    slow = sorted(((t["median_ms"], s) for s, t in flows["timings"].items() if s != "mcp.connect"),
+                  reverse=True)
     lines += ["## Slowest CLI and MCP steps (median)", "", "| Step | Median |", "| --- | --: |"]
     lines += [f"| {s} | {ms:,.0f} ms |" for ms, s in slow[:TOP]] + [""]
 

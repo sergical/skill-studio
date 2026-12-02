@@ -106,34 +106,53 @@ medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 ## Cleanup flows
 
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
-Remove, Turn off for one agent (check and confirm), Split, Fix on a header
-with an unquoted `: `, and Set invocation (check and set). Each step that
-changes files except Fix is followed by its Undo (`restore` in the CLI,
-`restore_event` in MCP), and the Undo is measured as its own step. The run
-stops if Fix repairs nothing. It drives the built
-CLI and one `skill-studio mcp` process per run (kept open, as an agent keeps
-it), with the real `npx skills@1.8.1` and the local pack, `npx` wrapper and
-clean environment of `tools/perf-writes.py`. Each run uses a new temporary
-home with 388 skills: 378 hand-made filler skills (240 in `.agents/skills`,
-90 in `.claude/skills`, 48 in `.codex/skills`), 2 with broken YAML for Fix,
-and 8 pack skills added with `pack add` and tracked. 378 is the middle
-fixture of `perf:baseline`, between a new user's 20 skills and the owner's
-529, and large enough that the scan each command runs shows in its time. The
-CLI steps use 4 pack skills and the MCP steps the other 4.
+the reads an agent starts a tidy-up with (`library`, `diagnose`, and
+`diagnose` with `limit 0` and `count_by kind`), Remove, Turn off for one
+agent (check and confirm), Split, Fix on a header with an unquoted `: `, and
+Set invocation (check and set). Each step that changes files except Fix is
+followed by its Undo (`restore` in the CLI, `restore_event` in MCP), and the
+Undo is measured as its own step. The run stops if Fix repairs nothing. It
+drives the built CLI and one `skill-studio mcp` process per run (kept open,
+as an agent keeps it), with the real `npx skills@1.8.1` and the local pack,
+`npx` wrapper and clean environment of `tools/perf-writes.py`.
+
+Each run uses a new temporary home shaped like a real one
+(`tools/agent-bench/realistic_home.py`, seeded; the owner's home had 89
+projects and 189 skills on 2026-12-01): 90 projects that Skill Studio finds
+through Claude Code transcripts naming them as `cwd`, 140 global skills and
+40 project skills, 30 days of uses, 3 duplicates, 3 broken headers, 3
+broken links, and 30 skills with spec warnings. Then 2 skills with broken
+YAML for Fix and 8 pack skills added with `pack add` and tracked: 190 skills
+in all. Until 2026-12-01 the home had 388 filler skills and no projects, so
+no answer carried the project list that every answer carries on a real
+machine. The CLI steps use 4 pack skills and the MCP steps the other 4.
 
 For each step it records:
 
 - **Deterministic metrics**, the same on every run: `npx` calls (the
   wrapper's log), journal events written (rows added to the home's
-  `events.sqlite3`), and answer bytes. Answer bytes are the CLI's raw `--json`
-  stdout, and for MCP the whole `tools/call` response line the server writes
-  (without its newline). Before counting, the temp home path (also
+  `events.sqlite3`), answer bytes, and for MCP model bytes. Answer bytes are
+  the CLI's raw `--json` stdout, and for MCP the whole `tools/call` response
+  line the server writes (without its newline): the most a model can read,
+  as in Codex code mode and ChatGPT Apps, which read both copies of the
+  result. Model bytes are what Claude Code, VS Code and Codex direct calls
+  give the model: `structuredContent` as compact JSON
+  (`json.dumps(..., separators=(",", ":"), ensure_ascii=False)`), or the
+  text block when the result is an error, as Claude Code does (see the
+  client table in [apps/mcp/README.md](../../apps/mcp/README.md)). Before
+  counting, the temp home path (also
   percent-encoded, as in deployment ids) becomes `/Users/someone`, the pack
   URL gets port 65535, and timestamps become one fixed time, so the size does
   not depend on the temp path, the server port or the clock; the run stops if
   an answer still names the temp folder. Ids keep their real, fixed width.
-  Request ids start at 100, so they add the same bytes to every answer. Answer bytes are the token proxy: the summary shows bytes / 4 next
-  to them, labelled as an estimate.
+  Request ids start at 100, so they add the same bytes to every answer.
+  Model bytes are the token proxy: the summary shows bytes / 4 next to
+  them, labelled as an estimate.
+- **Connect metrics** (`mcp.connect.*`), once per MCP run: `tools` (how
+  many tools `tools/list` returns), `tools_list_bytes` (the `tools` list as
+  compact JSON: names, descriptions and schemas an agent loads) and
+  `instructions_bytes` (the server instructions from `initialize`). They
+  are deterministic and checked like the others.
 - **Timings**: wall time per step, median and p95 over the runs (`--runs`,
   default 5). They include process start for the CLI, not for MCP.
 
@@ -145,7 +164,8 @@ python3 tools/perf-flows.py --cli target/debug/skill-studio --label "$(git rev-p
 ```
 
 It writes `target/perf-flows/flows.json` and `flows.md` (`--out` moves
-them). A run of 5 takes about 3 minutes on an Apple M3 Max with debug builds.
+them). A run of 3 took 6.5 minutes on an Apple M3 Max with debug builds and
+other builds running; each command scans 90 projects.
 
 - `--check` exits 1 when any deterministic metric is higher than
   [`flows-baseline.json`](flows-baseline.json), and names the metric, the old
@@ -265,8 +285,8 @@ fail the check either, until runs on the CI runner show it holds there too.
 and Mondays:
 
 - **`flows`** runs `tools/perf-flows.py --runs 3` on the CLI and MCP server
-  and fails when an `npx` call count, journal event count or answer size is
-  above `docs/perf/flows-baseline.json`. A PR that raises one on purpose runs
+  and fails when an `npx` call count, journal event count, answer or model
+  size, tool count or connect size is above `docs/perf/flows-baseline.json`. A PR that raises one on purpose runs
   `--update-baseline` and says why. It is a required check.
 - **`ui`** runs `perf:ui` on the dev harness and uploads the result.
 - **`compare`** (pull requests) prints both runs' timings against the latest
@@ -275,4 +295,6 @@ and Mondays:
 - **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
   the previous Monday's run and comments on the open issue labelled
   `cost-report`: every cost that rose, and a pick to make cheaper next.
+  With nothing risen, the pick is the larger of the biggest MCP answer in
+  model bytes and the tool definitions plus instructions read at connect.
   `tools/cost-earlier-results.sh` finds the earlier run's results.
