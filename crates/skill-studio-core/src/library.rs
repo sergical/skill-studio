@@ -311,12 +311,11 @@ fn build_library(
         if let Some(modes) = copy_modes.as_deref_mut() {
             for deployment in &skill.deployments {
                 ctx.checkpoint()?;
-                match copy_reader_modes(rt, deployment) {
-                    Ok(reads) if !reads.is_empty() => {
-                        modes.insert(deployment.id.clone(), reads);
+                for read in copy_reader_modes(rt, deployment) {
+                    match read {
+                        Ok(read) => modes.entry(deployment.id.clone()).or_default().push(read),
+                        Err(_) => partial = true,
                     }
-                    Ok(_) => {}
-                    Err(_) => partial = true,
                 }
             }
         } else {
@@ -328,23 +327,22 @@ fn build_library(
                     .filter(|d| folder.is_some_and(|folder| d.path == folder.path) == library_copy)
                 {
                     ctx.checkpoint()?;
-                    match deployment_invocation(rt, deployment) {
-                        Ok(reads) => {
-                            for read in reads {
-                                if read.mode == InvocationMode::Unsupported {
-                                    continue;
-                                }
-                                modes
-                                    .entry(read.harness.to_string())
-                                    .and_modify(|mode| {
-                                        if read.mode == InvocationMode::Manual {
-                                            *mode = InvocationMode::Manual;
-                                        }
-                                    })
-                                    .or_insert(read.mode);
-                            }
+                    for read in deployment_invocation(rt, deployment) {
+                        let Ok(read) = read else {
+                            partial = true;
+                            continue;
+                        };
+                        if read.mode == InvocationMode::Unsupported {
+                            continue;
                         }
-                        Err(_) => partial = true,
+                        modes
+                            .entry(read.harness.to_string())
+                            .and_modify(|mode| {
+                                if read.mode == InvocationMode::Manual {
+                                    *mode = InvocationMode::Manual;
+                                }
+                            })
+                            .or_insert(read.mode);
                     }
                 }
                 row.modes.extend(modes);

@@ -67,8 +67,7 @@ pub enum SkillStatus {
     Broken,
     /// Agents load it, but something needs a look.
     Warning,
-    /// An agent copy missed the library's last update. Local only:
-    /// `check_updates` asks each source.
+    /// An agent copy missed the library's last update.
     Update,
     /// An agent can read two distinct copies in one project or globally.
     Duplicate,

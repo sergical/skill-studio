@@ -2530,7 +2530,7 @@
                 },
                 {
                   "const": "update",
-                  "description": "An agent copy missed the library's last update. Local only:\n`check_updates` asks each source.",
+                  "description": "An agent copy missed the library's last update.",
                   "type": "string"
                 },
                 {

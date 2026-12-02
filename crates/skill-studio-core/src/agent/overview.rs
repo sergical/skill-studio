@@ -9,7 +9,7 @@
 //! Not yet here (later slices of docs/spec-agent-surface.md): the skill
 //! lists that cut skills per agent, and Updates from the last source
 //! check. Updates count only agent copies that missed the library's last
-//! update, a local signal; `check_updates` asks each source.
+//! update, a local signal.
 
 use std::collections::BTreeMap;
 
@@ -30,9 +30,9 @@ use crate::view::ViewList;
 /// Candidates listed per job.
 pub const CANDIDATES_PER_JOB: usize = 10;
 
-/// What `updates` counts until `check_updates` exists in this answer.
+/// The local evidence counted by `updates`.
 pub const LOCAL_UPDATES_NOTE: &str =
-    "Skills with an out-of-date agent copy. Use check_updates to ask the source.";
+    "Skills with an agent copy that missed the last library update.";
 
 /// Input of `overview`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

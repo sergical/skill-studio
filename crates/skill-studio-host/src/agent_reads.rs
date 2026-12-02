@@ -375,6 +375,10 @@ mod tests {
     #[test]
     fn overview_counts_like_home_and_names_each_job_with_its_call() {
         let home = home(true);
+        let header = home.home.join(".agents/skills/needs-idle/SKILL.md");
+        let managed = home.home.join("managed-header.md");
+        fs::rename(&header, &managed).unwrap();
+        link(&managed, &header);
         let rt = runtime(&home);
         let answer = overview_answer(&rt, &ctx(), None).unwrap();
 
@@ -567,6 +571,11 @@ mod tests {
     fn skill_shows_copy_modes_and_unambiguous_places() {
         let home = home(true);
         let rt = runtime(&home);
+        for root in [".agents/skills", ".claude/skills"] {
+            let config = home.home.join(root).join("drift/agents");
+            fs::create_dir_all(&config).unwrap();
+            fs::write(config.join("openai.yaml"), "policy: [").unwrap();
+        }
         let drift = skill_answer(&rt, &ctx(), "drift", AnswerDetail::Default, None).unwrap();
         let cursor_modes: BTreeMap<_, _> = drift
             .copies
@@ -581,6 +590,25 @@ mod tests {
         assert_eq!(cursor_modes["global"], Some(Auto));
         assert_eq!(cursor_modes["global/claude-code"], Some(Manual));
 
+        assert!(drift.partial);
+        let shared = drift
+            .copies
+            .iter()
+            .find(|copy| copy.r#where == "global")
+            .unwrap();
+        assert_eq!(shared.agents.get("codex"), Some(&None));
+        let manual = skills_answer(
+            &rt,
+            &ctx(),
+            &SkillsRequest {
+                agent: Some(skill_studio_core::identity::AgentId::parse("claude-code").unwrap()),
+                mode: Some(skill_studio_core::agent::skills_list::ModeFilter::Manual),
+                ..SkillsRequest::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert!(manual.skills.iter().any(|row| row.name == "drift"));
         let local = skill_answer(&rt, &ctx(), "local", AnswerDetail::Default, None).unwrap();
         let mut places: Vec<&str> = local.copies.iter().map(|c| c.r#where.as_str()).collect();
         places.sort_unstable();

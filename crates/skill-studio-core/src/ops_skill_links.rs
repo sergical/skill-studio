@@ -156,7 +156,7 @@ fn detect_links_in_inventory(
                 not_known.insert(skill.name.0.clone());
                 continue;
             }
-            let Some((files, complete)) = read_markdown(fs, &copy.path) else {
+            let Some((files, complete)) = read_markdown(fs, &real) else {
                 not_known.insert(skill.name.0.clone());
                 continue;
             };
@@ -520,7 +520,7 @@ fn folder_name(path: &Path) -> String {
 /// The `.md` files of one skill folder, as `(path with /, text)`, and
 /// whether every file was read in full. `None` when the folder itself cannot
 /// be read.
-fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>, bool)> {
+fn read_markdown(fs: &ScopedReads<'_>, root: &Path) -> Option<(Vec<(String, String)>, bool)> {
     let mut out = Vec::new();
     let mut complete = true;
     let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
@@ -545,7 +545,26 @@ fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>
             } else {
                 format!("{rel}/{}", entry.name)
             };
-            match entry.kind {
+            let (path, kind) = if entry.kind == FileKind::Symlink {
+                // ScopedReads checks the resolved path before inspecting its type.
+                let Ok((target, kind)) = fs.canonicalize(&path).and_then(|target| {
+                    fs.symlink_metadata(&target)
+                        .map(|facts| (target, facts.kind))
+                }) else {
+                    complete = false;
+                    continue;
+                };
+                // A linked directory can contain Markdown or lead back to this folder.
+                // Keep the evidence incomplete without traversing another directory tree.
+                if kind == FileKind::Dir {
+                    complete = false;
+                    continue;
+                }
+                (target, kind)
+            } else {
+                (path, entry.kind)
+            };
+            match kind {
                 FileKind::Dir if depth < MAX_DEPTH => stack.push((path, name, depth + 1)),
                 FileKind::Dir => complete = false,
                 FileKind::File if is_markdown(&entry.name) => {
@@ -560,6 +579,7 @@ fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>
                         _ => complete = false,
                     }
                 }
+                _ if is_markdown(&entry.name) => complete = false,
                 _ => {}
             }
         }

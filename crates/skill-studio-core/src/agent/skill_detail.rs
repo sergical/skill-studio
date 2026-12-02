@@ -149,7 +149,7 @@ pub struct SkillCopy {
     /// Link, real copy, or broken link.
     pub kind: CopyKind,
     /// Agents that load this copy, and the mode each reads the skill in
-    /// (`null` when the agent has no mode control).
+    /// (`null` when the control is unsupported or unreadable).
     pub agents: BTreeMap<String, Option<InvocationMode>>,
     /// Its states; empty when all is well.
     pub status: Vec<CopyState>,
