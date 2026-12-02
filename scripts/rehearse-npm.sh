@@ -302,9 +302,20 @@ fi
 echo "ok: an npx start without the binary package says how to repair it"
 
 rm "$work/hide-binary"
-second="$(npx_start)" || true
-if [[ "$second" != *'"name":"skill-studio"'* ]]; then
-  echo "FAIL: the next npx start, once the registry serves the binary, did not answer MCP initialize:" >&2
+set +e
+second="$(npx_start)"
+status=$?
+set -e
+# Every stdout line must be a JSON-RPC message: the repair's npm output on
+# stdout would break the client's MCP stream.
+if [[ $status -ne 0 ]] || ! node -e '
+  const lines = process.argv[1].split("\n").filter(Boolean);
+  const messages = lines.map((line) => JSON.parse(line));
+  const reply = messages.find((message) => message.id === 1);
+  if (reply?.result?.serverInfo?.name !== "skill-studio") process.exit(1);
+' "$second"; then
+  echo "FAIL: the next npx start, once the registry serves the binary, did not exit 0 with only MCP on stdout and an initialize reply (exit $status):" >&2
+  printf '%s\n' "$second" >&2
   cat "$work/npx.stderr" >&2
   exit 1
 fi
