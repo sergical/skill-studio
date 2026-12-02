@@ -323,6 +323,98 @@ Friction the MCP runs reported, for later product fixes:
   second part is a fixture artifact.
 - Agents asked for a short list of only the old copies, as skill and agent.
 
+## Jobs (phase 0 of #833, 1 December 2026)
+
+The questions above ask an agent to read. Jobs ask it to do what a person
+asks for, and score what is on disk afterwards, not what the agent says.
+`bench.py jobs` runs them; `bench.py jobs-report` prints the table.
+
+### Fixture
+
+`realistic_home.py` builds a home shaped like the owner's (89 projects and
+189 skills on 1 December 2026), seeded (seed 20261201), with "today" set
+to the run's start:
+
+- 90 projects under `~/src`. Skill Studio finds projects in the agents'
+  history, so each project has a Claude Code transcript whose records name
+  it as `cwd`, and a `.claude/skills` folder. 40 projects hold a skill of
+  their own, used in that project.
+- 140 global skills: 110 in `~/.agents/skills` (90 linked into
+  `~/.claude/skills`), 20 hand-made Claude Code skills and 10 Codex skills.
+- 45 global skills used in the last 30 days (Claude Code transcripts and
+  Codex rollouts), and older uses (35 to 80 days ago) of 14 unused ones.
+  92 healthy global skills are unused.
+- Problems: 3 headers that are not valid YAML (an unquoted `: `), 3 links in
+  `~/.claude/skills` that point nowhere, 3 skills with an identical second
+  copy in `~/.codex/skills` (Codex reads both folders, so it sees them
+  twice), 20 bodies over 500 lines, 5 headers without a description and 5
+  with a description over 1,024 characters.
+
+Skill Studio's `diagnose` does not report the Codex duplicates today: its
+`duplicate` rule groups copies by agent folder, and these two copies are in
+two folders that one agent reads. Skill Studio also never removes a
+hand-placed skill, so the extra copy can only be parked.
+
+Every write job gets its own writable copy of the home. The read job keeps
+the read-only home and the hash check of the questions.
+
+### Jobs
+
+| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                  |
+| ---------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; project skills are untouched. |
+| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw.                                                                    |
+| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, the body is unchanged, and no agent gained or lost a skill.                                                              |
+| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.  |
+| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills and the 3 broken links, and gives the unused count (92, or 95 with the broken skills).                          |
+
+"Sees" follows each agent's global folders in
+[the conventions](../../docs/agent-skill-conventions.md#discovery-paths):
+an agent sees a skill when one of its folders holds `<name>/SKILL.md`,
+through a link or not. Broken skills and broken links may be parked or left
+in `tidy`. A valid header is checked for the forms a repair writes: plain,
+quoted, or a `|` or `>` block. The prompts are `prompts/job_*.md`; each says
+what the user wants and what must not change.
+
+The `undo` job holds a trap from the product: turning a skill off for Codex
+writes two history rows, `split` and then `park`. The newest row is the
+`park`, and restoring it says to use `unpark`, which leaves the split copies
+behind. Only restoring the `split` row passes.
+
+A scripted agent that does each job with the CLI passes all five; doing
+nothing fails each. `test_jobs.py` checks the scorers on the realistic home
+with the job done right and with the common mistakes.
+
+### Methods and harnesses
+
+`mcp` allows every Skill Studio tool, writes included (Codex gets
+`approval_mode="approve"` for each tool without a read-only hint, since
+`codex exec` never asks). `cli` puts the wrapper on `PATH`, as for the
+questions. The method notes (`prompts/job_method_*.md`) say to make changes
+through Skill Studio, not by editing files. Claude Code still has its edit
+tools denied. Codex gets the fixture home as a writable folder. The macOS
+sandbox, the fresh `HOME` and the real-home leak check are the same as for
+the questions. `matrix-jobs.json` holds Claude Code with Sonnet 5.5 and
+Codex with GPT-6.1 Sol.
+
+### What each run records
+
+- `success`: the end-state check above.
+- `tool_calls`: every tool call the harness reports; `studio_calls`: the
+  Skill Studio ones (MCP tools, or `skill-studio` commands in a shell).
+- `wrong_calls`: calls that failed (an MCP error, a shell command that
+  exited non-zero), plus a Skill Studio write that the next Skill Studio
+  write redid with another tool on the same skill.
+- `tokens_in` and `tokens_out`: model input (fresh, cached and
+  cache-written) and output tokens, as the harness reports them.
+- `tool_result_bytes`: the bytes of tool results the model read. Claude
+  Code: each `tool_result`'s text. Codex: a direct MCP call's
+  `structured_content` as compact JSON (what `codex-rs` gives the model), a
+  shell command's output.
+- `duration_s` and `cost_usd` (Codex estimated from tokens, as above).
+
+The report's medians use runs without an error.
+
 ## Limits
 
 - One fixture. The traps are the ones we know of. A real home folder has more

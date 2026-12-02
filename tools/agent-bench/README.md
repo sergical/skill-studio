@@ -13,6 +13,12 @@ headless on a synthetic home folder with a known answer, three ways:
 Read [METHODOLOGY.md](METHODOLOGY.md) for the fixture, the questions, the
 scoring and the limits.
 
+It also runs jobs: write tasks a person asks for (tidy up, turn a skill off
+for Codex, fix broken skills, undo the last change) and one read task, on a
+home shaped like a real one (90 projects, 180 skills). A job passes on what
+is on disk afterwards, not on what the agent says. See
+[METHODOLOGY.md](METHODOLOGY.md#jobs-phase-0-of-833-1-december-2026).
+
 ## Run it
 
 You need:
@@ -45,6 +51,17 @@ A run takes `--size`, `--seed`, `--jobs` (agents at once, default 2) and
 macOS sandbox that blocks the real home except its own program and sign-in;
 `--no-sandbox` turns it off.
 
+Jobs:
+
+```bash
+# Every job, Claude Code and Codex, MCP and CLI, 3 runs each (matrix-jobs.json)
+python3 tools/agent-bench/bench.py jobs --max-spend 15
+# One job, one method
+python3 tools/agent-bench/bench.py jobs --job tidy --method mcp --runs 1
+# Success, calls, wrong calls, tokens and tool-result bytes per job
+python3 tools/agent-bench/bench.py jobs-report
+```
+
 If a CLI is not on `PATH`, set `BENCH_<NAME>_BIN`, for example
 `BENCH_CODEX_BIN=/path/to/native/codex`.
 
@@ -56,16 +73,21 @@ your real home is marked as an error and left out of the scores.
 
 ## Files
 
-| File                   | Purpose                                                                   |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `fixture.py`           | Builds the synthetic home; computes truth in memory.                      |
-| `prompts/`             | The task prompt and one note per method.                                  |
-| `harnesses.py`         | How to start each agent CLI isolated, and how to read its output.         |
-| `bench.py`             | Runs the matrix, scores answers, writes the results.                      |
-| `matrix.json`          | The harness × model cells and the runs per cell.                          |
-| `results/runs.jsonl`   | One record per run (answer, score, time, cost, tokens, tool calls).       |
-| `results/results.json` | Median and spread per cell, and per method.                               |
-| `results/prices.json`  | OpenRouter list prices used to estimate cost when a CLI does not give it. |
+| File                      | Purpose                                                                   |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `fixture.py`              | Builds the synthetic home; computes truth in memory.                      |
+| `realistic_home.py`       | Builds a home shaped like a real one, for the jobs and the Cost check.    |
+| `jobs.py`                 | The jobs: fixture, end-state checks, calls and bytes per run.             |
+| `matrix-jobs.json`        | The harness × model cells, jobs and methods of the job suite.             |
+| `results/runs-jobs.jsonl` | One record per job run.                                                   |
+| `results/jobs.json`       | Success and medians per job, agent and method.                            |
+| `prompts/`                | The task prompt and one note per method.                                  |
+| `harnesses.py`            | How to start each agent CLI isolated, and how to read its output.         |
+| `bench.py`                | Runs the matrix, scores answers, writes the results.                      |
+| `matrix.json`             | The harness × model cells and the runs per cell.                          |
+| `results/runs.jsonl`      | One record per run (answer, score, time, cost, tokens, tool calls).       |
+| `results/results.json`    | Median and spread per cell, and per method.                               |
+| `results/prices.json`     | OpenRouter list prices used to estimate cost when a CLI does not give it. |
 
 The homepage reads `packages/marketing/src/data/agent-benchmark.json`, which
 `bench.py report` writes.

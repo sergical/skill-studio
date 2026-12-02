@@ -72,6 +72,15 @@ class Run:
     wrapper_dir: Path
     # Runs inside `sandboxed`, where an agent's own macOS sandbox cannot start.
     sandboxed: bool = False
+    # Jobs: every Skill Studio tool, writes included, and a home the agent may change.
+    jobs: bool = False
+
+
+def allowed_tools(run: "Run") -> tuple[list[str], list[str]]:
+    """(allowed, denied) Skill Studio MCP tools: the read tools for the
+    questions, every tool for the jobs."""
+    read_tools, write_tools = mcp_tools(run.skill_studio)
+    return (read_tools + write_tools, []) if run.jobs else (read_tools, write_tools)
 
 
 def which(name: str, *fallbacks: str) -> str:
@@ -173,7 +182,7 @@ def claude_command(run: Run):
     config_path = run.runtime / "mcp.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(config))
-    read_tools, write_tools = mcp_tools(run.skill_studio)
+    read_tools, write_tools = allowed_tools(run)
     allowed = SHELL_TOOLS_CLAUDE + ([f"mcp__skill-studio__{t}" for t in read_tools] if run.method == "mcp" else [])
     denied = DENIED_CLAUDE + [f"mcp__skill-studio__{t}" for t in write_tools]
     argv = [
@@ -236,7 +245,7 @@ def codex_command(run: Run):
     argv = [
         which("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
         "--skip-git-repo-check", "--sandbox", "danger-full-access" if run.sandboxed else "workspace-write", "-C", str(run.cwd),
-        "--add-dir", str(run.home / ".skill-studio"),
+        "--add-dir", str(run.home if run.jobs else run.home / ".skill-studio"),
         "--disable", "plugins", "--disable", "apps", "-m", run.model,
     ]
     if run.method == "mcp":
@@ -245,10 +254,12 @@ def codex_command(run: Run):
             "-c", f"mcp_servers.skill-studio.command={json.dumps(server['command'])}",
             "-c", 'mcp_servers.skill-studio.args=["mcp"]',
             "-c", "mcp_servers.skill-studio.env={" + ",".join(f"{k}={json.dumps(v)}" for k, v in server["env"].items()) + "}",
-            "-c", f"mcp_servers.skill-studio.enabled_tools={json.dumps(mcp_tools(run.skill_studio)[0])}",
-            # `invocation` has no read-only hint, and `codex exec` never asks, so it would always fail.
-            "-c", 'mcp_servers.skill-studio.tools.invocation.approval_mode="approve"',
+            "-c", f"mcp_servers.skill-studio.enabled_tools={json.dumps(allowed_tools(run)[0])}",
         ]
+        # `codex exec` never asks, so a tool without a read-only hint would always fail:
+        # `invocation` for the questions, every write tool for the jobs.
+        for tool in [t for t in allowed_tools(run)[0] if t not in mcp_tools(run.skill_studio)[0]] + ["invocation"]:
+            argv += ["-c", f'mcp_servers.skill-studio.tools.{tool}.approval_mode="approve"']
     argv.append(run.prompt)
     env = base_env(run)
     env.update(HOME=str(run.runtime), CODEX_HOME=str(codex_home))

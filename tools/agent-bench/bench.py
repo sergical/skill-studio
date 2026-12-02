@@ -29,7 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import fixture
-from harnesses import ADAPTERS, Run, sandboxed
+import jobs
+from harnesses import ADAPTERS, Run, mcp_tools, sandboxed
 
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parents[1]
@@ -37,6 +38,8 @@ RESULTS = BENCH / "results"
 RAW = RESULTS / "runs.jsonl"
 PRICES = RESULTS / "prices.json"
 SUMMARY = RESULTS / "results.json"
+JOBS_RAW = RESULTS / "runs-jobs.jsonl"
+JOBS_SUMMARY = RESULTS / "jobs.json"
 MARKETING = REPO / "packages" / "marketing" / "src" / "data" / "agent-benchmark.json"
 # A fresh HOME is not a sandbox: an agent can still read the real home by full path.
 # Agent installs live in these folders, so their paths in the output are expected.
@@ -484,6 +487,184 @@ def cmd_report(args) -> None:
         print(f"  {row['task']:6} {row['harness']:8} {row['label']:14} {row['method']:4} correct {c and c['median']}/{row['questions']}  {d and d['median']}s  ${k and k['median']}  agree {row['agreement']}")
 
 
+# ----------------------------------------------------------------------------
+# Jobs: write tasks scored by the end state on disk (jobs.py)
+# ----------------------------------------------------------------------------
+
+
+def job_run_id(cell: dict, rep: int, seed: int) -> str:
+    base = f"{cell['job']}--{cell['harness']}--{cell['model'].replace('/', '_')}--{cell['method']}--{rep}"
+    return base if seed == jobs.realistic_home.SEED else f"{base}--seed{seed}"
+
+
+def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
+    run_id = job_run_id(cell, rep, args.seed)
+    job = cell["job"]
+    root = args.workdir / run_id
+    started = datetime.now(timezone.utc)
+    if root.exists():
+        for folder, dirs, files in __import__("os").walk(root):
+            for name in dirs + files:
+                path = Path(folder) / name
+                if not path.is_symlink():
+                    path.chmod(path.stat().st_mode | 0o200)
+        shutil.rmtree(root)
+    home = root / "fixture" / "home"
+    truth = jobs.build(home, started, job, args.skill_studio, args.seed)
+    if job not in jobs.WRITE_JOBS:
+        fixture.make_read_only(home)
+        truth["fixture_hash"] = fixture.fixture_hash(home)
+    cwd = root / "cwd"
+    cwd.mkdir(parents=True, exist_ok=True)
+    run = Run(
+        harness=cell["harness"], model=cell["model"], method=cell["method"],
+        prompt=jobs.prompt(job, cell["method"], home, truth, args.prompts), cwd=cwd, runtime=root / "rt",
+        home=home, skill_studio=args.skill_studio, wrapper_dir=root / "bin", sandboxed=args.sandbox, jobs=True,
+    )
+    command, parse = ADAPTERS[cell["harness"]]
+    argv, env = command(run)
+    if args.sandbox:
+        argv = sandboxed(argv, run)
+    t0 = time.monotonic()
+    error = None
+    try:
+        proc = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)
+        stdout, stderr = proc.stdout, proc.stderr
+        if proc.returncode != 0:
+            error = f"exit {proc.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        error = f"timeout {TIMEOUT_S}s"
+    duration = time.monotonic() - t0
+    (root / "stdout.jsonl").write_text(stdout)
+    (root / "stderr.txt").write_text(stderr)
+
+    lines = parse_stream(stdout)
+    parsed = parse(lines)
+    error = parsed.get("error") or error
+    if parsed["cost_usd"] is None:
+        parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
+    write_tools = set(mcp_tools(args.skill_studio)[1])
+    calls, result_bytes = (jobs.claude_calls if cell["harness"] == "claude" else jobs.codex_calls)(lines, write_tools)
+    answer = extract_answer(parsed["answer"])
+    if reads_real_home(stdout, args.workdir):
+        error, answer = "read the real home", None
+    intact = job in jobs.WRITE_JOBS or fixture.fixture_hash(home) == truth["fixture_hash"]
+    result = jobs.score(job, truth, home, answer)
+    tokens_in, tokens_out = jobs.tokens_in_out(parsed["tokens"])
+    record = {
+        "id": run_id, "job": job, "harness": cell["harness"], "model": cell["model"], "label": cell.get("label", cell["model"]),
+        "method": cell["method"], "rep": rep, "seed": args.seed, "started": started.isoformat(timespec="seconds"),
+        "duration_s": round(duration, 1), "cost_usd": parsed["cost_usd"], "cost_source": parsed["cost_source"],
+        "tokens": parsed["tokens"], "tokens_in": tokens_in, "tokens_out": tokens_out,
+        "tool_calls": parsed["tool_calls"], "studio_calls": sum(1 for c in calls if c["tool"]),
+        "wrong_calls": jobs.wrong_calls(calls), "tool_result_bytes": result_bytes,
+        "studio_tools": [c["tool"] for c in calls if c["tool"]], "turns": parsed["turns"],
+        "fixture_intact": intact, "error": error, "answer": answer, "score": result, "success": result["success"],
+    }
+    with WRITE_LOCK:
+        with args.out.open("a") as f:
+            f.write(json.dumps(record) + "\n")
+        args.spent += record["cost_usd"] or 0
+    print(
+        f"{run_id}: {'OK' if record['success'] else 'FAIL'} {record['duration_s']}s ${record['cost_usd'] if record['cost_usd'] is not None else '?'} "
+        f"calls={record['tool_calls']} wrong={record['wrong_calls']} result_bytes={result_bytes} tokens={tokens_in}/{tokens_out}"
+        f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(error) if error else ''}",
+        flush=True,
+    )
+    return record
+
+
+def cmd_jobs(args) -> None:
+    matrix = json.loads(args.matrix.read_text())
+    runs = args.runs or matrix.get("runs", 3)
+    cells = [{**cell, "job": job, "method": method} for cell in matrix["cells"]
+             for job in cell.get("jobs", matrix["jobs"]) for method in cell.get("methods", matrix["methods"])]
+    cells = [c for c in cells if (not args.job or c["job"] in args.job) and (not args.harness or c["harness"] in args.harness)
+             and (not args.method or c["method"] in args.method)]
+    done = {r["id"] for r in load_jsonl(args.out) if not r.get("error") or not args.retry_errors}
+    prices = load_prices()
+    queues: dict[str, list[tuple[dict, int]]] = defaultdict(list)
+    for rep in range(1, runs + 1):
+        for cell in cells:
+            if job_run_id(cell, rep, args.seed) not in done:
+                queues[cell["harness"]].append((cell, rep))
+    print(f"{sum(len(q) for q in queues.values())} job runs to do (skipping {len(done)} done)", flush=True)
+    if args.dry_run:
+        for harness, q in queues.items():
+            for cell, rep in q:
+                print(f"  {cell['job']} {harness} {cell['model']} {cell['method']} #{rep}")
+        return
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.spent = 0.0
+    slots = threading.Semaphore(args.jobs)
+
+    def drain(queue):
+        for cell, rep in queue:
+            with slots:
+                if args.max_spend is not None and args.spent >= args.max_spend:
+                    print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
+                    return
+                try:
+                    run_job_once(cell, rep, args, prices)
+                except Exception as exc:  # one broken run must not stop the matrix
+                    print(f"{cell['job']} {cell['harness']} {cell['method']} #{rep}: crashed: {exc}", file=sys.stderr, flush=True)
+
+    with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
+        list(pool.map(drain, queues.values()))
+
+
+def job_rows(records: list[dict]) -> list[dict]:
+    """One row per job, harness, model and method: success rate and the
+    medians of what the agent paid, over runs that ended without an error."""
+    grouped: dict[tuple, list[dict]] = defaultdict(list)
+    for r in records:
+        grouped[(r["job"], r["harness"], r["model"], r["method"])].append(r)
+    rows = []
+    for (job, harness, model, method), runs in sorted(grouped.items(), key=lambda kv: (jobs.JOBS.index(kv[0][0]), kv[0][1:])):
+        valid = [r for r in runs if not r["error"] and r["fixture_intact"]]
+
+        def median(key):
+            values = [r[key] for r in valid if r.get(key) is not None]
+            return round(statistics.median(values), 4) if values else None
+
+        rows.append({
+            "job": job, "harness": harness, "model": model, "label": runs[0]["label"], "method": method,
+            "runs": len(runs), "scored": len(valid), "errors": sum(1 for r in runs if r["error"]),
+            "success": sum(1 for r in valid if r["success"]),
+            "calls": median("tool_calls"), "studio_calls": median("studio_calls"), "wrong_calls": median("wrong_calls"),
+            "tokens_in": median("tokens_in"), "tokens_out": median("tokens_out"),
+            "tool_result_bytes": median("tool_result_bytes"), "duration_s": median("duration_s"), "cost_usd": median("cost_usd"),
+        })
+    return rows
+
+
+def jobs_markdown(rows: list[dict]) -> str:
+    lines = ["| Job | Agent | Method | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes | Time | Cost |",
+             "| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: |"]
+
+    def num(v, fmt="{:,.0f}"):
+        return "-" if v is None else fmt.format(v)
+
+    for r in rows:
+        lines.append(f"| {r['job']} | {r['harness']} {r['label']} | {r['method']} | {r['success']}/{r['scored']} | "
+                     f"{num(r['calls'])} | {num(r['wrong_calls'])} | {num(r['tokens_in'])} | {num(r['tokens_out'])} | "
+                     f"{num(r['tool_result_bytes'])} | {num(r['duration_s'])} s | {num(r['cost_usd'], '${:.3f}')} |")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_jobs_report(args) -> None:
+    attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
+    records = list({r["id"]: r for r in attempts}.values())
+    rows = job_rows(records)
+    summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,
+               "total_runs": len(records), "total_cost_usd": round(sum(r["cost_usd"] or 0 for r in attempts), 2), "rows": rows}
+    JOBS_SUMMARY.write_text(json.dumps(summary, indent=1) + "\n")
+    print(jobs_markdown(rows))
+    print(f"{len(records)} runs, ${summary['total_cost_usd']} (every attempt) -> {JOBS_SUMMARY.relative_to(REPO)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -512,6 +693,25 @@ def main() -> None:
     report.add_argument("--seed", type=int, default=fixture.SEED, help="report only the runs with this fixture seed")
     for p in (run, report):
         p.add_argument("--out", type=Path, default=RAW)
+    job_run = sub.add_parser("jobs", help="run the job suite (write jobs scored by the end state on disk)")
+    job_run.add_argument("--matrix", type=Path, default=BENCH / "matrix-jobs.json")
+    job_run.add_argument("--runs", type=int, help="runs per cell (default: the matrix value)")
+    job_run.add_argument("--job", action="append", choices=jobs.JOBS)
+    job_run.add_argument("--harness", action="append")
+    job_run.add_argument("--method", action="append")
+    job_run.add_argument("--workdir", type=Path, default=Path("/tmp/skill-studio-bench"))
+    job_run.add_argument("--skill-studio", type=Path, default=REPO / "target" / "debug" / "skill-studio")
+    job_run.add_argument("--prompts", type=Path, default=BENCH / "prompts")
+    job_run.add_argument("--retry-errors", action="store_true")
+    job_run.add_argument("--dry-run", action="store_true")
+    job_run.add_argument("--seed", type=int, default=jobs.realistic_home.SEED)
+    job_run.add_argument("--jobs", type=int, default=2, help="agents running at once")
+    job_run.add_argument("--max-spend", type=float)
+    job_run.add_argument("--no-sandbox", dest="sandbox", action="store_false")
+    job_run.add_argument("--out", type=Path, default=JOBS_RAW)
+    job_report = sub.add_parser("jobs-report", help="summarise the job runs")
+    job_report.add_argument("--seed", type=int, default=jobs.realistic_home.SEED)
+    job_report.add_argument("--out", type=Path, default=JOBS_RAW)
     contract = sub.add_parser("contract", help="check one-call answers without a model")
     contract.add_argument("--size", type=int, action="append")
     contract.add_argument("--seed", type=int, default=fixture.SEED)
@@ -523,6 +723,15 @@ def main() -> None:
         import answer_contracts
 
         raise SystemExit(answer_contracts.run(args, score, QUESTIONS, REPO))
+    if args.cmd == "jobs":
+        args.skill_studio = args.skill_studio.resolve()
+        if not args.skill_studio.exists():
+            raise SystemExit(f"{args.skill_studio} missing. Build it: cargo build --workspace --all-features")
+        cmd_jobs(args)
+        return
+    if args.cmd == "jobs-report":
+        cmd_jobs_report(args)
+        return
     if args.cmd == "run":
         args.skill_studio = args.skill_studio.resolve()
         if not args.skill_studio.exists():

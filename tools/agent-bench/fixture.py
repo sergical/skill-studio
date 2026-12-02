@@ -796,14 +796,13 @@ def make_read_only(home: Path) -> None:
     for root, dirs, files in os.walk(home, topdown=False):
         if SKILL_STUDIO_STATE in Path(root).relative_to(home).parts[:1]:
             continue
-        for name in files:
-            p = Path(root) / name
-            p.chmod(p.stat().st_mode & ~0o222)
-        for name in dirs:
+        for name in files + dirs:
             if name == SKILL_STUDIO_STATE and Path(root) == home:
                 continue
             p = Path(root) / name
-            p.chmod(p.stat().st_mode & ~0o222)
+            # A link's mode is its target's; a link that points nowhere has none.
+            if not p.is_symlink():
+                p.chmod(p.stat().st_mode & ~0o222)
 
 
 def scale_plan(size: int, seed: int):
