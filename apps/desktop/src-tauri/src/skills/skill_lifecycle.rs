@@ -85,7 +85,10 @@ pub fn revalidate_deployment(deployment: &Deployment, expected_id: &str) -> Resu
     Ok(())
 }
 
-fn revalidate_deployment_fingerprint(deployment: &Deployment, action: &str) -> Result<(), String> {
+pub(super) fn revalidate_deployment_fingerprint(
+    deployment: &Deployment,
+    action: &str,
+) -> Result<(), String> {
     if deployment.content_hash.is_empty() {
         return Err(format!(
             "{action} refused: {} has no verifiable content fingerprint",
@@ -410,11 +413,18 @@ mod tests {
 
         assert_eq!(
             dotagents_remove_args("foo", InstallScope::Project),
-            vec!["-y", "@sentry/dotagents", "--project", "remove", "foo"]
+            vec![
+                "-y",
+                "@sentry/dotagents",
+                "--project",
+                "remove",
+                "foo",
+                "-y"
+            ]
         );
         assert_eq!(
             dotagents_remove_args("foo", InstallScope::Global),
-            vec!["-y", "@sentry/dotagents", "remove", "foo"]
+            vec!["-y", "@sentry/dotagents", "remove", "foo", "-y"]
         );
     }
 

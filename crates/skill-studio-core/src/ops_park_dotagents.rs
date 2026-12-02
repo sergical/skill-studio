@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::dotagents_ledger::{normalize_path, sources_match, wildcard_selects};
 use crate::dto::DeploymentDto;
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{LifecycleOwnerKind, RootScope, SkillName};
@@ -429,136 +430,20 @@ fn lists_explicitly(doc: &toml_edit::DocumentMut, name: &str) -> bool {
     rows(doc).any(|row| row_name(row) == Some(name))
 }
 
-/// `owner/repo` of a hosted URL body such as `owner/repo.git/@ref`; GitLab
-/// owners may be nested groups. Mirrors the GITHUB_* and GITLAB_* patterns of
-/// dotagents-lib (`sources/repository-source.js`).
-fn hosted_owner_repo(rest: &str, nested_groups: bool, trailing_slash: bool) -> Option<String> {
-    let base = match rest.split_once('@') {
-        Some((_, "")) => return None,
-        Some((base, _ref)) => base,
-        None => rest,
-    };
-    let base = if trailing_slash {
-        base.strip_suffix('/').unwrap_or(base)
-    } else {
-        base
-    };
-    let base = base.strip_suffix(".git").unwrap_or(base);
-    let (owner, repo) = if nested_groups {
-        base.rsplit_once('/')?
-    } else {
-        base.split_once('/')?
-    };
-    let starts_alphanumeric = |part: &str| {
-        part.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric())
-    };
-    if !starts_alphanumeric(owner) || !starts_alphanumeric(repo) || repo.contains('/') {
-        return None;
-    }
-    Some(format!("{owner}/{repo}"))
-}
-
-/// dotagents-lib's `normalizeSource` (over `parseSource`): GitHub and GitLab
-/// URLs and `owner/repo@ref` shorthand become `owner/repo`, other https URLs
-/// get a lowercase host and no trailing slash, and `git:`, `path:` and
-/// anything it cannot parse stay as written.
-fn normalize_source(source: &str) -> String {
-    if source.starts_with("path:") || source.starts_with("git:") {
-        return source.to_string();
-    }
-    // The GitHub and GitLab patterns are case-sensitive; only the generic
-    // `https://` check below ignores case. SSH sources take no trailing `/`.
-    let hosts: [(&str, bool, bool); 6] = [
-        ("https://github.com/", false, true),
-        ("http://github.com/", false, true),
-        ("git@github.com:", false, false),
-        ("https://gitlab.com/", true, true),
-        ("http://gitlab.com/", true, true),
-        ("git@gitlab.com:", true, false),
-    ];
-    for (prefix, nested_groups, trailing_slash) in hosts {
-        if let Some(rest) = source.strip_prefix(prefix) {
-            if let Some(repo) = hosted_owner_repo(rest, nested_groups, trailing_slash) {
-                return repo;
-            }
-        }
-    }
-    if source.to_ascii_lowercase().starts_with("https://") {
-        let rest = &source["https://".len()..];
-        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (host, tail) = rest.split_at(host_end);
-        let path = tail.split(['?', '#']).next().unwrap_or_default();
-        return format!(
-            "https://{}{}",
-            host.to_lowercase(),
-            path.trim_end_matches('/')
-        );
-    }
-    let shorthand = source.strip_prefix('@').unwrap_or(source);
-    let base = match shorthand.split_once('@') {
-        Some((_, "")) => return source.to_string(),
-        Some((base, _ref)) => base,
-        None => shorthand,
-    };
-    match base.split('/').collect::<Vec<_>>().as_slice() {
-        [owner, repo] if !owner.is_empty() && !repo.is_empty() => format!("{owner}/{repo}"),
-        _ => source.to_string(),
-    }
-}
-
-fn sources_match(a: &str, b: &str) -> bool {
-    normalize_source(a) == normalize_source(b)
-}
-
-/// `posix.normalize` plus the backslash and trailing-slash handling dotagents
-/// applies to a wildcard entry's `path`.
-fn normalize_path(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    let absolute = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." if parts.last().is_some_and(|last| *last != "..") => {
-                parts.pop();
-            }
-            ".." if absolute => {}
-            _ => parts.push(part),
-        }
-    }
-    let joined = parts.join("/");
-    match (absolute, joined.is_empty()) {
-        (true, _) => format!("/{joined}"),
-        (false, true) => ".".to_string(),
-        (false, false) => joined,
-    }
-}
-
 /// dotagents' `wildcardContainsLockedSkill`: whether the `name = "*"` entry
 /// `row` supplies the locked skill `name`. Lock rows without a
 /// `resolved_path` count as supplied until `install` refreshes them.
 fn wildcard_contains(row: &toml_edit::Table, name: &str, locked: &Locked) -> bool {
-    if row_name(row) != Some("*") || excludes(row, name) {
-        return false;
-    }
-    let Some(source) = row_str(row, "source") else {
-        return false;
-    };
-    if !sources_match(source, &locked.source) {
-        return false;
-    }
-    let wildcard_path = row_str(row, "path").filter(|path| !path.is_empty());
-    let resolved = locked
-        .resolved_path
-        .as_deref()
-        .filter(|path| !path.is_empty());
-    let (Some(wildcard_path), Some(resolved)) = (wildcard_path, resolved) else {
-        return true;
-    };
-    let path = normalize_path(wildcard_path);
-    path == "." || resolved == path || resolved.starts_with(&format!("{path}/"))
+    row_name(row) == Some("*")
+        && row_str(row, "source").is_some_and(|source| {
+            wildcard_selects(
+                source,
+                row_str(row, "path"),
+                excludes(row, name),
+                &locked.source,
+                locked.resolved_path.as_deref(),
+            )
+        })
 }
 
 /// A wildcard entry's `path` as dotagents compares it; no path equals `.`.
