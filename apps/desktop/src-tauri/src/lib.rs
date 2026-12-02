@@ -481,6 +481,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(move |app, event| {
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } = &event
+            {
+                if label == "main" {
+                    if let Some(state) = app.try_state::<skills::skill_refresh::SkillRefreshState>()
+                    {
+                        state.window_focused();
+                    }
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 let Some(state) = app.try_state::<skills::telemetry_commands::TelemetryState>()
                 else {
