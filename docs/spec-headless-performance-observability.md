@@ -258,7 +258,7 @@ configured DSN. Look in `skill-studio-desktop-rust` for the desktop. CLI and
 MCP use the configured native DSN and set `surface:cli` or `surface:mcp`.
 Filter by release (`skill-studio@<version>`) and environment.
 
-An operation transaction includes the generated `correlation_id` from the caller’s answer in its trace data and the `error_code` tag on failures. Validation errors have `invalid_argument` status and an edit conflict has `aborted` status.
+In Explore, paste `correlation_id:<id> release:skill-studio@<version>` using the ID from the caller’s answer and the installed version. On failed operations, `operation_error_code` matches that answer. The `error_code` tag can give a more specific I/O cause such as `too_many_open_files`. The native client sends validation failures as `invalid_argument` and edit conflicts as `aborted`. Explore groups both under the error status.
 
 | Signal                                 | Payload and query                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
