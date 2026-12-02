@@ -5628,6 +5628,14 @@
             "$ref": "#/$defs/PackStepAction",
             "description": "What the step does."
           },
+          "conflicts": {
+            "description": "Relative paths the local fork owner must resolve after pulling.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
           "scope": {
             "$ref": "#/$defs/RootScope",
             "description": "Global or one project."
@@ -5672,6 +5680,11 @@
           {
             "const": "remove",
             "description": "Remove the skill.",
+            "type": "string"
+          },
+          {
+            "const": "pull_upstream",
+            "description": "Merge upstream changes into an editable local fork.",
             "type": "string"
           },
           {
@@ -6263,6 +6276,10 @@
               "boolean",
               "null"
             ]
+          },
+          "forked": {
+            "description": "This local skill follows the pack through a three-way Pull.",
+            "type": "boolean"
           },
           "name": {
             "description": "Skill name.",
