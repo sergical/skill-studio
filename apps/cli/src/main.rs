@@ -3435,7 +3435,7 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
                         "Could not resolve the current project folder",
                     )
                 })?;
-                skill_studio_core::pack_restore::pack_restore(
+                skill_studio_host::pack_restore(
                     &rt,
                     &ctx,
                     &skill_studio_core::pack_restore::PackRestoreRequest {

@@ -2133,7 +2133,7 @@ export interface PackRestoreRequest {
    */
   agents: AgentIdentity[];
   /**
-   * Preview without calling an installer or recording an event.
+   * Preview without writing to the selected project or recording an event.
    */
   dry_run: boolean;
 }
