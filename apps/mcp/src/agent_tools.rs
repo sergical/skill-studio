@@ -52,7 +52,8 @@ fn run_agent_read<T: AnswerPayload>(
     read: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
-    let answer = match build_runtime(operation, with_history, None) {
+    let (runtime_scope, lease_root) = scope::resolve();
+    let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
         Ok(rt) => {
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0.clone(),
@@ -63,7 +64,7 @@ fn run_agent_read<T: AnswerPayload>(
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {
-            let (runtime_scope, _) = scope::resolve();
+            let error = fold_error_path(error, &runtime_scope);
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0,
                 scope: AnswerScope {

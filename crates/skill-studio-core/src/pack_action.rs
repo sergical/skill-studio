@@ -187,6 +187,7 @@ impl Outcome for PackActionReport {
             .iter()
             .filter_map(|step| match &step.state {
                 PackStepState::Failed { code, reason } => Some(ErrorEntry {
+                    busy: None,
                     code: *code,
                     message: "A pack step failed.".into(),
                     path: None,

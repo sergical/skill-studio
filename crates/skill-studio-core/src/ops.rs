@@ -476,6 +476,32 @@ pub struct ResultEnvelope<T> {
 }
 
 impl<T: Outcome> ResultEnvelope<T> {
+    /// Reports a failure before a normalized scope or operation timing exists.
+    pub fn from_scope_error(
+        operation: Operation,
+        scope: &crate::scope::RuntimeScope,
+        correlation_id: CorrelationId,
+        error: &CoreError,
+    ) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            operation,
+            scope: EffectiveScope {
+                id: crate::scope::ScopeId::for_canonical_home(&scope.home_root),
+                kind: scope.kind,
+                home: scope.home_root.clone(),
+                projects: Vec::new(),
+                history_root: scope.history_root.clone(),
+            },
+            status: OpStatus::Error,
+            data: None,
+            errors: vec![error.sanitized(scope)],
+            correlation_id,
+            event_id: None,
+            timings: None,
+        }
+    }
+
     /// Wraps an operation result, taking `ctx`'s filed timing along with it.
     pub fn from_result(
         operation: Operation,
@@ -492,6 +518,7 @@ impl<T: Outcome> ResultEnvelope<T> {
                 } else if status == OpStatus::Partial {
                     vec![ErrorEntry {
                         code: ErrorCode::Incomplete,
+                        busy: None,
                         message: "some roots were not read; see observations".into(),
                         path: None,
                         detail: None,

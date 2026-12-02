@@ -59,7 +59,8 @@ change more than the person asked for.
    folder to undo it).
 7. **Errors say how to fix the call.** Every error has a stable `code`, a
    `message` and, when one exists, a `fix`: a call that would work. A `fix`
-   is offered only for problems Skill Studio can repair.
+   is offered only for problems Skill Studio can repair. A `scope_busy` error
+   includes `busy.pid` and `busy.age` when the lease identifies its holder.
 8. **Untrusted text is marked per answer.** `untrusted` lists the JSON paths
    in this answer that hold text from disk or from other tools, including
    inside `error`, `notes` and `fix.args`. A path is listed only when the

@@ -1464,14 +1464,12 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
         Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
     };
     runtime.map_err(|err| {
-        let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
+        let envelope: ResultEnvelope<T> = error_envelope(operation, &err, &runtime_scope);
         let code = exit_code(envelope.exit_status());
         if json {
             output::print_json(&envelope, &ViewRequest::default(), &(), false);
         } else {
-            for error in &envelope.errors {
-                eprintln!("{}: {}", error.code.as_str(), error.message);
-            }
+            output::print_errors(&envelope);
         }
         code
     })
@@ -1507,14 +1505,12 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     Runtime::new(&runtime_scope, ports)
         .map(skill_studio_host::with_fork_remote)
         .map_err(|err| {
-            let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
+            let envelope: ResultEnvelope<T> = error_envelope(operation, &err, &runtime_scope);
             let code = exit_code(envelope.exit_status());
             if json {
                 output::print_json(&envelope, &ViewRequest::default(), &(), false);
             } else {
-                for error in &envelope.errors {
-                    eprintln!("{}: {}", error.code.as_str(), error.message);
-                }
+                output::print_errors(&envelope);
             }
             code
         })
@@ -1524,38 +1520,15 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
 /// `NormalizedScope` exists to hand `ResultEnvelope::from_result`.
 fn error_envelope<T: ops::Outcome>(
     operation: Operation,
-    err: skill_studio_core::CoreError,
+    err: &skill_studio_core::CoreError,
     scope: &skill_studio_core::RuntimeScope,
 ) -> ResultEnvelope<T> {
-    // A scope that failed to normalize still has an id and lexical paths a
-    // person can read; approximate `EffectiveScope` from the raw scope so
-    // the envelope is never empty just because normalization failed first.
-    use skill_studio_core::scope::EffectiveScope;
-    ResultEnvelope {
-        schema_version: skill_studio_core::SCHEMA_VERSION,
+    ResultEnvelope::from_scope_error(
         operation,
-        scope: EffectiveScope {
-            id: skill_studio_core::ScopeId::for_canonical_home(&scope.home_root),
-            kind: scope.kind,
-            home: scope.home_root.clone(),
-            projects: Vec::new(),
-            history_root: scope.history_root.clone(),
-        },
-        status: skill_studio_core::OpStatus::Error,
-        data: None,
-        errors: vec![skill_studio_core::ErrorEntry {
-            code: err.code,
-            message: err.message,
-            path: err.path.map(|p| p.display().to_string()),
-            detail: err.detail,
-        }],
-        correlation_id: CorrelationId(ulid::Ulid::generate().to_string()),
-        event_id: None,
-        // No `OpContext` exists yet at this point: the scope failed to
-        // normalize before any op function ran, so there's nothing to
-        // build `ResultEnvelope::from_result` from.
-        timings: None,
-    }
+        scope,
+        CorrelationId(ulid::Ulid::generate().to_string()),
+        err,
+    )
 }
 
 fn exit_code(status: i32) -> ExitCode {
@@ -1678,9 +1651,7 @@ fn run_capabilities(
             if json {
                 output::print_json(&envelope, &ViewRequest::default(), &(), time);
             } else {
-                for error in &envelope.errors {
-                    eprintln!("{}: {}", error.code.as_str(), error.message);
-                }
+                output::print_errors(&envelope);
             }
             return code;
         }

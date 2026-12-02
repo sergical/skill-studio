@@ -293,6 +293,7 @@ fn a_nonexistent_fixture_exits_2() {
         "--json",
     ]);
     assert_eq!(run.status, 2);
+    assert_eq!(run.json["errors"][0]["path"], "~/");
     assert_eq!(run.json["status"], "error");
     assert_eq!(run.json["data"], serde_json::Value::Null);
 }
@@ -321,7 +322,14 @@ fn a_lease_held_by_another_process_exits_3() {
     ]);
     assert_eq!(run.status, 3);
     assert_eq!(run.json["status"], "error");
-    assert_eq!(run.json["errors"][0]["code"], "scope_busy");
+    let error = &run.json["errors"][0];
+    assert_eq!(error["code"], "scope_busy");
+    assert_eq!(error["busy"]["pid"], std::process::id());
+    let age: Duration = serde_json::from_value(error["busy"]["age"].clone()).unwrap();
+    assert!(
+        age >= Duration::from_millis(50),
+        "holder age at the 100 ms timeout: {age:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
