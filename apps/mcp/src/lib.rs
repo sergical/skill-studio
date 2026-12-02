@@ -877,6 +877,21 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Reinstall the fork from its original source and restore its original installer. Returns the Activity event for Undo.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn unfork(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::Unfork, true, &context, |rt, ctx| {
+            skill_studio_core::ops_fork::unfork(rt, ctx, &req)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]

@@ -119,6 +119,9 @@ pub struct SkillsShAccessInfo {
 /// section - see `event_store::EventRow` and `event_commands::list_skill_events`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SkillEventDto {
+    /// The install method when it changes the action shown in Activity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
     /// Undo pinned this skill to the saved revision after its upstream folder changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_commit: Option<String>,

@@ -165,6 +165,8 @@ pub enum Operation {
     PackRestore,
     /// Detach a global skill and save its upstream merge base.
     Fork,
+    /// Reinstall the fork from its original source and restore its original installer.
+    Unfork,
     /// Merge upstream changes into the fork and return paths to resolve.
     PullUpstream,
     /// Install the skills of one pack.
@@ -5656,9 +5658,9 @@ fn restore_event_body(
     if let Some(owner) = &fork_owner {
         restore_inverse["fork_owner"] = owner.mirror();
     }
-    let pinned_commit = fork_owner
-        .as_mut()
-        .map_or(Ok(None), |owner| owner.prepare_pin(rt, ctx))?;
+    let pinned_commit = fork_owner.as_mut().map_or(Ok(None), |owner| {
+        owner.prepare_restore(rt, ctx, &target.skill)
+    })?;
     let displaced_inverse = restore_inverse.clone();
     let mut attempt_inverse = inverse.clone();
     if let Some(edits) = attempt_inverse["registry_undo"].as_array_mut() {
@@ -8978,6 +8980,7 @@ mod tests {
                     Operation::PackList => "pack_list",
                     Operation::PackRestore => "pack_restore",
                     Operation::Fork => "fork",
+                    Operation::Unfork => "unfork",
                     Operation::PullUpstream => "pull_upstream",
                     Operation::PackShow => "pack_show",
                     Operation::PackAdd => "pack_add",

@@ -85,3 +85,18 @@ test("Activity shows the revision held by an Undo after the forked skill changed
     page.getByRole("group", { name: "code-review Restored and pinned to f1234567" }),
   ).toBeVisible();
 });
+
+test("Un-fork in the skill page and restore the editable fork from Activity", async ({ page }) => {
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("code-review", (skill) => ({ ...skill, source_kind: "fork" })),
+  );
+  await openSkillPage(page, "code-review");
+  await page.getByRole("button", { name: "Un-fork", exact: true }).click();
+  await expect(toasts(page).getByText("Un-forked", { exact: true })).toBeVisible();
+  await openSidebarPage(page, "Activity");
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByText("Un-forked", { exact: true }).hover();
+  await history.getByRole("button", { name: "Restore", exact: true }).click();
+  await openSkillPage(page, "code-review");
+  await expect(page.getByRole("button", { name: "Un-fork", exact: true })).toBeVisible();
+});
