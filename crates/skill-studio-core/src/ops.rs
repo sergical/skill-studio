@@ -3757,6 +3757,11 @@ fn conflicts_in(inventory: &Inventory) -> Vec<crate::dto::ConflictSummary> {
 /// Runs the doctor invariants from `docs/flows.md`
 /// for one skill and applies whichever repair exists.
 ///
+/// `unrepaired` lists what is still wrong after the repairs: when a repair
+/// was written, the skill is diagnosed again, so a problem the repair fixed
+/// (also when diagnose named it twice, as a repairable header and as the
+/// YAML error behind it) is not reported as left.
+///
 /// A [`IssueKind::RepairableFrontmatter`] issue is repaired the same way
 /// [`preview_frontmatter_repair`]/[`apply_frontmatter_repair`] would (this
 /// is the dispatch those two entry points gain, per the migration
@@ -3803,21 +3808,17 @@ fn fix_skill_body(
 
     let mut applied = Vec::new();
     let mut unrepaired = Vec::new();
+    // Copies whose repair was tried and failed: the failure is already in
+    // `unrepaired`, so their repairable-header issue is not listed again.
+    // Other issues of the same copy still are.
+    let mut failed_repairs = HashSet::new();
 
-    // `BrokenLink` issues are named by `check_link_resolves_in_root`
-    // (invariant 1) below instead of here, so a dangling link is reported
-    // once, not once per source.
     for issue in diagnosis
         .issues
         .iter()
-        .filter(|issue| issue.skill == req.skill && issue.kind != IssueKind::BrokenLink)
+        .filter(|issue| issue.skill == req.skill)
     {
         let NextAction::PreviewRepair { deployment_id } = &issue.next_action else {
-            unrepaired.push(UnrepairedIssue {
-                path: issue_path(&diagnosis, issue),
-                message: issue.message.clone(),
-                kind: unrepaired_issue_kind(issue.kind),
-            });
             continue;
         };
         let preview = preview_frontmatter_repair(
@@ -3831,6 +3832,7 @@ fn fix_skill_body(
         let preview = match preview {
             Ok(preview) => preview,
             Err(error) => {
+                failed_repairs.insert(deployment_id.clone());
                 unrepaired.push(UnrepairedIssue {
                     path: issue_path(&diagnosis, issue),
                     message: error.message,
@@ -3857,12 +3859,53 @@ fn fix_skill_body(
                 event_id,
             }),
             Ok(RepairOutcome::AlreadyApplied { .. }) => {}
-            Err(error) => unrepaired.push(UnrepairedIssue {
-                path: preview.path.clone(),
-                message: error.message,
-                kind: crate::dto::UnrepairedIssueKind::Frontmatter,
-            }),
+            Err(error) => {
+                failed_repairs.insert(deployment_id.clone());
+                unrepaired.push(UnrepairedIssue {
+                    path: preview.path.clone(),
+                    message: error.message,
+                    kind: crate::dto::UnrepairedIssueKind::Frontmatter,
+                });
+            }
         }
+    }
+
+    let diagnosis = if applied.is_empty() {
+        diagnosis
+    } else {
+        let after = diagnose(
+            rt,
+            ctx,
+            &ScanRequest {
+                skills: vec![req.skill.clone()],
+                timings: false,
+                ..Default::default()
+            },
+        );
+        ctx.take_timing();
+        after?
+    };
+    // `BrokenLink` issues are named by `check_link_resolves_in_root`
+    // (invariant 1) below instead of here, so a dangling link is reported
+    // once, not once per source.
+    for issue in diagnosis
+        .issues
+        .iter()
+        .filter(|issue| issue.skill == req.skill && issue.kind != IssueKind::BrokenLink)
+    {
+        if issue.kind == IssueKind::RepairableFrontmatter
+            && issue
+                .deployment_id
+                .as_ref()
+                .is_some_and(|id| failed_repairs.contains(id))
+        {
+            continue;
+        }
+        unrepaired.push(UnrepairedIssue {
+            path: issue_path(&diagnosis, issue),
+            message: issue.message.clone(),
+            kind: unrepaired_issue_kind(issue.kind),
+        });
     }
 
     let fs = rt.ports.fs.as_ref();
@@ -8954,7 +8997,7 @@ mod tests {
             let rt = runtime_with(fs, Arc::clone(&telemetry));
             let ctx = OpContext::uncancellable(CorrelationId("c-doctor".into()));
 
-            crate::ops_doctor::doctor(&rt, &ctx, &crate::dto::DoctorRequest {}).unwrap();
+            crate::ops_doctor::doctor(&rt, &ctx, &crate::dto::DoctorRequest::default()).unwrap();
 
             let records = telemetry.records();
             assert_eq!(

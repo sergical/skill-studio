@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "ff4b8fa026351277b0ef707d51ca1d6c88a546c6",
+  "accepted_on_top_of": "87fd178435818827193974e680cc4aa1c4e5afe0",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -128,7 +128,7 @@
       "file": "crates/skill-studio-host/src/history.rs",
       "function": "held_restore_claims",
       "mirrors": ["RecoveryReleasesClaim"],
-      "sha256": "75f7160f3c5466ae41003b7ce8b9c9f95f235d77c3fd8a45a1e2e55e22b2c2ae"
+      "sha256": "d1720c82d8b32b38a24499da4a2c152c0ecf03836b771d9f366f21f8f57e5829"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",

@@ -296,8 +296,12 @@ fn pack_update_with_limit(
                         "comes from the npm package {}; update the package, then run npx skills sync",
                         pack.source
                     )),
-                    PackKind::SkillsSh | PackKind::Dotagents => edited_reason(skill)
-                        .or_else(|| parked_reason(rt, skill)),
+                    PackKind::SkillsSh => edited_reason(skill)
+                        .or_else(|| parked_reason(rt, skill))
+                        .or_else(|| no_shared_copy_reason(rt, skill)),
+                    PackKind::Dotagents => {
+                        edited_reason(skill).or_else(|| parked_reason(rt, skill))
+                    }
                 };
                 steps.push(step(pack, skill, PackStepAction::Update, skip));
                 methods.push(match pack.kind {
@@ -594,6 +598,16 @@ fn edited_reason(skill: &PackSkill) -> Option<String> {
 fn parked_reason(rt: &Runtime, skill: &PackSkill) -> Option<String> {
     crate::ops_update::is_parked(rt, &SkillName(skill.name.clone()), &skill.scope)
         .then(|| "parked, so Update leaves it alone; turn it on first".to_string())
+}
+
+/// `npx skills update` updates only the shared folder, so a skill without
+/// one is skipped, not failed.
+fn no_shared_copy_reason(rt: &Runtime, skill: &PackSkill) -> Option<String> {
+    crate::ops_update::has_no_shared_copy(rt, &SkillName(skill.name.clone()), &skill.scope).then(
+        || {
+            "no shared copy in .agents/skills (turned off for an agent, split, or deleted), and npx skills updates only that copy".to_string()
+        },
+    )
 }
 
 fn planned_or_skipped(skip: Option<String>) -> PackStepState {

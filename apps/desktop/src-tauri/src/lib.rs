@@ -466,6 +466,7 @@ pub fn run() {
             skills::skill_project_folders::list_project_folders,
             // First-run harness detection (unit 3.2)
             skills::harness_first_run::detect_harnesses,
+            skills::harness_first_run::check_requirements,
             skills::harness_first_run::get_harnesses_choice,
             skills::harness_first_run::save_harnesses_choice,
             skills::harness_first_run::set_harness_enabled,

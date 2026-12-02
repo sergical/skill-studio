@@ -42,6 +42,7 @@ export type {
   GithubSkillListing,
   HarnessReport,
   HarnessDetection,
+  RequirementCheck,
   HarnessesChoice,
   InstallResult,
   InstallPreferences,
@@ -118,7 +119,12 @@ export type {
   InvocationTarget,
 } from "./skill-types.generated";
 
-import type { Deployment, InstalledSkill, SkillSearchResult } from "./skill-types.generated";
+import type {
+  Deployment,
+  InstalledSkill,
+  RequirementCheck,
+  SkillSearchResult,
+} from "./skill-types.generated";
 
 // ============================================================================
 // Field-derived aliases
@@ -144,6 +150,8 @@ export type InvocationPolicy = NonNullable<Deployment["invocation"]>;
  * Rust `provenance::SourceKind`.
  */
 export type SkillSourceKind = InstalledSkill["source_kind"];
+/** Whether one requirement from `check_requirements` is met. */
+export type RequirementState = RequirementCheck["state"];
 
 // ============================================================================
 // UI-only types

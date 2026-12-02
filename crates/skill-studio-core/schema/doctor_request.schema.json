@@ -1,6 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "DoctorRequest",
-  "description": "Request for `doctor`. Empty: a doctor pass always runs over the whole\nscope the running `Runtime` already knows, not one skill at a time.",
-  "type": "object"
+  "description": "Request for `doctor`. A doctor pass always runs over the whole scope the\nrunning `Runtime` already knows, not one skill at a time.",
+  "type": "object",
+  "properties": {
+    "skip_requirements": {
+      "description": "Leave out `requirements`, which runs tools and reaches npm and\nGitHub. The desktop's startup pass sets it: the first-run screen\nchecks requirements on its own.",
+      "type": "boolean",
+      "default": false
+    }
+  }
 }
