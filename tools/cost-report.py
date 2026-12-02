@@ -5,7 +5,8 @@ and the one thing to make cheaper next.
 Usage:
   tools/cost-report.py --flows flows.json [--flows-before flows.json]
                        [--ui ui.json] [--ui-before ui.json]
-                       [--before-run <url>] [--out report.md]
+                       [--flows-before-run <url>] [--ui-before-run <url>]
+                       [--out report.md]
 
 Reads the results of tools/perf-flows.py (CLI and MCP cleanup flows) and of
 `pnpm --filter skill-studio run perf:ui` (desktop interactions). Every
@@ -66,7 +67,7 @@ def ui_rises(now, before):
     return rises
 
 
-def report(flows, flows_before, ui, ui_before, before_run=None):
+def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     lines = ["# Weekly cost report", ""]
     det = flows["deterministic"]
     answers = sorted(((v, m.rsplit(".", 1)[0]) for m, v in det.items()
@@ -96,8 +97,10 @@ def report(flows, flows_before, ui, ui_before, before_run=None):
     if first:
         lines += ["No earlier run to compare with: this run is the baseline.", ""]
     else:
-        if before_run:
-            lines += [f"Compared with {before_run}.", ""]
+        if flows_run and ui_run and flows_run != ui_run:
+            lines += [f"CLI and MCP compared with {flows_run}; desktop compared with {ui_run}.", ""]
+        elif flows_run or ui_run:
+            lines += [f"Compared with {flows_run or ui_run}.", ""]
         if rises:
             lines += [f"- {text}{'' if fixed or pct > NOISE_PCT else ' (within timing noise)'}"
                       for fixed, pct, text in rises] + [""]
@@ -126,11 +129,12 @@ def main():
     parser.add_argument("--flows-before")
     parser.add_argument("--ui")
     parser.add_argument("--ui-before")
-    parser.add_argument("--before-run", help="URL of the run the earlier results came from")
+    parser.add_argument("--flows-before-run", help="URL of the run --flows-before came from")
+    parser.add_argument("--ui-before-run", help="URL of the run --ui-before came from")
     parser.add_argument("--out")
     args = parser.parse_args()
     text = report(load(args.flows), load(args.flows_before), load(args.ui), load(args.ui_before),
-                  args.before_run)
+                  args.flows_before_run, args.ui_before_run)
     if args.out:
         Path(args.out).write_text(text)
     print(text)

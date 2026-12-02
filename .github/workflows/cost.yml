@@ -147,11 +147,11 @@ jobs:
         run: |
           # Exit 1 is a first report; any other failure stops the job rather
           # than posting a report that compares with nothing.
-          url=$(tools/cost-earlier-results.sh schedule cost-flows before-flows) || [ $? -eq 1 ]
-          tools/cost-earlier-results.sh schedule cost-ui before-ui > /dev/null || [ $? -eq 1 ]
+          flows_run=$(tools/cost-earlier-results.sh schedule cost-flows before-flows) || [ $? -eq 1 ]
+          ui_run=$(tools/cost-earlier-results.sh schedule cost-ui before-ui) || [ $? -eq 1 ]
           python3 tools/cost-report.py --flows now/cost-flows/flows.json --ui now/cost-ui/ui.json \
             --flows-before before-flows/flows.json --ui-before before-ui/ui.json \
-            --before-run "${url:-}" --out report.md
+            --flows-before-run "${flows_run:-}" --ui-before-run "${ui_run:-}" --out report.md
           echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')

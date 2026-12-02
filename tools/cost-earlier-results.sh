@@ -5,21 +5,19 @@
 # with), a scheduled run for "schedule" (last week's report). A run whose
 # check failed still counts when it uploaded the artifact. Prints the run's
 # URL. Exit 0: downloaded. Exit 1: no earlier run has it (a first run).
-# Exit 2: GitHub could not be asked. Needs GH_TOKEN with actions:read; used
-# by .github/workflows/cost.yml.
+# Exit 2: GitHub could not be asked, or a run has it and it could not be
+# fetched. Needs GH_TOKEN with actions:read; used by .github/workflows/cost.yml.
 set -u
 event=$1 artifact=$2 folder=$3
 [ "$event" = main ] && event=push
-runs=$(gh run list --workflow cost.yml --branch main --event "$event" --status completed \
-  --limit 10 --json databaseId,url \
-  --jq "[.[] | select(.databaseId != ${GITHUB_RUN_ID:-0})][] | \"\(.databaseId) \(.url)\"") || exit 2
-echo "$runs" | while read -r id url; do
-  [ -n "$id" ] || continue
-  if gh run download "$id" --name "$artifact" --dir "$folder" 2> /dev/null; then
-    echo "$url"
-    exit 3
-  fi
+ids=$(gh run list --workflow cost.yml --branch main --event "$event" --status completed \
+  --limit 10 --json databaseId --jq ".[] | select(.databaseId != ${GITHUB_RUN_ID:-0}) | .databaseId") || exit 2
+for id in $ids; do
+  found=$(gh api "repos/{owner}/{repo}/actions/runs/$id/artifacts" \
+    --jq ".artifacts[] | select(.name == \"$artifact\" and (.expired | not)) | .id") || exit 2
+  [ -n "$found" ] || continue
+  gh run download "$id" --name "$artifact" --dir "$folder" || exit 2
+  echo "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-sergical/skill-studio}/actions/runs/$id"
+  exit 0
 done
-# The loop runs in a subshell; exit 3 there means it found one.
-[ $? -eq 3 ] && exit 0
 exit 1
