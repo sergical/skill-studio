@@ -38,6 +38,31 @@ function npmCommand() {
   return { command: fs.existsSync(besideNode) ? besideNode : "npm", args: [] };
 }
 
+// npm run in the npx folder reads only the user and global .npmrc, not the
+// .npmrc of the project npx started from, and npx passes on `registry` but not
+// `@skill-studio:registry`. Read both as npm sees them here, so a project that
+// sends npm through its own mirror keeps that mirror.
+// Returns undefined when npm cannot say, and the repair then does not run.
+function registryFlags(npm) {
+  const scopeRegistry = `${platformPackage.split("/")[0]}:registry`;
+  const result = spawnSync(npm.command, [...npm.args, "config", "get", "registry", scopeRegistry], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", 2],
+    timeout: 30_000,
+  });
+  if (result.status !== 0) return undefined;
+  const flags = [];
+  for (const line of result.stdout.split("\n")) {
+    const separator = line.indexOf("=");
+    const value = line.slice(separator + 1).trim();
+    if (separator > 0 && value && value !== "undefined") {
+      flags.push(`--${line.slice(0, separator)}=${value}`);
+    }
+  }
+  return flags.length > 0 ? flags : undefined;
+}
+
 // npm skips an optional dependency it cannot download, with no error, and npx
 // then reuses that install on every start. This happens when a session starts
 // in the minutes after a release, before npm serves the platform package.
@@ -45,6 +70,8 @@ function npmCommand() {
 // this one, once npm serves it) works without the user deleting a cache.
 function repairNpxInstall(installFolder) {
   const npm = npmCommand();
+  const registries = registryFlags(npm);
+  if (!registries) return undefined;
   // stdout goes to stderr: `skill-studio mcp` speaks MCP on stdout.
   const result = spawnSync(
     npm.command,
@@ -58,6 +85,7 @@ function repairNpxInstall(installFolder) {
       // npm caches a package's version list for minutes; a list cached
       // before the release would not have this version.
       "--prefer-online",
+      ...registries,
       `${platformPackage}@${pinnedVersion}`,
     ],
     { cwd: installFolder, stdio: ["ignore", 2, 2], timeout: 120_000 },

@@ -279,11 +279,19 @@ for _ in $(seq 50); do
 done
 registry="http://127.0.0.1:$(cat "$work/registry.port")/"
 
+# The registries are set in the .npmrc of the project npx starts from, as a
+# company mirror would be. npx passes `registry` on to the launcher but not
+# `@skill-studio:registry`, and the user .npmrc points that scope at a dead
+# registry. A repair that loses the project's choice fails instead of passing.
+mkdir -p "$work/project"
+printf 'registry=%s\n@skill-studio:registry=%s\n' "$registry" "$registry" > "$work/project/.npmrc"
+echo "@skill-studio:registry=http://127.0.0.1:9/" > "$work/dead-registry.npmrc"
 npx_start() {
   local initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearse-npm","version":"0"}}}'
   { echo "$initialize"; sleep 2; } |
-    env -u NPM_CONFIG_REGISTRY npm_config_registry="$registry" npm_config_prefix="$work/npx-prefix" \
-      npx -y "skill-studio@$version" mcp 2> "$work/npx.stderr"
+    (cd "$work/project" &&
+      env -u NPM_CONFIG_REGISTRY -u npm_config_registry npm_config_userconfig="$work/dead-registry.npmrc" \
+        npm_config_prefix="$work/npx-prefix" npx -y "skill-studio@$version" mcp 2> "$work/npx.stderr")
 }
 
 set +e
