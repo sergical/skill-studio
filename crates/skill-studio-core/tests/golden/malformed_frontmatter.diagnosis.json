@@ -68,6 +68,70 @@
       },
       {
         "source": "manual",
+        "name": "no-description",
+        "description": null,
+        "deployments": [
+          {
+            "id": "dep:v1/global/claude-code/per-harness/no-description/-/%24HOME%2F.claude%2Fskills%2Fno-description",
+            "root": {
+              "scope": {
+                "scope": "global"
+              },
+              "kind": {
+                "kind": "harness",
+                "harness": "claude-code"
+              }
+            },
+            "harness": "claude-code",
+            "path": "$HOME/.claude/skills/no-description",
+            "destination": "per_harness",
+            "backing": "independent",
+            "mutability": "read_only",
+            "link_target": null,
+            "shared_via_whole_dir_link": false,
+            "is_symlink": false,
+            "resolved_path": null,
+            "symlink_is_broken": false,
+            "symlink_error": null,
+            "owner_kind": "manual",
+            "owner_id": null,
+            "content_fingerprint": "sha256:992cbfb7dd0f8d318e8ced3f840f46f6ec79d2ffaa24172ba2c1d626c93edd20",
+            "disabled_by": null,
+            "disabled_readers": [],
+            "spec_violations": [
+              "name \"another-name\" does not match its directory name \"no-description\"",
+              "missing required frontmatter field: description"
+            ],
+            "plugin": null,
+            "frontmatter": {
+              "name": "another-name",
+              "description": null,
+              "license": null,
+              "compatibility": null,
+              "metadata": null,
+              "allowed-tools": null,
+              "disable-model-invocation": null,
+              "user-invocable": null
+            },
+            "frontmatter_fields": {
+              "name": "another-name"
+            },
+            "has_spec": false,
+            "folder_bytes": 33,
+            "file_count": 1,
+            "skill_md_tokens": 9,
+            "description_tokens": 4,
+            "content_hash": "992cbfb7dd0f8d318e8ced3f840f46f6ec79d2ffaa24172ba2c1d626c93edd20",
+            "modified_at": "-",
+            "folder_truncated": false,
+            "in_git_repo": false,
+            "studio_disabled": false,
+            "source_kind": "manual"
+          }
+        ]
+      },
+      {
+        "source": "manual",
         "name": "zeta-bad",
         "description": null,
         "deployments": [
@@ -131,10 +195,20 @@
   "issues": [
     {
       "kind": "spec_violation",
+      "severity": "error",
+      "skill": "no-description",
+      "deployment_id": "dep:v1/global/claude-code/per-harness/no-description/-/%24HOME%2F.claude%2Fskills%2Fno-description",
+      "message": "missing required frontmatter field: description",
+      "next_action": {
+        "action": "none"
+      }
+    },
+    {
+      "kind": "spec_violation",
       "severity": "warning",
-      "skill": "UpperCase",
-      "deployment_id": "dep:v1/global/claude-code/per-harness/UpperCase/-/%24HOME%2F.claude%2Fskills%2FUpperCase",
-      "message": "name \"UpperCase\" must be 1-64 lowercase a-z0-9 characters and hyphens, with no leading, trailing, or consecutive hyphens",
+      "skill": "no-description",
+      "deployment_id": "dep:v1/global/claude-code/per-harness/no-description/-/%24HOME%2F.claude%2Fskills%2Fno-description",
+      "message": "name \"another-name\" does not match its directory name \"no-description\"",
       "next_action": {
         "action": "none"
       }
@@ -156,6 +230,16 @@
       "skill": "zeta-bad",
       "deployment_id": "dep:v1/global/claude-code/per-harness/zeta-bad/-/%24HOME%2F.claude%2Fskills%2Fzeta-bad",
       "message": "invalid YAML frontmatter at line 3, column 22: mapping values are not allowed in this context (unquoted colon in a value)",
+      "next_action": {
+        "action": "none"
+      }
+    },
+    {
+      "kind": "spec_violation",
+      "severity": "off",
+      "skill": "UpperCase",
+      "deployment_id": "dep:v1/global/claude-code/per-harness/UpperCase/-/%24HOME%2F.claude%2Fskills%2FUpperCase",
+      "message": "name \"UpperCase\" must be 1-64 lowercase a-z0-9 characters and hyphens, with no leading, trailing, or consecutive hyphens",
       "next_action": {
         "action": "none"
       }
