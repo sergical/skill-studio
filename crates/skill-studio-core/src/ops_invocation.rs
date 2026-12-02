@@ -183,34 +183,36 @@ pub fn invocation(
             }
             let mut ids = Vec::new();
             for (dir, d, writes) in edits {
-                if writes.is_empty() {
+                let Some(((primary, _, primary_text), secondary)) = writes.split_first() else {
                     continue;
-                }
-                // Undo owns only the location this edit replaces. A newly created
-                // agents folder is removed as a unit when its contents still match.
-                let agents_dir = dir.join("agents");
-                let undo_path = match writes.as_slice() {
-                    [(path, _, _)]
-                        if path.parent() == Some(&agents_dir)
-                            && fs.symlink_metadata(&agents_dir).is_err_and(|error| {
-                                error.kind() == std::io::ErrorKind::NotFound
-                            }) =>
-                    {
-                        agents_dir.clone()
-                    }
-                    [(path, _, _)] => path.clone(),
-                    _ => dir.clone(),
                 };
+                let paths: Vec<_> = writes.iter().map(|(path, _, _)| path.clone()).collect();
                 let id = rt.ports.ids.next_event_id();
-                let manifest = session.store.backup_paths(
-                    &session.guard,
-                    &id,
-                    std::slice::from_ref(&undo_path),
-                )?;
+                let manifest = session.store.backup_paths(&session.guard, &id, &paths)?;
                 let fingerprint = manifest
                     .entries
-                    .first()
-                    .and_then(|e| e.fingerprint.as_ref());
+                    .iter()
+                    .find(|entry| entry.original == *primary)
+                    .and_then(|entry| entry.fingerprint.as_ref());
+                // The inverse guards the bytes we intend to publish. A concurrent edit
+                // after the write must never become part of the expected Undo state.
+                let post: Vec<_> = secondary
+                    .iter()
+                    .map(|(path, _, text)| {
+                        (
+                            path.clone(),
+                            Ok(Some(crate::events::file_fingerprint(text.as_bytes()))),
+                        )
+                    })
+                    .collect();
+                let inverse = crate::events::with_secondary_post(
+                    crate::events::restore_backup_inverse(
+                        primary,
+                        fingerprint,
+                        Some(&crate::events::file_fingerprint(primary_text.as_bytes())),
+                    ),
+                    &post,
+                );
                 session.store.record(
                     &session.guard,
                     &id,
@@ -223,11 +225,7 @@ pub fn invocation(
                         scope: None,
                         project_path: None,
                         payload: serde_json::json!({"deployment_id":d.id, "policy":policy}),
-                        inverse: Some(crate::events::restore_backup_inverse(
-                            &undo_path,
-                            fingerprint,
-                            None,
-                        )),
+                        inverse: Some(inverse),
                         backup_dir: Some(manifest.backup_dir),
                     },
                 )?;
@@ -247,6 +245,7 @@ pub fn invocation(
                     dir.clone(),
                     Vec::new(),
                 )?;
+                let agents_dir = dir.join("agents");
                 if writes
                     .iter()
                     .any(|(path, _, _)| path.parent() == Some(&agents_dir))
@@ -268,12 +267,11 @@ pub fn invocation(
                     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
                 }
                 plan.finish(PlanStatus::Done)?;
-                let post = crate::events::fingerprint_path(fs, &undo_path)?;
                 session.store.finish(
                     &session.guard,
                     &id,
                     crate::events::EventStatus::Done,
-                    post,
+                    None,
                 )?;
                 ids.push(id);
             }

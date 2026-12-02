@@ -77,7 +77,17 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
         assert!(yaml.contains("  other: true # keep\n"));
         assert!(yaml.contains("  display_name: 'Gamma' # keep\n"));
     }
+    let history = || headless::cli(home.path(), &["events"])["data"].clone();
+    let backups = || {
+        std::fs::read_dir(home.path().join(".skill-studio/history/backups"))
+            .unwrap()
+            .count()
+    };
+    let recorded = history();
+    let saved = backups();
     let repeated = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(history(), recorded);
+    assert_eq!(backups(), saved);
     assert_eq!(repeated["status"], "ok", "{repeated}");
     assert_eq!(repeated["data"]["event_ids"], json!([]));
     for id in result["data"]["event_ids"].as_array().unwrap() {
@@ -111,10 +121,16 @@ fn undo_of_a_sidecar_only_change_keeps_a_later_edit_to_the_skill() {
     assert!(dir.join("agents/openai.yaml").is_file());
     let edited = format!("{manual}New instructions.\n");
     std::fs::write(&md, &edited).unwrap();
+    let sibling = dir.join("agents/notes.txt");
+    std::fs::write(&sibling, "notes from the editor").unwrap();
     let undo = headless::cli(home.path(), &["restore", "--event-id", event]);
     assert_eq!(undo["status"], "ok", "{undo}");
     assert_eq!(std::fs::read_to_string(md).unwrap(), edited);
-    assert!(!dir.join("agents").exists());
+    assert!(!dir.join("agents/openai.yaml").exists());
+    assert_eq!(
+        std::fs::read_to_string(sibling).unwrap(),
+        "notes from the editor"
+    );
 }
 
 #[test]
