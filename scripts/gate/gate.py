@@ -423,7 +423,7 @@ def patch_bump(before, after):
 def capture_contract(spec):
     env = os.environ | spec.get('env', {})
     if spec['kind'] == 'files':
-        return {p: json.loads(Path(p).read_text()) for p in sorted(git('ls-files', spec['glob']).splitlines())}
+        return {p.as_posix(): json.loads(p.read_text()) for p in sorted(Path('.').glob(spec['glob']))}
     if spec['kind'] == 'cli':
         result, pending = {}, [[]] + spec.get('extra_commands', [])
         while pending:
