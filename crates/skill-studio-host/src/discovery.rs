@@ -410,7 +410,7 @@ fn transcript_cwds(root: &Path) -> Vec<PathBuf> {
         LazyLock::new(Default::default);
     let mut headers = ROOTS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(root)
         .unwrap_or_default();
     let result = transcript_cwds_within(
@@ -419,7 +419,9 @@ fn transcript_cwds(root: &Path) -> Vec<PathBuf> {
         &mut headers,
         cwd_from_transcript,
     );
-    let mut roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut roots = ROOTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if roots.len() >= 8 {
         roots.clear();
     }
