@@ -862,6 +862,21 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Merge upstream changes into the fork and return paths to resolve. Returns the Activity event for Undo.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn pull_upstream(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::PullUpstream, true, &context, |rt, ctx| {
+            skill_studio_core::ops_fork::pull_upstream(rt, ctx, &req)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]

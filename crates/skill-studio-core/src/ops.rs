@@ -165,6 +165,8 @@ pub enum Operation {
     PackRestore,
     /// Detach a global skill and save its upstream merge base.
     Fork,
+    /// Merge upstream changes into the fork and return paths to resolve.
+    PullUpstream,
     /// Install the skills of one pack.
     PackAdd,
     /// Update the skills of one pack or every pack.
@@ -8976,6 +8978,7 @@ mod tests {
                     Operation::PackList => "pack_list",
                     Operation::PackRestore => "pack_restore",
                     Operation::Fork => "fork",
+                    Operation::PullUpstream => "pull_upstream",
                     Operation::PackShow => "pack_show",
                     Operation::PackAdd => "pack_add",
                     Operation::PackUpdate => "pack_update",

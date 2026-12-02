@@ -1164,6 +1164,7 @@ const READ_TOOLS: &[&str] = &[
     "recovery_list",
 ];
 const WRITE_TOOLS: &[&str] = &[
+    "pull_upstream",
     "fork",
     "invocation",
     "apply_frontmatter_repair",
