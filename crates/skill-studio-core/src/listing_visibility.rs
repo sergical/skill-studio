@@ -644,6 +644,23 @@ struct RecordedListing {
 }
 
 impl RecordedListing {
+    fn from_home(&self, rt: &Runtime) -> bool {
+        let home = &rt.scope.home;
+        if let Some(cwd) = &self.cwd {
+            return cwd == &home.lexical || cwd == &home.canonical;
+        }
+        let folder = self
+            .session
+            .transcript
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|f| f.to_str());
+        folder.is_some_and(|folder| {
+            folder == claude_project_slug(&home.lexical)
+                || folder == claude_project_slug(&home.canonical)
+        })
+    }
+
     fn project_scope(&self, rt: &Runtime) -> Option<RootScope> {
         let folder = self.session.transcript.parent()?.file_name()?.to_str()?;
         rt.scope
@@ -903,6 +920,11 @@ struct ClaudeEntries {
     listed: Vec<ListingEntry>,
     hidden: Vec<ListingEntry>,
     unscanned_count: usize,
+    unclassified_count: usize,
+}
+
+fn unclassified_note(count: usize) -> String {
+    format!("Skipped {count} recorded entries from an unconfigured project whose names could be local to that project. Add the project to distinguish its skills from bundled entries.")
 }
 
 fn claude_entries(
@@ -942,6 +964,15 @@ fn claude_entries(
     // they are not this scope's entries. Names that only match a skill in
     // some other project (a built-in command, say) stay.
     let recording_scope = recorded.and_then(|r| r.project_scope(rt));
+    let unknown_project = matches!(scope, RootScope::Global)
+        && recording_scope.is_none()
+        && recorded.is_some_and(|r| !r.from_home(rt));
+    let home_names: BTreeSet<&str> = history
+        .iter()
+        .filter(|r| unknown_project && r.from_home(rt))
+        .flat_map(|r| r.lines.iter().map(|(name, _, _)| name.as_str()))
+        .collect();
+    let mut unclassified_count = 0;
     let other_project_names: BTreeSet<String> = inventory
         .skills
         .iter()
@@ -999,6 +1030,16 @@ fn claude_entries(
                         observed_description_chars: None,
                         invocation_mismatch: None,
                     });
+                    continue;
+                }
+                // A transcript contains names, not source paths. The synced
+                // namespace and names observed at home can be attributed globally
+                // without scanning a project outside the user's selected scope.
+                if unknown_project
+                    && !name.starts_with("anthropic-skills:")
+                    && !home_names.contains(name.as_str())
+                {
+                    unclassified_count += 1;
                     continue;
                 }
                 unscanned.insert(name.clone(), seen.get(name).cloned().unwrap_or_default());
@@ -1095,6 +1136,7 @@ fn claude_entries(
         listed: entries,
         hidden,
         unscanned_count: unscanned.len(),
+        unclassified_count,
     })
 }
 
@@ -1128,6 +1170,8 @@ pub(crate) fn claude_listing_cost(
     )?;
     let coverage_note = if history.is_empty() {
         Some("No recorded Claude Code listing was found. This count omits synced and bundled entries.".into())
+    } else if plan.unclassified_count > 0 {
+        Some(unclassified_note(plan.unclassified_count))
     } else if plan.listed.iter().zip(&plan.lines).any(|(entry, line)| {
         !entry.scanned
             && line.name_width == line.full_width
@@ -1172,6 +1216,7 @@ fn claude_listing(
         listed: mut entries,
         mut hidden,
         unscanned_count,
+        unclassified_count,
     } = claude_entries(
         rt,
         inventory,
@@ -1209,6 +1254,9 @@ fn claude_listing(
         "Claude Code drops descriptions of the least-used skills first: uses in ~/.claude.json skillUsage, halved every 7 days, never below 10%.".to_string(),
         "Skills with the same score keep listing order. The order comes from the last recorded session; skills it did not list are placed by name, which is inferred.".to_string(),
     ];
+    if unclassified_count > 0 {
+        notes.push(unclassified_note(unclassified_count));
+    }
     if unscanned_count > 0 {
         notes.push(format!(
             "{unscanned_count} entries that Skill Studio does not scan (bundled skills, plugin commands, MCP prompts) are sized from the last 20 recorded sessions. One never seen with a description stays a name."

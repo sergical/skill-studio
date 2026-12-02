@@ -226,7 +226,15 @@ fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
         lines.push(format!("- {name}: {}", "x".repeat(750)));
         names.push(name);
     }
-    let recorded = serde_json::json!({"type":"attachment","attachment":{
+    let project = home.join("work");
+    write(
+        home,
+        "work/.claude/skills/private-review/SKILL.md",
+        "---\nname: private-review\ndescription: Project only\n---\n",
+    );
+    names.push("private-review".into());
+    lines.push("- private-review: Project only".into());
+    let recorded = serde_json::json!({"type":"attachment","cwd":project,"attachment":{
         "type":"skill_listing","isInitial":true,"names":names, "content":lines.join("\n")
     }});
     write(
@@ -245,6 +253,10 @@ fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
         .unwrap()
         .contains("claude-opus-5-5"));
     assert_eq!(claude["listed_skills"], 13);
+    assert!(claude["coverage_note"]
+        .as_str()
+        .unwrap()
+        .contains("unconfigured project"));
     assert_eq!(claude["top_skills"][0]["name"], "anthropic-skills:docs-00");
     assert!(claude["estimated_tokens_chars_div_4"].as_u64().unwrap() < 3000);
     assert!(claude["estimated_model_tokens"].as_u64().unwrap() > 3000);
