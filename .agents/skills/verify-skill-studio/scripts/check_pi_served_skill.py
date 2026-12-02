@@ -36,12 +36,14 @@ def main():
     records = [json.loads(line) for line in args.recording.read_text().splitlines() if line.strip()]
     output = loads(records)
     if args.check:
-        approval = next(i for i, row in enumerate(records) if row.get("customType") == "mcp-ext:skill-approvals")
-        first_result = next(i for i, row in enumerate(records) if row.get("message", {}).get("role") == "toolResult")
-        assert first_result < approval and not loads(records[:first_result + 1]), "browsing counted as a load"
-        assert not loads(records[:approval + 1]), "approval without a successful result counted as a load"
-        assert output == [{"server": "fixture", "uri": "catalog://fixture/served-check/SKILL.md",
-                           "name": "served-check"}], output
+        browse = next((i for i, row in enumerate(records) if row.get("message", {}).get("role") == "toolResult"), None)
+        approval = next((i for i, row in enumerate(records) if row.get("customType") == "mcp-ext:skill-approvals"), None)
+        if browse is None or approval is None or browse >= approval:
+            raise SystemExit("Expected a browse result followed by an approval")
+        if loads(records[:approval + 1]):
+            raise SystemExit("Browsing or approval alone counted as a load")
+        if output != [{"server": "fixture", "uri": "catalog://fixture/served-check/SKILL.md", "name": "served-check"}]:
+            raise SystemExit(f"Expected exactly one confirmed served-check load, got {output!r}")
     print(json.dumps(output))
 
 

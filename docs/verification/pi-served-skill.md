@@ -13,7 +13,7 @@ checking both the named server and the selected URI.
 
 The excerpt keeps the real tool-call IDs, result details, approval fingerprint
 and assistant reply. It omits project and cache paths, prompts, model accounting
-and session metadata. The tool-call ID joins an assistant's `load` request to
+and unrelated session metadata. The tool-call ID joins an assistant's `load` request to
 its successful result. The saved server and URI identify what was loaded.
 Approval is written before the extension reads and verifies the body.
 

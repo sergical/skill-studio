@@ -38,7 +38,7 @@ printed loopback URL. Point `HOME`, `PI_CODING_AGENT_DIR` and pi's
    and follow the skill's instruction. Check the named server and URI in
    the approval dialog, then approve. The fixture should receive one
    `resources/read` and pi should answer “fixture loaded”.
-3. Run `scripts/check_pi_served_skill.py` with Python and the path to the
-   session JSONL. Keep the raw recording in the verify run's evidence
+3. Run `python3 .agents/skills/verify-skill-studio/scripts/check_pi_served_skill.py
+   --check <session.jsonl>` on the recording of these two turns. Keep the raw recording in the verify run's evidence
    folder before cleanup. The [recording notes](../../../../docs/verification/pi-served-skill.md)
    show how to replay the sanitized example.
