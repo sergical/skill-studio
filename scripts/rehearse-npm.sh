@@ -283,13 +283,17 @@ registry="http://127.0.0.1:$(cat "$work/registry.port")/"
 # company mirror would be. npx passes `registry` on to the launcher but not
 # `@skill-studio:registry`, and the user .npmrc points that scope at a dead
 # registry. A repair that loses the project's choice fails instead of passing.
-mkdir -p "$work/project"
+# npx starts in a workspace package folder of that project, where
+# `npm config get` refuses to run without the project root.
+mkdir -p "$work/project/packages/app"
 printf 'registry=%s\n@skill-studio:registry=%s\n' "$registry" "$registry" > "$work/project/.npmrc"
+echo '{"name":"project","private":true,"workspaces":["packages/*"]}' > "$work/project/package.json"
+echo '{"name":"app","version":"0.0.0"}' > "$work/project/packages/app/package.json"
 echo "@skill-studio:registry=http://127.0.0.1:9/" > "$work/dead-registry.npmrc"
 npx_start() {
   local initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearse-npm","version":"0"}}}'
   { echo "$initialize"; sleep 2; } |
-    (cd "$work/project" &&
+    (cd "$work/project/packages/app" &&
       env -u NPM_CONFIG_REGISTRY -u npm_config_registry npm_config_userconfig="$work/dead-registry.npmrc" \
         npm_config_prefix="$work/npx-prefix" npx -y "skill-studio@$version" mcp 2> "$work/npx.stderr")
 }

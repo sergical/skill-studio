@@ -41,16 +41,24 @@ function npmCommand() {
 // npm run in the npx folder reads only the user and global .npmrc, not the
 // .npmrc of the project npx started from, and npx passes on `registry` but not
 // `@skill-studio:registry`. Read both as npm sees them here, so a project that
-// sends npm through its own mirror keeps that mirror.
+// sends npm through its own mirror keeps that mirror. `npm config get` refuses
+// to run in an npm workspace folder, so it reads from the project root npx
+// chose (npm_config_local_prefix).
 // Returns undefined when npm cannot say, and the repair then does not run.
 function registryFlags(npm) {
   const scopeRegistry = `${platformPackage.split("/")[0]}:registry`;
-  const result = spawnSync(npm.command, [...npm.args, "config", "get", "registry", scopeRegistry], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", 2],
-    timeout: 30_000,
-  });
+  const projectRoot = process.env.npm_config_local_prefix;
+  const prefix = projectRoot ? ["--prefix", projectRoot] : [];
+  const result = spawnSync(
+    npm.command,
+    [...npm.args, "config", "get", ...prefix, "registry", scopeRegistry],
+    {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", 2],
+      timeout: 30_000,
+    },
+  );
   if (result.status !== 0) return undefined;
   const flags = [];
   for (const line of result.stdout.split("\n")) {
