@@ -57,7 +57,7 @@ impl Invocation {
         poll_fn(|cx| self.span.enter(|| future.as_mut().poll(cx))).await
     }
 
-    /// Report elapsed time and outcome for a registered operation and name.
+    /// Only registered names may leave the process.
     pub fn finish(&self, op: &'static str, name: &str, ok: bool) {
         let Some(client) = Hub::current().client() else {
             return;
@@ -89,14 +89,14 @@ impl Invocation {
         send_timing(&client, name, op, self.span, elapsed, tags, None);
     }
 
-    /// Report the byte count of a complete MCP tool result.
+    /// Measure the encoded response without retaining any of its contents.
     pub fn answer_bytes(&self, tool: &str, bytes: u64) {
         self.span.enter(|| {
             metrics::distribution("skill_studio.mcp.answer_bytes", bytes as f64)
                 .unit(Unit::Byte)
                 .attribute("tool", tool.to_owned())
                 .attribute("surface", "mcp")
-                .capture()
+                .capture();
         });
     }
 }
