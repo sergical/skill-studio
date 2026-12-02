@@ -101,3 +101,68 @@ Measured on 2026-11-19, Apple M3 Max, debug builds, idle machine, 5 runs,
 medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 `pack update` 8.4 s (5 calls); with #690, 5.5 s (1 call) and 2.7 s (1 call).
 `park` and `unpark` take 0.45 s and 0.12 s and run no `npx`.
+
+## Cleanup flows
+
+`tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
+Remove, Turn off for one agent (check and confirm), Split, Fix on a header
+with an unquoted `: `, and Set invocation (check and set). Each step that
+changes files except Fix is followed by its Undo (`restore` in the CLI,
+`restore_event` in MCP), and the Undo is measured as its own step. The run
+stops if Fix repairs nothing. It drives the built
+CLI and one `skill-studio mcp` process per run (kept open, as an agent keeps
+it), with the real `npx skills@1.8.1` and the local pack, `npx` wrapper and
+clean environment of `tools/perf-writes.py`. Each run uses a new temporary
+home with 388 skills: 378 hand-made filler skills (240 in `.agents/skills`,
+90 in `.claude/skills`, 48 in `.codex/skills`), 2 with broken YAML for Fix,
+and 8 pack skills added with `pack add` and tracked. 378 is the middle
+fixture of `perf:baseline`, between a new user's 20 skills and the owner's
+529, and large enough that the scan each command runs shows in its time. The
+CLI steps use 4 pack skills and the MCP steps the other 4.
+
+For each step it records:
+
+- **Deterministic metrics**, the same on every run: `npx` calls (the
+  wrapper's log), journal events written (rows added to the home's
+  `events.sqlite3`), and answer bytes. Answer bytes are the CLI's raw `--json`
+  stdout, and for MCP the whole `tools/call` response line the server writes
+  (without its newline). Before counting, the temp home path (also
+  percent-encoded, as in deployment ids) becomes `/Users/someone`, the pack
+  URL gets port 65535, and timestamps become one fixed time, so the size does
+  not depend on the temp path, the server port or the clock; the run stops if
+  an answer still names the temp folder. Ids keep their real, fixed width.
+  Request ids start at 100, so they add the same bytes to every answer. Answer bytes are the token proxy: the summary shows bytes / 4 next
+  to them, labelled as an estimate.
+- **Timings**: wall time per step, median and p95 over the runs (`--runs`,
+  default 5). They include process start for the CLI, not for MCP.
+
+Run it from the repository root:
+
+```bash
+cargo build --workspace --all-features --bins
+python3 tools/perf-flows.py --cli target/debug/skill-studio --label "$(git rev-parse --short HEAD)" --check
+```
+
+It writes `target/perf-flows/flows.json` and `flows.md` (`--out` moves
+them). A run of 5 takes about 3 minutes on an Apple M3 Max with debug builds.
+
+- `--check` exits 1 when any deterministic metric is higher than
+  [`flows-baseline.json`](flows-baseline.json), and names the metric, the old
+  and the new value. It also fails when a baseline metric was not measured
+  (a step renamed or dropped). A metric the baseline lacks is listed and not
+  checked. A lower value passes; update the baseline to keep the gain.
+- `--compare <earlier flows.json>` prints each step's median and p95 before
+  and now, with the change. Timings never fail a run: they move with machine load (the
+  committed baseline's run had a load average near 100 from other builds).
+- `--from-results <flows.json>` checks or compares a saved result without
+  measuring again.
+- `--update-baseline` rewrites `flows-baseline.json` from this run (not
+  together with `--check`). Do it
+  only in a PR that says why each metric went up (a new field an agent needs,
+  one more journal event an Undo needs). A metric that went down may be
+  updated without a reason. When a step is added, its metrics join the
+  baseline the same way.
+
+When runs disagree on a deterministic metric, the result keeps the highest
+value and lists every value under `varies`; the Markdown summary names them.
+Find the cause before updating the baseline.
