@@ -373,11 +373,18 @@ function atRegisteredFolders(item: InstalledSkill): InstalledSkill {
   };
 }
 
+/** Harness skills that exist for one e2e test and are not on the launch Mac. `release-notes-draft`
+ * (#823) tests Fix's frontmatter repair; on the launch Mac it would add a fourth warning and a
+ * name-only skill that the park cannot clear, which no scene shows. */
+const E2E_ONLY = new Set(["release-notes-draft"]);
+
 export function buildLaunchSnapshot(): SkillSnapshot {
   const harness = buildHarnessSnapshot();
   const base = {
     ...harness,
-    skills: harness.skills.filter((item) => !item.parked).map(atRegisteredFolders),
+    skills: harness.skills
+      .filter((item) => !item.parked && !E2E_ONLY.has(item.name))
+      .map(atRegisteredFolders),
   };
   const taken = new Set(base.skills.map((item) => item.name));
   const names = [...new Set([...SINGLE_NAMES, ...FAMILY_NAMES])]
