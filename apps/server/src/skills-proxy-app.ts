@@ -279,7 +279,7 @@ interface CreateSkillsProxyAppOptions {
   /** Schedules work past the response, e.g. Workers' `ExecutionContext.waitUntil` -
    * when absent, the cache write is awaited inline instead. */
   waitUntil?: (promise: Promise<unknown>) => void;
-  /** Receives a skills.sh network failure, a skills.sh 5xx or non-JSON answer (`kind: "upstream"`),
+  /** Receives a skills.sh network failure, an upstream 401, 429, 5xx or non-JSON answer (`kind: "upstream"`),
    *  or a route that threw (`kind: "unhandled"`). Absent in the Node dev server; the Worker forwards it to Sentry. */
   reportServerError?: (cause: unknown, context: { kind: "upstream" | "unhandled" }) => void;
   observeProxyRequest?: (request: ProxyRequestTiming) => void;

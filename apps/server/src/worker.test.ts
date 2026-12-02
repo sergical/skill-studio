@@ -142,6 +142,15 @@ describe("Worker tracing", () => {
     expect(payload).not.toContain(API_KEY);
   });
 
+  it("keeps a local quota refusal out of upstream error reports", async () => {
+    const { response, payload } = await callWorker({
+      env: { RATE_LIMITER: { limit: async () => ({ success: false }) } },
+    });
+    expect(response.status).toBe(429);
+    expect(upstreamCalls).toHaveLength(0);
+    expect(payload).not.toContain('"type":"event"');
+  });
+
   it("keeps the caller's details and the skills.sh key out of the error a 5xx upstream reports", async () => {
     upstreamStatus = 503;
     const { payload } = await callWorker();
