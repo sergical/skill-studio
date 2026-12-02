@@ -631,7 +631,7 @@ impl PackTarget {
 
 /// `word` as one shell word: as is when it holds only safe characters, else
 /// in single quotes. The install lines are meant to be pasted into a shell.
-fn shell_word(word: &str) -> String {
+pub(crate) fn shell_word(word: &str) -> String {
     let safe = !word.is_empty()
         && word
             .chars()
@@ -644,7 +644,7 @@ fn shell_word(word: &str) -> String {
 }
 
 /// `npx skills add <source> --skill a --skill b`, for every skill at once.
-fn install_line(source: &str, skills: &[String]) -> String {
+pub(crate) fn install_line(source: &str, skills: &[String]) -> String {
     let mut line = format!("npx skills add {}", shell_word(source));
     for skill in skills {
         line.push_str(" --skill ");

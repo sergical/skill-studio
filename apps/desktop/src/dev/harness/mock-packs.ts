@@ -115,6 +115,12 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
   const list = [...packs.values()].sort((a, b) => a.source.localeCompare(b.source));
   for (const pack of list) {
     const installed = new Set(pack.skills.map((s) => s.name));
+    if (pack.kind === "skills_sh") {
+      pack.install_command = `npx skills add ${pack.source}${[...installed]
+        .sort()
+        .map((name) => ` --skill ${name}`)
+        .join("")}`;
+    }
     pack.edited_count = pack.skills.filter((s) => s.edited).length;
     pack.behind_count = pack.skills.filter((s) => s.behind).length;
     if (remote) {

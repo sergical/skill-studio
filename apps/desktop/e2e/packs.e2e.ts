@@ -89,6 +89,26 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
   await expect.poll(() => page.locator("html").getAttribute("data-copied")).toBe(command);
 });
 
+test("copy an installed pack's install command", async ({ page }) => {
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.packCommand = text;
+        },
+      },
+    }),
+  );
+  const row = packRow(page, "vitest-dev/vitest");
+  await row.hover();
+  await row.getByRole("button", { name: "Copy install command" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-pack-command",
+    "npx skills add vitest-dev/vitest --skill test-flake-hunt",
+  );
+});
+
 /** The opacity the element shows on screen: its own times every ancestor's. */
 function shownOpacity(locator: Locator) {
   return locator.evaluate((element) => {

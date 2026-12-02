@@ -89,7 +89,7 @@ pub async fn pack_list(
 ) -> Result<PackReport, String> {
     crate::timing_log::time_core_command_blocking(&app, trace, "pack_list", move || {
         run_pack_op(Operation::PackList, request.remote, |rt, ctx, remote| {
-            ops::pack_list(rt, ctx, &request, remote)
+            skill_studio_core::pack::pack_list_with_commands(rt, ctx, &request, remote, true)
         })
     })
     .await
