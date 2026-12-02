@@ -5650,10 +5650,13 @@ fn restore_event_body(
     if !saved_dotagents.inverse.is_null() {
         restore_inverse["dotagents_saved_entries"] = saved_dotagents.inverse;
     }
-    let fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
+    let mut fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
     if let Some(owner) = &fork_owner {
         restore_inverse["fork_owner"] = owner.mirror();
     }
+    let pinned_commit = fork_owner
+        .as_mut()
+        .map_or(Ok(None), |owner| owner.prepare_pin(rt, ctx))?;
     let displaced_inverse = restore_inverse.clone();
     let mut attempt_inverse = inverse.clone();
     if let Some(edits) = attempt_inverse["registry_undo"].as_array_mut() {
@@ -5726,7 +5729,7 @@ fn restore_event_body(
             .clone()
             .ok_or_else(|| CoreError::new(ErrorCode::Io, "restore retry has no inverse"))?;
     }
-    let draft = crate::events::EventDraft {
+    let mut draft = crate::events::EventDraft {
         kind: crate::events::EventKind::Restore,
         skill: target.skill.clone(),
         harness: target.harness.clone(),
@@ -5749,6 +5752,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(pin) = &pinned_commit {
+        draft.payload["pinned_commit"] = serde_json::json!(pin);
+    }
     session.store.record(&session.guard, &restore_id, &draft)?;
 
     // Every fallible, non-mutating step runs before the claim below: a
@@ -6138,6 +6144,7 @@ fn restore_event_body(
     ));
     Ok(RestoreOutcome {
         restore_event_id: restore_id,
+        pinned_commit,
         reverted_event_id: target.id,
         restored_paths: std::iter::once(path).chain(write_back).collect(),
     })

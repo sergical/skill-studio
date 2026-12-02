@@ -296,7 +296,9 @@ dotagents adds the skill to its exclusions. Fork checks the manifest and lock
 before it reports success. Un-fork adds a named declaration with the saved
 source and pin. Later changes to the wildcard's pin affect its other skills.
 Activity Undo asks the owner CLI to reinstall the same revision. If the original
-branch or tag moved, Undo pins the install to the saved commit. It then puts
+branch or tag moved, Undo compares the skill's own Git tree. If that tree changed,
+Undo pins the install to the saved commit and reports the pin in Activity and the
+CLI/MCP result. An unrelated upstream change keeps the original branch or tag. It then puts
 back the local edits. The owner needs access to its source to reinstall.
 
 "Pull upstream" never merges automatically: it compares the skill's

@@ -75,6 +75,7 @@ pub struct ForkRecord {
 
 /// The installed version of a Git folder. Dotagents records the commit directly.
 /// The skills CLI records the installed folder's hash and last-update time.
+#[derive(Clone, Copy)]
 pub enum ForkRevision<'a> {
     /// A full Git object id already recorded for this install.
     Commit(&'a str),
@@ -93,6 +94,8 @@ pub enum ForkRevision<'a> {
 
 /// A plain skill tree at an exact upstream commit, including binary files and executable modes.
 pub struct ForkTree {
+    /// Git object ID for the skill directory.
+    pub tree_id: String,
     /// The resolved Git commit.
     pub commit: String,
     /// Files relative to the skill folder.
@@ -100,7 +103,15 @@ pub struct ForkTree {
 }
 
 /// Reads an exact Git tree using the user's existing Git credentials.
-pub trait ForkRemote {
+pub trait ForkRemote: Send + Sync {
+    /// Read the tree ID of a skill directory without checking out file contents.
+    fn tree_at(
+        &self,
+        url: &str,
+        path: &str,
+        revision: &str,
+        cancel: &dyn CancelToken,
+    ) -> Result<String, CoreError>;
     /// Read the committed contents of one upstream skill directory.
     fn fetch_dir(
         &self,
@@ -436,8 +447,7 @@ fn fork_selected(
         None,
         Some(&value)
     )]);
-    inverse["fork_owner"] =
-        serde_json::json!({"restore_managed":true,"record":record,"links":links});
+    inverse["fork_owner"] = serde_json::json!({"restore_managed":true,"record":record,"links":links,"base_tree":tree.tree_id});
     store.record(
         guard,
         &id,
@@ -493,6 +503,11 @@ fn fork_selected(
                 }
             }
             ops_install::write_registry_document(guard, fs, home, current)?;
+            store.patch_payload(
+                guard,
+                &id,
+                serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+            )?;
             return Err(error);
         }
         let base_post = crate::events::fingerprint_path(fs, &base);
@@ -715,6 +730,8 @@ impl ForkRecord {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ForkOwnerUndo {
     restore_managed: bool,
+    #[serde(default)]
+    base_tree: Option<String>,
     record: ForkRecord,
     links: Vec<(PathBuf, PathBuf)>,
 }
@@ -734,22 +751,21 @@ impl ForkOwnerUndo {
             .transpose()
     }
     pub(crate) fn mirror(&self) -> serde_json::Value {
-        serde_json::json!({"restore_managed":!self.restore_managed,"record":self.record,"links":self.links})
+        serde_json::json!({"restore_managed":!self.restore_managed,"record":self.record,"links":self.links,"base_tree":self.base_tree})
     }
-    pub(crate) fn apply(
-        &self,
+    pub(crate) fn prepare_pin(
+        &mut self,
         rt: &Runtime,
         ctx: &OpContext,
-        skill: &SkillName,
-    ) -> Result<(), CoreError> {
+    ) -> Result<Option<String>, CoreError> {
         if !self.restore_managed {
-            return self.record.set_owner(rt, ctx, &skill.0, false);
+            return Ok(None);
         }
-        let mut record = self.record.clone();
+        let record = &mut self.record;
+        let mut pinned = None;
         let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
         if reference != record.base_commit {
-            // Keep the original tag or moving branch when it still names the saved base.
-            // If it has advanced, ask the owner to install the exact recorded commit.
+            // The ref may have moved because a sibling skill changed.
             let spawner = rt
                 .ports
                 .spawner
@@ -764,7 +780,7 @@ impl ForkOwnerUndo {
                     args: vec![
                         "ls-remote".into(),
                         "--".into(),
-                        url,
+                        url.clone(),
                         reference.into(),
                         format!("{reference}^{{}}"),
                     ],
@@ -782,10 +798,43 @@ impl ForkOwnerUndo {
                 .lines()
                 .any(|line| line.split_whitespace().next() == Some(record.base_commit.as_str()))
             {
-                record.declared_ref = Some(record.base_commit.clone());
+                let remote = rt.fork_remote.as_deref().ok_or_else(|| {
+                    unsupported("This host cannot inspect the upstream skill folder")
+                })?;
+                let base = match &self.base_tree {
+                    Some(tree) => tree.clone(),
+                    None => remote.tree_at(
+                        &url,
+                        &record.path,
+                        &record.base_commit,
+                        ctx.cancel.as_ref(),
+                    )?,
+                };
+                // A deleted or renamed ref can still be restored from the saved commit.
+                let tip = listed
+                    .stdout
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next())
+                    .next_back();
+                let current = tip
+                    .map(|tip| remote.tree_at(&url, &record.path, tip, ctx.cancel.as_ref()))
+                    .transpose()?;
+                if current.as_ref() != Some(&base) {
+                    pinned = Some(record.base_commit.clone());
+                    record.declared_ref.clone_from(&pinned);
+                }
             }
         }
-        record.set_owner(rt, ctx, &skill.0, true)
+        Ok(pinned)
+    }
+    pub(crate) fn apply(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        skill: &SkillName,
+    ) -> Result<(), CoreError> {
+        self.record
+            .set_owner(rt, ctx, &skill.0, self.restore_managed)
     }
     pub(crate) fn restore_links(
         &self,

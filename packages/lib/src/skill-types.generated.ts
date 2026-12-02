@@ -1849,6 +1849,10 @@ export interface FrontmatterRepairPreview {
  * section - see `event_store::EventRow` and `event_commands::list_skill_events`.
  */
 export interface SkillEventDto {
+  /**
+   * Undo pinned this skill to the saved revision after its upstream folder changed.
+   */
+  pinned_commit?: string | null;
   id: string;
   ts: string;
   kind: string;

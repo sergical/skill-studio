@@ -223,18 +223,19 @@ fn fork_and_restore(f: &Fixture, wildcard: bool) {
     use std::process::Command;
     let home = f.home.path();
     let upstream = home.join("upstream");
+    let package = upstream.join("skills/editable");
     let bin = home.join("bin");
     let agents = home.join(".agents");
     let source = "fixture/pack";
     let original = Fixture::md("editable", "Upstream body");
     let edits = Fixture::md("editable", "My edits");
-    for dir in [&upstream, &bin, &agents.join("skills/editable")] {
+    for dir in [&package, &bin, &agents.join("skills/editable")] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    std::fs::write(upstream.join("SKILL.md"), &original).unwrap();
+    std::fs::write(package.join("SKILL.md"), &original).unwrap();
     for args in [
         &["init", "-q"][..],
-        &["add", "SKILL.md"],
+        &["add", "."],
         &[
             "-c",
             "user.name=Fixture",
@@ -260,7 +261,7 @@ fn fork_and_restore(f: &Fixture, wildcard: bool) {
     let sha = String::from_utf8(commit.stdout).unwrap();
     let declaration = if wildcard { "*" } else { "editable" };
     let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
-    let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \".\"\n",sha.trim());
+    let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
     std::fs::write(agents.join("agents.lock"), &lock).unwrap();
     std::fs::write(home.join("saved-lock"), &lock).unwrap();
@@ -278,13 +279,18 @@ fn fork_and_restore(f: &Fixture, wildcard: bool) {
     let script = r#"#!/bin/sh
 set -eu
 cd "$HOME/.agents"
+ref=""
+for arg in "$@"; do
+    if [ "$ref" = "--ref" ]; then ref="$arg"; break; fi
+    ref="$arg"
+done
 case " $* " in
   *" remove "*)
     if grep -F 'name = "*"' agents.toml >/dev/null; then echo 'exclude = ["editable"]' >> agents.toml; else : > agents.toml; fi
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; mkdir -p skills/editable; cp "$HOME/upstream/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; case " $* " in *" --ref "*) echo "ref = \"$ref\"" >> agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
   *) exit 1 ;;
 esac
 "#;
@@ -306,6 +312,26 @@ esac
     assert!(!std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()
         .contains("skills.editable"));
+    std::fs::write(upstream.join("README.md"), "New pack documentation").unwrap();
+    for args in [
+        &["add", "README.md"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Edit the pack README",
+        ],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(&upstream)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
     let event = fork["event_id"].as_str().unwrap();
     let restored = f.raw_with_env(
         &["restore", "--event-id", event],
@@ -315,6 +341,10 @@ esac
         &env,
     );
     assert_eq!(restored["status"], "ok", "{restored}");
+    assert!(restored["data"]["pinned_commit"].is_null(), "{restored}");
+    assert!(!std::fs::read_to_string(agents.join("agents.toml"))
+        .unwrap()
+        .contains("ref ="));
     assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
     assert!(std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()

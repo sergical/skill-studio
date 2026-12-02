@@ -363,7 +363,7 @@ fn build_runtime(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope::process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports)
+    Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
 }
 
 fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {

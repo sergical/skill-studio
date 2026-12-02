@@ -184,7 +184,9 @@ fn build_runtime_for_project_at(
         home,
         search_dirs,
     )));
-    Runtime::new(&scope, ports).map_err(|err| err.message)
+    Runtime::new(&scope, ports)
+        .map(skill_studio_host::with_fork_remote)
+        .map_err(|err| err.message)
 }
 
 /// Builds a `Runtime` for `ops::harnesses`: the op that resolves executables

@@ -7366,6 +7366,13 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Result of `restore_event`.",
     "properties": {
+      "pinned_commit": {
+        "description": "Undo pinned the restored skill because its upstream folder changed.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "restore_event_id": {
         "$ref": "#/$defs/EventId",
         "description": "The new `restore` event."

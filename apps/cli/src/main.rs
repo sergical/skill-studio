@@ -1402,7 +1402,7 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
             "Fixture scope is read-only; writes are refused.",
         ))
     } else {
-        Runtime::new(&runtime_scope, ports)
+        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
     };
     runtime.map_err(|err| {
         let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
@@ -1445,18 +1445,20 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports).map_err(|err| {
-        let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
-        let code = exit_code(envelope.exit_status());
-        if json {
-            output::print_json(&envelope, &ViewRequest::default(), &(), false);
-        } else {
-            for error in &envelope.errors {
-                eprintln!("{}: {}", error.code.as_str(), error.message);
+    Runtime::new(&runtime_scope, ports)
+        .map(skill_studio_host::with_fork_remote)
+        .map_err(|err| {
+            let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
+            let code = exit_code(envelope.exit_status());
+            if json {
+                output::print_json(&envelope, &ViewRequest::default(), &(), false);
+            } else {
+                for error in &envelope.errors {
+                    eprintln!("{}: {}", error.code.as_str(), error.message);
+                }
             }
-        }
-        code
-    })
+            code
+        })
 }
 
 /// Builds an envelope for a scope-construction failure, before a

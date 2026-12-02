@@ -27,13 +27,14 @@ fn relative(path: &str) -> bool {
         .all(|c| matches!(c, Component::Normal(_)))
 }
 
-impl ForkRemote for GitPackRemote {
-    fn fetch_dir(
+impl GitPackRemote {
+    fn fetch_tree(
         &self,
         url: &str,
         path: &str,
         revision: ForkRevision<'_>,
         cancel: &dyn CancelToken,
+        tree_only: bool,
     ) -> Result<ForkTree, CoreError> {
         let path = if path == "." { "" } else { path };
         let reference = match revision {
@@ -89,8 +90,36 @@ impl ForkRemote for GitPackRemote {
             }
         }
         let tree = format!("{commit}:{path}");
+        if tree_only && !path.is_empty() {
+            let listed = git(&[
+                "--literal-pathspecs",
+                "ls-tree",
+                "--format=%(objecttype) %(objectname)",
+                &commit,
+                "--",
+                path,
+            ])?;
+            let tree_id = listed
+                .trim()
+                .strip_prefix("tree ")
+                .unwrap_or_default()
+                .to_owned();
+            return Ok(ForkTree {
+                commit,
+                tree_id,
+                files: Vec::new(),
+            });
+        }
         if git(&["cat-file", "-t", &tree])?.trim() != "tree" {
             return Err(invalid("The installed skill path is not a Git directory"));
+        }
+        let tree_id = git(&["rev-parse", &tree])?.trim().to_owned();
+        if tree_only {
+            return Ok(ForkTree {
+                commit,
+                tree_id,
+                files: Vec::new(),
+            });
         }
         let selected = if path.is_empty() { "." } else { path };
         git(&[
@@ -105,9 +134,7 @@ impl ForkRemote for GitPackRemote {
         let skill = checkout.0.join(path);
         let fs = RealFs::new();
         if let ForkRevision::Installed { folder_hash, .. } = revision {
-            let tree_id = git(&["rev-parse", &tree])?;
-            if tree_id.trim() != folder_hash && skills_cli_folder_hash(&fs, &skill)? != folder_hash
-            {
+            if tree_id != folder_hash && skills_cli_folder_hash(&fs, &skill)? != folder_hash {
                 return Err(CoreError::new(ErrorCode::DriftConflict,
                     "The upstream tree does not match the recorded install. Your local edits are still in place."));
             }
@@ -141,8 +168,44 @@ impl ForkRemote for GitPackRemote {
         {
             return Err(invalid("The upstream folder has no SKILL.md"));
         }
-        Ok(ForkTree { commit, files })
+        Ok(ForkTree {
+            commit,
+            files,
+            tree_id,
+        })
     }
+}
+
+impl ForkRemote for GitPackRemote {
+    fn fetch_dir(
+        &self,
+        url: &str,
+        path: &str,
+        revision: ForkRevision<'_>,
+        cancel: &dyn CancelToken,
+    ) -> Result<ForkTree, CoreError> {
+        self.fetch_tree(url, path, revision, cancel, false)
+    }
+    fn tree_at(
+        &self,
+        url: &str,
+        path: &str,
+        revision: &str,
+        cancel: &dyn CancelToken,
+    ) -> Result<String, CoreError> {
+        self.fetch_tree(url, path, ForkRevision::Commit(revision), cancel, true)
+            .map(|snapshot| snapshot.tree_id)
+    }
+}
+
+/// Bind Git to the process runner selected for this particular home.
+pub fn with_fork_remote(
+    mut rt: skill_studio_core::ports::Runtime,
+) -> skill_studio_core::ports::Runtime {
+    rt.fork_remote = rt.ports.spawner.clone().map(|spawner| {
+        std::sync::Arc::new(GitPackRemote::new(spawner)) as std::sync::Arc<dyn ForkRemote>
+    });
+    rt
 }
 
 /// Fork one skill through the shared core using this runtime's Git credentials.

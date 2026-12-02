@@ -642,6 +642,9 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
     );
+    if let Some(commit) = &outcome.pinned_commit {
+        println!("Pinned to {commit} because this skill changed upstream.");
+    }
     for path in &outcome.restored_paths {
         println!("  - {}", path.display());
     }
