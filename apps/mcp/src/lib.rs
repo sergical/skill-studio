@@ -306,12 +306,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
     // Consent lives on the real machine, same as the CLI's own startup
     // resolution; there is no scope flag here to point it anywhere else.
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let registry_telemetry_enabled = skill_studio_host::telemetry::consent_from_registry(&home);
-    let consent =
-        skill_studio_host::telemetry::Consent::new(skill_studio_host::telemetry::resolve_consent(
-            std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-            registry_telemetry_enabled,
-        ));
+    let consent = skill_studio_host::telemetry::Consent::for_server(home);
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Mcp,
         env!("CARGO_PKG_VERSION"),
@@ -1548,8 +1543,61 @@ fn inline_value(
     }
 }
 
+/// Count the serialized MCP result without keeping a second copy of the answer in memory.
+#[derive(Default)]
+struct AnswerBytes(u64);
+
+impl std::io::Write for AnswerBytes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SkillStudioServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let timing = skill_studio_host::telemetry::Invocation::start();
+        // The router owns these names. Unknown caller-supplied names stay private.
+        let name = self
+            .tool_router
+            .get(&request.name)
+            .map(|tool| tool.name.as_ref())
+            .unwrap_or("unknown");
+        let call = self
+            .tool_router
+            .call(rmcp::handler::server::tool::ToolCallContext::new(
+                self, request, context,
+            ));
+        let Some(timing) = timing else {
+            return call.await;
+        };
+        let result = timing.run(call).await;
+        if let Ok(answer) = &result {
+            // Count all serialized result fields, including structured and text content.
+            let mut bytes = AnswerBytes::default();
+            if serde_json::to_writer(&mut bytes, answer).is_ok() {
+                timing.answer_bytes(name, bytes.0);
+            }
+        }
+        timing.finish(
+            "mcp.tool",
+            name,
+            result
+                .as_ref()
+                .is_ok_and(|answer| !answer.is_error.unwrap_or(false)),
+        );
+        result
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(

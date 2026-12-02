@@ -5,7 +5,7 @@
 use std::panic::PanicHookInfo;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use sentry::protocol::{Context, Event, Map, Span, SpanStatus, TraceContext, Transaction};
@@ -17,6 +17,8 @@ use skill_studio_core::ports::{NestedOp, NoopTelemetry, OpOutcome, OpRecord, Tel
 use skill_studio_core::timing::StepTiming;
 
 mod application_metrics;
+mod invocation;
+pub use invocation::{Invocation, ProcessTiming};
 mod command_failure;
 mod command_span;
 mod structured_logs;
@@ -64,17 +66,32 @@ impl Surface {
 /// it (Settings' switch, the first-run screen). Cloning shares the flag -
 /// every clone reads and writes the same underlying `AtomicBool`.
 #[derive(Clone)]
-pub struct Consent(Arc<AtomicBool>);
+pub struct Consent(Arc<AtomicBool>, Option<Arc<std::path::PathBuf>>);
 
 impl Consent {
     /// Builds a flag starting at `enabled`.
     pub fn new(enabled: bool) -> Self {
-        Self(Arc::new(AtomicBool::new(enabled)))
+        Self(Arc::new(AtomicBool::new(enabled)), None)
+    }
+
+    /// MCP outlives the desktop switch. Check the shared setting again before sending.
+    pub fn for_server(home: std::path::PathBuf) -> Self {
+        Self(
+            Arc::new(AtomicBool::new(resolve_consent(
+                std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+                true,
+            ))),
+            Some(Arc::new(home)),
+        )
     }
 
     /// The current value.
     pub fn enabled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
+            && self
+                .1
+                .as_ref()
+                .is_none_or(|home| consent_from_registry(home))
     }
 
     /// Flips the flag. Takes effect on the next envelope [`ConsentTransport`]
@@ -88,6 +105,20 @@ impl Consent {
 /// closes the client - `sentry::ClientInitGuard`'s own `Drop` does that -
 /// but without the caller's own flush budget or return value.
 pub struct TelemetryGuard(ClientInitGuard);
+
+static PROCESS: OnceLock<(Surface, Consent)> = OnceLock::new();
+
+/// Whether a request to the Skill Studio proxy may generate Sentry telemetry.
+pub fn enabled() -> bool {
+    PROCESS.get().is_some_and(|(_, consent)| consent.enabled())
+}
+
+fn release(app_version: &str) -> String {
+    format!(
+        "skill-studio@{}",
+        option_env!("SKILL_STUDIO_RELEASE_VERSION").unwrap_or(app_version)
+    )
+}
 
 /// Starts Sentry when a DSN is available (compile-time wins, then
 /// [`DSN_ENV_VAR`] at run time), installs the panic hook, and returns the
@@ -108,6 +139,7 @@ pub fn init(
         option_env!("SKILL_STUDIO_SENTRY_DSN"),
         std::env::var(DSN_ENV_VAR).ok(),
     )?;
+    let _ = PROCESS.set((surface, consent.clone()));
     let guard = sentry::init(client_options(dsn, surface, app_version, consent));
     install_panic_hook(surface);
     Some(TelemetryGuard(guard))
@@ -119,6 +151,7 @@ pub fn init(
 /// so the caller cannot reuse a client that is already shutting down.
 #[allow(clippy::needless_pass_by_value)]
 pub fn shutdown(guard: TelemetryGuard) -> bool {
+    sentry::end_session();
     guard.0.close(Some(SHUTDOWN_FLUSH))
 }
 
@@ -159,7 +192,7 @@ fn client_options(
     // about instead.
     let mut options = ClientOptions::default();
     options.dsn = Some(dsn);
-    options.release = Some(format!("skill-studio@{app_version}").into());
+    options.release = Some(release(app_version).into());
     options.environment = Some(
         if cfg!(debug_assertions) {
             "development"
@@ -171,6 +204,7 @@ fn client_options(
     options.server_name = Some("skill-studio".into());
     options.send_default_pii = false;
     options.attach_stacktrace = true;
+    options.auto_session_tracking = surface == Surface::Desktop && consent.enabled();
     options.max_breadcrumbs = 0;
     options.shutdown_timeout = SHUTDOWN_FLUSH;
     options.before_send = Some(Arc::new(move |event| Some(redact_event(event, surface))));
@@ -209,6 +243,7 @@ fn client_options(
 /// Raw envelopes (`Client::send_envelope`, the path transactions will use)
 /// skip `before_send`, so their fields are shaped by their builder instead.
 fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
+    event.dist = Some(std::env::consts::ARCH.into());
     event.server_name = None;
     event.user = None;
     event.request = None;
@@ -239,7 +274,7 @@ fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
     });
     event
         .contexts
-        .retain(|key, _| matches!(key.as_str(), "os" | "device" | "rust" | "runtime"));
+        .retain(|key, _| matches!(key.as_str(), "os" | "device" | "rust" | "runtime" | "trace"));
     // `sentry-backtrace` fills `abs_path` with the full build-machine path
     // (e.g. `/Users/someone/.cargo/registry/...`); `filename` already holds
     // just the basename. Strip `abs_path` from every frame - function
@@ -328,7 +363,10 @@ pub fn message_from_location(location: Option<&std::panic::Location<'_>>) -> Str
     match location {
         Some(location) => format!(
             "panicked at {}:{}:{}",
-            location.file(),
+            Path::new(location.file())
+                .file_name()
+                .and_then(|file| file.to_str())
+                .unwrap_or("unknown"),
             location.line(),
             location.column()
         ),
@@ -372,6 +410,9 @@ fn panic_hook(
 ) -> Box<dyn Fn(&PanicHookInfo<'_>) + Send + Sync> {
     Box::new(move |info| {
         sentry::capture_event(panic_event(info, surface));
+        if surface == Surface::Desktop && std::thread::current().name() == Some("main") {
+            sentry::end_session_with_status(sentry::protocol::SessionStatus::Crashed);
+        }
         if let Some(client) = sentry::Hub::current().client() {
             client.flush(Some(SHUTDOWN_FLUSH));
         }
@@ -575,9 +616,7 @@ fn capture_command_failure(
         tags,
         ..Default::default()
     };
-    let mut envelope = Envelope::new();
-    envelope.add_item(event);
-    client.send_envelope(envelope);
+    client.capture_event(event, None);
 }
 
 impl Telemetry for SentryTelemetry {
@@ -691,7 +730,7 @@ impl Telemetry for SentryTelemetry {
                 for count in record.scanned_skill_counts {
                     application_metrics::record_scan_count(self.surface, count);
                 }
-                if command.is_none() {
+                if command.is_none() || self.surface != Surface::Desktop {
                     application_metrics::record_command_metrics(
                         self.surface,
                         &op,
@@ -701,7 +740,7 @@ impl Telemetry for SentryTelemetry {
                 }
             });
             // A desktop command owns its issue. Headless operations are their own roots.
-            if command.is_none() {
+            if command.is_none() || self.surface != Surface::Desktop {
                 if let Some(failure) = failure.filter(|failure| failure.opens_issue()) {
                     capture_command_failure(
                         &client,
@@ -725,7 +764,7 @@ pub fn port(surface: Surface, app_version: &str) -> Arc<dyn Telemetry> {
     if Hub::current().client().is_some() {
         Arc::new(SentryTelemetry {
             surface,
-            release: format!("skill-studio@{app_version}"),
+            release: release(app_version),
             environment: SentryTelemetry::environment(),
         })
     } else {
@@ -763,12 +802,32 @@ pub fn record_command(
             application_metrics::record_command_metrics(surface, &name, elapsed_ms, failure);
         });
     }
+    send_timing(
+        &client,
+        &name,
+        "command",
+        span,
+        Duration::from_millis(elapsed_ms),
+        outcome_tags(surface, ok, failure.map(CommandFailure::as_str)),
+        issue.map(|failure| (surface, failure)),
+    );
+}
+
+fn send_timing(
+    client: &sentry::Client,
+    name: &str,
+    op: &str,
+    span: CommandSpan,
+    elapsed: Duration,
+    tags: Map<String, String>,
+    issue: Option<(Surface, CommandFailure)>,
+) {
     if !span.sampled {
         return;
     }
     let timestamp = SystemTime::now();
-    let start_timestamp = timestamp - Duration::from_millis(elapsed_ms);
-    let tags = outcome_tags(surface, ok, failure.map(CommandFailure::as_str));
+    let start_timestamp = timestamp - elapsed;
+    let ok = tags.get("outcome").is_some_and(|outcome| outcome == "ok");
 
     let mut contexts = Map::new();
     contexts.insert(
@@ -777,7 +836,7 @@ pub fn record_command(
             trace_id: span.trace_id,
             span_id: span.span_id,
             parent_span_id: span.parent_span_id,
-            op: Some("command".to_string()),
+            op: Some(op.to_string()),
             status: Some(outcome_status(ok)),
             ..Default::default()
         })),
@@ -785,11 +844,11 @@ pub fn record_command(
 
     let release = client.options().release.clone();
     let environment = client.options().environment.clone();
-    if let Some(issue) = issue {
-        capture_command_failure(&client, &name, surface, issue, &contexts);
+    if let Some((surface, failure)) = issue {
+        capture_command_failure(client, name, surface, failure, &contexts);
     }
     let transaction = Transaction {
-        name: Some(name),
+        name: Some(name.to_owned()),
         release,
         environment,
         platform: "native".into(),
@@ -1710,7 +1769,7 @@ mod tests {
         let event = &events[0];
         assert_eq!(event.level, Level::Fatal);
         let message = event.message.clone().unwrap_or_default();
-        let expected_prefix = format!("panicked at {}:{panic_line}:", file!());
+        let expected_prefix = format!("panicked at telemetry.rs:{panic_line}:");
         assert!(
             message.starts_with(&expected_prefix),
             "message {message:?} did not start with {expected_prefix:?}"
@@ -2097,7 +2156,11 @@ mod tests {
             message,
             format!(
                 "panicked at {}:{}:{}",
-                location.file(),
+                Path::new(location.file())
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
                 location.line(),
                 location.column()
             ),

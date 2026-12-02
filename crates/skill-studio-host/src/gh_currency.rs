@@ -29,7 +29,14 @@ pub struct RealGhRunner {
 
 impl GhRunner for RealGhRunner {
     fn run(&self, args: &[&str]) -> std::io::Result<Output> {
-        Command::new(&self.gh_bin).args(args).output()
+        #[cfg(feature = "telemetry")]
+        let mut timing = crate::telemetry::ProcessTiming::start(std::path::Path::new("gh"), &[]);
+        let output = Command::new(&self.gh_bin).args(args).output()?;
+        #[cfg(feature = "telemetry")]
+        {
+            timing.succeeded = output.status.success();
+        }
+        Ok(output)
     }
 }
 

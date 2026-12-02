@@ -606,6 +606,9 @@ impl ProcessSpawner for RealProcessSpawner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        #[cfg(feature = "telemetry")]
+        let mut timing =
+            crate::telemetry::ProcessTiming::start(Path::new(&spec.program), &spec.args);
         let start = self.clock.monotonic();
         let mut child = spawn_retrying_busy(&mut command)
             .map_err(|e| CoreError::io(Path::new(&spec.program), e))?;
@@ -657,6 +660,10 @@ impl ProcessSpawner for RealProcessSpawner {
                     timed_out: true,
                 });
             }
+        }
+        #[cfg(feature = "telemetry")]
+        {
+            timing.succeeded = status.success();
         }
         let stdout = join_killed_reader(stdout_reader, self.reader_grace);
         let stderr = join_killed_reader(stderr_reader, self.reader_grace);

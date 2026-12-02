@@ -973,6 +973,15 @@ fn main() -> ExitCode {
         consent,
     );
 
+    let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
+        return dispatch(cli);
+    };
+    let status = timing.span.enter(|| dispatch(cli));
+    timing.finish("cli.command", "cli", status == ExitCode::SUCCESS);
+    status
+}
+
+fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
         Command::Scan {
