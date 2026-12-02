@@ -73,6 +73,7 @@ export type {
   PackReport,
   PackSkill,
   PackStep,
+  PackSwitchSourceRequest,
   PackUpdateRequest,
   RootScope,
   PaginatedSkillsResponse,

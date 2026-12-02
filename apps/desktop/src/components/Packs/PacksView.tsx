@@ -21,9 +21,11 @@ import { useAppStore } from "../../store/appStore";
 import type { PackIntent } from "../../store/appStore";
 import { CopyTextButton } from "../ui/CopyTextButton";
 import { ClippedTooltip } from "../ui/RichTooltip";
-import { TooltipControl } from "../ui/TooltipControl";
+import { PackForkDialog } from "./PackForkDialog";
 import { checkResult, plural } from "./pack-check-result";
 import { PackPlanDialog } from "./PackPlanDialog";
+
+type PackChoice = PackIntent | { kind: "choose-fork"; source: string };
 
 /** Groups in page order: the tools Skill Studio runs first, then the ones that change elsewhere. */
 const KIND_ORDER = ["skills_sh", "dotagents", "npm", "plugin"] satisfies Pack["kind"][];
@@ -118,20 +120,6 @@ function PackDetails({ pack }: { pack: Pack }) {
         </ClippedTooltip>,
       );
     }
-    if (original.differs.length > 0) {
-      parts.push(
-        <TooltipControl key="differs" content={original.differs.join(", ")}>
-          <span className="shrink-0">{original.differs.length} differ from the original</span>
-        </TooltipControl>,
-      );
-    }
-    if (original.not_in_source.length > 0) {
-      parts.push(
-        <TooltipControl key="not-in-source" content={original.not_in_source.join(", ")}>
-          <span className="shrink-0">{original.not_in_source.length} only in the original</span>
-        </TooltipControl>,
-      );
-    }
   }
   return (
     <span className="flex min-w-0 items-baseline gap-1.5 text-small text-text-secondary tabular-nums">
@@ -156,7 +144,7 @@ function PackDetails({ pack }: { pack: Pack }) {
 /** Row actions that only matter on the row in hand show on hover or keyboard focus. */
 const REVEAL = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
 
-function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => void }) {
+function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => void }) {
   if (isManagedElsewhere(pack)) {
     const command = pack.update_commands[0];
     return command ? (
@@ -200,6 +188,16 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) 
       >
         Update
       </Button>
+      {pack.kind === "skills_sh" && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`rounded-sm px-2 text-text-secondary ${REVEAL}`}
+          onClick={() => onAct({ kind: "choose-fork", source: pack.source })}
+        >
+          Move to fork
+        </Button>
+      )}
       <Button
         variant="ghost"
         size="sm"
@@ -212,14 +210,17 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) 
   );
 }
 
-function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => void }) {
+function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => void }) {
   const subagents = pack.subagents_not_installed ?? [];
+  const comparison = pack.original?.remote.state === "checked" ? pack.original : null;
+  const changed =
+    comparison && (comparison.differs.length > 0 || comparison.not_in_source.length > 0);
   return (
     <li
       className={cn(
         ROW_CLASS,
         PACK_ROW_GRID,
-        subagents.length > 0 && "h-auto min-h-8 gap-y-1 py-1",
+        (changed || subagents.length > 0) && "h-auto min-h-8 gap-y-1 py-1",
       )}
       aria-label={pack.source}
     >
@@ -253,6 +254,17 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => v
           </ul>
         </details>
       )}
+      {changed && (
+        <details className="col-span-full text-small text-text-secondary">
+          <summary>Differences from {comparison.source}</summary>
+          {comparison.differs.length > 0 && (
+            <p>Changed in the fork or original: {comparison.differs.join(", ")}</p>
+          )}
+          {comparison.not_in_source.length > 0 && (
+            <p>Only in the original: {comparison.not_in_source.join(", ")}</p>
+          )}
+        </details>
+      )}
     </li>
   );
 }
@@ -268,7 +280,7 @@ export function PacksView() {
   const openAddSkillSheet = useAppStore((s) => s.openAddSkillSheet);
   const addSheetOpen = useAppStore((s) => s.addSkillSheet.open);
   const [checking, setChecking] = useState(false);
-  const [intent, setIntent] = useState<PackIntent | null>(null);
+  const [intent, setIntent] = useState<PackChoice | null>(null);
   // Stays on after the first "Check upstream", so later lists keep asking each source what is new.
   const [remote, setRemote] = useState(false);
   // Each result keeps whether it asked the sources, so the page states a check's result only
@@ -419,7 +431,15 @@ export function PacksView() {
           ))}
         </div>
       )}
-      {intent && <PackPlanDialog intent={intent} onClose={closeDialog} />}
+      {intent?.kind === "choose-fork" ? (
+        <PackForkDialog
+          source={intent.source}
+          onClose={() => setIntent(null)}
+          onPlan={(to) => setIntent({ kind: "move", source: intent.source, to })}
+        />
+      ) : (
+        intent && <PackPlanDialog intent={intent} onClose={closeDialog} />
+      )}
     </PageShell>
   );
 }

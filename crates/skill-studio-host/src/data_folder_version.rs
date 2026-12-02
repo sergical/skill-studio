@@ -548,11 +548,16 @@ mod tests {
             .unwrap();
         assert_eq!(ready.trim(), "ready");
         drop(reader);
-        let lock = coordination_lock(&folder_identity(dir.path()).unwrap()).unwrap();
-        let result = lock.try_lock();
+        // Other forked children can briefly inherit the reader before exec.
+        // Keep this shell alive while the real writer acquires and migrates.
+        let writer = lock_data_folders(&[dir.path()]);
         child.stdin.take().unwrap().write_all(b"release\n").unwrap();
         assert!(child.wait().unwrap().success());
-        result.unwrap();
+        writer.unwrap();
+        assert_eq!(
+            read_version(&RealFs, dir.path()).unwrap(),
+            CURRENT_DATA_VERSION
+        );
     }
 
     #[test]
