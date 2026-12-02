@@ -166,8 +166,17 @@
           "format": "uint64",
           "minimum": 0
         },
+        "estimated_model_tokens": {
+          "description": "Estimated tokens in the model's units when its conversion differs from four characters per token.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "limit_tokens": {
-          "description": "Budget in estimated tokens, or null when not verified.",
+          "description": "Budget in the same units as estimated_model_tokens (or estimated_tokens_chars_div_4 when absent).\nNull when the budget is unknown.",
           "type": [
             "integer",
             "null"
@@ -178,6 +187,13 @@
         "limit_source": {
           "description": "Setting file path, default, or reason the limit is unknown.",
           "type": "string"
+        },
+        "coverage_note": {
+          "description": "Known limits on which listing entries were counted.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "context_window_tokens": {
           "description": "Context size used for a fractional budget.",
@@ -273,6 +289,15 @@
         "estimated_tokens_chars_div_4": {
           "description": "UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.",
           "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "estimated_model_tokens": {
+          "description": "Estimated tokens in the model's units when its conversion differs from four characters per token.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint64",
           "minimum": 0
         }

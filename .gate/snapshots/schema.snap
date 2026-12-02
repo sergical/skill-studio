@@ -1940,6 +1940,22 @@
               "null"
             ]
           },
+          "coverage_note": {
+            "description": "Known limits on which listing entries were counted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimated_model_tokens": {
+            "description": "Estimated tokens in the model's units when its conversion differs from four characters per token.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "estimated_tokens_chars_div_4": {
             "description": "UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.",
             "format": "uint64",
@@ -1955,7 +1971,7 @@
             "type": "string"
           },
           "limit_tokens": {
-            "description": "Budget in estimated tokens, or null when not verified.",
+            "description": "Budget in the same units as estimated_model_tokens (or estimated_tokens_chars_div_4 when absent).\nNull when the budget is unknown.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -2006,6 +2022,15 @@
       "ListingSkillCost": {
         "description": "One skill's contribution to the listing.",
         "properties": {
+          "estimated_model_tokens": {
+            "description": "Estimated tokens in the model's units when its conversion differs from four characters per token.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "estimated_tokens_chars_div_4": {
             "description": "UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.",
             "format": "uint64",
