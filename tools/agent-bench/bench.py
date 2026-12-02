@@ -316,8 +316,8 @@ def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
         "fixture_intact": intact, "error": error, "answer": answer, "score": score(task, answer, truth),
         "truth": {k: truth[k] for k in (*QUESTIONS[task], "fixture_version")},
     }
-    if args.prompts.resolve() != PROMPTS.resolve():
-        record["custom_prompts"] = True
+    if args.custom_prompts:
+        record["custom_prompts"] = args.custom_prompts
     with WRITE_LOCK:
         with args.out.open("a") as f:
             f.write(json.dumps(record) + "\n")
@@ -355,7 +355,7 @@ def cmd_run(args) -> None:
     attempts = [r for r in load_jsonl(args.out) if same_experiment(r, args)]
     done = {r["id"] for r in attempts if scored(r) or not args.retry_errors}
     if any(r.get("binary_sha256") != args.binary_sha256 or r.get("sandboxed") != args.sandbox
-           or bool(r.get("custom_prompts")) != (args.prompts.resolve() != PROMPTS.resolve())
+           or r.get("custom_prompts") != args.custom_prompts
            for r in attempts):
         raise SystemExit("Output contains a different binary or sandbox or prompt set. Start a fresh results file.")
     prices = load_prices()
@@ -511,7 +511,8 @@ def cmd_report(args) -> None:
     }
     publish = (not missing and not args.partial and matrix == json.loads(BOXED_MATRIX.read_text())
                and (args.size, args.seed) == (BOXED_SIZE, BOXED_SEED)
-               and all(r.get("sandboxed") is True and r.get("binary_sha256") and not r.get("custom_prompts") for r in records))
+               and all(r.get("sandboxed") is True and r.get("binary_sha256") and not r.get("custom_prompts")
+                       and re.fullmatch(r"[0-9a-f]{40}:.+", r.get("build_id") or "") for r in records))
     summary_path = SUMMARY if publish else args.out.with_suffix(".summary.json")
     summary_path.write_text(json.dumps(summary, indent=1) + "\n")
     if publish:
@@ -574,6 +575,14 @@ def main() -> None:
             raise SystemExit(f"{args.skill_studio} missing. Build it: cargo build --workspace --all-features --release --bin skill-studio")
         args.binary_sha256 = hashlib.sha256(args.skill_studio.read_bytes()).hexdigest()
         args.build_id = subprocess.check_output([str(args.skill_studio), "--perf-build-id"], text=True).strip()
+        args.custom_prompts = None
+        if args.prompts.resolve() != PROMPTS.resolve():
+            digest = hashlib.sha256()
+            for template in sorted(args.prompts.glob("*.md")):
+                digest.update(template.name.encode() + b"\0" + template.read_bytes() + b"\0")
+            args.custom_prompts = digest.hexdigest()
+        if args.build_id == "unmarked" and not args.dry_run:
+            raise SystemExit("Stamp the release build with SKILL_STUDIO_PERF_BUILD as documented before starting a paid run.")
         cmd_run(args)
     elif args.cmd == "report":
         cmd_report(args)
