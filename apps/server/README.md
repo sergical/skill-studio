@@ -55,6 +55,15 @@ redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.
 
+### Pause catalog requests
+
+From `apps/server`, run `npx wrangler secret put SKILL_STUDIO_PROXY_PAUSED` and
+enter `1`. Catalog requests return HTTP 503 without reading the cache or
+contacting skills.sh. The health check stays available. Resume traffic with
+`npx wrangler secret delete SKILL_STUDIO_PROXY_PAUSED`. Both commands take
+effect immediately for installed desktop versions. The switch survives Worker
+code deployments. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
 ### Abuse control
 
 The Worker is public, so it adds two things the Node dev server doesn't need:
