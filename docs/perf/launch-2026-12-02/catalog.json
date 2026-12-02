@@ -1,0 +1,35 @@
+{
+  "build": "850f9b272fa02ac42be53d99f62308eff22f30f5:launch",
+  "registered": {
+    "Claude Code": {
+      "id": "claude-code",
+      "root": ".claude/skills",
+      "found": "example-claude-code"
+    },
+    "Codex": {
+      "id": "codex",
+      "root": ".codex/skills",
+      "found": "example-codex"
+    },
+    "OpenCode": {
+      "id": "opencode",
+      "root": ".config/opencode/skills",
+      "found": "example-opencode"
+    },
+    "pi": {
+      "id": "pi",
+      "root": ".pi/agent/skills",
+      "found": "example-pi"
+    },
+    "Cursor": {
+      "id": "cursor",
+      "root": ".cursor/skills",
+      "found": "example-cursor"
+    },
+    "Grok Build": {
+      "id": "grok-build",
+      "root": ".grok/skills",
+      "found": "example-grok-build"
+    }
+  }
+}

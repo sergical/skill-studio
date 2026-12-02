@@ -339,7 +339,7 @@ const initialParked: readonly SkillRow[] = [
   },
 ];
 
-const SKILL_TOTAL = 290;
+const SKILL_TOTAL = skills.length;
 
 function skillNamed(name: string): SkillRow {
   return (
@@ -357,19 +357,12 @@ function skillNamed(name: string): SkillRow {
 }
 
 const homeGroups = [
-  { state: "broken", label: "Broken", total: 5 },
-  { state: "warning", label: "Warnings", total: 34 },
-  { state: "update", label: "Updates", total: 22 },
-] satisfies ReadonlyArray<{ state: Exclude<HomeFilter, null>; label: string; total: number }>;
-
-const UNUSED_TOTAL = 76;
+  { state: "broken", label: "Broken" },
+  { state: "warning", label: "Warnings" },
+  { state: "update", label: "Updates" },
+] satisfies ReadonlyArray<{ state: Exclude<HomeFilter, null>; label: string }>;
 
 const isUnused = (skill: SkillRow) => Boolean(skill.installed) && !skill.state;
-
-/** A group shows more skills than the mock has rows, so the count drops by the rows handled. */
-function remainingCount(total: number, sampleBefore: number, sampleNow: number) {
-  return sampleNow === 0 ? 0 : total - (sampleBefore - sampleNow);
-}
 
 const pluginGroups = [
   {
@@ -407,7 +400,7 @@ const navItems: ReadonlyArray<{
 }> = [
   { id: "home", label: "Home", Icon: LayoutDashboard },
   { id: "skills", label: "Skills", Icon: Layers, count: SKILL_TOTAL },
-  { id: "plugins", label: "Plugins", Icon: Puzzle, count: 109 },
+  { id: "plugins", label: "Plugins", Icon: Puzzle, count: pluginGroups.length },
   { id: "packs", label: "Packs", Icon: Boxes },
   { id: "listing", label: "Model listing", Icon: ListTree },
   { id: "sessions", label: "Sessions", Icon: MessagesSquare },
@@ -781,19 +774,17 @@ function HomeScreen({
     setFilter((current) => (current === next ? null : next));
   const groups = homeGroups.map((group) => {
     const groupRows = rows.filter((skill) => skill.state === group.state);
-    const sampleBefore = skills.filter((skill) => skill.state === group.state).length;
     return {
       ...group,
-      total: remainingCount(group.total, sampleBefore, groupRows.length),
+      total: groupRows.length,
       rows: groupRows,
     };
   });
   const unused = rows.filter(isUnused).map((skill): SkillRow => ({
     ...skill,
-    note: `${skill.locations[0]} · installed ${skill.installed} · description in every prompt`,
+    note: `${skill.locations[0]} · installed ${skill.installed}`,
     fix: "Park",
   }));
-  const unusedTotal = remainingCount(UNUSED_TOTAL, skills.filter(isUnused).length, unused.length);
   const recent = rows.flatMap((skill): SkillRow[] =>
     skill.recentUse && !skill.state
       ? [
@@ -848,7 +839,7 @@ function HomeScreen({
               </div>
             ))}
           </div>
-          <LaneCard />
+          <LaneCard rows={rows} />
           <div {...stylex.props(styles.groups)}>
             {groups
               .filter(
@@ -872,7 +863,7 @@ function HomeScreen({
             {filter === null && unused.length > 0 && (
               <SkillGroup
                 label="Not used in the last 30 days"
-                count={unusedTotal}
+                count={unused.length}
                 rows={unused}
                 defaultOpen={false}
                 onOpenSkill={onOpenSkill}
@@ -935,38 +926,31 @@ function LaneSegment({
   );
 }
 
-function LaneCard() {
+function LaneCard({ rows }: { rows: readonly SkillRow[] }) {
+  const used = rows.filter((row) => row.recentUse);
+  const usedTokens = used.reduce((sum, row) => sum + row.promptTokens, 0);
+  const totalTokens = rows.reduce((sum, row) => sum + row.promptTokens, 0);
+  const idleTokens = totalTokens - usedTokens;
   return (
     <article {...stylex.props(styles.laneCard)}>
       <div {...stylex.props(styles.laneRow)}>
         <span {...stylex.props(styles.laneTitle)}>
-          Who can invoke <b {...stylex.props(styles.laneTotal)}>{SKILL_TOTAL}</b>
-          <Info aria-hidden="true" size={12} {...stylex.props(styles.faint)} />
-        </span>
-        <div {...stylex.props(styles.laneSegments)}>
-          <LaneSegment value="185" long="you or the model" short="both" weight={4} tone="soft" />
-          <LaneSegment value="18" long="model only" short="model" weight={1.4} tone="softer" />
-          <LaneSegment value="87" long="you only" short="you" weight={1.6} tone="plain" />
-        </div>
-      </div>
-      <div {...stylex.props(styles.laneRow)}>
-        <span {...stylex.props(styles.laneTitle)}>
-          Prompt cost <b {...stylex.props(styles.laneTotal)}>12.5k</b>
+          Prompt cost <b {...stylex.props(styles.laneTotal)}>{totalTokens} tokens</b>
           <Info aria-hidden="true" size={12} {...stylex.props(styles.faint)} />
         </span>
         <div {...stylex.props(styles.laneSegments)}>
           <LaneSegment
-            value="9.3k"
-            long="· 214 skills used in 30 days"
+            value={String(usedTokens)}
+            long={`· ${used.length} skills with recent use`}
             short="used"
-            weight={2.4}
+            weight={usedTokens}
             tone="soft"
           />
           <LaneSegment
-            value="3.2k"
-            long="· 76 skills not used in 30 days"
+            value={String(idleTokens)}
+            long={`· ${rows.length - used.length} without recorded use`}
             short="idle"
-            weight={1.6}
+            weight={idleTokens}
             tone="plain"
           />
         </div>
@@ -997,7 +981,6 @@ function SkillsScreen({
           skill.locations.includes(scope === "Global" ? "Global" : "agent-studio")),
     );
   }, [rows, query, scope]);
-  const filtered = query.trim() !== "" || scope !== "All";
   const attention = visibleSkills.filter((skill) => skill.state);
   const healthy = visibleSkills.filter((skill) => !skill.state);
   return (
@@ -1037,9 +1020,7 @@ function SkillsScreen({
           Filter
         </button>
         <span {...stylex.props(styles.toolbarEnd)}>
-          <span {...stylex.props(styles.toolbarCount)}>
-            {filtered ? visibleSkills.length : SKILL_TOTAL} skills
-          </span>
+          <span {...stylex.props(styles.toolbarCount)}>{visibleSkills.length} skills</span>
           <button type="button" {...stylex.props(styles.outlineButton, styles.inlineHideBelowWide)}>
             <span {...stylex.props(styles.faint)}>Sort:</span> Name
             <ChevronDown aria-hidden="true" size={12} />
@@ -1787,9 +1768,6 @@ function ActivityScreen({ onOpenSkill }: { onOpenSkill: (skill: SkillRow) => voi
 
 type ListingState = "Described" | "Name only";
 
-// Measured on one machine: Claude Code at a 1% listing budget. The rows below are a sample.
-const LISTING_TOTALS = { described: 49, nameOnly: 107, hidden: 129 };
-const LISTED_TOTAL = LISTING_TOTALS.described + LISTING_TOTALS.nameOnly;
 const CURRENT_BUDGET_PERCENT = 1;
 
 // `fitsAt` is the smallest budget, in percent, at which the skill keeps its description.
@@ -1810,6 +1788,15 @@ const hiddenListingRows = [
   { name: "deploy-preview", reason: "manual-only" },
   { name: "pptx", reason: "parked" },
 ] satisfies ReadonlyArray<{ name: string; reason: string }>;
+
+// All totals in this example count the rows that the reader can inspect.
+const LISTED_TOTAL = listingRows.length;
+const describedAtDefault = listingRows.filter((row) => row.fitsAt <= CURRENT_BUDGET_PERCENT).length;
+const LISTING_TOTALS = {
+  described: describedAtDefault,
+  nameOnly: LISTED_TOTAL - describedAtDefault,
+  hidden: hiddenListingRows.length,
+};
 
 const listingStateAt = (fitsAt: number, percent: number): ListingState =>
   percent >= fitsAt ? "Described" : "Name only";
@@ -1845,7 +1832,7 @@ function ListingScreen() {
       <PageHeader
         title="Model listing"
         subtitle="What each agent shows the model about your skills"
-        actions={<span {...stylex.props(styles.headerNote)}>Claude Code · Global sessions</span>}
+        actions={<span {...stylex.props(styles.headerNote)}>Claude Code · Example listing</span>}
       />
       <div {...stylex.props(styles.view)}>
         <section {...stylex.props(styles.page)}>
@@ -1896,8 +1883,8 @@ function ListingScreen() {
           </div>
           <section aria-label="Listing setting" {...stylex.props(styles.settingCard)}>
             <p {...stylex.props(styles.settingText)}>
-              <code {...stylex.props(styles.code)}>skillListingBudgetFraction</code> is not set.
-              Skill Studio does not write agent settings. To change it, put this in{" "}
+              <code {...stylex.props(styles.code)}>skillListingBudgetFraction</code> is not set. To
+              change this setting by hand, put the snippet in{" "}
               <code {...stylex.props(styles.code)}>~/.claude/settings.json</code>.
             </p>
             <div {...stylex.props(styles.settingRow)}>
@@ -1981,38 +1968,36 @@ type SessionsAgent = "claude" | "cursor";
 const sessionFindings = [
   {
     title: "Possibly missed",
-    count: 1,
     advice:
       "A guess: a short first prompt matched the skill's description, and the session used no skill. If the guess is right, reword the description so it names the task, or make sure the skill keeps its description.",
     rows: [
-      ["emil-interaction-details", "Sessions: name only in 100, used in 2, possibly missed in 1."],
+      [
+        "emil-interaction-details",
+        "Example session showed the name. The prompt suggests a possible miss.",
+      ],
     ],
   },
   {
     title: "Used while listed by name only",
-    count: 2,
     advice:
       "The model found these from the name alone. Raise the listing budget on Model listing, or shorten other descriptions, so they keep a description.",
     rows: [
-      ["sentry-cli", "Sessions: name only in 100, used in 11."],
-      ["motion", "Sessions: name only in 100, used in 2."],
+      ["sentry-cli", "Used in a session that listed only its name."],
+      ["motion", "Used in a session that listed only its name."],
     ],
   },
   {
     title: "Listed in nearly every session, never used",
-    // Measured on one machine.
-    count: 119,
     advice:
       "Each one takes listing space that other skills need. Park the skill, turn off its plugin, or in Claude Code set skillOverrides to user-invocable-only so you can still type it.",
     rows: [
-      ["theme-factory", "Sessions: name only in 100."],
-      ["tailwind", "Sessions: name only in 100."],
-      ["sql-review", "Sessions: name only in 100."],
+      ["theme-factory", "Listed by name, with no recorded use."],
+      ["tailwind", "Listed by name, with no recorded use."],
+      ["sql-review", "Listed by name, with no recorded use."],
     ],
   },
 ] satisfies ReadonlyArray<{
   title: string;
-  count: number;
   advice: string;
   rows: ReadonlyArray<readonly [name: string, sessions: string]>;
 }>;
@@ -2110,7 +2095,8 @@ function SessionsScreen() {
                   {...stylex.props(styles.finding)}
                 >
                   <h3 {...stylex.props(styles.findingTitle)}>
-                    {finding.title} <span {...stylex.props(styles.faint)}>({finding.count})</span>
+                    {finding.title}{" "}
+                    <span {...stylex.props(styles.faint)}>({finding.rows.length})</span>
                   </h3>
                   <p {...stylex.props(styles.settingText)}>{finding.advice}</p>
                   <ul {...stylex.props(styles.plainList)}>
@@ -2121,12 +2107,6 @@ function SessionsScreen() {
                       </li>
                     ))}
                   </ul>
-                  {finding.count > finding.rows.length && (
-                    <p {...stylex.props(styles.listingMore)}>
-                      {finding.count - finding.rows.length} more. Run skill-studio sessions to see
-                      every one.
-                    </p>
-                  )}
                 </section>
               ))}
               <section aria-label="Sessions" {...stylex.props(styles.finding)}>

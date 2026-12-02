@@ -116,7 +116,10 @@ esac
 
 
 def base_env(run: Run) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("XDG_DATA_HOME", "OPENCODE_DB", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    # The CLIs sign in through their documented credential stores. Keep the
+    # caller's agent session, shell startup files and unrelated tokens out.
+    keep = ("PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "TERM", "VOLTA_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
     env["PWD"] = str(run.cwd)
     if run.method == "cli":
         write_cli_wrapper(run)
@@ -149,7 +152,8 @@ def sandbox_profile(run: Run) -> str:
     sign_ins = " ".join(f'(subpath "{home / p}")' for p in allow["sign_ins"])
     return f"""(version 1)
 (allow default)
-(deny file-read-data file-write* (subpath "{home}"))
+(deny file-read-data file-write* (subpath "{home}") (subpath "{run.cwd.parent.parent.resolve()}"))
+(allow file-read-data file-write* (subpath "{run.cwd.parent.resolve()}"))
 (allow file-read-data {programs} (literal "{run.skill_studio.resolve()}"))
 {f"(allow file-read-data file-write* {sign_ins})" if sign_ins else ""}
 """
@@ -212,7 +216,8 @@ def claude_parse(lines: list[dict]) -> dict:
                 answer=m.get("result") or "",
                 turns=m.get("num_turns", 0),
                 cost_usd=m.get("total_cost_usd"),
-                error=None if not m.get("is_error") else m.get("subtype") or "error",
+                error=("Claude Code is not logged in" if "not logged in" in (m.get("result") or "").lower()
+                       else (m.get("subtype") or "error")) if m.get("is_error") else None,
                 tokens={
                     "input": u.get("input_tokens", 0),
                     "cache_read": u.get("cache_read_input_tokens", 0),

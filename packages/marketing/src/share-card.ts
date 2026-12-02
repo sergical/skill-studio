@@ -22,4 +22,4 @@ export const SHARE_CARD_CONTENT = {
   cleanup: PILE_CLEANUP,
 };
 
-export const SHARE_CARD_ALT = `Skill Studio: ${HERO_TITLE} The app icon and headline between a messy pile of skills and a short, tidy list, with counts of the skills it parked, fixed and updated.`;
+export const SHARE_CARD_ALT = `Skill Studio: ${HERO_TITLE} The app icon and headline between a messy pile of skills and a short, tidy list, with counts from an illustrated example cleanup.`;

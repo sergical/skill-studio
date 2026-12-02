@@ -1,0 +1,862 @@
+{
+  "label": "850f9b272fa02ac42be53d99f62308eff22f30f5",
+  "runs": 5,
+  "skills_cli": "skills@1.8.1",
+  "cli": "target/release/skill-studio",
+  "machine": "Darwin 25.6.0 arm64",
+  "home_skills": 388,
+  "duration_s": 222.9,
+  "deterministic": {
+    "cli.remove.npx_calls": 1,
+    "cli.remove.journal_events": 1,
+    "cli.remove.answer_bytes": 634,
+    "cli.remove_restore.npx_calls": 0,
+    "cli.remove_restore.journal_events": 1,
+    "cli.remove_restore.answer_bytes": 530,
+    "cli.turn_off_check.npx_calls": 0,
+    "cli.turn_off_check.journal_events": 0,
+    "cli.turn_off_check.answer_bytes": 398,
+    "cli.turn_off_confirm.npx_calls": 0,
+    "cli.turn_off_confirm.journal_events": 2,
+    "cli.turn_off_confirm.answer_bytes": 1269,
+    "cli.turn_off_restore.npx_calls": 0,
+    "cli.turn_off_restore.journal_events": 1,
+    "cli.turn_off_restore.answer_bytes": 530,
+    "cli.split.npx_calls": 0,
+    "cli.split.journal_events": 1,
+    "cli.split.answer_bytes": 1071,
+    "cli.split_restore.npx_calls": 0,
+    "cli.split_restore.journal_events": 1,
+    "cli.split_restore.answer_bytes": 530,
+    "cli.fix.npx_calls": 0,
+    "cli.fix.journal_events": 1,
+    "cli.fix.answer_bytes": 628,
+    "cli.invocation_check.npx_calls": 0,
+    "cli.invocation_check.journal_events": 0,
+    "cli.invocation_check.answer_bytes": 1499,
+    "cli.invocation_set.npx_calls": 0,
+    "cli.invocation_set.journal_events": 1,
+    "cli.invocation_set.answer_bytes": 1535,
+    "cli.invocation_restore.npx_calls": 0,
+    "cli.invocation_restore.journal_events": 1,
+    "cli.invocation_restore.answer_bytes": 530,
+    "mcp.remove.npx_calls": 1,
+    "mcp.remove.journal_events": 1,
+    "mcp.remove.answer_bytes": 1668,
+    "mcp.remove_restore.npx_calls": 0,
+    "mcp.remove_restore.journal_events": 1,
+    "mcp.remove_restore.answer_bytes": 1424,
+    "mcp.turn_off_check.npx_calls": 0,
+    "mcp.turn_off_check.journal_events": 0,
+    "mcp.turn_off_check.answer_bytes": 1184,
+    "mcp.turn_off_confirm.npx_calls": 0,
+    "mcp.turn_off_confirm.journal_events": 2,
+    "mcp.turn_off_confirm.answer_bytes": 3022,
+    "mcp.turn_off_restore.npx_calls": 0,
+    "mcp.turn_off_restore.journal_events": 1,
+    "mcp.turn_off_restore.answer_bytes": 1424,
+    "mcp.split.npx_calls": 0,
+    "mcp.split.journal_events": 1,
+    "mcp.split.answer_bytes": 2652,
+    "mcp.split_restore.npx_calls": 0,
+    "mcp.split_restore.journal_events": 1,
+    "mcp.split_restore.answer_bytes": 1424,
+    "mcp.fix.npx_calls": 0,
+    "mcp.fix.journal_events": 1,
+    "mcp.fix.answer_bytes": 1938,
+    "mcp.invocation_check.npx_calls": 0,
+    "mcp.invocation_check.journal_events": 0,
+    "mcp.invocation_check.answer_bytes": 3512,
+    "mcp.invocation_set.npx_calls": 0,
+    "mcp.invocation_set.journal_events": 1,
+    "mcp.invocation_set.answer_bytes": 3586,
+    "mcp.invocation_restore.npx_calls": 0,
+    "mcp.invocation_restore.journal_events": 1,
+    "mcp.invocation_restore.answer_bytes": 1424
+  },
+  "varies": {},
+  "timings": {
+    "cli.remove": {
+      "median_ms": 3923.7,
+      "p95_ms": 4102.9,
+      "samples_ms": [3969.8, 2359.5, 4102.9, 3001.8, 3923.7]
+    },
+    "cli.remove_restore": {
+      "median_ms": 972.0,
+      "p95_ms": 1500.1,
+      "samples_ms": [1500.1, 457.6, 972.0, 826.9, 1451.2]
+    },
+    "cli.turn_off_check": {
+      "median_ms": 239.8,
+      "p95_ms": 1026.8,
+      "samples_ms": [1026.8, 240.0, 239.8, 223.2, 223.8]
+    },
+    "cli.turn_off_confirm": {
+      "median_ms": 983.8,
+      "p95_ms": 1409.0,
+      "samples_ms": [1409.0, 706.3, 983.8, 756.8, 1029.9]
+    },
+    "cli.turn_off_restore": {
+      "median_ms": 1195.9,
+      "p95_ms": 2085.7,
+      "samples_ms": [2085.7, 972.1, 2009.8, 1195.9, 813.1]
+    },
+    "cli.split": {
+      "median_ms": 476.2,
+      "p95_ms": 615.5,
+      "samples_ms": [476.2, 468.5, 430.8, 615.5, 515.2]
+    },
+    "cli.split_restore": {
+      "median_ms": 1392.9,
+      "p95_ms": 1972.2,
+      "samples_ms": [1972.2, 1392.9, 1434.2, 1154.8, 1016.3]
+    },
+    "cli.fix": {
+      "median_ms": 879.0,
+      "p95_ms": 1608.7,
+      "samples_ms": [1384.8, 712.5, 1608.7, 747.8, 879.0]
+    },
+    "cli.invocation_check": {
+      "median_ms": 83.8,
+      "p95_ms": 159.9,
+      "samples_ms": [83.8, 92.8, 159.9, 68.7, 60.8]
+    },
+    "cli.invocation_set": {
+      "median_ms": 1303.2,
+      "p95_ms": 2512.0,
+      "samples_ms": [1425.9, 873.1, 2512.0, 1303.2, 847.7]
+    },
+    "cli.invocation_restore": {
+      "median_ms": 1044.6,
+      "p95_ms": 1926.0,
+      "samples_ms": [1231.4, 781.8, 1926.0, 765.6, 1044.6]
+    },
+    "mcp.remove": {
+      "median_ms": 3992.6,
+      "p95_ms": 5142.8,
+      "samples_ms": [4310.6, 2294.8, 5142.8, 3992.6, 3340.4]
+    },
+    "mcp.remove_restore": {
+      "median_ms": 1326.0,
+      "p95_ms": 1896.3,
+      "samples_ms": [1326.0, 729.4, 1896.3, 1390.1, 1257.5]
+    },
+    "mcp.turn_off_check": {
+      "median_ms": 178.2,
+      "p95_ms": 182.9,
+      "samples_ms": [164.6, 162.5, 182.5, 178.2, 182.9]
+    },
+    "mcp.turn_off_confirm": {
+      "median_ms": 1138.3,
+      "p95_ms": 1635.1,
+      "samples_ms": [932.6, 1138.3, 1191.6, 1635.1, 970.7]
+    },
+    "mcp.turn_off_restore": {
+      "median_ms": 1177.0,
+      "p95_ms": 2023.8,
+      "samples_ms": [1163.7, 1758.9, 1177.0, 2023.8, 1055.1]
+    },
+    "mcp.split": {
+      "median_ms": 550.9,
+      "p95_ms": 918.0,
+      "samples_ms": [347.3, 918.0, 550.9, 625.2, 459.8]
+    },
+    "mcp.split_restore": {
+      "median_ms": 1498.7,
+      "p95_ms": 1876.3,
+      "samples_ms": [797.1, 1876.3, 1498.7, 1624.6, 712.6]
+    },
+    "mcp.fix": {
+      "median_ms": 1207.3,
+      "p95_ms": 1948.3,
+      "samples_ms": [713.3, 1948.3, 810.6, 1314.3, 1207.3]
+    },
+    "mcp.invocation_check": {
+      "median_ms": 11.2,
+      "p95_ms": 25.4,
+      "samples_ms": [11.2, 8.3, 13.2, 9.2, 25.4]
+    },
+    "mcp.invocation_set": {
+      "median_ms": 1249.4,
+      "p95_ms": 2020.3,
+      "samples_ms": [1019.4, 1249.4, 865.0, 1341.9, 2020.3]
+    },
+    "mcp.invocation_restore": {
+      "median_ms": 1104.9,
+      "p95_ms": 1769.0,
+      "samples_ms": [897.1, 1104.9, 855.0, 1769.0, 1125.7]
+    }
+  },
+  "samples": [
+    {
+      "cli.remove": {
+        "ms": 3969.8,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 634
+      },
+      "cli.remove_restore": {
+        "ms": 1500.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.turn_off_check": {
+        "ms": 1026.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 398
+      },
+      "cli.turn_off_confirm": {
+        "ms": 1409.0,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 1269
+      },
+      "cli.turn_off_restore": {
+        "ms": 2085.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.split": {
+        "ms": 476.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1071
+      },
+      "cli.split_restore": {
+        "ms": 1972.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.fix": {
+        "ms": 1384.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 628
+      },
+      "cli.invocation_check": {
+        "ms": 83.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1499
+      },
+      "cli.invocation_set": {
+        "ms": 1425.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1535
+      },
+      "cli.invocation_restore": {
+        "ms": 1231.4,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "mcp.remove": {
+        "ms": 4310.6,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 1668
+      },
+      "mcp.remove_restore": {
+        "ms": 1326.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.turn_off_check": {
+        "ms": 164.6,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1184
+      },
+      "mcp.turn_off_confirm": {
+        "ms": 932.6,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 3022
+      },
+      "mcp.turn_off_restore": {
+        "ms": 1163.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.split": {
+        "ms": 347.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 2652
+      },
+      "mcp.split_restore": {
+        "ms": 797.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.fix": {
+        "ms": 713.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1938
+      },
+      "mcp.invocation_check": {
+        "ms": 11.2,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 3512
+      },
+      "mcp.invocation_set": {
+        "ms": 1019.4,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 3586
+      },
+      "mcp.invocation_restore": {
+        "ms": 897.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      }
+    },
+    {
+      "cli.remove": {
+        "ms": 2359.5,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 634
+      },
+      "cli.remove_restore": {
+        "ms": 457.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.turn_off_check": {
+        "ms": 240.0,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 398
+      },
+      "cli.turn_off_confirm": {
+        "ms": 706.3,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 1269
+      },
+      "cli.turn_off_restore": {
+        "ms": 972.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.split": {
+        "ms": 468.5,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1071
+      },
+      "cli.split_restore": {
+        "ms": 1392.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.fix": {
+        "ms": 712.5,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 628
+      },
+      "cli.invocation_check": {
+        "ms": 92.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1499
+      },
+      "cli.invocation_set": {
+        "ms": 873.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1535
+      },
+      "cli.invocation_restore": {
+        "ms": 781.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "mcp.remove": {
+        "ms": 2294.8,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 1668
+      },
+      "mcp.remove_restore": {
+        "ms": 729.4,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.turn_off_check": {
+        "ms": 162.5,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1184
+      },
+      "mcp.turn_off_confirm": {
+        "ms": 1138.3,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 3022
+      },
+      "mcp.turn_off_restore": {
+        "ms": 1758.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.split": {
+        "ms": 918.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 2652
+      },
+      "mcp.split_restore": {
+        "ms": 1876.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.fix": {
+        "ms": 1948.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1938
+      },
+      "mcp.invocation_check": {
+        "ms": 8.3,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 3512
+      },
+      "mcp.invocation_set": {
+        "ms": 1249.4,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 3586
+      },
+      "mcp.invocation_restore": {
+        "ms": 1104.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      }
+    },
+    {
+      "cli.remove": {
+        "ms": 4102.9,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 634
+      },
+      "cli.remove_restore": {
+        "ms": 972.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.turn_off_check": {
+        "ms": 239.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 398
+      },
+      "cli.turn_off_confirm": {
+        "ms": 983.8,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 1269
+      },
+      "cli.turn_off_restore": {
+        "ms": 2009.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.split": {
+        "ms": 430.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1071
+      },
+      "cli.split_restore": {
+        "ms": 1434.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.fix": {
+        "ms": 1608.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 628
+      },
+      "cli.invocation_check": {
+        "ms": 159.9,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1499
+      },
+      "cli.invocation_set": {
+        "ms": 2512.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1535
+      },
+      "cli.invocation_restore": {
+        "ms": 1926.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "mcp.remove": {
+        "ms": 5142.8,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 1668
+      },
+      "mcp.remove_restore": {
+        "ms": 1896.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.turn_off_check": {
+        "ms": 182.5,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1184
+      },
+      "mcp.turn_off_confirm": {
+        "ms": 1191.6,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 3022
+      },
+      "mcp.turn_off_restore": {
+        "ms": 1177.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.split": {
+        "ms": 550.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 2652
+      },
+      "mcp.split_restore": {
+        "ms": 1498.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.fix": {
+        "ms": 810.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1938
+      },
+      "mcp.invocation_check": {
+        "ms": 13.2,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 3512
+      },
+      "mcp.invocation_set": {
+        "ms": 865.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 3586
+      },
+      "mcp.invocation_restore": {
+        "ms": 855.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      }
+    },
+    {
+      "cli.remove": {
+        "ms": 3001.8,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 634
+      },
+      "cli.remove_restore": {
+        "ms": 826.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.turn_off_check": {
+        "ms": 223.2,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 398
+      },
+      "cli.turn_off_confirm": {
+        "ms": 756.8,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 1269
+      },
+      "cli.turn_off_restore": {
+        "ms": 1195.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.split": {
+        "ms": 615.5,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1071
+      },
+      "cli.split_restore": {
+        "ms": 1154.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.fix": {
+        "ms": 747.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 628
+      },
+      "cli.invocation_check": {
+        "ms": 68.7,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1499
+      },
+      "cli.invocation_set": {
+        "ms": 1303.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1535
+      },
+      "cli.invocation_restore": {
+        "ms": 765.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "mcp.remove": {
+        "ms": 3992.6,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 1668
+      },
+      "mcp.remove_restore": {
+        "ms": 1390.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.turn_off_check": {
+        "ms": 178.2,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1184
+      },
+      "mcp.turn_off_confirm": {
+        "ms": 1635.1,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 3022
+      },
+      "mcp.turn_off_restore": {
+        "ms": 2023.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.split": {
+        "ms": 625.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 2652
+      },
+      "mcp.split_restore": {
+        "ms": 1624.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.fix": {
+        "ms": 1314.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1938
+      },
+      "mcp.invocation_check": {
+        "ms": 9.2,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 3512
+      },
+      "mcp.invocation_set": {
+        "ms": 1341.9,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 3586
+      },
+      "mcp.invocation_restore": {
+        "ms": 1769.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      }
+    },
+    {
+      "cli.remove": {
+        "ms": 3923.7,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 634
+      },
+      "cli.remove_restore": {
+        "ms": 1451.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.turn_off_check": {
+        "ms": 223.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 398
+      },
+      "cli.turn_off_confirm": {
+        "ms": 1029.9,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 1269
+      },
+      "cli.turn_off_restore": {
+        "ms": 813.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.split": {
+        "ms": 515.2,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1071
+      },
+      "cli.split_restore": {
+        "ms": 1016.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "cli.fix": {
+        "ms": 879.0,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 628
+      },
+      "cli.invocation_check": {
+        "ms": 60.8,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1499
+      },
+      "cli.invocation_set": {
+        "ms": 847.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1535
+      },
+      "cli.invocation_restore": {
+        "ms": 1044.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 530
+      },
+      "mcp.remove": {
+        "ms": 3340.4,
+        "npx_calls": 1,
+        "journal_events": 1,
+        "answer_bytes": 1668
+      },
+      "mcp.remove_restore": {
+        "ms": 1257.5,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.turn_off_check": {
+        "ms": 182.9,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 1184
+      },
+      "mcp.turn_off_confirm": {
+        "ms": 970.7,
+        "npx_calls": 0,
+        "journal_events": 2,
+        "answer_bytes": 3022
+      },
+      "mcp.turn_off_restore": {
+        "ms": 1055.1,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.split": {
+        "ms": 459.8,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 2652
+      },
+      "mcp.split_restore": {
+        "ms": 712.6,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      },
+      "mcp.fix": {
+        "ms": 1207.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1938
+      },
+      "mcp.invocation_check": {
+        "ms": 25.4,
+        "npx_calls": 0,
+        "journal_events": 0,
+        "answer_bytes": 3512
+      },
+      "mcp.invocation_set": {
+        "ms": 2020.3,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 3586
+      },
+      "mcp.invocation_restore": {
+        "ms": 1125.7,
+        "npx_calls": 0,
+        "journal_events": 1,
+        "answer_bytes": 1424
+      }
+    }
+  ]
+}

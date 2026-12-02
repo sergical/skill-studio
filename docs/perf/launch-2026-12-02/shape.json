@@ -1,0 +1,97 @@
+{
+  "real": {
+    "library_skills": 189,
+    "from_a_repo": 2,
+    "no_repo_record": 187,
+    "repos": 1,
+    "agents": {
+      "claude-code": {
+        "skills": 189,
+        "links": 0,
+        "real_folders": 189
+      },
+      "codex": {
+        "skills": 3,
+        "links": 0,
+        "real_folders": 3
+      },
+      "opencode": {
+        "skills": 1,
+        "links": 0,
+        "real_folders": 1
+      },
+      "pi": {
+        "skills": 14,
+        "links": 14,
+        "real_folders": 0
+      },
+      "cursor": {
+        "skills": 2,
+        "links": 0,
+        "real_folders": 2
+      }
+    },
+    "sessions": {
+      "claude-code": {
+        "files_modified_30_days": 2072,
+        "mb_modified_30_days": 7731.8
+      },
+      "codex": {
+        "files_modified_30_days": 423,
+        "mb_modified_30_days": 1307.5
+      },
+      "pi": {
+        "files_modified_30_days": 1,
+        "mb_modified_30_days": 0.1
+      }
+    }
+  },
+  "synthetic": {
+    "library_skills": 200,
+    "from_a_repo": 151,
+    "no_repo_record": 49,
+    "repos": 3,
+    "agents": {
+      "claude-code": {
+        "skills": 202,
+        "links": 200,
+        "real_folders": 2
+      },
+      "codex": {
+        "skills": 44,
+        "links": 0,
+        "real_folders": 44
+      },
+      "opencode": {
+        "skills": 1,
+        "links": 0,
+        "real_folders": 1
+      },
+      "pi": {
+        "skills": 83,
+        "links": 83,
+        "real_folders": 0
+      },
+      "cursor": {
+        "skills": 2,
+        "links": 0,
+        "real_folders": 2
+      }
+    },
+    "sessions": {
+      "claude-code": {
+        "files_modified_30_days": 356,
+        "mb_modified_30_days": 2.2
+      },
+      "codex": {
+        "files_modified_30_days": 262,
+        "mb_modified_30_days": 0.9
+      },
+      "pi": {
+        "files_modified_30_days": 86,
+        "mb_modified_30_days": 0.1
+      }
+    }
+  },
+  "elapsed_s": 3.22
+}
