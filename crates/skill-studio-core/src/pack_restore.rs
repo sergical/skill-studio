@@ -12,7 +12,7 @@ use crate::identity::{AgentId, EventId, RootScope, SkillName};
 use crate::install_targets;
 use crate::ops::Operation;
 use crate::pack_action::{PackActionReport, PackStep, PackStepAction, PackStepState};
-use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime, ScopeFs};
+use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime};
 
 /// Restore the project copy of a pack without changing global installations.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -22,20 +22,22 @@ pub struct PackRestoreRequest {
     /// Agent folders to link. Empty selects the shared folder used by Universal agents.
     #[serde(default)]
     pub agents: Vec<AgentId>,
-    /// Preview without calling an installer or recording an event.
+    /// Preview without writing to the selected project or recording an event.
     #[serde(default)]
     pub dry_run: bool,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct LockedSkill {
+/// One project lock entry returned by the owning CLI.
+pub struct LockedSkill {
     source: String,
     computed_hash: Option<String>,
     install_mode: Option<String>,
     source_type: Option<String>,
     #[serde(rename = "ref")]
     pin: Option<String>,
+    version: Option<String>,
 }
 
 struct Restoration {
@@ -43,13 +45,15 @@ struct Restoration {
     entry: LockedSkill,
     destinations: Vec<PathBuf>,
     missing: Vec<PathBuf>,
+    dependency: bool,
 }
 
 fn plan(
     rt: &Runtime,
     req: &PackRestoreRequest,
     scope: &RootScope,
-    entries: BTreeMap<String, LockedSkill>,
+    mut entries: BTreeMap<String, LockedSkill>,
+    dependencies: &BTreeMap<String, LockedSkill>,
 ) -> Result<Vec<Restoration>, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let mut agents = install_targets::requested_harnesses(&req.agents);
@@ -61,6 +65,23 @@ fn plan(
     }
     install_targets::validate_harnesses(&agents)?;
     let mut rows = Vec::new();
+    let mut new = std::collections::BTreeSet::new();
+    for (name, entry) in dependencies {
+        if let Some(locked) = entries.get(name) {
+            if locked.source != entry.source
+                || locked.source_type != entry.source_type
+                || locked.pin != entry.pin
+                || locked.computed_hash != entry.computed_hash
+                || locked.version != entry.version
+            {
+                let reason = format!("The dependency version of {name} differs from the project lock. Check the project’s package versions before restoring.");
+                return Err(CoreError::new(ErrorCode::DriftConflict, reason));
+            }
+        } else {
+            entries.insert(name.clone(), entry.clone());
+            new.insert(name.clone());
+        }
+    }
     for (skill, entry) in entries {
         if !crate::frontmatter::is_valid_skill_name(&skill) {
             return Err(CoreError::new(
@@ -87,10 +108,11 @@ fn plan(
         let mut missing = Vec::new();
         for path in &destinations {
             crate::ops_install::confine_planned(rt, fs, path)?;
-            if !matches_lock(fs, &req.project_path, &skill, &shared, path, &entry)? {
+            if !matches_lock(rt, &req.project_path, &skill, &shared, path, &entry)? {
                 missing.push(path.clone());
             }
         }
+        let dependency = new.contains(&skill);
         let state = if missing.is_empty() {
             PackStepState::Skipped {
                 reason: "Already installed for these agents.".into(),
@@ -110,19 +132,21 @@ fn plan(
             entry,
             destinations,
             missing,
+            dependency,
         });
     }
     Ok(rows)
 }
 
 fn matches_lock(
-    fs: &dyn ScopeFs,
+    rt: &Runtime,
     project: &Path,
     skill: &str,
     shared: &Path,
     path: &Path,
     entry: &LockedSkill,
 ) -> Result<bool, CoreError> {
+    let fs = rt.ports.fs.as_ref();
     let facts = match fs.symlink_metadata(path) {
         Ok(facts) => facts,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -143,11 +167,20 @@ fn matches_lock(
                 return Ok(true);
             }
             if entry.source_type.as_deref() != Some("node_modules")
-                || !target.starts_with(project.join("node_modules"))
+                || !project
+                    .ancestors()
+                    .take_while(|dir| rt.scope.contains(dir))
+                    .any(|dir| target.starts_with(dir.join("node_modules")))
             {
                 return Err(conflict());
             }
-            target
+            let resolved = fs
+                .canonicalize(&target)
+                .map_err(|e| CoreError::io(&target, e))?;
+            if !rt.scope.contains(&resolved) {
+                return Err(conflict());
+            }
+            resolved
         }
         FileKind::Dir => path.to_owned(),
         _ => return Err(conflict()),
@@ -160,22 +193,31 @@ fn matches_lock(
     Ok(true)
 }
 
-fn read_plan(rt: &Runtime, req: &PackRestoreRequest) -> Result<Vec<Restoration>, CoreError> {
+fn project_scope(rt: &Runtime, req: &PackRestoreRequest) -> Result<RootScope, CoreError> {
     let scope = crate::pack::selected_scopes(rt, Some(&req.project_path))?
         .into_iter()
         .next()
         .ok_or_else(|| CoreError::new(ErrorCode::InvalidScope, "Select a project folder"))?
         .0;
+    Ok(scope)
+}
+
+fn read_plan(
+    rt: &Runtime,
+    req: &PackRestoreRequest,
+    scope: &RootScope,
+    dependencies: &BTreeMap<String, LockedSkill>,
+) -> Result<Vec<Restoration>, CoreError> {
     let lock = crate::lock_file::project_lock_file_path(&req.project_path);
     let entries = crate::lock_file::read_project_lock_entries(rt.ports.fs.as_ref(), &lock)?;
-    if entries.is_empty() {
+    if entries.is_empty() && dependencies.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
-            "The project has no skills in skills-lock.json",
+            "The project has no locked skills or installed pack dependencies",
         )
         .at(lock));
     }
-    plan(rt, req, &scope, entries)
+    plan(rt, req, scope, entries, dependencies)
 }
 
 /// Preview or restore the skills and pins recorded in a project, keeping existing edits safe.
@@ -183,16 +225,19 @@ pub fn pack_restore(
     rt: &Runtime,
     ctx: &OpContext,
     req: &PackRestoreRequest,
+    discover: impl Fn(&Path) -> Result<BTreeMap<String, LockedSkill>, CoreError>,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackRestore, ctx, || {
-        let mut rows = read_plan(rt, req)?;
+        let scope = project_scope(rt, req)?;
+        let dependencies = discover(&req.project_path)?;
+        let mut rows = read_plan(rt, req, &scope, &dependencies)?;
         if !req.dry_run && rows.iter().any(|r| !r.missing.is_empty()) {
             let names: Vec<_> = rows
                 .iter()
                 .map(|r| SkillName(r.step.skill.clone()))
                 .collect();
             let mut session = MutationSession::begin_for(rt, ctx, &names)?;
-            rows = read_plan(rt, req)?;
+            rows = read_plan(rt, req, &scope, &dependencies)?;
             run_restore(rt, ctx, req, &mut session, &mut rows)?;
             session.finish(rt, ctx);
         }
@@ -211,12 +256,6 @@ fn run_restore(
     session: &mut MutationSession,
     rows: &mut [Restoration],
 ) -> Result<(), CoreError> {
-    let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Unsupported,
-            "This host cannot run the skills CLI",
-        )
-    })?;
     crate::install_tools::require_node(rt)?;
     let mut pending = Vec::new();
     for (index, row) in rows
@@ -239,36 +278,23 @@ fn run_restore(
     if pending.is_empty() {
         return Ok(());
     }
-    let mut args = vec![
-        crate::skills_cli_agents::SKILLS_CLI_PACKAGE.into(),
-        "install".into(),
-        "--frozen-lockfile".into(),
-        "--no-cleanup".into(),
-        "-y".into(),
-    ];
-    for agent in install_targets::requested_harnesses(&req.agents) {
-        args.extend([
-            "--agent".into(),
-            install_targets::cli_agent_id(&agent).into(),
-        ]);
+    let new_names: Vec<_> = rows
+        .iter()
+        .filter(|row| row.dependency && !row.missing.is_empty())
+        .map(|row| row.step.skill.as_str())
+        .collect();
+    let mut result = Ok(());
+    if !new_names.is_empty() {
+        result = run_owner(rt, ctx, &req.project_path, &req.agents, true, &new_names);
     }
-    let output = spawner.run(
-        &ProcessSpec {
-            program: "npx".into(),
-            args,
-            cwd: Some(req.project_path.clone()),
-            env: crate::skills_cli_agents::cli_environment(&rt.scope),
-            timeout_ms: 120_000,
-        },
-        ctx.cancel.as_ref(),
-    );
-    let failure = match &output {
-        Err(error) => Some(error.text()),
-        Ok(output) if output.status != Some(0) || output.timed_out => {
-            Some(crate::ops_update::cli_failure("npx skills install", output).text())
-        }
-        _ => None,
-    };
+    if result.is_ok()
+        && rows
+            .iter()
+            .any(|row| !row.dependency && !row.missing.is_empty())
+    {
+        result = run_owner(rt, ctx, &req.project_path, &req.agents, false, &[]);
+    }
+    let failure = result.err().map(|error| error.text());
     let lock = crate::lock_file::project_lock_file_path(&req.project_path);
     let after =
         crate::lock_file::read_project_lock_entries::<LockedSkill>(rt.ports.fs.as_ref(), &lock);
@@ -291,7 +317,7 @@ fn run_restore(
                     .join(&row.step.skill);
                 for path in &row.destinations {
                     if !matches_lock(
-                        rt.ports.fs.as_ref(),
+                        rt,
                         &req.project_path,
                         &row.step.skill,
                         &shared,
@@ -336,6 +362,79 @@ fn run_restore(
         };
     }
     Ok(())
+}
+
+fn run_owner(
+    rt: &Runtime,
+    ctx: &OpContext,
+    project: &Path,
+    agents: &[AgentId],
+    sync: bool,
+    names: &[&str],
+) -> Result<(), CoreError> {
+    let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            "This host cannot run the skills CLI",
+        )
+    })?;
+    let (command, frozen) = if sync {
+        ("sync", "--no-frozen-lockfile")
+    } else {
+        ("install", "--frozen-lockfile")
+    };
+    let mut args = vec![
+        crate::skills_cli_agents::SKILLS_CLI_PACKAGE.into(),
+        command.into(),
+        frozen.into(),
+        "--no-cleanup".into(),
+        "-y".into(),
+    ];
+    for name in names {
+        args.extend([
+            "--include".into(),
+            format!("**#{name}"),
+            "--include".into(),
+            format!(".#{name}"),
+        ]);
+    }
+    for agent in install_targets::requested_harnesses(agents) {
+        args.extend([
+            "--agent".into(),
+            install_targets::cli_agent_id(&agent).into(),
+        ]);
+    }
+    let output = spawner.run(
+        &ProcessSpec {
+            program: "npx".into(),
+            args,
+            cwd: Some(project.to_owned()),
+            env: crate::skills_cli_agents::cli_environment(&rt.scope),
+            timeout_ms: 120_000,
+        },
+        ctx.cancel.as_ref(),
+    )?;
+    if output.status != Some(0) || output.timed_out {
+        return Err(crate::ops_update::cli_failure(
+            &format!("npx skills {command}"),
+            &output,
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve npm pack skills in the host's disposable project using the same owner and environment as restore.
+pub fn preview_dependency_lock(
+    rt: &Runtime,
+    ctx: &OpContext,
+    staged: &Path,
+) -> Result<BTreeMap<String, LockedSkill>, CoreError> {
+    crate::install_tools::require_node(rt)?;
+    run_owner(rt, ctx, staged, &[], true, &[])?;
+    crate::lock_file::read_project_lock_entries(
+        rt.ports.fs.as_ref(),
+        &crate::lock_file::project_lock_file_path(staged),
+    )
 }
 
 fn prepare_row(
