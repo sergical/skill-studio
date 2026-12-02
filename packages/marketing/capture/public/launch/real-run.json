@@ -1,0 +1,45 @@
+{
+  "_about": "Real output of the released CLI and MCP server (skill-studio 0.4.2, npx) run on 2026-12-01 against the launch fixture written to disk in a throwaway HOME. See src/launch/FACTS.md, 'Real CLI and MCP run'. Paths removed.",
+  "cli": {
+    "diagnose": [
+      {
+        "level": "error",
+        "kind": "broken link",
+        "skill": "api-contract-diff"
+      },
+      {
+        "level": "error",
+        "kind": "broken link",
+        "skill": "load-test-plan"
+      },
+      {
+        "level": "error",
+        "kind": "broken link",
+        "skill": "release-notes"
+      },
+      {
+        "level": "warning",
+        "kind": "does not follow the skill format",
+        "skill": "commit-message-lint"
+      },
+      {
+        "level": "warning",
+        "kind": "does not follow the skill format",
+        "skill": "readme-audit"
+      },
+      {
+        "level": "warning",
+        "kind": "does not follow the skill format",
+        "skill": "worktree-cleanup"
+      }
+    ],
+    "listingClaudeCode": "claude-code global: budget 30000 characters, full listing 68838 characters. Described 163, truncated 0, name only 264, omitted 0, hidden 0."
+  },
+  "mcp": {
+    "library": {
+      "count": 510,
+      "used": 114,
+      "days": 30
+    }
+  }
+}

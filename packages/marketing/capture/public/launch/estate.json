@@ -4,16 +4,6 @@
   "copies": 1519,
   "npxPack": "skillhub/cloud",
   "npxPackSkills": 79,
-  "claudeListing": {
-    "budget": 30000,
-    "unit": "characters",
-    "fullSize": 68372,
-    "described": 165,
-    "truncated": 0,
-    "nameOnly": 262,
-    "omitted": 0,
-    "hidden": 0
-  },
   "folders": [
     {
       "path": "~/.agents/skills",

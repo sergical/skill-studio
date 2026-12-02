@@ -1,24 +1,17 @@
 // ============================================================================
-// Skill Studio - launch video for X (16:9, 53 s, 126 BPM)
+// Skill Studio - launch video for X (16:9, 54 s, 126 BPM)
 //
-// The idea: "You probably have too many skills." The first 12 seconds show the
-// clutter; the rest shows Skill Studio removing each pain, in one session on one
-// Mac, so every screen shows the result of the one before.
+// The idea: "You probably have too many skills." The opening shows the clutter
+// on one Mac's skill folders (forgotten skills, a pack an agent's npx run added,
+// broken skills); the rest shows Skill Studio removing each pain, in one session,
+// so every screen shows the result of the one before: the app, CLI and MCP server;
+// relink a broken skill; remove the npx pack; park the unused rest; what Claude
+// Code sees after; the same cleanup through MCP; the end card on the final hit.
 // Locked to the soundtrack's beat grid (audio/launch-music.mp3, Eleven Music,
-// disco house, trimmed 173 frames so the groove starts on frame 743; one
-// beat = 28.57 frames). Each caption holds about 1 s plus 0.3 s a word.
-// Scenes start on these beats after the groove starts (SCENE):
-//   -26..0  the problem, on the skill folders of one Mac: the hook; skills
-//           installed and forgotten; a pack one npx run added; broken skills
-//   0       title; the app for you, the CLI and MCP server for your agents
-//   9       Home names the broken skills; relink one
-//   24      the npx pack in Packs; remove it
-//   37      park the rest that were not used
-//   51      what Claude Code describes, before and after
-//   65      the agent can clean up through MCP, in every agent
-//   77      end card, URL on the final hit (beat 80, bar 20)
-// Every number on screen is read from the capture (shots.json labels and
-// estate.json), so a recapture cannot leave a caption behind. See src/launch/FACTS.md.
+// disco house); `SCENE` lists the beat each scene starts on. Each caption holds
+// about 1 s plus 0.3 s a word. Every number on screen is read from the capture
+// (shots.json labels, estate.json and real-run.json), so a recapture cannot
+// leave a caption behind. See src/launch/FACTS.md.
 // ============================================================================
 
 import type { AgentId } from "@skill-studio/lib";
@@ -26,7 +19,7 @@ import type { ReactNode } from "react";
 import { AbsoluteFill, Easing, Img, staticFile, useCurrentFrame } from "remotion";
 
 import { HarnessIcon } from "../../../../apps/desktop/src/components/ui/HarnessIcon";
-import estate from "../../capture/public/launch/estate.json";
+import realRun from "../../capture/public/launch/real-run.json";
 
 import {
   AppStage,
@@ -40,7 +33,6 @@ import {
   Headline,
   Kinetic,
   liftedPoint,
-  namesIn,
   rectOf,
   Scene,
   settle,
@@ -57,16 +49,14 @@ import type { WallCam } from "./skill-wall";
 const NPX_SKILLS = countIn("launch-pack-remove-plan", /^Remove (\d+) skills$/);
 /** Home and the Agents page before any change. */
 const BROKEN = countIn("launch-home", /^(\d+) broken$/);
-/** Home's rows whose link points nowhere: the three `broken_link` errors MCP `diagnose` returns. */
-const BROKEN_LINKS = namesIn("launch-home", /^(\S+) Link points nowhere/);
 const LISTED = countIn("launch-home", /^Claude Code (\d+) in skill list/);
 const DESCRIBED = countIn("launch-listing", /^Full description (\d+), Name only \d+$/);
 /** Left unused after the pack is gone, and what Claude Code lists after the park. */
 const UNUSED = countIn("park-home-before", /^(\d+) unused$/);
 const LISTED_AFTER = countIn("park-home", /^Claude Code (\d+) in skill list \d+ uses$/);
 
-/** 126 BPM at 60 fps. */
-const G: Grid = { drop: 743, beat: 3600 / 126 };
+/** 126 BPM at 60 fps. The video opens 27 beats before the groove starts. */
+const G: Grid = { drop: 771, beat: 3600 / 126 };
 /** The first beat of each scene, counted from the drop. The final hit is on beat 80. */
 const SCENE = { fix: 9, sources: 24, park: 37, payoff: 51, agents: 65, end: 77, hit: 80 };
 const at = (beat: number) => beatAt(G, beat);
@@ -105,8 +95,8 @@ function blend(cams: [WallCam, number][]): WallCam {
 }
 
 const WALL_OUT = G.drop - 30;
-const FORGOT = at(-20);
-const NPX = at(-14);
+const FORGOT = at(-21);
+const NPX = at(-15);
 const SPEC = at(-7);
 
 function ProblemScene() {
@@ -195,20 +185,15 @@ function ProblemScene() {
 
 // --- Drop: the app for you, the CLI and MCP server for your agents ------------------------
 
-/**
- * The line `skill-studio listing` prints for Claude Code (format of `apps/cli/src/output.rs`),
- * filled from the listing the capture read off the Agents page.
- */
-const CLI = estate.claudeListing;
-const CLI_LINE: { text: string; strong?: boolean }[] = [
-  {
-    text: `claude-code global: budget ${CLI.budget} ${CLI.unit}, full listing ${CLI.fullSize} ${CLI.unit}. `,
-  },
-  { text: `Described ${CLI.described},`, strong: true },
-  { text: ` truncated ${CLI.truncated}, ` },
-  { text: `name only ${CLI.nameOnly},`, strong: true },
-  { text: ` omitted ${CLI.omitted}, hidden ${CLI.hidden}.` },
-];
+/** What the released CLI's `diagnose` printed on the launch Mac (real-run.json). */
+const CLI_ERRORS = realRun.cli.diagnose.filter((issue) => issue.level === "error");
+const CLI_WARNINGS = realRun.cli.diagnose.length - CLI_ERRORS.length;
+/** What the MCP server's `library` tool returned there: skills not used in 30 days. */
+const MCP_UNUSED = realRun.mcp.library.count - realRun.mcp.library.used;
+// The panel stands next to Home, so the real run must agree with the captured screen.
+if (MCP_UNUSED !== countIn("launch-home", /^(\d+) unused$/)) {
+  throw new Error(`real-run.json has ${MCP_UNUSED} unused skills; Home shows another number`);
+}
 
 function Panel({
   at,
@@ -350,33 +335,28 @@ function RevealScene() {
         </Panel>
         <Panel at={panels + 8} label="CLI" title="Terminal" width={460}>
           <PanelText at={panels + 20}>
-            <div style={{ color: color.text }}>$ skill-studio listing</div>
+            <div style={{ color: color.text }}>$ skill-studio diagnose</div>
             <div>
-              {CLI_LINE.map((part) => (
-                <span
-                  key={part.text}
-                  style={part.strong ? { color: color.text, fontWeight: 700 } : undefined}
-                >
-                  {part.text}
-                </span>
+              Issues:
+              {CLI_ERRORS.map((issue) => (
+                <div key={issue.skill}>
+                  <span style={{ color: color.poor }}>[error]</span> {issue.kind},{" "}
+                  <span style={{ color: color.text, fontWeight: 700 }}>{issue.skill}</span>
+                </div>
               ))}
+              <div>… {CLI_WARNINGS} warnings</div>
             </div>
           </PanelText>
         </Panel>
         <Panel at={panels + 16} label="MCP server" title="Your agent" width={460}>
           <PanelText at={panels + 28}>
-            <div style={{ color: color.text }}>› which links are broken?</div>
-            <div>
-              <span style={{ color: color.good }}>⏺ </span>skill-studio · diagnose
-            </div>
-            <div style={{ color: color.text, fontWeight: 700 }}>
-              {BROKEN_LINKS.length} broken links:
+            <div style={{ color: color.text }}>
+              › which skills haven&apos;t I used in {realRun.mcp.library.days} days?
             </div>
             <div>
-              {BROKEN_LINKS.map((name) => (
-                <div key={name}>{name}</div>
-              ))}
+              <span style={{ color: color.good }}>⏺ </span>skill-studio · library
             </div>
+            <div style={{ color: color.text, fontWeight: 700 }}>{MCP_UNUSED} unused.</div>
           </PanelText>
         </Panel>
       </div>
@@ -417,7 +397,7 @@ function RevealScene() {
           gap: 8,
         }}
       >
-        <Kinetic line="Every skill on your Mac." at={lines} out={end - 10} size={72} />
+        <Kinetic line="Every skill folder on your Mac." at={lines} out={end - 10} size={72} />
         <Kinetic line="For you *and* *your* *agents.*" at={lines + b(1)} out={end - 10} size={72} />
       </div>
     </AbsoluteFill>
@@ -476,13 +456,14 @@ function FixScene() {
         // with Codex's estimated length, are never on screen.
         stills={[
           { at: 0, shot: "launch-home" },
-          { at: b(5) + 2, shot: "launch-skill" },
+          { at: b(5) + 18, shot: "launch-skill" },
           { at: b(8) + 3, shot: "launch-fix-menu" },
           { at: b(10) + 3, shot: "launch-fixed" },
         ]}
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          { at: b(5) + 2, x: 700, y: 640, zoom: 1.7, cut: true },
+          // After the clicked card has settled back into Home.
+          { at: b(5) + 18, x: 700, y: 640, zoom: 1.7, cut: true },
           { at: b(10) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
@@ -616,7 +597,7 @@ function SourcesScene() {
         end={dur - HALF}
         cues={[
           { at: 6, line: `*${NPX_SKILLS}* came from that one npx command.` },
-          { at: b(7) + 6, line: `Remove the pack: +${NPX_SKILLS}+ +skills+ +gone.+` },
+          { at: b(7) + 6, line: `+${NPX_SKILLS}+ +skills+ +gone.+` },
         ]}
       />
     </AbsoluteFill>
@@ -994,7 +975,7 @@ export function LaunchVideo() {
         <EndScene />
       </Scene>
       <Flash at={G.drop} strength={0.2} />
-      <Soundtrack music="launch-music.mp3" trim={173} end={LAUNCH_FRAMES} cues={CUES} />
+      <Soundtrack music="launch-music.mp3" trim={145} end={LAUNCH_FRAMES} cues={CUES} />
     </AbsoluteFill>
   );
 }
