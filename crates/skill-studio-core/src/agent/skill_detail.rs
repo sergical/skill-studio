@@ -20,7 +20,7 @@ use crate::agent::where_label::ProjectNames;
 use crate::dto::{CopyStatus, DeploymentDto, EventDto, InstalledSkillDto, RestoreCapability};
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::identity::{DeploymentId, RootKind};
-use crate::ops_invocation::{InvocationDeployment, InvocationMode};
+use crate::ops_invocation::InvocationMode;
 use crate::view::ViewList;
 
 /// Changes listed per skill.
@@ -206,15 +206,13 @@ pub fn find_skill<'a>(
     )))
 }
 
-/// History, saved review date and per-copy modes gathered for this skill alone.
+/// History and saved review date for this skill.
 #[derive(Clone, Copy)]
 pub struct SkillDetailRecords<'a> {
     /// Up to three recent changes.
     pub events: &'a [EventDto],
     /// Saved review date, including future dates.
     pub review_date: Option<NaiveDate>,
-    /// One reading per copy and agent.
-    pub modes: &'a [InvocationDeployment],
 }
 
 /// Builds the `skill` answer for `input`. `events` are the skill's past
@@ -244,15 +242,25 @@ pub fn build_skill_detail(
             .lock_only
             .iter()
             .find(|e| e.name.0 == input.trim());
+        let row = inputs
+            .library
+            .rows
+            .iter()
+            .find(|row| row.name == input.trim());
+        let uses = row.map_or(0, |row| row.uses);
         return Ok(SkillAnswer {
             name: input.trim().to_owned(),
             description: None,
             source: entry.map(|e| e.source.clone()),
             status: vec![SkillStatus::Missing, SkillStatus::Warning],
             window_days: inputs.window_days,
-            uses: 0,
-            uses_by_agent: BTreeMap::new(),
-            usage: UsageState::NoHistory,
+            uses,
+            uses_by_agent: row.map(|row| row.agents.clone()).unwrap_or_default(),
+            usage: if uses > 0 {
+                UsageState::Used
+            } else {
+                UsageState::NoHistory
+            },
             copies: Vec::new(),
             problems: Vec::new(),
             mentions: Vec::new(),
@@ -280,10 +288,12 @@ pub fn build_skill_detail(
                 .iter()
                 .filter(|agent| crate::ops_skill_links::agent_loads_copy(copy, agent))
                 .map(|agent| {
-                    let mode = records
-                        .modes
-                        .iter()
-                        .find(|read| read.deployment_id == copy.id && read.harness == agent.id)
+                    let mode = inputs
+                        .copy_modes
+                        .get(&copy.id)
+                        .into_iter()
+                        .flatten()
+                        .find(|read| read.harness == agent.id)
                         .filter(|read| read.mode != InvocationMode::Unsupported)
                         .map(|read| read.mode.clone());
                     (agent.id.to_string(), mode)

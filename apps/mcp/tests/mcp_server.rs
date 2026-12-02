@@ -669,11 +669,11 @@ fn live_home() -> (tempfile::TempDir, PathBuf) {
 /// does for `scan`.
 async fn call_tool(
     client: &RunningService<RoleClient, CountingClient>,
-    tool: &'static str,
+    tool: &str,
     arguments: serde_json::Value,
 ) -> serde_json::Value {
-    let params =
-        CallToolRequestParams::new(tool).with_arguments(arguments.as_object().unwrap().clone());
+    let params = CallToolRequestParams::new(tool.to_owned())
+        .with_arguments(arguments.as_object().unwrap().clone());
     let result = client.call_tool(params).await.unwrap_or_else(|e| {
         panic!("call_tool({tool}) should reach the tool, not error at the transport layer: {e}")
     });
@@ -2240,6 +2240,61 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     assert_eq!(
         error["untrusted"],
         serde_json::json!(["error.message", "error.fix.args"])
+    );
+    let suggested = &overview["unused"]["call"];
+    let parked = call_tool(
+        &client,
+        suggested["tool"].as_str().unwrap(),
+        suggested["args"].clone(),
+    )
+    .await;
+    assert_eq!(parked["status"], "ok", "{parked}");
+    assert!(!home.join(".claude/skills/manual-only").exists());
+
+    let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
+    assert_eq!(parked["status"], "ok", "{parked}");
+    let gamma = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name":"gamma"})).await,
+    );
+    assert!(gamma["status"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("parked")));
+    assert_eq!(gamma["uses_by_agent"]["claude-code"], 1, "{gamma}");
+    let repair_dir = home.join(".claude/skills/broken-header");
+    std::fs::create_dir(&repair_dir).unwrap();
+    let path = repair_dir.join("SKILL.md");
+    let broken =
+        "---\nname: broken-header\ndescription: Use when: inspecting a header\n---\nBody.\n";
+    std::fs::write(&path, broken).unwrap();
+    let before = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "skill",
+            serde_json::json!({"name":"broken-header"}),
+        )
+        .await,
+    );
+    let fix = before["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|problem| problem.get("fix"))
+        .unwrap();
+    let repaired = call_tool(&client, fix["tool"].as_str().unwrap(), fix["args"].clone()).await;
+    assert_eq!(repaired["status"], "ok", "{repaired}");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
+    let after = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "skill",
+            serde_json::json!({"name":"broken-header"}),
+        )
+        .await,
+    );
+    assert!(
+        after["problems"].as_array().is_none_or(Vec::is_empty),
+        "{after}"
     );
     client.cancel().await.ok();
 }

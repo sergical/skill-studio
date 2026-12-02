@@ -25,9 +25,9 @@ use crate::agent::copy_ref::copy_ref;
 use crate::dto::{CopyStatus, DeploymentDto, InstalledSkillDto, Inventory};
 use crate::error::FixCall;
 use crate::harness::HarnessCatalog;
-use crate::identity::{AgentId, RootKind, RootScope};
+use crate::identity::{AgentId, DeploymentId, RootKind, RootScope};
 use crate::library::{LibraryReport, LibraryRow};
-use crate::ops_invocation::InvocationMode;
+use crate::ops_invocation::{InvocationDeployment, InvocationMode};
 use crate::ops_skill_links::{agent_loads_copy, NamedSkillLink};
 use crate::skill_links::LinkStrength;
 
@@ -35,11 +35,15 @@ use crate::skill_links::LinkStrength;
 /// read around it.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentReadInputs<'a> {
+    /// Whether this read is over a writable live scope.
+    pub live_scope: bool,
     /// The scan.
     pub inventory: &'a Inventory,
     /// Library rows over the same scan with `all: true`: uses in the
     /// window, uses by agent, modes and source per skill.
     pub library: &'a LibraryReport,
+    /// Invocation modes of agents that can load each particular copy.
+    pub copy_modes: &'a BTreeMap<DeploymentId, Vec<InvocationDeployment>>,
     /// Agents with any counted use in the last 30 days: the agents whose
     /// history is readable.
     pub agents_with_history: &'a BTreeSet<String>,
@@ -164,7 +168,7 @@ pub fn skill_usage_state(
 /// `specViolationSeverity`, so both count the same skills as Broken.
 fn header_problem_level(violation: &str) -> Option<(ProblemLevel, ProblemCode)> {
     let unquoted_colon = violation.starts_with("invalid YAML frontmatter")
-        && violation.ends_with("(unquoted colon in a value)");
+        && violation.ends_with(crate::frontmatter_repair::UNQUOTED_COLON_NOTE);
     if violation.starts_with("missing required frontmatter field: description") {
         return Some((ProblemLevel::Broken, ProblemCode::NoDescription));
     }
@@ -191,6 +195,8 @@ pub struct SkillFacts<'a> {
     pub row: Option<&'a LibraryRow>,
     /// Own copies that are not parked, broken links included.
     pub live: Vec<&'a DeploymentDto>,
+    /// Supported modes of agents that read these live copies.
+    pub modes: Vec<&'a InvocationDeployment>,
     /// Every own copy is parked.
     pub parked: bool,
     /// Agents that load a live copy.
@@ -223,9 +229,11 @@ impl SkillFacts<'_> {
     /// True when an agent may load it without being asked: any mode is
     /// automatic, or no mode is known.
     pub fn model_invocable(&self) -> bool {
-        self.row.is_none_or(|row| {
-            row.modes.is_empty() || row.modes.values().any(|m| *m == InvocationMode::Auto)
-        })
+        self.modes.is_empty()
+            || self
+                .modes
+                .iter()
+                .any(|read| read.mode == InvocationMode::Auto)
     }
 }
 
@@ -351,7 +359,6 @@ fn skill_facts<'a>(
 
     let mut problems = Vec::new();
     let mut statuses = BTreeSet::new();
-    let repair = FixCall::new("fix", serde_json::json!({ "skills": [skill.name.0] }));
     for copy in &live {
         if copy.symlink_is_broken {
             problems.push(SkillProblem {
@@ -359,13 +366,16 @@ fn skill_facts<'a>(
                 code: ProblemCode::BrokenLink,
                 message: "A link whose target is missing.".to_owned(),
                 copy: Some(copy_ref(&copy.id)),
-                fix: Some(repair.clone()),
+                fix: None,
             });
             continue;
         }
         for violation in &copy.spec_violations {
             if let Some((level, code)) = header_problem_level(violation) {
-                let repairable = violation.ends_with("(unquoted colon in a value)");
+                let repairable = inputs.live_scope
+                    && violation.ends_with(crate::frontmatter_repair::UNQUOTED_COLON_NOTE)
+                    && crate::ops::desktop_repair_apply_modes(copy)
+                        .contains(&crate::dto::RepairApplyMode::ApplyFix);
                 if !problems
                     .iter()
                     .any(|p: &SkillProblem| p.code == code && p.message == *violation)
@@ -375,7 +385,9 @@ fn skill_facts<'a>(
                         code,
                         message: violation.clone(),
                         copy: Some(copy_ref(&copy.id)),
-                        fix: repairable.then(|| repair.clone()),
+                        fix: repairable.then(|| {
+                            FixCall::new("fix", serde_json::json!({ "skill": skill.name.0 }))
+                        }),
                     });
                 }
             }
@@ -441,10 +453,15 @@ fn skill_facts<'a>(
             _ => {}
         }
     }
-    if row.is_some_and(|row| {
-        row.modes.values().any(|m| *m == InvocationMode::Manual)
-            && row.modes.values().any(|m| *m == InvocationMode::Auto)
-    }) {
+    let modes: Vec<_> = live
+        .iter()
+        .filter_map(|c| inputs.copy_modes.get(&c.id))
+        .flatten()
+        .filter(|read| read.mode != InvocationMode::Unsupported)
+        .collect();
+    if modes.iter().any(|read| read.mode == InvocationMode::Manual)
+        && modes.iter().any(|read| read.mode == InvocationMode::Auto)
+    {
         statuses.insert(SkillStatus::ModeMismatch);
     }
     if inputs.review_due.contains(&skill.name.0) {
@@ -454,6 +471,7 @@ fn skill_facts<'a>(
     SkillFacts {
         skill,
         row,
+        modes,
         live,
         parked,
         usage: skill_usage_state(uses, &readers, inputs.agents_with_history),
@@ -499,15 +517,4 @@ pub fn skill_mentions<'a>(links: &'a [NamedSkillLink], name: &str) -> (Vec<&'a s
         list.dedup();
     }
     (mentions, mentioned_by)
-}
-
-/// Why parking a skill would surprise the person, as short codes:
-/// `in_git_repo` when a live copy sits in a git work tree, so parking shows
-/// as a change in that repository.
-pub fn park_blockers(facts: &SkillFacts<'_>) -> Vec<&'static str> {
-    let mut blockers = Vec::new();
-    if facts.live.iter().any(|c| c.in_git_repo) {
-        blockers.push("in_git_repo");
-    }
-    blockers
 }

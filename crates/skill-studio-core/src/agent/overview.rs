@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::AnswerPayload;
 use crate::agent::copy_ref::copy_ref;
 use crate::agent::skill_facts::{
-    own_skill_facts, park_blockers, skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel,
-    SkillFacts, SkillStatus, UsageState,
+    own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts,
+    SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::dto::DeploymentDto;
@@ -84,42 +84,28 @@ impl AnswerPayload for OverviewAnswer {
     ];
 
     fn finish_page(body: &mut serde_json::Value) {
-        for job in ["unused", "duplicate", "broken"] {
-            let group = &mut body[job];
-            let Some(args) = group.pointer("/call/args") else {
-                continue;
-            };
-            let (arg, row_key) = if job == "duplicate" {
-                ("copies", "copies")
-            } else {
-                ("skills", "name")
-            };
-            let visible: std::collections::BTreeSet<_> = group["skills"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|row| match &row[row_key] {
-                    serde_json::Value::String(name) => vec![name.as_str()],
-                    serde_json::Value::Array(refs) => {
-                        refs.iter().filter_map(serde_json::Value::as_str).collect()
-                    }
-                    _ => Vec::new(),
-                })
-                .collect();
-            let args: Vec<_> = args[arg]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|value| value.as_str().is_some_and(|s| visible.contains(s)))
-                .cloned()
-                .collect();
-            if args.is_empty() {
-                if let Some(group) = group.as_object_mut() {
-                    group.remove("call");
-                }
-            } else {
-                group["call"]["args"][arg] = args.into();
+        let group = &mut body["unused"];
+        let Some(ready) = group
+            .pointer("/call/args/skills")
+            .and_then(serde_json::Value::as_array)
+        else {
+            return;
+        };
+        let visible: Vec<_> = ready
+            .iter()
+            .filter(|name| {
+                group["skills"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| &row["name"] == *name))
+            })
+            .cloned()
+            .collect();
+        if visible.is_empty() {
+            if let Some(group) = group.as_object_mut() {
+                group.remove("call");
             }
+        } else {
+            group["call"]["args"]["skills"] = visible.into();
         }
     }
 }
@@ -199,7 +185,9 @@ pub struct Candidate {
 
 /// Builds the `overview` answer from one scan.
 pub fn build_overview(
+    rt: &crate::ports::Runtime,
     inputs: &AgentReadInputs<'_>,
+    park_evidence_complete: bool,
     partial: bool,
     notes: Vec<String>,
 ) -> OverviewAnswer {
@@ -238,15 +226,37 @@ pub fn build_overview(
         .collect();
     // Home's order: skills an agent may load on its own first, then by name.
     unused.sort_by_key(|f| (!f.model_invocable(), f.name().to_owned()));
-    let unused = candidate_group(
-        &unused,
-        |skills| FixCall::new("park", serde_json::json!({ "skills": skills })),
-        |f| Candidate {
-            r#where: copy_labels(&names, &f.live),
-            blockers: park_blockers(f).into_iter().map(str::to_owned).collect(),
-            ..candidate(inputs, f)
-        },
-    );
+    let mut unused = candidate_group(&unused, |f| {
+        let mut row = candidate(inputs, f);
+        row.r#where = copy_labels(&names, &f.live);
+        if f.live.iter().any(|c| c.in_git_repo) {
+            row.blockers.push("in_git_repo".into());
+        }
+        if !row.dependents.is_empty() {
+            row.blockers.push("has_dependents".into());
+        }
+        if !park_evidence_complete {
+            row.blockers.push("incomplete_evidence".into());
+        }
+        if !inputs.live_scope {
+            row.blockers.push("read_only_scope".into());
+        }
+        if row.blockers.is_empty() {
+            if let Err(error) = crate::ops::resolve_scanned_batch_target(rt, f.skill, false) {
+                row.blockers.push(error.code.as_str().into());
+            }
+        }
+        row
+    });
+    let ready: Vec<_> = unused
+        .skills
+        .iter()
+        .filter(|row| row.blockers.is_empty())
+        .map(|row| &row.name)
+        .collect();
+    if !ready.is_empty() {
+        unused.call = Some(FixCall::new("park", serde_json::json!({ "skills": ready })));
+    }
 
     let mut duplicate: Vec<&SkillFacts<'_>> = live
         .iter()
@@ -254,40 +264,45 @@ pub fn build_overview(
         .filter(|f| !f.duplicates.is_empty())
         .collect();
     duplicate.sort_by_key(|f| (std::cmp::Reverse(f.uses), f.name().to_owned()));
-    let duplicate = duplicate_group(inputs, &names, &duplicate);
+    let duplicate = candidate_group(&duplicate, |f| Candidate {
+        r#where: copy_labels(&names, &f.duplicates),
+        copies: f.duplicates.iter().map(|c| copy_ref(&c.id)).collect(),
+        blockers: f
+            .duplicates
+            .iter()
+            .any(|c| c.in_git_repo)
+            .then(|| "in_git_repo".to_owned())
+            .into_iter()
+            .collect(),
+        ..candidate(inputs, f)
+    });
 
     let mut broken: Vec<&SkillFacts<'_>> = live.iter().copied().filter(|f| f.is_broken()).collect();
     broken.sort_by_key(|f| (std::cmp::Reverse(f.uses), f.name().to_owned()));
-    let broken = candidate_group(
-        &broken,
-        |skills| FixCall::new("fix", serde_json::json!({ "skills": skills })),
-        |f| {
-            let problem = f.problems.iter().find(|p| p.level == ProblemLevel::Broken);
-            Candidate {
-                r#where: copy_labels(
-                    &names,
-                    &f.live
-                        .iter()
-                        .copied()
-                        .filter(|c| {
-                            problem.is_some_and(|p| {
-                                p.copy.as_deref() == Some(copy_ref(&c.id).as_str())
-                            })
-                        })
-                        .collect::<Vec<_>>(),
-                ),
-                blockers: (!f
-                    .problems
+    let broken = candidate_group(&broken, |f| {
+        let problem = f.problems.iter().find(|p| p.level == ProblemLevel::Broken);
+        Candidate {
+            r#where: copy_labels(
+                &names,
+                &f.live
                     .iter()
-                    .any(|p| p.level == ProblemLevel::Broken && p.fix.is_some()))
-                .then(|| "manual_repair".to_owned())
-                .into_iter()
-                .collect(),
-                why: problem.map(|p| p.code),
-                ..candidate(inputs, f)
-            }
-        },
-    );
+                    .copied()
+                    .filter(|c| {
+                        problem.is_some_and(|p| p.copy.as_deref() == Some(copy_ref(&c.id).as_str()))
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            blockers: (!f
+                .problems
+                .iter()
+                .any(|p| p.level == ProblemLevel::Broken && p.fix.is_some()))
+            .then(|| "manual_repair".to_owned())
+            .into_iter()
+            .collect(),
+            why: problem.map(|p| p.code),
+            ..candidate(inputs, f)
+        }
+    });
 
     OverviewAnswer {
         counts,
@@ -323,11 +338,9 @@ fn candidate(inputs: &AgentReadInputs<'_>, facts: &SkillFacts<'_>) -> Candidate 
     }
 }
 
-/// The first 10 of `ranked` as candidates, and `call` over the listed ones
-/// that nothing blocks.
+/// The first ten candidates, with a count of the full group.
 fn candidate_group(
     ranked: &[&SkillFacts<'_>],
-    call: impl FnOnce(Vec<String>) -> FixCall,
     to_candidate: impl Fn(&SkillFacts<'_>) -> Candidate,
 ) -> CandidateGroup {
     let skills: Vec<Candidate> = ranked
@@ -335,49 +348,9 @@ fn candidate_group(
         .take(CANDIDATES_PER_JOB)
         .map(|f| to_candidate(f))
         .collect();
-    let ready: Vec<String> = skills
-        .iter()
-        .filter(|c| c.blockers.is_empty())
-        .map(|c| c.name.clone())
-        .collect();
     CandidateGroup {
         total: ranked.len(),
-        call: (!ready.is_empty()).then(|| call(ready)),
+        call: None,
         skills,
     }
-}
-
-/// Duplicates act on copies, not skills: the call removes the copies
-/// an agent sees in addition to its preferred copy, by ref. `remove` answers
-/// with a plan first.
-fn duplicate_group(
-    inputs: &AgentReadInputs<'_>,
-    names: &ProjectNames,
-    ranked: &[&SkillFacts<'_>],
-) -> CandidateGroup {
-    let mut group = candidate_group(
-        ranked,
-        |_| FixCall::new("remove", serde_json::json!({})),
-        |f| Candidate {
-            r#where: copy_labels(names, &f.duplicates),
-            copies: f.duplicates.iter().map(|c| copy_ref(&c.id)).collect(),
-            blockers: f
-                .duplicates
-                .iter()
-                .any(|c| c.in_git_repo)
-                .then(|| "in_git_repo".to_owned())
-                .into_iter()
-                .collect(),
-            ..candidate(inputs, f)
-        },
-    );
-    let refs: Vec<&String> = group
-        .skills
-        .iter()
-        .filter(|c| c.blockers.is_empty())
-        .flat_map(|c| &c.copies)
-        .collect();
-    group.call =
-        (!refs.is_empty()).then(|| FixCall::new("remove", serde_json::json!({ "copies": refs })));
-    group
 }

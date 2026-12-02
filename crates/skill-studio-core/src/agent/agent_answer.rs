@@ -225,7 +225,7 @@ fn fit_payload<T: AnswerPayload>(
         page.filter(|page| page["returned"] != page["total"] || page.get("also").is_some()),
         &mut body,
     ) {
-        map.insert("page".into(), agent_page(&page));
+        map.insert("page".into(), agent_page(&page, view.limit == Some(0)));
     }
     // The fitter always returns at least one row when continuing a list.
     // If that single row could not fit, preserve its identity and cursor.
@@ -261,13 +261,16 @@ fn fit_payload<T: AnswerPayload>(
 /// The schema 2 `page` from the schema 1 page JSON: the main list's
 /// `total`, rows `returned` and `next` cursor, and the other lists that
 /// lost rows under `also`.
-fn agent_page(page: &Value) -> Value {
+fn agent_page(page: &Value, count_only: bool) -> Value {
     let mut out = Map::new();
     for (from, to) in [
         ("total", "total"),
         ("returned", "returned"),
         ("next_cursor", "next"),
     ] {
+        if count_only && to == "next" {
+            continue;
+        }
         if let Some(value) = page.get(from).filter(|value| !value.is_null()) {
             out.insert(to.into(), value.clone());
         }
@@ -278,7 +281,7 @@ fn agent_page(page: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|other| {
-            let mut entry = agent_page(other);
+            let mut entry = agent_page(other, count_only);
             if let (Value::Object(map), Some(list)) = (&mut entry, other["list"].as_str()) {
                 map.insert("list".into(), list.trim_start_matches('/').into());
             }
@@ -442,7 +445,7 @@ mod tests {
                 .map(|i| Row {
                     name: format!("skill-{i:03}"),
                     status: vec!["warning".into()],
-                    description: "d".repeat(description_bytes),
+                    description: "界".repeat(description_bytes / 3),
                 })
                 .collect(),
             notes: Vec::new(),
@@ -501,6 +504,20 @@ mod tests {
                 None => break,
             }
         }
+        let count_only = agent_answer(
+            Ok(rows(200, 60)),
+            &ViewRequest {
+                limit: Some(0),
+                ..ViewRequest::default()
+            },
+            AnswerDetail::Default,
+            &"skills",
+            &meta(),
+        );
+        assert_eq!(
+            count_only.structured["page"],
+            serde_json::json!({"total":200,"returned":0})
+        );
         let limited = agent_answer(
             Ok(rows(200, 60)),
             &ViewRequest {

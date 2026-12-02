@@ -230,7 +230,12 @@ pub fn build_skills_list(
                 .filter(|entry| request.source.as_ref().is_none_or(|s| *s == entry.source))
                 .map(|entry| SkillRow {
                     name: entry.name.0.clone(),
-                    uses: 0,
+                    uses: inputs
+                        .library
+                        .rows
+                        .iter()
+                        .find(|row| row.name == entry.name.0)
+                        .map_or(0, |row| row.uses),
                     agents: Vec::new(),
                     source: Some(entry.source.clone()),
                     status: vec![SkillStatus::Missing, SkillStatus::Warning],
@@ -268,11 +273,10 @@ fn reads_in_mode(facts: &SkillFacts<'_>, mode: ModeFilter, agent: Option<&AgentI
         ModeFilter::Manual => InvocationMode::Manual,
         ModeFilter::Auto => InvocationMode::Auto,
     };
-    facts.row.is_some_and(|row| {
-        row.modes
-            .iter()
-            .any(|(reader, read)| *read == wanted && agent.is_none_or(|a| a.as_str() == reader))
-    })
+    facts
+        .modes
+        .iter()
+        .any(|read| read.mode == wanted && agent.is_none_or(|a| *a == read.harness))
 }
 
 fn skill_row(

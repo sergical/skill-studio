@@ -95,7 +95,7 @@ fn run_agent_read<T: AnswerPayload>(
 impl SkillStudioServer {
     #[tool(
         title = "Skills overview",
-        description = "Start here. Overview of the agent skills on this computer: counts (skills, used and unused in 30 days, parked, per agent), what needs attention (broken, warnings, updates), and up to 10 candidates per job (unused, duplicate, broken), each with uses, where its copies are, the skills that depend on it and anything that blocks the change, plus the call that acts on them. Show that call to the person before you make it. Writes nothing.",
+        description = "Start here. Overview of the agent skills on this computer: counts (skills, used and unused in 30 days, parked, per agent), what needs attention (broken, warnings, updates), and up to 10 candidates per job (unused, duplicate, broken), each with uses, where its copies are, the skills that depend on it and anything that blocks the change. Show the suggested park call to the person before running it. Inspect duplicates and broken skills with skill.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<OverviewAnswer>(),
         meta = always_load_meta()

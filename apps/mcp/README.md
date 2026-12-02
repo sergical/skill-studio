@@ -61,7 +61,11 @@ tools keep the schema 1 envelope until later slices replace them.
 - `overview` (loaded up front through `_meta["anthropic/alwaysLoad"]`):
   counts over 30 days, Broken, Warnings and Updates, and up to 10
   candidates per job (unused, duplicate, broken) with uses, `where`,
-  dependents, blockers and a suggested call. A duplicate has two physical copies visible to the same agent in one context. The proposed `remove` and batch `fix` arguments belong to later write slices. Updates count skills with
+  dependents and blockers. The suggested `park` call includes only shown
+  skills with a single eligible target, complete scan, link and usage evidence,
+  and no strong dependents or Git changes to consider. Duplicate rows identify
+  extra copies visible to the same agent. Broken rows identify the problem
+  for inspection with `skill`. Updates count skills with
   agent copies that missed the library's last update. `check_updates`
   (a later slice) asks each source.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
