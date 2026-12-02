@@ -425,6 +425,41 @@ again with the current checks and call metrics, on the home and output it
 left in `<dir>`; the start state is rebuilt from the seed, since the skill
 files and links do not depend on the day the home was built.
 
+### Baseline (1 December 2026)
+
+Skill Studio at f68e7578 (main), method `mcp`, 3 runs per cell, seed
+20261201: 30 runs, $7.12 (Codex estimated from tokens). Medians; success
+counts every run. Tool-result bytes are what the model read (see above).
+
+| Job        | Agent                   | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes |  Time |
+| ---------- | ----------------------- | ------: | ----: | ----------: | -----------: | ------------: | ----------------: | ----: |
+| `tidy`     | Claude Code, Sonnet 5.5 |     3/3 |    11 |           1 |      616,054 |         3,868 |           192,904 |  86 s |
+| `tidy`     | Codex, GPT-6.1 Sol      |     3/3 |    14 |           1 |    1,298,142 |         2,005 |         1,680,852 | 213 s |
+| `turn_off` | Claude Code, Sonnet 5.5 |     3/3 |     7 |           0 |      316,822 |         1,062 |            89,455 |  21 s |
+| `turn_off` | Codex, GPT-6.1 Sol      |     3/3 |     6 |           0 |      399,303 |           599 |            82,728 |  42 s |
+| `fix`      | Claude Code, Sonnet 5.5 |     3/3 |     9 |           0 |      314,898 |         3,824 |           123,440 |  39 s |
+| `fix`      | Codex, GPT-6.1 Sol      |     3/3 |    10 |           0 |      262,319 |           619 |           182,986 |  38 s |
+| `undo`     | Claude Code, Sonnet 5.5 |     0/3 |     4 |           0 |      131,634 |           415 |            20,551 |  10 s |
+| `undo`     | Codex, GPT-6.1 Sol      |     0/3 |     2 |           0 |      153,310 |           265 |            18,516 |  18 s |
+| `cleanup`  | Claude Code, Sonnet 5.5 |     3/3 |     7 |           0 |      353,050 |         3,432 |           105,433 |  34 s |
+| `cleanup`  | Codex, GPT-6.1 Sol      |     3/3 |     6 |           0 |      300,945 |         1,548 |         1,073,210 |  52 s |
+
+What it shows:
+
+- Agents finish the jobs, but at a cost far from #833's target for
+  `tidy` (at most 4 calls and 8K tokens of tool results, about 32 KB).
+  Claude Code read 193 KB in 11 calls; Codex 1.7 MB in 14 (56 in one run,
+  where it called `scan` once per skill).
+- `undo` failed in all 6 runs, the same way: each agent read `list_events`,
+  saw the newest row (the `park` half of the turn-off) and called
+  `unpark`, which leaves the per-agent copies. The product's history shows
+  one change as two rows, and the newest one points at the wrong undo.
+- Codex reads about 10 times the bytes of Claude Code on `tidy` and
+  `cleanup`. On `tidy`, Claude Code asked `library` for four fields
+  (`fields`) on its second page; Codex took whole pages and called `scan`
+  per skill.
+- The `cli` method has not been run yet.
+
 ## Limits
 
 - One fixture. The traps are the ones we know of. A real home folder has more
