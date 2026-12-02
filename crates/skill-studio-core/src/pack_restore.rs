@@ -87,7 +87,7 @@ fn plan(
         let mut missing = Vec::new();
         for path in &destinations {
             crate::ops_install::confine_planned(rt, fs, path)?;
-            if !matches_lock(fs, &req.project_path, &shared, path, &entry)? {
+            if !matches_lock(fs, &req.project_path, &skill, &shared, path, &entry)? {
                 missing.push(path.clone());
             }
         }
@@ -118,6 +118,7 @@ fn plan(
 fn matches_lock(
     fs: &dyn ScopeFs,
     project: &Path,
+    skill: &str,
     shared: &Path,
     path: &Path,
     entry: &LockedSkill,
@@ -130,7 +131,7 @@ fn matches_lock(
     let conflict = || {
         CoreError::new(
             ErrorCode::DriftConflict,
-            "This skill differs from the project lock. Keep your edits before restoring it.",
+            format!("{skill} differs from the project lock. Move your edited copy aside before restoring {skill}."),
         )
         .at(path)
     };
@@ -292,6 +293,7 @@ fn run_restore(
                     if !matches_lock(
                         rt.ports.fs.as_ref(),
                         &req.project_path,
+                        &row.step.skill,
                         &shared,
                         path,
                         &row.entry,

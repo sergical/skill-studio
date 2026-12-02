@@ -204,6 +204,16 @@ ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
     assert_eq!(restored["status"], "ok", "{restored}");
     assert!(!live.exists() && !link.is_symlink());
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+
+    f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    let skill_file = live.join("SKILL.md");
+    let edits = Fixture::md("team-onboarding", "Our local instructions");
+    std::fs::write(&skill_file, &edits).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    let refused = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert_eq!(std::fs::read_to_string(skill_file).unwrap(), edits);
+    assert!(!link.is_symlink());
 }
 
 fn exercise(flow: &str, surface: Surface) {
