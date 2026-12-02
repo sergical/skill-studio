@@ -32,13 +32,7 @@ fn path_is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
 }
 
-/// Which CLI a forked skill was originally managed by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum OriginTool {
-    Dotagents,
-    SkillsSh,
-}
+pub use skill_studio_core::ops_fork::{ForkRecord, OriginTool};
 
 /// How `add_skill` installed a skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -47,35 +41,6 @@ pub enum AddMethod {
     Dotagents,
     SkillsSh,
     Copy,
-}
-
-/// One forked skill's provenance, enough to reinstall it from its origin
-/// (`unfork_skill`) or to fetch its upstream at a specific commit
-/// (`pull_fork_upstream`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ForkRecord {
-    /// Global Universal deployment detached by this fork. Empty only for a
-    /// legacy record, which callers must resolve by its exact local path.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub deployment_id: String,
-    #[serde(default, skip_serializing_if = "path_is_empty")]
-    pub skill_dir: PathBuf,
-    pub forked_at: String,
-    pub origin_tool: OriginTool,
-    /// The exact source string the owning CLI would reinstall from -
-    /// `agents.lock`'s `source` for dotagents, the lock file's `source` for
-    /// skills.sh.
-    pub origin_source: String,
-    pub repo: String,
-    pub path: String,
-    /// The `ref` dotagents had declared for this skill, if any. `None` for
-    /// skills.sh forks and unpinned dotagents forks.
-    pub declared_ref: Option<String>,
-    /// The commit the local copy was last synced from - the "base"
-    /// `pull_fork_upstream` diffs against to tell an edited file from an
-    /// untouched one, writing conflict markers (never merging) where both
-    /// sides changed.
-    pub base_commit: String,
 }
 
 /// One skill parked (disabled globally) via `skill_park::park_skill` - see

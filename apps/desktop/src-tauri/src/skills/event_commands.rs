@@ -177,6 +177,17 @@ pub fn dto_from_row(
         && (row.kind != "explode_shared_dir"
             || skill_materialize::restore_guard_for_explode(store, &row, home).is_ok());
     SkillEventDto {
+        method: row
+            .payload
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .filter(|method| *method == "unfork")
+            .map(str::to_owned),
+        pinned_commit: row
+            .payload
+            .get("pinned_commit")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         id: row.id,
         ts: row.ts,
         kind: row.kind,

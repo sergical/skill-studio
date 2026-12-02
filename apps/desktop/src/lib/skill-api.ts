@@ -24,6 +24,7 @@ import type {
   BulkTargetResult,
   DiscoverySourceSetting,
   EditorChoices,
+  ServedCatalog,
   FixSkillOutcome,
   ForkRecord,
   FrontmatterRepairApplyMode,
@@ -41,6 +42,8 @@ import type {
   PackExportReport,
   PackExportRequest,
   PackRemoveRequest,
+  PackRestoreRequest,
+  PackSwitchSourceRequest,
   PackReport,
   PackUpdateRequest,
   ParkCheck,
@@ -301,6 +304,10 @@ export async function getHarnessesChoice(): Promise<HarnessesChoice | null> {
 
 export async function setHarnessEnabled(id: string, enabled: boolean): Promise<HarnessesChoice> {
   return callCommand("set_harness_enabled", { id, enabled });
+}
+
+export function listServedSkills(url: string): Promise<ServedCatalog> {
+  return callCommand("list_served_skills", { url });
 }
 
 /** Agent ids whose user-level config already declares the Skill Studio MCP server. */
@@ -663,6 +670,10 @@ export async function packAdd(request: PackAddRequest): Promise<PackActionReport
  * Plan (`dry_run`) or run the update of one pack or of every pack. Plugin and
  * npm packs and skills with local edits come back as skipped steps with a reason.
  */
+export async function packRestore(request: PackRestoreRequest): Promise<PackActionReport> {
+  return callCommand("pack_restore", { request });
+}
+
 export async function packUpdate(request: PackUpdateRequest): Promise<PackActionReport> {
   return callCommand("pack_update", { request });
 }
@@ -673,6 +684,16 @@ export async function packUpdate(request: PackUpdateRequest): Promise<PackAction
  */
 export async function packRemove(request: PackRemoveRequest): Promise<PackActionReport> {
   return callCommand("pack_remove", { request });
+}
+
+/**
+ * Plan (`dry_run`) or run the move of one skills.sh pack to another git
+ * source, usually the user's fork. The old source becomes the pack's original.
+ */
+export async function packSwitchSource(
+  request: PackSwitchSourceRequest,
+): Promise<PackActionReport> {
+  return callCommand("pack_switch_source", { request });
 }
 
 /**

@@ -254,11 +254,12 @@ fn plan_new_window<R: tauri::Runtime>(
 // threading a `Result` back through `main()` - is the idiom.
 #[allow(clippy::expect_used)]
 pub fn run() {
+    let launched = std::time::Instant::now();
     apply_fixture_home_override();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             // The main window is declared in tauri.conf.json with
             // `create: false` so it can be built here with the new-window
             // handler attached.
@@ -324,7 +325,7 @@ pub fn run() {
                 std::sync::Mutex::new(data_folder_message.clone()),
             ));
 
-            let refresh_state = skills::skill_refresh::init(app.handle());
+            let refresh_state = skills::skill_refresh::init(app.handle(), launched);
             app.manage(refresh_state);
             app.manage(skills::skill_add_operation::AddSkillOperationState::default());
             app.manage(skills::commands::UpdateAllCancelState::default());
@@ -421,6 +422,8 @@ pub fn run() {
             skills::skill_pack::pack_add,
             skills::skill_pack::pack_update,
             skills::skill_pack::pack_remove,
+            skills::skill_pack::pack_restore,
+            skills::skill_pack::pack_switch_source,
             skills::skill_pack::pack_export,
             // Park (disable globally) / per-harness disable / invocation policy
             skills::skill_local_edits::skill_local_edits,
@@ -471,6 +474,7 @@ pub fn run() {
             skills::harness_first_run::save_harnesses_choice,
             skills::harness_first_run::set_harness_enabled,
             // MCP server setup in agent configs
+            skills::served_skills::list_served_skills,
             skills::skill_mcp_connect::get_mcp_connections,
             skills::skill_mcp_connect::connect_mcp,
         ])

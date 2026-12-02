@@ -367,11 +367,12 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
     println!("{COVERS_ESTIMATE}");
     for row in &report.listing_cost {
         println!(
-            "{} {:?}: {} skills, ~{} tokens (chars/4), limit {} [{}]{}",
+            "{} {:?}: {} skills, ~{} tokens, limit {} [{}]{}",
             row.harness,
             row.scope,
             row.listed_skills,
-            row.estimated_tokens_chars_div_4,
+            row.estimated_model_tokens
+                .unwrap_or(row.estimated_tokens_chars_div_4),
             row.limit_tokens
                 .map_or_else(|| "no known limit".into(), |n| n.to_string()),
             row.limit_source,
@@ -381,13 +382,22 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
                 ""
             }
         );
+        if let Some(source) = &row.context_window_source {
+            println!("Context window: {source}");
+        }
+        if let Some(note) = &row.coverage_note {
+            println!("{note}");
+        }
         if let Some(warning) = &row.warning {
             println!("warning: {warning}");
         }
         for skill in &row.top_skills {
             println!(
                 "  {}: ~{} tokens",
-                skill.name, skill.estimated_tokens_chars_div_4
+                skill.name,
+                skill
+                    .estimated_model_tokens
+                    .unwrap_or(skill.estimated_tokens_chars_div_4)
             );
         }
     }
@@ -632,6 +642,9 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
     );
+    if let Some(commit) = &outcome.pinned_commit {
+        println!("Pinned to {commit} because this skill changed upstream.");
+    }
     for path in &outcome.restored_paths {
         println!("  - {}", path.display());
     }
@@ -861,6 +874,18 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("skill_sessions_report", || {
             schemars::schema_for!(skill_studio_core::skill_sessions::SkillSessionsReport)
         }),
+        ("fork_request", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::ForkRequest)
+        }),
+        ("pull_upstream_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::PullResult)
+        }),
+        ("unfork_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::UnforkOutcome)
+        }),
+        ("fork_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::ForkOutcome)
+        }),
         ("pack_list_request", || {
             schemars::schema_for!(skill_studio_core::pack::PackListRequest)
         }),
@@ -869,6 +894,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         }),
         ("pack_report", || {
             schemars::schema_for!(skill_studio_core::pack::PackReport)
+        }),
+        ("pack_restore_request", || {
+            schemars::schema_for!(skill_studio_core::pack_restore::PackRestoreRequest)
         }),
         ("pack_add_request", || {
             schemars::schema_for!(skill_studio_core::pack_action::PackAddRequest)
@@ -1363,7 +1391,7 @@ pub fn print_review(envelope: &ResultEnvelope<skill_studio_core::review::ReviewO
 pub fn print_pack_action(
     envelope: &ResultEnvelope<skill_studio_core::pack_action::PackActionReport>,
 ) {
-    use skill_studio_core::pack_action::PackStepState;
+    use skill_studio_core::pack_action::{PackStepAction, PackStepState};
     print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
@@ -1374,12 +1402,18 @@ pub fn print_pack_action(
             skill_studio_core::identity::RootScope::Project(p) => p.0.display().to_string(),
         };
         let state = match &step.state {
+            PackStepState::Planned if step.action == PackStepAction::PullUpstream => {
+                "pull upstream into local fork".to_string()
+            }
             PackStepState::Planned => "planned".to_string(),
             PackStepState::Done { event_id } => format!("done  (undo: {})", event_id.0),
             PackStepState::Skipped { reason } => format!("skipped: {reason}"),
             PackStepState::Failed { reason, .. } => format!("failed: {reason}"),
         };
         println!("{}  {}  {scope}  {state}", step.source, step.skill);
+        for path in &step.conflicts {
+            println!("  resolve: {path}");
+        }
     }
     println!("{}", report.summary);
 }
@@ -1420,6 +1454,9 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
                 skill_studio_core::identity::RootScope::Project(p) => p.0.display().to_string(),
             };
             let mut flags = Vec::new();
+            if skill.forked {
+                flags.push("fork");
+            }
             if skill.edited == Some(true) {
                 flags.push("edited");
             }
@@ -1436,6 +1473,12 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
                 },
                 flags.join(",")
             );
+        }
+        for name in &pack.subagents_not_installed {
+            println!("  subagent: {name}");
+        }
+        if let Some(command) = &pack.install_command {
+            println!("  install: {command}");
         }
         for command in &pack.update_commands {
             println!("  update with: {command}");
@@ -1552,5 +1595,87 @@ pub fn print_library(envelope: &ResultEnvelope<skill_studio_core::library::Libra
     }
     if report.partial {
         println!("Partial: some skills or history could not be read.");
+    }
+}
+
+/// Render server-provided text on one terminal line, including protocol errors.
+fn catalog_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+pub fn served_skills(server: &str, url: &str, json: bool) -> ExitCode {
+    use skill_studio_host::served_skills::{list, Catalog};
+    let result = list(url);
+    if json {
+        let body = match &result {
+            Ok(catalog) => serde_json::json!({"server": server, "catalog": catalog}),
+            Err(error) => {
+                serde_json::json!({"server": server, "error": {"code": error.code, "message": error.message}})
+            }
+        };
+        println!("{body}");
+    } else {
+        println!("{}", catalog_text(server));
+        match &result {
+            Ok(Catalog::Listed { skills }) if skills.is_empty() => println!("No skills returned"),
+            Ok(Catalog::Listed { skills }) => {
+                for skill in skills {
+                    println!(
+                        "{}  {}  {}",
+                        catalog_text(&skill.name),
+                        catalog_text(&skill.description),
+                        catalog_text(&skill.uri)
+                    );
+                }
+            }
+            Ok(Catalog::Unsupported) => println!("Server does not advertise MCP Skills"),
+            Err(error) => eprintln!("{}", catalog_text(&error.message)),
+        }
+    }
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => crate::exit_code(error.code.exit_status()),
+    }
+}
+/// Where the local fork lives and which Activity event can return it to its owner.
+pub fn print_fork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::ForkOutcome>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!(
+            "Forked {} at {}. Undo with skill-studio restore --event-id {}.",
+            result.fork.origin_source,
+            result.fork.skill_dir.display(),
+            result.event_id.0
+        );
+    }
+}
+
+/// Merge upstream changes into the fork and return paths to resolve.
+pub fn print_pull_upstream(envelope: &ResultEnvelope<skill_studio_core::ops_fork::PullResult>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!("{} → {}", result.from_commit, result.to_commit);
+        for path in &result.conflicts {
+            println!("Resolve {path}");
+        }
+        if let Some(event) = &result.event_id {
+            println!("Undo with skill-studio restore --event-id {}", event.0);
+        }
+        if let Some(message) = &result.message {
+            println!("{message}");
+        }
+    }
+}
+
+/// Reinstall the fork from its original source and restore its original installer.
+pub fn print_unfork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::UnforkOutcome>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!(
+            "Reinstalled {}. Undo with skill-studio restore --event-id {}.",
+            result.skill.0, result.event_id.0
+        );
     }
 }

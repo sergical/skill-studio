@@ -64,8 +64,7 @@ npm run deploy -w @skill-studio/server
 
 When `SENTRY_DSN` is set, a failed skills.sh request, a skills.sh 5xx or non-JSON answer,
 and an unhandled route error are sent to Sentry - never the user block, request headers,
-cookies, query strings, request body, breadcrumbs, or the timezone context, and tracing
-stays off.
+cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
 The optional second path is `.github/workflows/deploy-server.yml`, which
 redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
@@ -74,23 +73,36 @@ redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.
 
+### Pause catalog requests
+
+From `apps/server`, run `npx wrangler secret put SKILL_STUDIO_PROXY_PAUSED` and
+enter `1`. Catalog requests return HTTP 503 without reading the cache or
+contacting skills.sh. The health check stays available. Resume traffic with
+`npx wrangler secret delete SKILL_STUDIO_PROXY_PAUSED`. Both commands take
+effect immediately for installed desktop versions. The switch survives Worker
+code deployments. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
 ### Abuse control
 
-The Worker is public, so it adds two things the Node dev server doesn't need:
+Each Cloudflare location limits uncached requests by caller IP
+(`CF-Connecting-IP`). List and search share a limit of 60 requests per
+minute. Detail has a separate limit of 30 per minute, including requests
+with `contents=false`. The local Node server runs without these limits.
 
-- **Rate limit**, per caller IP (`CF-Connecting-IP`), via Workers Rate
-  Limiting bindings: 30 requests per 60 seconds on the detail route
-  (`DETAIL_RATE_LIMITER`), whose answers carry every file, and 60 per 60
-  seconds on list and search together (`RATE_LIMITER`). A cache hit is served
-  first and costs no quota: the limit guards the shared skills.sh key, which a
-  hit never reaches. A limited answer carries `X-RateLimit-Limit` and
-  `X-RateLimit-Reset` (Unix seconds, the latest the current window can end). A
-  refused request gets `429` with `Retry-After: 60` and
-  `X-RateLimit-Remaining: 0`. The bindings report only pass or fail, so
-  `X-RateLimit-Remaining` is not sent on an answer that passed. `RATE_LIMITS`
-  in `src/worker.ts` must match `wrangler.jsonc`; a test checks it.
-- **Edge cache**: successful (`200`) responses only, keyed by the
-  request origin, path and the same filtered, ordered query sent upstream.
-  The list and search routes cache for 300 seconds. The detail route caches
-  for 3600 seconds. The cached copy keeps no `X-RateLimit-*` headers.
-  `/health` is never rate limited or cached.
+| Worker decision                                                 | Quota headers on the response                                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Limiter allows the request                                      | `X-RateLimit-Limit` (60 or 30) and `X-RateLimit-Reset`                      |
+| Limiter refuses the request (429)                               | The same two headers, plus `X-RateLimit-Remaining: 0` and `Retry-After: 60` |
+| Cache hit, health check, or request returned before the limiter | None                                                                        |
+
+On a Worker rate-limit 429, wait the number of seconds in `Retry-After`
+before retrying. The binding returns only a pass or fail decision. The Worker
+therefore omits the remaining count on allowed requests. It calculates
+`X-RateLimit-Reset` as the current Unix time in seconds rounded up, plus
+one configured period. This is a conservative retry hint. The binding's
+actual reset time is unavailable. [Cloudflare rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+The edge cache stores only successful (`200`) answers. It uses the request
+origin, path and the same filtered, ordered query sent upstream. List and
+search answers are cached for 300 seconds and detail answers for 3600 seconds.
+A hit uses no quota. The health check always bypasses the cache.

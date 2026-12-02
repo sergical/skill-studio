@@ -2,7 +2,7 @@
 // Skills Module - skill_pack
 // The Packs page's commands, and the selection bar's Pack: thin adapters over
 // `skill_studio_core::ops`'s `pack_list`, `pack_add`, `pack_update`,
-// `pack_remove` and `pack_export`, the same calls the
+// `pack_remove`, `pack_switch_source` and `pack_export`, the same calls the
 // CLI's `pack` subcommands and the MCP `pack_*` tools make. The core plans
 // each action (a dry run returns only the plan) and hands each step to the
 // owner tool, so the app writes no lock or manifest file itself.
@@ -13,7 +13,8 @@ use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::{self, Operation, Outcome};
 use skill_studio_core::pack::{PackListRequest, PackRemote, PackReport};
 use skill_studio_core::pack_action::{
-    PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackUpdateRequest,
+    PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackSwitchSourceRequest,
+    PackUpdateRequest,
 };
 use skill_studio_core::ports::{OpContext, Runtime};
 
@@ -88,7 +89,7 @@ pub async fn pack_list(
 ) -> Result<PackReport, String> {
     crate::timing_log::time_core_command_blocking(&app, trace, "pack_list", move || {
         run_pack_op(Operation::PackList, request.remote, |rt, ctx, remote| {
-            ops::pack_list(rt, ctx, &request, remote)
+            skill_studio_core::pack::pack_list_with_commands(rt, ctx, &request, remote, true)
         })
     })
     .await
@@ -108,6 +109,22 @@ pub async fn pack_add(
             request.skills.is_empty(),
             |rt, ctx, remote| ops::pack_add(rt, ctx, &request, remote),
         )
+    })
+    .await
+}
+
+/// Restore a project folder selected in the Packs page.
+#[tauri::command]
+pub async fn pack_restore(
+    trace: crate::timing_log::IpcTrace,
+    request: skill_studio_core::pack_restore::PackRestoreRequest,
+    app: tauri::AppHandle,
+) -> Result<PackActionReport, String> {
+    pack_action(app, trace, "pack_restore", move || {
+        let rt = super::core_runtime::build_runtime_write_in_project(&request.project_path)?;
+        run_pack_op_on(&rt, Operation::PackRestore, false, |rt, ctx, _| {
+            skill_studio_host::pack_restore(rt, ctx, &request)
+        })
     })
     .await
 }
@@ -137,6 +154,22 @@ pub async fn pack_remove(
     pack_action(app, trace, "pack_remove", move || {
         run_pack_op(Operation::PackRemove, false, |rt, ctx, _| {
             ops::pack_remove(rt, ctx, &request)
+        })
+    })
+    .await
+}
+
+/// Plans (`dry_run`) or runs the move of one skills.sh pack to another git
+/// source, usually the user's fork: `npx skills add <to>` over each skill.
+#[tauri::command]
+pub async fn pack_switch_source(
+    trace: crate::timing_log::IpcTrace,
+    request: PackSwitchSourceRequest,
+    app: tauri::AppHandle,
+) -> Result<PackActionReport, String> {
+    pack_action(app, trace, "pack_switch_source", move || {
+        run_pack_op(Operation::PackSwitchSource, false, |rt, ctx, _| {
+            ops::pack_switch_source(rt, ctx, &request)
         })
     })
     .await

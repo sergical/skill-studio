@@ -118,8 +118,561 @@ impl Fixture {
     }
 }
 
+/// A teammate has installed a skill-bearing npm dependency, but has no project lock yet.
+fn restore_npm_pack(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = f.home.path();
+    let project = home.join("teammate");
+    let bundled = project.join("node_modules/team-pack/skills/bundled");
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bundled).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(
+        project.join("node_modules/team-pack/package.json"),
+        r#"{"name":"team-pack","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let contents = Fixture::md("bundled", "Shipped with the package");
+    std::fs::write(bundled.join("SKILL.md"), &contents).unwrap();
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"dependencies":{"team-pack":"1.0.0"}}"#,
+    )
+    .unwrap();
+    let hash = skill_studio_core::pack::skills_cli_folder_hash(
+        &skill_studio_host::RealFs::new(),
+        &bundled,
+    )
+    .unwrap();
+    let row = json!({"source":"team-pack","sourceType":"node_modules","version":"1.0.0","skillPath":"skills/bundled/SKILL.md","computedHash":hash});
+    std::fs::write(
+        home.join("owner-lock"),
+        json!({"version":2,"skills":{"bundled":row}}).to_string(),
+    )
+    .unwrap();
+    let sync = r#"#!/bin/sh
+set -eu
+case " $* " in *" sync "*) ;; *) exit 3 ;; esac
+test -f node_modules/team-pack/skills/bundled/SKILL.md
+mkdir -p .agents/skills
+ln -s ../../node_modules/team-pack/skills/bundled .agents/skills/bundled
+cp "$HOME/owner-lock" skills-lock.json
+"#;
+    for (name, script) in [("npx", sync), ("node", "#!/bin/sh\nexit 0\n")] {
+        let file = bin.join(name);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = [
+        "pack",
+        "restore",
+        "--project-path",
+        project.to_str().unwrap(),
+    ];
+    let mut preview_args = args.to_vec();
+    preview_args.push("--dry-run");
+    let preview = f.raw_with_env(
+        &preview_args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project,"dry_run":true}),
+        &env,
+    );
+    assert_eq!(preview["data"]["steps"][0]["skill"], "bundled", "{preview}");
+    let lock = project.join("skills-lock.json");
+    let installed = project.join(".agents/skills/bundled");
+    assert!(!lock.exists() && !installed.is_symlink());
+    let result = f.raw_with_env(
+        &args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project}),
+        &env,
+    );
+    assert_eq!(
+        std::fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        contents
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(&lock).unwrap()).unwrap()["skills"]
+            ["bundled"],
+        row
+    );
+    // A fully restored dependency can be checked again even when npx is unavailable.
+    std::fs::write(bin.join("npx"), "#!/bin/sh\nexit 1\n").unwrap();
+    let repeat = f.raw_with_env(
+        &args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project}),
+        &env,
+    );
+    assert_eq!(
+        repeat["data"]["steps"][0]["state"]["state"], "skipped",
+        "{repeat}"
+    );
+    let event = result["data"]["steps"][0]["state"]["event_id"]
+        .as_str()
+        .unwrap();
+    let undo = f.raw_with_env(
+        &[
+            "restore",
+            "--event-id",
+            event,
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event,"project_path":project}),
+        &env,
+    );
+    assert_eq!(undo["status"], "ok", "{undo}");
+    assert!(!installed.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
+        contents
+    );
+}
+
+fn restore_project_packs(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = f.home.path();
+    let project = home.join("teammate");
+    let source = f.source("team-onboarding", "Team instructions");
+    let bin = home.join("bin");
+    for path in [&bin, &project] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let hash =
+        skill_studio_core::pack::skills_cli_folder_hash(&skill_studio_host::RealFs::new(), &source)
+            .unwrap();
+    let lock = json!({"version":2,"skills":{"team-onboarding":{
+        "source":"acme/team","sourceType":"github","ref":"team-v1","computedHash":hash
+    }}})
+    .to_string();
+    let lock_path = project.join("skills-lock.json");
+    std::fs::write(&lock_path, &lock).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+case " $* " in *" install --frozen-lockfile "*) ;; *) exit 3 ;; esac
+mkdir -p .agents/skills .claude/skills
+cp -R "$HOME/sources/team-onboarding" .agents/skills/
+ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
+"#;
+    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\nexit 0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = [
+        "pack",
+        "restore",
+        "--project-path",
+        project.to_str().unwrap(),
+        "--agent",
+        "claude-code",
+    ];
+    let request =
+        |dry_run| json!({"project_path":project,"agents":["claude-code"],"dry_run":dry_run});
+    let mut preview_args = args.to_vec();
+    preview_args.push("--dry-run");
+    let preview = f.raw_with_env(
+        &preview_args,
+        "pack_restore",
+        "pack_restore",
+        &request(true),
+        &env,
+    );
+    let live = project.join(".agents/skills/team-onboarding");
+    let link = project.join(".claude/skills/team-onboarding");
+    assert_eq!(
+        preview["data"]["steps"][0]["state"]["state"], "planned",
+        "{preview}"
+    );
+    assert!(!live.exists() && !link.is_symlink());
+    let installed = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(
+        installed["data"]["steps"][0]["state"]["state"], "done",
+        "{installed}"
+    );
+    assert_eq!(
+        std::fs::read(link.join("SKILL.md")).unwrap(),
+        std::fs::read(source.join("SKILL.md")).unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+    let event = installed["data"]["steps"][0]["state"]["event_id"]
+        .as_str()
+        .unwrap();
+    let restored = f.raw_with_env(
+        &[
+            "restore",
+            "--event-id",
+            event,
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event,"project_path":project}),
+        &env,
+    );
+    assert_eq!(restored["status"], "ok", "{restored}");
+    assert!(!live.exists() && !link.is_symlink());
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+
+    f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    let skill_file = live.join("SKILL.md");
+    let edits = Fixture::md("team-onboarding", "Our local instructions");
+    std::fs::write(&skill_file, &edits).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    let refused = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert_eq!(std::fs::read_to_string(skill_file).unwrap(), edits);
+    assert!(!link.is_symlink());
+}
+
+/// The fake install tool owns the manifest and can delete the entire live folder, as
+/// dotagents does. The Git remote, disk, registry, journal and surface calls are real.
+fn fork_and_restore(f: &Fixture, flow: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let home = f.home.path();
+    let upstream = home.join("upstream");
+    let package = upstream.join("skills/editable");
+    let bin = home.join("bin");
+    let agents = home.join(".agents");
+    let source = "fixture/pack";
+    let original = Fixture::md("editable", "Upstream body");
+    let edits = Fixture::md("editable", "My edits");
+    for dir in [&package, &bin, &agents.join("skills/editable")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(package.join("SKILL.md"), &original).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "upstream",
+        ],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(&upstream)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let commit = Command::new("git")
+        .current_dir(&upstream)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let sha = String::from_utf8(commit.stdout).unwrap();
+    let declaration = if flow == "Fork a wildcard skill" {
+        "*"
+    } else {
+        "editable"
+    };
+    let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
+    std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
+    std::fs::write(agents.join("agents.lock"), &lock).unwrap();
+    std::fs::write(home.join("saved-lock"), &lock).unwrap();
+    std::fs::write(home.join("saved-manifest"), &manifest).unwrap();
+    std::fs::write(f.path("editable"), &edits).unwrap();
+    let git_config = home.join(".gitconfig");
+    std::fs::write(
+        &git_config,
+        format!(
+            "[url \"file://{}\"]\n    insteadOf = https://github.com/fixture/pack.git\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let script = r#"#!/bin/sh
+set -eu
+cd "$HOME/.agents"
+ref=""
+for arg in "$@"; do
+    if [ "$ref" = "--ref" ]; then ref="$arg"; break; fi
+    ref="$arg"
+done
+case " $* " in
+  *" remove "*)
+    if grep -F 'name = "*"' agents.toml >/dev/null; then echo 'exclude = ["editable"]' >> agents.toml; else : > agents.toml; fi
+    : > agents.lock
+    rm -r skills/editable
+    ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; case " $* " in *" --ref "*) echo "ref = \"$ref\"" >> agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *) exit 1 ;;
+esac
+"#;
+    for (name, content) in [("npx", script), ("node", "#!/bin/sh\nexit 0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, content).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let fork = f.raw_with_env(
+        &["fork", "editable"],
+        "fork",
+        "fork",
+        &json!({"skill":"editable"}),
+        &env,
+    );
+    assert_eq!(fork["status"], "ok", "{fork}");
+    assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+    assert!(!std::fs::read_to_string(agents.join("agents.lock"))
+        .unwrap()
+        .contains("skills.editable"));
+    std::fs::write(upstream.join("README.md"), "New pack documentation").unwrap();
+    for args in [
+        &["add", "README.md"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Edit the pack README",
+        ],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(&upstream)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        let theirs = Fixture::md("editable", "New upstream instructions");
+        std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
+        std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
+        for args in [
+            &["add", "."][..],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "Update the guide",
+            ],
+        ] {
+            assert!(Command::new("git")
+                .current_dir(&upstream)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+        if flow == "Update a pack with a local fork" {
+            let shown = f.raw_with_env(
+                &["pack", "show", source],
+                "pack_show",
+                "pack_show",
+                &json!({"source":source}),
+                &env,
+            );
+            let pack = &shown["data"]["packs"][0];
+            assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
+            assert!(pack["install_command"].is_null(), "{shown}");
+            let args = ["pack", "update", source];
+            let request = json!({"source":source});
+            let plan = f.raw_with_env(
+                &[args[0], args[1], args[2], "--dry-run"],
+                "pack_update",
+                "pack_update",
+                &json!({"source":source,"dry_run":true}),
+                &env,
+            );
+            assert_eq!(
+                plan["data"]["steps"][0]["action"], "pull_upstream",
+                "{plan}"
+            );
+            assert_eq!(
+                plan["data"]["steps"][0]["state"]["state"], "planned",
+                "{plan}"
+            );
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            let changed = f.raw_with_env(&args, "pack_update", "pack_update", &request, &env);
+            let member = &changed["data"]["steps"][0];
+            assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
+            assert!(std::fs::read_to_string(f.path("editable"))
+                .unwrap()
+                .contains(&edits));
+            let event = member["state"]["event_id"].as_str().unwrap();
+            let undo = f.raw_with_env(
+                &["restore", "--event-id", event],
+                "restore_event",
+                "restore_event",
+                &json!({"event_id":event}),
+                &env,
+            );
+            assert_eq!(undo["status"], "ok", "{undo}");
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            return;
+        }
+        let pull = || {
+            f.raw_with_env(
+                &["fork", "pull", "editable"],
+                "pull_upstream",
+                "pull_upstream",
+                &json!({"skill":"editable"}),
+                &env,
+            )
+        };
+        let pulled = pull();
+        assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
+        let markers = std::fs::read_to_string(f.path("editable")).unwrap();
+        assert!(
+            markers.contains(&edits) && markers.contains(&theirs),
+            "{markers}"
+        );
+        let guide = agents.join("skills/editable/guide.md");
+        assert_eq!(
+            std::fs::read_to_string(&guide).unwrap(),
+            "A new upstream guide"
+        );
+        let undo = pulled["event_id"].as_str().unwrap();
+        let reverted = f.raw_with_env(
+            &["restore", "--event-id", undo],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":undo}),
+            &env,
+        );
+        assert_eq!(reverted["status"], "ok", "{reverted}");
+        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert!(!guide.exists());
+        let repeated = pull();
+        assert_eq!(
+            repeated["data"]["conflicts"],
+            json!(["SKILL.md"]),
+            "{repeated}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&guide).unwrap(),
+            "A new upstream guide"
+        );
+        return;
+    }
+    if flow == "Un-fork" {
+        let reinstalled = f.raw_with_env(
+            &["fork", "undo", "editable"],
+            "unfork",
+            "unfork",
+            &json!({"skill":"editable"}),
+            &env,
+        );
+        assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            original
+        );
+        assert!(std::fs::read_to_string(agents.join("agents.lock"))
+            .unwrap()
+            .contains("skills.editable"));
+        let event = reinstalled["event_id"].as_str().unwrap();
+        let restored = f.raw_with_env(
+            &["restore", "--event-id", event],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":event}),
+            &env,
+        );
+        assert_eq!(restored["status"], "ok", "{restored}");
+        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert!(!std::fs::read_to_string(agents.join("agents.lock"))
+            .unwrap()
+            .contains("skills.editable"));
+        let restored_registry: Value =
+            serde_json::from_slice(&std::fs::read(agents.join("skill-studio.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            restored_registry["forks"]["editable"]["base_commit"],
+            fork["data"]["fork"]["base_commit"]
+        );
+        return;
+    }
+    let event = fork["event_id"].as_str().unwrap();
+    let restored = f.raw_with_env(
+        &["restore", "--event-id", event],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event}),
+        &env,
+    );
+    assert_eq!(restored["status"], "ok", "{restored}");
+    assert!(restored["data"]["pinned_commit"].is_null(), "{restored}");
+    assert!(!std::fs::read_to_string(agents.join("agents.toml"))
+        .unwrap()
+        .contains("ref ="));
+    assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+    assert!(std::fs::read_to_string(agents.join("agents.lock"))
+        .unwrap()
+        .contains("skills.editable"));
+}
+
+fn share_installed_pack(f: &Fixture) {
+    let agents = f.home.path().join(".agents");
+    for name in ["triage", "review"] {
+        let dir = agents.join("plugins/toolkit/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), Fixture::md(name, "Team instructions")).unwrap();
+    }
+    let manifest = agents.join("agents.toml");
+    let config = "[[plugins]]\nname = \"toolkit\"\nsource = \"acme/tools\"\nref = \"team-v1\"\n";
+    std::fs::write(&manifest, config).unwrap();
+    let shown = f.call(
+        &["pack", "show", "acme/tools"],
+        "pack_show",
+        "pack_show",
+        &json!({"source":"acme/tools"}),
+    );
+    assert_eq!(
+        shown["data"]["packs"][0]["install_command"],
+        "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
+        "{shown}"
+    );
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
+}
+
 fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
+    if matches!(
+        flow,
+        "Fork"
+            | "Fork a wildcard skill"
+            | "Pull fork upstream"
+            | "Update a pack with a local fork"
+            | "Un-fork"
+    ) {
+        return fork_and_restore(&f, flow);
+    }
+    if flow == "Share an installed pack" {
+        return share_installed_pack(&f);
+    }
+    if flow == "Restore npm pack skills" {
+        return restore_npm_pack(&f);
+    }
+    if flow == "Restore project packs" {
+        return restore_project_packs(&f);
+    }
     let installed = f.install("gamma");
     assert_eq!(
         std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -549,6 +1102,14 @@ macro_rules! executable_coverage {
 // Usage history must preserve uses and their triggers on both surfaces.
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
+    "Update a pack with a local fork" => (cli_pack_update_preserves_fork_edits, mcp_pack_update_preserves_fork_edits),
+    "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
+    "Un-fork" => (cli_unfork_reinstalls_and_undo_recovers_the_fork, mcp_unfork_reinstalls_and_undo_recovers_the_fork),
+    "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
+    "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
+    "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
+    "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
+    "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),
     "Missing locked skills" => (cli_reports_missing_locked_skills, mcp_reports_missing_locked_skills),
@@ -614,4 +1175,88 @@ fn every_desktop_flow_has_named_executable_cli_and_mcp_coverage_or_an_explicit_g
         COVERAGE.len(),
         "an executable flow disappeared from the docs"
     );
+}
+
+/// The CLI help and MCP tool snapshots are generated from the binaries. Match
+/// their names only in the corresponding columns of the flow tables, so a
+/// passing reference in some other flow's explanation cannot cover a command.
+#[test]
+fn every_cli_command_and_mcp_tool_has_a_documented_flow() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let help: BTreeMap<&str, String> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/cli.snap")).unwrap();
+    let mut commands: BTreeSet<_> = help.keys().copied().collect();
+    commands.remove("<root>");
+    let tools: Vec<Value> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/mcp.snap")).unwrap();
+    let mut missing_tools: BTreeSet<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .chain(skill_studio_mcp::DEV_TOOLS.iter().copied())
+        .collect();
+    let mut covered = BTreeSet::new();
+    let mut columns = None;
+    for row in include_str!("../../../docs/flows.md").lines() {
+        if !row.starts_with('|') {
+            columns = None;
+            continue;
+        }
+        // A literal pipe in an example is escaped in Markdown.
+        let row = row.replace(r"\|", " or ");
+        let cells: Vec<_> = row.split('|').map(str::trim).collect();
+        if let Some(cli) = cells.iter().position(|cell| *cell == "CLI") {
+            columns = cells
+                .iter()
+                .position(|cell| matches!(*cell, "MCP" | "MCP tool"))
+                .map(|mcp| (cli, mcp));
+            continue;
+        }
+        let Some((cli, mcp)) = columns else { continue };
+        for tool in cells[mcp].split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
+            missing_tools.remove(tool);
+        }
+        let cli = cells[cli];
+        let fragments: Vec<_> = if cli.contains('`') {
+            cli.split('`').skip(1).step_by(2).collect()
+        } else {
+            vec![cli]
+        };
+        for command in fragments
+            .into_iter()
+            .flat_map(|s| s.split(" / "))
+            .flat_map(|s| s.split(", "))
+        {
+            let command = command.strip_prefix("skill-studio ").unwrap_or(command);
+            for name in &commands {
+                if command
+                    .strip_prefix(*name)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+                {
+                    covered.insert(*name);
+                }
+            }
+        }
+    }
+    let missing_commands: Vec<_> = commands.difference(&covered).collect();
+    assert!(
+        missing_commands.is_empty() && missing_tools.is_empty(),
+        "flows.md needs rows for CLI {missing_commands:?} and MCP {missing_tools:?}"
+    );
+}
+
+#[test]
+fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".agents/skills");
+    let installed = root.join("gamma");
+    let expired = root.join(".skill-studio-quarantine/gamma-00000000000000000000000000");
+    for dir in [&installed, &expired] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), Fixture::md("gamma", "Sweep test")).unwrap();
+    }
+    let result = headless::cli(home.path(), &["sweep-quarantine"]);
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(!expired.exists());
+    assert!(installed.join("SKILL.md").is_file());
 }

@@ -69,9 +69,11 @@ export type {
   PackExportSkill,
   PackListRequest,
   PackRemoveRequest,
+  PackRestoreRequest,
   PackReport,
   PackSkill,
   PackStep,
+  PackSwitchSourceRequest,
   PackUpdateRequest,
   RootScope,
   PaginatedSkillsResponse,
@@ -228,6 +230,13 @@ export interface EditorOption {
   app_name: string;
   label: string;
 }
+
+export interface ServedSkill {
+  uri: string;
+  name: string;
+  description: string;
+}
+export type ServedCatalog = { status: "listed"; skills: ServedSkill[] } | { status: "unsupported" };
 
 /** Everything the Settings "Open in editor" card shows - see the Rust `skill_editor::EditorChoices`. */
 export interface EditorChoices {

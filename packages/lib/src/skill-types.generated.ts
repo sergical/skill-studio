@@ -1772,16 +1772,31 @@ export interface ForkRecord {
    * legacy record, which callers must resolve by its exact local path.
    */
   deployment_id?: string;
+  /**
+   * The global shared folder that contains local edits.
+   */
   skill_dir?: string;
+  /**
+   * RFC 3339 creation time.
+   */
   forked_at: string;
-  origin_tool: OriginTool;
+  /**
+   * Which CLI a forked skill was originally managed by.
+   */
+  origin_tool: "dotagents" | "skills-sh";
   /**
    * The exact source string the owning CLI would reinstall from -
    * `agents.lock`'s `source` for dotagents, the lock file's `source` for
    * skills.sh.
    */
   origin_source: string;
+  /**
+   * Git source, or a GitHub slug for desktop-created records.
+   */
   repo: string;
+  /**
+   * Skill folder relative to the Git repository root.
+   */
   path: string;
   /**
    * The `ref` dotagents had declared for this skill, if any. `None` for
@@ -1797,19 +1812,43 @@ export interface ForkRecord {
   base_commit: string;
 }
 /**
- * What one `pull_fork_upstream` call did.
+ * What changed when the saved fork, local edits and upstream were compared.
  */
 export interface PullResult {
+  /**
+   * Undo event. A pull at the current base writes no event.
+   */
+  event_id?: EventId | null;
+  /**
+   * Previous upstream revision.
+   */
   from_commit: string;
+  /**
+   * Newly checked upstream revision.
+   */
   to_commit: string;
+  /**
+   * Files that received an upstream edit.
+   */
   merged: string[];
+  /**
+   * Relative files that need a person's attention.
+   */
   conflicts: string[];
+  /**
+   * Files introduced upstream.
+   */
   added: string[];
+  /**
+   * Unedited files removed upstream.
+   */
   removed: string[];
+  /**
+   * Count of files whose local and upstream contents agree.
+   */
   unchanged: number;
   /**
-   * Set to "Already up to date" when `to_commit == from_commit`; `None`
-   * otherwise.
+   * An already-current result or desktop editor error.
    */
   message: string | null;
 }
@@ -1834,6 +1873,14 @@ export interface FrontmatterRepairPreview {
  * section - see `event_store::EventRow` and `event_commands::list_skill_events`.
  */
 export interface SkillEventDto {
+  /**
+   * The install method when it changes the action shown in Activity.
+   */
+  method?: string | null;
+  /**
+   * Undo pinned this skill to the saved revision after its upstream folder changed.
+   */
+  pinned_commit?: string | null;
   id: string;
   ts: string;
   kind: string;
@@ -1918,6 +1965,10 @@ export interface Pack {
    */
   ref_pin: string | null;
   /**
+   * A shell command a teammate can use to install this pack. Included in pack details.
+   */
+  install_command?: string | null;
+  /**
    * Commands the owning agent runs to update this pack. Skill Studio does not run them.
    */
   update_commands: string[];
@@ -1933,6 +1984,11 @@ export interface Pack {
    * Upstream skills that are not installed. Empty without a remote check.
    */
   new_upstream: string[];
+  /**
+   * Subagents upstream ships that `npx skills` does not install, for a
+   * skills.sh pack after a remote check. dotagents `[[subagents]]` installs them.
+   */
+  subagents_not_installed?: string[];
   /**
    * Skills with local edits.
    */
@@ -2015,6 +2071,10 @@ export interface PackSkill {
    * Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
    */
   behind: boolean | null;
+  /**
+   * This local skill follows the pack through a three-way Pull.
+   */
+  forked?: boolean;
 }
 /**
  * The source a pack moved away from, and how the pack compares with it.
@@ -2063,6 +2123,23 @@ export interface PackOriginal {
    * Skills of the original that the pack's own source does not have.
    */
   not_in_source: string[];
+}
+/**
+ * Restore the project copy of a pack without changing global installations.
+ */
+export interface PackRestoreRequest {
+  /**
+   * A project in the runtime scope.
+   */
+  project_path: string;
+  /**
+   * Agent folders to link. Empty selects the shared folder used by Universal agents.
+   */
+  agents: AgentIdentity[];
+  /**
+   * Preview without writing to the selected project or recording an event.
+   */
+  dry_run: boolean;
 }
 /**
  * Input for `pack_add`.
@@ -2135,6 +2212,32 @@ export interface PackRemoveRequest {
   dry_run: boolean;
 }
 /**
+ * Input for `pack_switch_source`.
+ */
+export interface PackSwitchSourceRequest {
+  /**
+   * Pack source as `pack_list` reports it.
+   */
+  source: string;
+  /**
+   * Git source to install the skills from instead, usually your fork of
+   * the pack: `owner/repo` or a git URL, with `#ref` to pin a branch or tag.
+   */
+  to: string;
+  /**
+   * Only these skills of the pack. Empty: every skill of the pack.
+   */
+  skills: string[];
+  /**
+   * Only this tracked project. Absent: the home and every tracked project.
+   */
+  project_path: string | null;
+  /**
+   * Return the plan and change nothing.
+   */
+  dry_run: boolean;
+}
+/**
  * Result of `pack_add`, `pack_update`, and `pack_remove`.
  */
 export interface PackActionReport {
@@ -2177,7 +2280,7 @@ export interface PackStep {
   /**
    * What the step does.
    */
-  action: "install" | "update" | "remove" | "switch_source";
+  action: "install" | "update" | "remove" | "pull_upstream" | "switch_source";
   /**
    * Where the step is.
    */
@@ -2227,6 +2330,10 @@ export interface PackStep {
          */
         reason: string;
       };
+  /**
+   * Relative paths the local fork owner must resolve after pulling.
+   */
+  conflicts?: string[];
 }
 /**
  * Input for `pack_export`.
@@ -3110,13 +3217,30 @@ export interface ListingCost {
    */
   estimated_tokens_chars_div_4: number;
   /**
-   * Budget in estimated tokens, or null when not verified.
+   * Estimated tokens in the model's units when its conversion differs from four characters per token.
+   */
+  estimated_model_tokens?: number | null;
+  /**
+   * Budget in the same units as `estimated_model_tokens` (or `estimated_tokens_chars_div_4` when absent).
+   * Null when the budget is unknown.
    */
   limit_tokens: number | null;
+  /**
+   * Budget in the legacy four-character units when the model uses a different conversion.
+   */
+  limit_tokens_chars_div_4?: number | null;
+  /**
+   * Model and catalog path, or the reason for the default context window.
+   */
+  context_window_source?: string | null;
   /**
    * Setting file path, default, or reason the limit is unknown.
    */
   limit_source: string;
+  /**
+   * Known limits on which listing entries were counted.
+   */
+  coverage_note?: string | null;
   /**
    * Context size used for a fractional budget.
    */
@@ -3146,6 +3270,10 @@ export interface ListingSkillCost {
    * UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.
    */
   estimated_tokens_chars_div_4: number;
+  /**
+   * Estimated tokens in the model's units when its conversion differs from four characters per token.
+   */
+  estimated_model_tokens?: number | null;
 }
 /**
  * One violation of a [`crate::doctor::DoctorInvariant`] found by `doctor`,

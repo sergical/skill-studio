@@ -468,11 +468,13 @@ describe("edge cache middleware", () => {
     const first = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
     expect(first.status).toBe(200);
     expect(first.headers.get("X-RateLimit-Limit")).toBe("60");
+    expect(first.headers.get("X-RateLimit-Remaining")).toBeNull();
 
     const cached = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
     expect(cached.status).toBe(200);
     expect(await cached.json()).toEqual({ data: ["one"] });
     expect(cached.headers.get("X-RateLimit-Limit")).toBeNull();
+    expect(cached.headers.get("X-RateLimit-Reset")).toBeNull();
 
     const uncached = await app.request("http://localhost/api/v1/skills?view=all-time&page=1");
     expect(uncached.status).toBe(429);

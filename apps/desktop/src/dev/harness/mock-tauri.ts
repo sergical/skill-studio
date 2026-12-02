@@ -52,7 +52,7 @@ import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockSkillSessionsReport } from "./mock-sessions";
-import { mockPackAdd, mockPackChange, mockPackReport } from "./mock-packs";
+import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
 
 /** Mirrors the core's `split_target_root` with default `CODEX_HOME` and OpenCode config root. */
@@ -108,6 +108,7 @@ interface AskedDialog {
 
 /** What the harness exposes on `window.__harness` for an agent driving the app. */
 interface HarnessControl {
+  setHistory(events: SkillEvent[]): void;
   snapshot(): SkillSnapshot;
   /** Bumps `revision` and emits `skills://snapshot`, exactly like a real background rebuild. */
   publish(next: SkillSnapshot): Promise<void>;
@@ -127,6 +128,8 @@ interface HarnessControl {
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
   updateCommandsStarted(): number;
+  catalogRequests(): number;
+  setCatalogOnline(online: boolean): void;
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
   holdUpdateCommands(): void;
   releaseUpdateCommands(): void;
@@ -229,6 +232,7 @@ export function installMockTauri(
   setup: { agents?: string[]; claudeFraction?: number } = {},
 ): HarnessControl {
   let currentSnapshot = initial;
+  const originalPackSources = new Map<string, string>();
   let configuredTokens: string | null = null;
   // Mirrors the event store: newest first, as `list_skill_events` returns it. An event Activity
   // can undo keeps its own inverse, as the core's journal does: the copies it wrote, the copies
@@ -269,6 +273,9 @@ export function installMockTauri(
 
   /** `item` with `inverse` applied: what the event wrote goes, what it took away comes back. */
   function applyInverse(item: InstalledSkill, inverse: EventInverse): InstalledSkill {
+    if (inverse.skill.source_kind === "fork" && item.source_kind !== "fork") {
+      item = { ...item, source_kind: "fork", fork: inverse.skill.fork };
+    }
     const deployments = [
       ...item.deployments.filter((d) => !inverse.written.has(d.id)),
       ...inverse.takenAway,
@@ -894,6 +901,8 @@ export function installMockTauri(
   /** "Update all" batches asked to stop; like the real op, a stop sent before its batch starts still applies. */
   const stoppedBatches = new Set<string>();
   let updateCommandsStarted = 0;
+  let catalogRequests = 0;
+  let catalogOnline = true;
   let commandGate: { promise: Promise<void>; release: () => void } | null = null;
   mockIPC(
     async (command, rawPayload) => {
@@ -908,6 +917,21 @@ export function installMockTauri(
             update_check: { ...currentSnapshot.update_check, checked_at: new Date().toISOString() },
           };
           return currentSnapshot.update_check;
+        case "list_served_skills": {
+          catalogRequests++;
+          if (!catalogOnline) throw new Error("Connection refused");
+          const url = new URL(String(payload.url));
+          if (url.pathname === "/unsupported") return { status: "unsupported" };
+          const skills =
+            url.pathname === "/empty"
+              ? []
+              : ["served-check", "served-notes"].map((name) => ({
+                  name,
+                  description: `Description of ${name}`,
+                  uri: `catalog://fixture/${name}/SKILL.md`,
+                }));
+          return { status: "listed", skills };
+        }
         case "get_background_status":
           return currentBackgroundStatus;
         // `?fullscreen=1` shows the layout of a window in macOS full screen.
@@ -1012,8 +1036,25 @@ export function installMockTauri(
           return undefined;
         case "open_listing_setting":
         case "open_skill_path":
-        case "unfork_skill":
           return undefined;
+        case "unfork_skill": {
+          const target = z
+            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
+            .parse(payload.target);
+          const name = skillNameForTarget(target);
+          const prior = currentSnapshot.skills.find((skill) => skill.name === name);
+          if (!prior) throw new Error("The fork is missing");
+          const next: InstalledSkill = {
+            ...prior,
+            fork: null,
+            source_kind: prior.fork?.origin_tool === "dotagents" ? "dotagents" : "skills-sh",
+          };
+          const event = recordEvent("install", name, true);
+          event.method = "unfork";
+          rememberInverse(event.id, prior, next);
+          await updateSkill(name, () => next);
+          return undefined;
+        }
         case "app_version":
           return {
             version: "0.1.0",
@@ -1259,7 +1300,31 @@ export function installMockTauri(
           return mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {
           const { remote } = z.object({ remote: z.boolean() }).parse(payload.request);
-          return mockPackReport(currentSnapshot, remote);
+          const report = mockPackReport(currentSnapshot, remote);
+          for (const pack of report.packs) {
+            const original = originalPackSources.get(pack.source);
+            if (original) {
+              pack.original = {
+                source: original,
+                remote: pack.remote,
+                differs: remote && original === "vitest-dev/vitest" ? ["test-flake-hunt"] : [],
+                not_in_source: remote && original === "vitest-dev/vitest" ? ["upstream-only"] : [],
+              };
+            }
+          }
+          return report;
+        }
+        case "pack_restore": {
+          const request = z
+            .object({ project_path: z.string(), dry_run: z.boolean() })
+            .parse(payload.request);
+          const { report, next } = mockPackRestore(
+            currentSnapshot,
+            request.project_path,
+            request.dry_run,
+          );
+          if (!request.dry_run) await publish(next);
+          return report;
         }
         case "pack_add": {
           const request = z
@@ -1278,6 +1343,28 @@ export function installMockTauri(
             request.dry_run,
           );
           if (!request.dry_run) await publish(next);
+          return report;
+        }
+        case "pack_switch_source": {
+          const { source, to, dry_run } = z
+            .object({
+              source: z.string(),
+              to: z.string().min(1),
+              dry_run: z.boolean(),
+            })
+            .parse(payload.request);
+          const { report, next } = mockPackChange(
+            currentSnapshot,
+            { action: "switch_source", to },
+            source,
+            dry_run,
+          );
+          if (report.steps.some((step) => step.state.state === "done")) {
+            const original = originalPackSources.get(source) ?? source;
+            originalPackSources.delete(source);
+            if (to !== original) originalPackSources.set(to, original);
+            await publish(next);
+          }
           return report;
         }
         case "pack_export": {
@@ -1331,7 +1418,7 @@ export function installMockTauri(
             .parse(payload.request);
           const { report, next } = mockPackChange(
             currentSnapshot,
-            command === "pack_update" ? "update" : "remove",
+            { action: command === "pack_update" ? "update" : "remove" },
             request.source ?? null,
             request.dry_run,
           );
@@ -1950,6 +2037,18 @@ export function installMockTauri(
         case "plugin:dialog|save":
           return `${HARNESS_HOME}/my-skills`;
         case "plugin:dialog|open": {
+          if (
+            z
+              .object({
+                options: z.object({
+                  directory: z.literal(true),
+                  title: z.literal("Restore project packs"),
+                }),
+              })
+              .safeParse(payload).success
+          ) {
+            return HARNESS_HOME + "/work/teammate";
+          }
           const parsedFilters = z
             .object({ filters: z.array(z.object({ extensions: z.array(z.string()) })).optional() })
             .safeParse(payload);
@@ -1977,6 +2076,9 @@ export function installMockTauri(
   );
 
   return {
+    setHistory: (rows) => {
+      events.splice(0, events.length, ...rows);
+    },
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,
@@ -1994,6 +2096,10 @@ export function installMockTauri(
       latency = ms;
     },
     updateCommandsStarted: () => updateCommandsStarted,
+    catalogRequests: () => catalogRequests,
+    setCatalogOnline: (online) => {
+      catalogOnline = online;
+    },
     holdUpdateCommands: () => {
       let release = () => {};
       const promise = new Promise<void>((resolve) => {

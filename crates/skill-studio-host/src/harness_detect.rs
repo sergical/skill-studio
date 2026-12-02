@@ -80,6 +80,8 @@ pub struct RealProcessSpawner {
     clock: Arc<dyn skill_studio_core::ports::Clock>,
     probes: Mutex<ProbeCache>,
     reader_grace: Duration,
+    #[cfg(feature = "telemetry")]
+    parent: Option<crate::telemetry::CommandSpan>,
 }
 
 impl RealProcessSpawner {
@@ -91,6 +93,8 @@ impl RealProcessSpawner {
             clock: Arc::new(crate::clock::SystemClock::new()),
             probes: Mutex::new(ProbeCache::default()),
             reader_grace: KILLED_READER_GRACE,
+            #[cfg(feature = "telemetry")]
+            parent: crate::telemetry::CommandSpan::current(),
         }
     }
 
@@ -125,6 +129,36 @@ impl RealProcessSpawner {
     pub fn with_isolated_home(mut self, home: PathBuf) -> Self {
         self.isolated_home = Some(home);
         self
+    }
+
+    /// Returns false when the deadline expires with the child still running.
+    fn wait_for_exit(
+        &self,
+        child: &Child,
+        spec: &ProcessSpec,
+        started: Duration,
+        cancel: &dyn CancelToken,
+    ) -> Result<bool, CoreError> {
+        loop {
+            if cancel.is_cancelled() {
+                return Err(CoreError::new(
+                    skill_studio_core::ErrorCode::Cancelled,
+                    "process cancelled",
+                ));
+            }
+            // A busy machine can schedule this poll after the child exited.
+            if child_exited_unreaped(child)
+                .map_err(|e| CoreError::io(Path::new(&spec.program), e))?
+            {
+                return Ok(true);
+            }
+            if self.clock.monotonic().saturating_sub(started)
+                >= Duration::from_millis(spec.timeout_ms)
+            {
+                return Ok(false);
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
     }
 
     fn isolate_environment(&self, command: &mut Command) {
@@ -606,6 +640,12 @@ impl ProcessSpawner for RealProcessSpawner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        #[cfg(feature = "telemetry")]
+        let mut timing = crate::telemetry::ProcessTiming::with_parent(
+            Path::new(&spec.program),
+            &spec.args,
+            self.parent,
+        );
         let start = self.clock.monotonic();
         let mut child = spawn_retrying_busy(&mut command)
             .map_err(|e| CoreError::io(Path::new(&spec.program), e))?;
@@ -615,23 +655,7 @@ impl ProcessSpawner for RealProcessSpawner {
         let stdout_reader: Option<PipeDrain> = child.stdout.take().map(spawn_drain::<ChildStdout>);
         let stderr_reader: Option<PipeDrain> = child.stderr.take().map(spawn_drain::<ChildStderr>);
 
-        let deadline = Duration::from_millis(spec.timeout_ms);
-        let exit_status = loop {
-            if cancel.is_cancelled() {
-                break Err(CoreError::new(
-                    skill_studio_core::ErrorCode::Cancelled,
-                    "process cancelled",
-                ));
-            }
-            if self.clock.monotonic().saturating_sub(start) >= deadline {
-                break Ok(None);
-            }
-            match child_exited_unreaped(&child) {
-                Ok(true) => break Ok(Some(())),
-                Ok(false) => std::thread::sleep(POLL_INTERVAL),
-                Err(e) => break Err(CoreError::io(Path::new(&spec.program), e)),
-            }
-        };
+        let exit_status = self.wait_for_exit(&child, spec, start, cancel);
         let tree_stopped = kill_process_tree(child.id());
         let _ = child.kill();
         let status = child
@@ -646,7 +670,7 @@ impl ProcessSpawner for RealProcessSpawner {
             ));
         }
         match exit_status {
-            Ok(Some(())) => {}
+            Ok(true) => {}
             stopped => {
                 let stdout = join_killed_reader(stdout_reader, self.reader_grace);
                 let stderr = join_killed_reader(stderr_reader, self.reader_grace);
@@ -657,6 +681,10 @@ impl ProcessSpawner for RealProcessSpawner {
                     timed_out: true,
                 });
             }
+        }
+        #[cfg(feature = "telemetry")]
+        {
+            timing.succeeded = status.success();
         }
         let stdout = join_killed_reader(stdout_reader, self.reader_grace);
         let stderr = join_killed_reader(stderr_reader, self.reader_grace);
@@ -912,14 +940,25 @@ while True: pass
     }
 
     #[test]
-    fn exit_poll_keeps_leader_waitable_or_allows_pgid_reuse_before_cleanup() {
+    fn a_completed_probe_survives_a_late_poll_and_stays_waitable_for_cleanup() {
         let mut child = Command::new("/usr/bin/true").spawn().unwrap();
         while !child_exited_unreaped(&child).unwrap() {
             std::thread::yield_now();
         }
-        let still_waitable = child_exited_unreaped(&child);
-        child.wait().unwrap();
-        assert!(still_waitable.unwrap());
+        let spec = ProcessSpec {
+            program: "/usr/bin/true".into(),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            timeout_ms: 0,
+        };
+        let exited =
+            RealProcessSpawner::new().wait_for_exit(&child, &spec, Duration::ZERO, &NeverCancel);
+        assert!(child.wait().unwrap().success());
+        assert!(
+            exited.unwrap(),
+            "a completed version probe was reported as timed out"
+        );
     }
 
     #[test]

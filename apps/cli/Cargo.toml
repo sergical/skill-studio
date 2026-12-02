@@ -15,7 +15,10 @@ workspace = true
 
 [dependencies]
 skill-studio-core = { path = "../../crates/skill-studio-core" }
-skill-studio-host = { path = "../../crates/skill-studio-host", features = ["telemetry"] }
+skill-studio-host = { path = "../../crates/skill-studio-host", features = [
+  "telemetry",
+  "served-skills",
+] }
 skill-studio-mcp = { path = "../mcp" }
 clap = { version = "4", features = ["derive"] }
 serde = "1"

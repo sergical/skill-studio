@@ -127,11 +127,10 @@ struct DotagentsPlan {
     lock: PathBuf,
     /// The folder holding `agents.toml` and `agents.lock`, before link resolution.
     dir: PathBuf,
-    /// Names of the non-wildcard `[[skills]]` entries, which `install`
-    /// refreshes along with the one being updated.
+    /// Named entries and locked wildcard members that the same install refreshes.
     declared: Vec<String>,
-    /// Absent live folders that install can recreate for older, still-listed parks.
-    parked_folders_to_keep_absent: Vec<PathBuf>,
+    /// Shared folders that a park or split deliberately removed.
+    folders_to_keep_absent: Vec<PathBuf>,
     /// `agents.toml` as read, written back when the install fails.
     original_config: String,
     /// `agents.toml` and `agents.lock` as they were when the folders this
@@ -142,8 +141,8 @@ struct DotagentsPlan {
     edited_config: Option<String>,
 }
 
-/// Reads `agents.toml`, checks it declares a `[[skills]]` entry named
-/// `req.skill`, and - when `req.ref_pin` is set - sets that entry's `ref`
+/// Reads the declarations that select `req.skill`. For a named entry,
+/// a request with `ref_pin` sets that entry's `ref`
 /// with `toml_edit`, so comments and formatting survive. Writes nothing:
 /// `update` calls this before `backup_paths`, so a refusal leaves no
 /// journal row.
@@ -185,46 +184,65 @@ fn plan_dotagents_update(
         )
         .at(&config)
     })?;
-    let declared: Vec<String> = doc
+    let mut declared: Vec<String> = doc
         .get("skills")
         .and_then(toml_edit::Item::as_array_of_tables)
         .into_iter()
         .flatten()
         .filter_map(|row| row.get("name").and_then(toml_edit::Item::as_str))
-        .filter(|name| *name != "*")
         .map(str::to_string)
         .collect();
-    let entry = doc
-        .get_mut("skills")
-        .and_then(toml_edit::Item::as_array_of_tables_mut)
-        .and_then(|rows| {
-            rows.iter_mut().find(|row| {
-                row.get("name").and_then(toml_edit::Item::as_str) == Some(req.skill.0.as_str())
+    if declared.iter().any(|name| name == "*") {
+        declared.retain(|name| name != "*");
+        let wildcard_skills = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?
+            .into_iter()
+            .filter(|row| row.supplied_by_wildcard && !row.has_manifest_row);
+        declared.extend(wildcard_skills.map(|row| row.name));
+    }
+    if !declared.contains(&req.skill.0) {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "{} has no [[skills]] entry for {}; dotagents install would not update it",
+                config.display(),
+                req.skill.0
+            ),
+        )
+        .at(&config));
+    }
+    let edited_config = if let Some(commit) = &req.ref_pin {
+        let entry = doc
+            .get_mut("skills")
+            .and_then(toml_edit::Item::as_array_of_tables_mut)
+            .and_then(|rows| {
+                rows.iter_mut().find(|row| {
+                    row.get("name").and_then(toml_edit::Item::as_str) == Some(req.skill.0.as_str())
+                })
             })
-        })
-        .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!(
-                    "{} has no [[skills]] entry named {}; dotagents install would not update it",
-                    config.display(),
-                    req.skill.0
-                ),
-            )
-            .at(&config)
-        })?;
-    let pinned = req.ref_pin.as_deref().map(|commit| {
-        entry["ref"] = toml_edit::value(commit);
-    });
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "A separate pin for {} needs a named dotagents declaration",
+                        req.skill.0
+                    ),
+                )
+                .at(&config)
+            })?;
+        entry["ref"] = toml_edit::value(commit.as_str());
+        Some(doc.to_string())
+    } else {
+        None
+    };
     Ok(DotagentsPlan {
         config,
         lock: crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?,
         dir,
         declared,
-        parked_folders_to_keep_absent: Vec::new(),
+        folders_to_keep_absent: Vec::new(),
         files_when_listed: read_dotagents_files(rt, &req.scope),
         original_config: text,
-        edited_config: pinned.map(|()| doc.to_string()),
+        edited_config,
     })
 }
 
@@ -255,9 +273,55 @@ fn other_declared_folders(
     folders
 }
 
-/// Removes copies a scope-wide install recreated for parked skills. The parked
-/// originals and any live copies present before the update are left in place.
-fn remove_recreated_parked_folders(
+/// A missing folder alone is not evidence of a split. Walk this skill's
+/// history back to the last change to this particular shared path.
+fn shared_folder_was_split(
+    fs: &dyn ScopeFs,
+    session: &MutationSession,
+    skill: SkillName,
+    folder: &Path,
+) -> Result<bool, CoreError> {
+    let mut filter = crate::events::EventFilter {
+        skill: Some(skill),
+        limit: 32,
+        after: None,
+    };
+    // The folder is absent, so compare its parent when the recorded home or
+    // project used another spelling (such as /tmp and /private/tmp on macOS).
+    let canonical_parent = folder.parent().and_then(|p| fs.canonicalize(p).ok());
+    loop {
+        let rows = session.store.list(&filter)?;
+        for row in &rows {
+            if row.status != EventStatus::Done || row.reverted_by.is_some() {
+                continue;
+            }
+            let field = match row.kind() {
+                Some(EventKind::Split | EventKind::Remove) => "from",
+                Some(EventKind::Install | EventKind::Update) => "destination",
+                _ => continue,
+            };
+            let Some(recorded) = row.payload[field].as_str().map(Path::new) else {
+                continue;
+            };
+            let same_folder = recorded == folder
+                || (recorded.file_name() == folder.file_name()
+                    && recorded
+                        .parent()
+                        .and_then(|p| fs.canonicalize(p).ok())
+                        .is_some_and(|parent| Some(&parent) == canonical_parent.as_ref()));
+            if same_folder {
+                return Ok(row.kind() == Some(EventKind::Split));
+            }
+        }
+        if rows.len() < filter.limit as usize {
+            return Ok(false);
+        }
+        filter.after = rows.last().map(|row| row.id.clone());
+    }
+}
+
+/// Removes copies the scope-wide install recreated for parked or split skills.
+fn remove_recreated_shared_folders(
     rt: &Runtime,
     session: &MutationSession,
     folders: &[PathBuf],
@@ -731,9 +795,9 @@ fn update_write(
                 }
                 Ok(())
             });
-            // Install can recreate a parked folder even when a later dependency fails.
+            // Install can recreate a folder even when a later dependency fails.
             let refreshed = if let Some(plan) = dotagents {
-                remove_recreated_parked_folders(rt, session, &plan.parked_folders_to_keep_absent)
+                remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
                     .and(refreshed)
             } else {
                 refreshed
@@ -1180,18 +1244,18 @@ fn prepare_update(
         backup_targets.push(plan.config.clone());
         backup_targets.push(plan.lock.clone());
         siblings = other_declared_folders(fs, plan, &universal_root, &destination);
-        plan.parked_folders_to_keep_absent = siblings
-            .iter()
-            .filter(|folder| {
-                fs.symlink_metadata(folder)
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                    && folder
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| is_parked(rt, &SkillName(name.to_owned()), &req.scope))
-            })
-            .cloned()
-            .collect();
+        for folder in &siblings {
+            let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let skill = SkillName(name.to_owned());
+            if has_no_shared_copy(rt, &skill, &req.scope)
+                && (is_parked(rt, &skill, &req.scope)
+                    || shared_folder_was_split(fs, session, skill, folder)?)
+            {
+                plan.folders_to_keep_absent.push(folder.clone());
+            }
+        }
         backup_targets.extend(siblings.iter().cloned());
         folders_before = skill_folder_names(fs, &universal_root)?;
     }

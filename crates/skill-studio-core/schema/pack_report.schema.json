@@ -50,6 +50,14 @@
           ],
           "x-untrusted": true
         },
+        "install_command": {
+          "description": "A shell command a teammate can use to install this pack. Included in pack details.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
         "update_commands": {
           "description": "Commands the owning agent runs to update this pack. Skill Studio does not run them.",
           "type": "array",
@@ -73,6 +81,14 @@
         },
         "new_upstream": {
           "description": "Upstream skills that are not installed. Empty without a remote check.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-untrusted": true
+        },
+        "subagents_not_installed": {
+          "description": "Subagents upstream ships that `npx skills` does not install, for a\nskills.sh pack after a remote check. dotagents `[[subagents]]` installs them.",
           "type": "array",
           "items": {
             "type": "string"
@@ -231,6 +247,10 @@
             "boolean",
             "null"
           ]
+        },
+        "forked": {
+          "description": "This local skill follows the pack through a three-way Pull.",
+          "type": "boolean"
         }
       },
       "required": [
