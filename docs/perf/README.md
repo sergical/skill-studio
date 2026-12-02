@@ -153,8 +153,9 @@ them). A run of 5 takes about 3 minutes on an Apple M3 Max with debug builds.
   (a step renamed or dropped). A metric the baseline lacks is listed and not
   checked. A lower value passes; update the baseline to keep the gain.
 - `--compare <earlier flows.json>` prints each step's median and p95 before
-  and now, with the change. Timings never fail a run: they move with machine load (the
-  committed baseline's run had a load average near 100 from other builds).
+  and now, with the change. It never fails a run: timings move with machine
+  load (the committed baseline's run had a load average near 100 from other
+  builds). In CI, the timing gate below judges them.
 - `--from-results <flows.json>` checks or compares a saved result without
   measuring again.
 - `--update-baseline` rewrites `flows-baseline.json` from this run (not
@@ -249,7 +250,7 @@ stops the server when it ends. It is its own Playwright config
 (`apps/desktop/playwright.perf.config.ts`), so `test:e2e` does not run it.
 
 `--check` and `--compare` print the change in median and p95 per interaction.
-They never fail on a time until two weeks of data show the noise. The exit
+They never fail on a time; in CI, the timing gate below does. The exit
 code is Playwright's: it fails only when an interaction never reached its
 outcome. A long-task count is marked ▲ when its median rose above every
 earlier run's count. In 10 runs on an Apple M3 Max (2026-12-01, load average
@@ -270,8 +271,27 @@ and Mondays:
   `--update-baseline` and says why. It is a required check.
 - **`ui`** runs `perf:ui` on the dev harness and uploads the result.
 - **`compare`** (pull requests) prints both runs' timings against the latest
-  main run. It never fails: timings are reported until a threshold is chosen
-  from two weeks of main runs ([#826](https://github.com/sergical/skill-studio/issues/826)).
+  main run, then runs the timing gate (`tools/cost-timing-check.py check`).
+  The gate fails a step only when its median is at least the group's ratio
+  times main **and** at least its floor slower, against the median of the
+  last 5 main runs. The limits are in
+  [`timing-thresholds.json`](timing-thresholds.json): CLI and MCP steps
+  2.75× and +350 ms, desktop interactions 2.0× and +100 ms (set 2026-12-02
+  from all 18 runs so far; the worst run seen was 14.96× but only +275 ms on
+  a 20 ms MCP step, and +931 ms at 2.25× on Remove, which runs `npx`).
+
+### Re-tuning the timing limits
+
+Run `tools/cost-timing-check.py tune <run folders>` over the last 30 Cost
+runs (download `cost-flows` and `cost-ui` from each with
+`tools/cost-earlier-results.sh main <artifact> <folder> 30`) and commit what
+it prints to `timing-thresholds.json`, with the date and run count. Do this
+when the gate fails a change that did not touch a flow, or when the runner
+image changes. The rule, in code: compare each run with the median of the
+others, find the smallest ratio (steps of 0.25) and floor (steps of 50 ms)
+under which no run fails, choosing the pair that catches the smallest
+slowdown of a typical step, then add one step of each as margin.
+
 - **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
   the previous Monday's run and comments on the open issue labelled
   `cost-report`: every cost that rose, and a pick to make cheaper next.
