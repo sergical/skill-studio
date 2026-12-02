@@ -615,3 +615,87 @@ fn every_desktop_flow_has_named_executable_cli_and_mcp_coverage_or_an_explicit_g
         "an executable flow disappeared from the docs"
     );
 }
+
+/// The CLI help and MCP tool snapshots are generated from the binaries. Match
+/// their names only in the corresponding columns of the flow tables, so a
+/// passing reference in some other flow's explanation cannot cover a command.
+#[test]
+fn every_cli_command_and_mcp_tool_has_a_documented_flow() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let help: BTreeMap<&str, &str> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/cli.snap")).unwrap();
+    let mut commands: BTreeSet<_> = help.keys().copied().collect();
+    commands.remove("<root>");
+    let tools: Vec<Value> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/mcp.snap")).unwrap();
+    let mut missing_tools: BTreeSet<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .chain(skill_studio_mcp::DEV_TOOLS.iter().copied())
+        .collect();
+    let mut covered = BTreeSet::new();
+    let mut columns = None;
+    for row in include_str!("../../../docs/flows.md").lines() {
+        if !row.starts_with('|') {
+            columns = None;
+            continue;
+        }
+        // A literal pipe in an example is escaped in Markdown.
+        let row = row.replace(r"\|", " or ");
+        let cells: Vec<_> = row.split('|').map(str::trim).collect();
+        if let Some(cli) = cells.iter().position(|cell| *cell == "CLI") {
+            columns = cells
+                .iter()
+                .position(|cell| matches!(*cell, "MCP" | "MCP tool"))
+                .map(|mcp| (cli, mcp));
+            continue;
+        }
+        let Some((cli, mcp)) = columns else { continue };
+        for tool in cells[mcp].split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
+            missing_tools.remove(tool);
+        }
+        let cli = cells[cli];
+        let fragments: Vec<_> = if cli.contains('`') {
+            cli.split('`').skip(1).step_by(2).collect()
+        } else {
+            vec![cli]
+        };
+        for command in fragments
+            .into_iter()
+            .flat_map(|s| s.split(" / "))
+            .flat_map(|s| s.split(", "))
+        {
+            let command = command.strip_prefix("skill-studio ").unwrap_or(command);
+            for name in &commands {
+                if command
+                    .strip_prefix(*name)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+                {
+                    covered.insert(*name);
+                }
+            }
+        }
+    }
+    let missing_commands: Vec<_> = commands.difference(&covered).collect();
+    assert!(
+        missing_commands.is_empty() && missing_tools.is_empty(),
+        "flows.md needs rows for CLI {missing_commands:?} and MCP {missing_tools:?}"
+    );
+}
+
+#[test]
+fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".agents/skills");
+    let installed = root.join("gamma");
+    let expired = root.join(".skill-studio-quarantine/gamma-00000000000000000000000000");
+    for dir in [&installed, &expired] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), Fixture::md("gamma", "Sweep test")).unwrap();
+    }
+    let result = headless::cli(home.path(), &["sweep-quarantine"]);
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(!expired.exists());
+    assert!(installed.join("SKILL.md").is_file());
+}
