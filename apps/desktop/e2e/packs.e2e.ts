@@ -170,6 +170,25 @@ test("a pack's added skill reaches Claude Code, not only the shared folder", asy
   ).toBeVisible();
 });
 
+test("move a pack to a fork and compare it with the original", async ({ page }) => {
+  const source = packRow(page, "vitest-dev/vitest");
+  await source.getByRole("button", { name: "Move to fork" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("textbox", { name: "Fork repository" }).fill("team/vitest");
+  await dialog.getByRole("button", { name: "Preview move" }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("test-flake-hunt");
+  await dialog.getByRole("button", { name: "Move 1 skill" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("1 switched");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const fork = packRow(page, "team/vitest");
+  await expect(fork).toContainText("Moved from vitest-dev/vitest");
+  await expect(source).toHaveCount(0);
+  await page.getByRole("button", { name: "Check upstream" }).click();
+  await fork.getByText("Differences from vitest-dev/vitest").click();
+  await expect(fork.getByText("Changed in the fork or original: test-flake-hunt")).toBeVisible();
+  await expect(fork.getByText("Only in the original: upstream-only")).toBeVisible();
+});
+
 test("removing a pack asks first, and Confirm removes its skills and drops the row", async ({
   page,
 }) => {

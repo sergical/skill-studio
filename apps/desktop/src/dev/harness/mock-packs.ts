@@ -195,13 +195,14 @@ function packStep(
   return { source: pack.source, skill: row.name, scope: row.scope, action, state };
 }
 
-/** `pack_update` or `pack_remove` on `snapshot`: the report, and the next snapshot for a real run. */
+/** Apply a pack action to the fixture, keeping a dry run read-only. */
 export function mockPackChange(
   snapshot: SkillSnapshot,
-  action: "update" | "remove",
+  change: { action: "update" | "remove" } | { action: "switch_source"; to: string },
   source: string | null,
   dryRun: boolean,
 ): MockPackResult {
+  const { action } = change;
   const packs = mockPackReport(snapshot, false).packs.filter((p) => !source || p.source === source);
   if (source && packs.length === 0) {
     throw new Error(`no installed pack has source ${source}; pack list shows the sources`);
@@ -216,6 +217,10 @@ export function mockPackChange(
   const skills = snapshot.skills.flatMap((item): InstalledSkill[] => {
     const mine = done.filter((s) => s.skill === item.name);
     if (mine.length === 0) return [item];
+    if (change.action === "switch_source") {
+      const url = change.to.includes("://") ? change.to : `https://github.com/${change.to}`;
+      return [{ ...item, source: change.to, source_url: url, updated_at: now }];
+    }
     if (action === "update") return [{ ...item, has_update: false, updated_at: now }];
     const removed = new Set(mine.map((s) => scopeKey(s.scope)));
     const deployments = item.deployments.filter((d) => !removed.has(d.project_path ?? "global"));

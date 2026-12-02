@@ -2144,6 +2144,32 @@ export interface PackRemoveRequest {
   dry_run: boolean;
 }
 /**
+ * Input for `pack_switch_source`.
+ */
+export interface PackSwitchSourceRequest {
+  /**
+   * Pack source as `pack_list` reports it.
+   */
+  source: string;
+  /**
+   * Git source to install the skills from instead, usually your fork of
+   * the pack: `owner/repo` or a git URL, with `#ref` to pin a branch or tag.
+   */
+  to: string;
+  /**
+   * Only these skills of the pack. Empty: every skill of the pack.
+   */
+  skills: string[];
+  /**
+   * Only this tracked project. Absent: the home and every tracked project.
+   */
+  project_path: string | null;
+  /**
+   * Return the plan and change nothing.
+   */
+  dry_run: boolean;
+}
+/**
  * Result of `pack_add`, `pack_update`, and `pack_remove`.
  */
 export interface PackActionReport {
