@@ -65,6 +65,7 @@ fn runtime() -> Runtime {
             "pinned":{{"source":"owner/pinned","sourceType":"github","ref":"v1.2","skillPath":"skills/pinned/SKILL.md","computedHash":"{clean}"}},
             "from-npm":{{"source":"node_modules/@acme/skills","sourceType":"node_modules","via":"@acme/skills","computedHash":"{clean}"}},
             "over-ssh":{{"source":"git@github.com:Owner/repo.git","sourceType":"git","sourceUrl":"git@github.com:Owner/repo.git","skillPath":"skills/over-ssh/SKILL.md","computedHash":"{clean}"}},
+            "private":{{"source":"team/private","sourceUrl":"https://user:sample-token@git.example.com/team/skills.git?key=test","sourceType":"git","computedHash":"{clean}"}},
             "local-one":{{"source":"vendor/local-one","sourceType":"local","computedHash":"{clean}"}}
         }}}}"#,
         clean = clean_hash()
@@ -210,6 +211,24 @@ fn pack_list_with_a_project_path_leaves_out_global_packs_or_mixes_scopes() {
     let report = list(Some("/home/proj"));
     assert!(report.packs.iter().all(|p| p.source != "owner/repo"));
     pack(&report, "owner/pinned");
+}
+
+#[test]
+fn pack_show_keeps_private_git_credentials_out_of_the_shared_command() {
+    let shown = ops::pack_show(
+        &runtime(),
+        &ctx(),
+        &PackShowRequest {
+            source: "team/private".into(),
+            ..PackShowRequest::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        shown.packs[0].install_command.as_deref(),
+        Some("npx skills add https://git.example.com/team/skills.git --skill private")
+    );
 }
 
 #[test]

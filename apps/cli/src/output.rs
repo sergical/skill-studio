@@ -1441,7 +1441,7 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
             println!("  subagent: {name}");
         }
         if let Some(command) = &pack.install_command {
-            println!("  Install: {command}");
+            println!("  install: {command}");
         }
         for command in &pack.update_commands {
             println!("  update with: {command}");

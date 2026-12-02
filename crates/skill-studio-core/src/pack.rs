@@ -202,7 +202,7 @@ fn install_command(
         PackKind::Dotagents => {
             use std::fmt::Write as _;
             let mut command = format!(
-                "npx @sentry/dotagents add {}",
+                "npx @sentry/dotagents --project add {}",
                 shell_word(&share_git_url(source)?)
             );
             for name in names {

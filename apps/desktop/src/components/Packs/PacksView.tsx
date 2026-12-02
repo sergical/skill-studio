@@ -232,6 +232,7 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackIntent) => v
               text={pack.install_command}
               label="Copy install command"
               variant="ghost"
+              className="rounded-sm px-2 text-text-secondary"
             />
           </span>
         )}

@@ -2,7 +2,7 @@
 
 ## Features
 
-Copy the command for a teammate to install the same selected skills at the same ref. A dotagents plugin shares its plugin name. An npm pack shares the package install and skills sync commands.
+Copy the command for a teammate to install the same selected skills at the same ref in their current project, including when the sender installed them globally. A dotagents plugin shares its plugin name. An npm pack shares the package install and skills sync commands.
 
 ## How to get to it (user POV)
 

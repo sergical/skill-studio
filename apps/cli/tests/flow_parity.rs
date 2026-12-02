@@ -136,7 +136,7 @@ fn share_installed_pack(f: &Fixture) {
     );
     assert_eq!(
         shown["data"]["packs"][0]["install_command"],
-        "npx @sentry/dotagents add acme/tools toolkit --ref team-v1",
+        "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
         "{shown}"
     );
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
