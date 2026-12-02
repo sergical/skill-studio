@@ -325,7 +325,11 @@ fn a_lease_held_by_another_process_exits_3() {
     let error = &run.json["errors"][0];
     assert_eq!(error["code"], "scope_busy");
     assert_eq!(error["busy"]["pid"], std::process::id());
-    assert!(error["busy"]["age"]["secs"].is_u64());
+    let age: Duration = serde_json::from_value(error["busy"]["age"].clone()).unwrap();
+    assert!(
+        age >= Duration::from_millis(50),
+        "holder age at the 100 ms timeout: {age:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
