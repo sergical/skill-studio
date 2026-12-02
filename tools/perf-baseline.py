@@ -40,7 +40,30 @@ def environment(home, projects):
     return env
 
 
-def measured_cli(binary, verb, home, projects, env):
+def check_status(operation, envelope):
+    if envelope["status"] != "ok":
+        raise RuntimeError(f"{operation}: status={envelope['status']}, errors={envelope['errors']}")
+
+
+def scan_counts(operation, envelope, expected):
+    check_status(operation, envelope)
+    data = envelope["data"]
+    if data["completeness"] != "complete" or data["unread_roots"]:
+        raise RuntimeError(f"{operation}: {data['completeness']} scan, unread roots={data['unread_roots']}")
+    returned = len(data["skills"])
+    total = returned
+    if "page" in envelope:
+        page = envelope["page"]
+        total = page["total"]
+        if (page["list"] != "/skills" or page["returned"] != returned
+                or bool(page.get("next_cursor")) != (returned < total)):
+            raise RuntimeError(f"{operation}: inconsistent skills page: {page}, {returned} rows")
+    if total != expected or not 0 < returned <= total:
+        raise RuntimeError(f"{operation}: expected {expected} skills, got {total} ({returned} on page)")
+    return returned, total
+
+
+def measured_cli(binary, verb, home, projects, env, expected):
     args = [str(binary), verb, "--fixture", str(home), "--json"]
     for project in projects:
         args += ["--project", project]
@@ -48,9 +71,16 @@ def measured_cli(binary, verb, home, projects, env):
     start = time.perf_counter_ns()
     result = subprocess.run(timer + args, env=env, capture_output=True, text=True, timeout=120, check=False)
     elapsed = (time.perf_counter_ns() - start) / 1e6
-    if result.returncode not in ([0, 1, 4] if verb == "doctor" else [0, 4] if verb == "scan" else [0]):
-        raise RuntimeError(f"{verb}: {result.returncode}: {result.stderr}")
+    if result.returncode not in ((0, 1) if verb == "doctor" else (0,)):
+        reason = "partial result" if result.returncode == 4 else result.stderr.strip()
+        raise RuntimeError(f"CLI {verb} exited {result.returncode} for {expected} skills: {reason}")
     envelope = json.loads(result.stdout)
+    if verb == "scan":
+        scan_counts("CLI scan", envelope, expected)
+    else:
+        check_status(f"CLI {verb}", envelope)
+        if verb == "doctor" and envelope["data"]["checked"] != expected:
+            raise RuntimeError(f"CLI doctor: checked {envelope['data']['checked']} of {expected} skills")
     match = re.search(r"(\d+)\s+maximum resident set size", result.stderr)
     if match:
         rss = int(match[1])
@@ -62,7 +92,7 @@ def measured_cli(binary, verb, home, projects, env):
     return elapsed, rss, envelope["status"]
 
 
-def mcp_samples(binary, env, runs):
+def mcp_samples(binary, env, runs, expected):
     child = subprocess.Popen([str(binary), "mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     def request(payload):
         child.stdin.write(json.dumps(payload) + "\n")
@@ -76,7 +106,9 @@ def mcp_samples(binary, env, runs):
         return json.loads(line)
     try:
         request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "perf-baseline", "version": "1"}}})
-        assert "result" in response()
+        reply = response()
+        if "result" not in reply:
+            raise RuntimeError(f"MCP initialize failed: {reply}")
         request({"jsonrpc": "2.0", "method": "notifications/initialized"})
         samples = []
         statuses = []
@@ -85,10 +117,14 @@ def mcp_samples(binary, env, runs):
             request({"jsonrpc": "2.0", "id": i + 2, "method": "tools/call", "params": {"name": "scan", "arguments": {"limit": 1_000_000}}})
             reply = response()
             samples.append((time.perf_counter_ns() - start) / 1e6)
-            assert reply["id"] == i + 2 and "result" in reply, reply
+            if reply.get("id") != i + 2 or "result" not in reply:
+                raise RuntimeError(f"MCP scan: unexpected response, id={reply.get('id')}, error={reply.get('error')}")
             result = reply["result"]
+            if result.get("isError"):
+                raise RuntimeError(f"MCP scan: tool error: {result.get('content')}")
             envelope = result["structuredContent"]
-            statuses.append({"status": envelope["status"], "skills": len(envelope.get("data", {}).get("skills", [])), "is_error": result.get("isError", False)})
+            returned, total = scan_counts("MCP scan", envelope, expected)
+            statuses.append({"status": envelope["status"], "skills": returned, "total": total, "is_error": False})
         return samples, statuses
     finally:
         child.stdin.close()
@@ -117,21 +153,18 @@ def copy_verified(source, destination, build_id):
     return {"build_id": actual, "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()}
 
 
-def desktop_samples(binary, runs, env):
+def desktop_samples(binary, runs, env, expected):
     desktop = json.loads(command([str(binary), str(runs)], env=env))
-    assert len(desktop["desktop_scan"]) == runs
-    assert len(desktop["desktop_first_list_ipc_bytes"]) == runs
+    if len(desktop["desktop_scan"]) != runs or len(desktop["desktop_first_list_ipc_bytes"]) != runs:
+        raise RuntimeError(f"desktop: expected {runs} snapshots and byte counts")
+    for i, row in enumerate(desktop["desktop_scan"], start=1):
+        if row["scan_partial"] is not False or row["skills"] != expected:
+            raise RuntimeError(f"desktop sample {i}: expected {expected} skills from a complete scan, got {row}")
     return desktop
 
 
-def desktop_summary(outcomes):
-    counts = sorted({row["skills"] for row in outcomes})
-    partial = sum(row["scan_partial"] for row in outcomes)
-    mixed = len({(row["skills"], row["scan_partial"]) for row in outcomes}) > 1
-    return f"counts={counts}, partial={partial}/{len(outcomes)}, mixed={mixed}"
-
-
 def self_check():
+    from unittest import TestCase
     from unittest.mock import patch
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "source"
@@ -152,15 +185,20 @@ def self_check():
     payload = {"desktop_scan": [{"skills": 20, "scan_partial": False}] * 11,
                "desktop_first_list_ipc_bytes": [100] * 11}
     with patch(__name__ + ".command", return_value=json.dumps(payload)) as run:
-        assert desktop_samples(Path("snapshot"), 11, {}) == payload
+        assert desktop_samples(Path("snapshot"), 11, {}, 20) == payload
         run.assert_called_once_with(["snapshot", "11"], env={})
-    complete = {"skills": 20, "scan_partial": False}
-    partial = {"skills": 19, "scan_partial": True}
-    assert desktop_summary([complete] * 11) == "counts=[20], partial=0/11, mixed=False"
-    assert desktop_summary([complete, partial]) == "counts=[19, 20], partial=1/2, mixed=True"
-    assert "mixed=True" in desktop_summary([complete, {**complete, "scan_partial": True}])
-    assert "mixed=False" in desktop_summary([partial] * 10)
-    print("Build identity, executable hash, and desktop outcome checks passed")
+    payload["desktop_scan"][-1] = {"skills": 20, "scan_partial": True}
+    with patch(__name__ + ".command", return_value=json.dumps(payload)), TestCase().assertRaises(RuntimeError):
+        desktop_samples(Path("snapshot"), 11, {}, 20)
+    page = {"status": "ok", "errors": [],
+            "data": {"completeness": "complete", "unread_roots": [], "skills": [{"name": "first"}]},
+            "page": {"list": "/skills", "total": 20, "returned": 1, "next_cursor": "next"}}
+    assert scan_counts("scan", page, 20) == (1, 20)
+    with TestCase().assertRaises(RuntimeError):
+        scan_counts("scan", page, 21)
+    with TestCase().assertRaises(RuntimeError):
+        scan_counts("scan", {**page, "status": "partial"}, 20)
+    print("Build identity, executable hash, and scan completeness checks passed")
 
 
 def main():
@@ -218,16 +256,16 @@ def build_and_run(args, target, binaries):
             metrics = {key: distribution(data.pop(key)) for key in list(data) if key.endswith("_ms")}
             outcomes = {}
             for verb in ["scan", "doctor", "history"]:
-                samples = [measured_cli(target / "skill-studio", verb, home, projects, env) for _ in range(args.runs)]
+                samples = [measured_cli(target / "skill-studio", verb, home, projects, env, count) for _ in range(args.runs)]
                 outcomes[verb] = [s[2] for s in samples]
                 metrics[f"cli_{verb}_ms"] = distribution([s[0] for s in samples])
                 metrics[f"cli_{verb}_peak_rss_bytes"] = distribution([s[1] for s in samples])
-            mcp_times, mcp_results = mcp_samples(target / "skill-studio", env, args.runs)
+            mcp_times, mcp_results = mcp_samples(target / "skill-studio", env, args.runs, count)
             metrics["mcp_scan_round_trip_ms"] = distribution(mcp_times)
             outcomes["mcp_scan"] = mcp_results
             registry = home / ".agents/skill-studio.json"
             registry.write_text(json.dumps({"projects": {"added": projects}}))
-            desktop = desktop_samples(target / "examples/perf_snapshot", args.runs, env)
+            desktop = desktop_samples(target / "examples/perf_snapshot", args.runs, env, count)
             outcomes["desktop_scan"] = desktop["desktop_scan"]
             metrics["desktop_first_list_ipc_bytes"] = distribution(desktop["desktop_first_list_ipc_bytes"])
             report["fixtures"][label] = {**data, "outcomes": outcomes, "metrics": metrics}
@@ -239,8 +277,7 @@ def build_and_run(args, target, binaries):
             table.append(f"| {label} | {metric} | {stats['n']} | {stats['median']:.3f} | {stats['p95']:.3f} | {stats['max']:.3f} |")
     table += ["", "Before samples, `pgrep -x cargo` returned no PIDs. Other host load is uncontrolled.", ""]
     for label, fixture in report["fixtures"].items():
-        partial = sum(row["status"] == "partial" for row in fixture["outcomes"]["mcp_scan"])
-        table.append(f"{label}: desktop {desktop_summary(fixture['outcomes']['desktop_scan'])}; MCP returned partial inventories in {partial}/{args.runs} calls. Partial timings do not measure a complete scan.")
+        table.append(f"{label}: all {args.runs} samples per scan covered {fixture['skills']} skills.")
         table.append("")
     args.output.with_suffix(".md").write_text("\n".join(table) + "\n")
     print(f"Wrote {args.output} and {args.output.with_suffix('.md')}")
