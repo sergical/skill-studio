@@ -53,6 +53,7 @@ use crate::ports::{
     ScopedReads,
 };
 use crate::scope::{EffectiveScope, NormalizedScope, PhysicalRoot};
+use crate::skill_health::{header_problem_level, ProblemLevel};
 use crate::view::ViewList;
 use crate::SCHEMA_VERSION;
 
@@ -4220,7 +4221,11 @@ fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
             for violation in &deployment.spec_violations {
                 issues.push(Issue {
                     kind: IssueKind::SpecViolation,
-                    severity: Severity::Warning,
+                    severity: match header_problem_level(violation) {
+                        Some((ProblemLevel::Broken, _)) => Severity::Error,
+                        Some((ProblemLevel::Warning, _)) => Severity::Warning,
+                        None => Severity::Off,
+                    },
                     skill: skill.name.clone(),
                     deployment_id: Some(deployment.id.clone()),
                     message: violation.clone(),
