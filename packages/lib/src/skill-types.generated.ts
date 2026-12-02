@@ -2071,6 +2071,10 @@ export interface PackSkill {
    * Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
    */
   behind: boolean | null;
+  /**
+   * This local skill follows the pack through a three-way Pull.
+   */
+  forked?: boolean;
 }
 /**
  * The source a pack moved away from, and how the pack compares with it.
@@ -2276,7 +2280,7 @@ export interface PackStep {
   /**
    * What the step does.
    */
-  action: "install" | "update" | "remove" | "switch_source";
+  action: "install" | "update" | "remove" | "pull_upstream" | "switch_source";
   /**
    * Where the step is.
    */
@@ -2326,6 +2330,10 @@ export interface PackStep {
          */
         reason: string;
       };
+  /**
+   * Relative paths the local fork owner must resolve after pulling.
+   */
+  conflicts?: string[];
 }
 /**
  * Input for `pack_export`.

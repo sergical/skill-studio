@@ -454,7 +454,10 @@ esac
             .unwrap()
             .success());
     }
-    if flow == "Pull fork upstream" {
+    if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
         let theirs = Fixture::md("editable", "New upstream instructions");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
@@ -476,6 +479,53 @@ esac
                 .status()
                 .unwrap()
                 .success());
+        }
+        if flow == "Update a pack with a local fork" {
+            let shown = f.raw_with_env(
+                &["pack", "show", source],
+                "pack_show",
+                "pack_show",
+                &json!({"source":source}),
+                &env,
+            );
+            let pack = &shown["data"]["packs"][0];
+            assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
+            assert!(pack["install_command"].is_null(), "{shown}");
+            let args = ["pack", "update", source];
+            let request = json!({"source":source});
+            let plan = f.raw_with_env(
+                &[args[0], args[1], args[2], "--dry-run"],
+                "pack_update",
+                "pack_update",
+                &json!({"source":source,"dry_run":true}),
+                &env,
+            );
+            assert_eq!(
+                plan["data"]["steps"][0]["action"], "pull_upstream",
+                "{plan}"
+            );
+            assert_eq!(
+                plan["data"]["steps"][0]["state"]["state"], "planned",
+                "{plan}"
+            );
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            let changed = f.raw_with_env(&args, "pack_update", "pack_update", &request, &env);
+            let member = &changed["data"]["steps"][0];
+            assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
+            assert!(std::fs::read_to_string(f.path("editable"))
+                .unwrap()
+                .contains(&edits));
+            let event = member["state"]["event_id"].as_str().unwrap();
+            let undo = f.raw_with_env(
+                &["restore", "--event-id", event],
+                "restore_event",
+                "restore_event",
+                &json!({"event_id":event}),
+                &env,
+            );
+            assert_eq!(undo["status"], "ok", "{undo}");
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            return;
         }
         let pull = || {
             f.raw_with_env(
@@ -606,7 +656,11 @@ fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
     if matches!(
         flow,
-        "Fork" | "Fork a wildcard skill" | "Pull fork upstream" | "Un-fork"
+        "Fork"
+            | "Fork a wildcard skill"
+            | "Pull fork upstream"
+            | "Update a pack with a local fork"
+            | "Un-fork"
     ) {
         return fork_and_restore(&f, flow);
     }
@@ -1048,6 +1102,7 @@ macro_rules! executable_coverage {
 // Usage history must preserve uses and their triggers on both surfaces.
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
+    "Update a pack with a local fork" => (cli_pack_update_preserves_fork_edits, mcp_pack_update_preserves_fork_edits),
     "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
     "Un-fork" => (cli_unfork_reinstalls_and_undo_recovers_the_fork, mcp_unfork_reinstalls_and_undo_recovers_the_fork),
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),

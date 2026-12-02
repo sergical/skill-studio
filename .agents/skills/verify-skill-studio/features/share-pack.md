@@ -15,3 +15,5 @@ Install two skills from the fixture and run `cli -- pack show "$url"` and `mcp p
 ## Gotchas
 
 The ordinary pack list omits the command. A plugin installed by an agent has the agent’s own update action. An install URL with embedded credentials is shared without those credentials.
+
+The command includes only skills the installer still manages. A pack containing only local forks has no shared install command.
