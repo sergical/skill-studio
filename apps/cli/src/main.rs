@@ -795,6 +795,14 @@ enum PackCommand {
         #[command(flatten)]
         args: PackArgs,
     },
+    /// Restore this project's declared skills and pins through npx skills.
+    Restore {
+        /// Agent to restore for. Repeat to use more than one.
+        #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+        agents: Vec<String>,
+        #[command(flatten)]
+        args: PackWriteArgs,
+    },
     /// Install the skills of one git pack with npx skills add.
     Add {
         /// owner/repo or a git URL.
@@ -3291,6 +3299,7 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
         PackSwitchSourceRequest, PackUpdateRequest,
     };
     let (operation, args) = match &action {
+        PackCommand::Restore { args, .. } => (Operation::PackRestore, args),
         PackCommand::Add { args, .. } => (Operation::PackAdd, args),
         PackCommand::Update { args, .. } => (Operation::PackUpdate, args),
         PackCommand::Remove { args, .. } => (Operation::PackRemove, args),
@@ -3299,18 +3308,44 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
             unreachable!("handled by run_pack")
         }
     };
+    let project_path = args.project_path.clone().or_else(|| {
+        matches!(action, PackCommand::Restore { .. })
+            .then(std::env::current_dir)
+            .and_then(Result::ok)
+    });
     let rt = match build_runtime_write_with_project::<PackActionReport>(
         &args.scope,
         operation,
         args.json,
-        args.project_path.as_deref(),
+        project_path.as_deref(),
     ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
-    let (project_path, dry_run, json) = (args.project_path.clone(), args.dry_run, args.json);
+    let (dry_run, json) = (args.dry_run, args.json);
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = match action {
+        PackCommand::Restore { agents, .. } => agents
+            .iter()
+            .map(|agent| AgentId::parse_harness(agent))
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|agents| {
+                let project_path = project_path.ok_or_else(|| {
+                    skill_studio_core::CoreError::new(
+                        skill_studio_core::ErrorCode::InvalidScope,
+                        "Could not resolve the current project folder",
+                    )
+                })?;
+                skill_studio_core::pack_restore::pack_restore(
+                    &rt,
+                    &ctx,
+                    &skill_studio_core::pack_restore::PackRestoreRequest {
+                        project_path,
+                        agents,
+                        dry_run,
+                    },
+                )
+            }),
         PackCommand::Add {
             source,
             skills,

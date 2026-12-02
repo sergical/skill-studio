@@ -8,6 +8,8 @@
 
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button, cn } from "@skill-studio/ui";
 import type { Pack, PackReport } from "@skill-studio/lib";
@@ -274,6 +276,7 @@ type ListState =
 
 export function PacksView() {
   const listPacks = useAppStore((s) => s.listPacks);
+  const addToast = useAppStore((s) => s.addToast);
   const openAddSkillSheet = useAppStore((s) => s.openAddSkillSheet);
   const addSheetOpen = useAppStore((s) => s.addSkillSheet.open);
   const [checking, setChecking] = useState(false);
@@ -302,6 +305,23 @@ export function PacksView() {
     setSheetWasOpen(addSheetOpen);
     if (!addSheetOpen) packList.reload();
   }
+
+  const selectProject = async () => {
+    try {
+      const project = await open({
+        directory: true,
+        multiple: false,
+        title: "Restore project packs",
+      });
+      if (project) setIntent({ kind: "restore", project });
+    } catch (error) {
+      addToast({
+        type: "error",
+        title: "Couldn't open project folder",
+        message: invokeErrorMessage(error),
+      });
+    }
+  };
 
   const checkUpstream = () => {
     setChecking(true);
@@ -354,6 +374,14 @@ export function PacksView() {
               </Button>
             </>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-sm px-2 text-text-secondary"
+            onClick={selectProject}
+          >
+            Restore project packs
+          </Button>
           <Button
             variant="outline"
             size="sm"

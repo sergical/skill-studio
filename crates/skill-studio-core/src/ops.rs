@@ -161,6 +161,8 @@ pub enum Operation {
     PackList,
     /// Show the packs with one source.
     PackShow,
+    /// Restore the skills and pins checked into a project.
+    PackRestore,
     /// Install the skills of one pack.
     PackAdd,
     /// Update the skills of one pack or every pack.
@@ -8939,6 +8941,7 @@ mod tests {
                     Operation::Review => "review",
                     Operation::ReviewDue => "review_due",
                     Operation::PackList => "pack_list",
+                    Operation::PackRestore => "pack_restore",
                     Operation::PackShow => "pack_show",
                     Operation::PackAdd => "pack_add",
                     Operation::PackUpdate => "pack_update",
