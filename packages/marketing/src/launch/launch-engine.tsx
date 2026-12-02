@@ -75,6 +75,13 @@ export function countIn(shot: ShotName, pattern: RegExp, group = 1): number {
   return Number(match[group]);
 }
 
+/** Group 1 of every label in a captured shot that matches `pattern`, in screen order. */
+export function namesIn(shot: ShotName, pattern: RegExp): string[] {
+  const names = Object.keys(shots[shot]).flatMap((key) => key.match(pattern)?.[1] ?? []);
+  if (names.length === 0) throw new Error(`No label matching ${pattern} in ${shot}`);
+  return names;
+}
+
 const STILL = { w: 1440, h: 900 };
 const still = (shot: ShotName) => staticFile(`launch/${shot}.png`);
 
