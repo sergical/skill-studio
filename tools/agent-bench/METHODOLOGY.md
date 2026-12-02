@@ -121,7 +121,7 @@ A list answer is correct only when it matches exactly.
 | `cli`  | `skill-studio` is on `PATH` and already reads the user's home.      |
 | `mcp`  | The Skill Studio MCP server is connected. Use its read-only tools.  |
 
-The CLI and the MCP server are the debug builds from this checkout. In the
+The November runs used debug binaries. The launch run uses a stamped release build. In the
 `cli` method, a small wrapper on `PATH` adds `--home <fixture>` and pins
 `CODEX_HOME`, `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to the fixture. In the
 `mcp` method, the server gets the same values as env vars. Only the read-only
@@ -185,9 +185,7 @@ Cursor and Grok Build are not in this run. See [Limits](#limits).
 - Q1, Q2 and Q4 must be exact.
 - Q3 is correct only when all five skills and all five counts are right. We
   also keep two partial scores: names (how many of the five skills are in the
-  answer) and counts (how many counts are exact). The question also asks
-  which agents used each skill. The answer format does not collect them, so
-  the score does not check them.
+  answer) and counts (how many counts are exact). The launch prompt asks for the names and counts represented in the answer format.
 - Numbers that are not whole numbers are wrong. A part of an answer in the
   wrong shape is wrong; the other parts still count.
 - "Correct" for a run is the number of questions that are fully right, out of 4. An answer with no JSON block scores 0.
@@ -206,7 +204,7 @@ Only scored runs (no error, fixture intact) go into the medians. If a run
 ends in an error and `--retry-errors` runs it again, the report keeps the
 last attempt only, and the total cost counts every attempt. `bench.py report`
 refuses to write the homepage file while a matrix run has no scored result,
-unless you pass `--partial`.
+and `--partial` writes a separate research report.
 
 Each cell also reports `scored`, the number of scored runs.
 
@@ -297,9 +295,7 @@ measures.
 
 Known gap: `shape.py` counts the owner's last 30 days at 1,963 Claude Code
 sessions with 7.2 GB of logs. The fixture has 356 Claude Code sessions with
-2.2 MB in its whole history. Logs
-that small make work by hand cheaper than on a real machine, so this run
-understates the gap.
+2.2 MB in its whole history. These timings apply to the synthetic home. The effect of larger logs on either method was not measured.
 
 ## Results of the boxed run (29 November 2026)
 
@@ -502,6 +498,30 @@ needs output of at most 2,048 bytes. The JSON report records the call, size,
 seed, byte count and reason. Missing product fields fail the contract.
 
 Sizes 40, 400 and 4,000 add skills and months of sessions with the same traps.
-Size 36 keeps the published fixture and truth. CI does not run these checks yet: it runs only their unit tests, which stub the binary.
+Size 36 keeps the published fixture and truth. CI checks sizes 40 and 400 against built binaries on each pull request.
 `contracts/baseline.json` stores passes by question, size, seed and transport.
 `--check` rejects regressions among the entries tested in that run.
+
+## Launch rerun
+
+The three tasks, models, seed, library size and trial counts are those of
+the November 29 matrix. Fixture version 3 computes the Git tree IDs of the
+installed synthetic pack folders after constructing them, so clean files
+have clean lock entries. The usage prompt asks for exactly the fields the
+scorer checks. The sandbox separates the trials' work folders. Each raw row
+records the binary fingerprint, build ID, sandbox flag and the host's load
+averages before and after the model call. The report date comes from the trials.
+
+The three planned repetitions supply each group's median and range. Keep
+all valid planned repetitions, including slow ones. For a diagnostic
+outlier check, the publication report flags a duration more than three times its cell median and
+over 60 seconds above it. Extra observations stay separate from the headline
+sample and cannot replace a valid original. A failed attempt contributes
+to spend, and only a scored retry completes its cell.
+
+After the MCP answer redesign, rerun all paired tasks for time, tool calls,
+accuracy, token totals and model-cost estimates. Also rerun the MCP answer
+contracts, cleanup-flow byte checks and recorded tool examples. The listing
+calculator, agent catalog and license use separate sources.
+
+The [launch measurements](../../docs/perf/launch-2026-12-02/README.md) include the scored trials, costs, machine load, fixture differences and remaining answer limits. The [homepage comparison](../../docs/perf/launch-2026-12-02/claims.md) reports both publications side by side.

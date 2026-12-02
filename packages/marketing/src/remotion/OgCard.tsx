@@ -144,6 +144,7 @@ export function OgCard() {
         <div style={styles.centreShade} />
         <Img src={logo} style={styles.mascot} />
         <h1 style={styles.title}>{title}</h1>
+        <div style={styles.caption}>Example cleanup</div>
         <div style={styles.cleanup}>
           {CLEANUP.map((pill) => (
             <span key={pill.label} style={styles.cleanupPill}>
@@ -251,6 +252,7 @@ const styles = {
     position: "relative",
     textWrap: "balance",
   },
+  caption: { color: COLOR.muted, fontSize: 18, marginBottom: 6, position: "relative" },
   cleanup: { display: "flex", gap: 10, position: "relative" },
   cleanupPill: {
     ...pill,

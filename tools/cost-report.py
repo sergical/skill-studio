@@ -34,7 +34,18 @@ def load(path):
     return json.loads(Path(path).read_text()) if path and Path(path).exists() else None
 
 
-def flow_rises(now, before):
+def platform_key(machine):
+    if isinstance(machine, str):
+        # Native runner: "<OS> <kernel release> <architecture>".
+        parts = machine.split()
+        return (parts[0], parts[-1]) if len(parts) >= 2 else None
+    if isinstance(machine, dict) and machine.get("os") and machine.get("cpu"):
+        # Desktop runner stores the CPU, cores and RAM separately from the kernel.
+        return (machine["os"].split()[0], machine["cpu"], machine.get("cores"), machine.get("memoryGb"))
+    return None
+
+
+def flow_rises(now, before, compare_time=True):
     """(fixed, pct, line, pickable) for each flow metric that rose. fixed is
     True for a metric that does not vary between runs. The whole MCP answer
     is listed but not picked when its step has model bytes: the pick follows
@@ -48,6 +59,8 @@ def flow_rises(now, before):
             step = metric.rsplit(".", 1)[0]
             pickable = not (metric.endswith(".answer_bytes") and f"{step}.model_bytes" in det)
             rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)", pickable))
+    if not compare_time:
+        return rises
     for step, timing in now["timings"].items():
         was = before["timings"].get(step)
         if was and was["median_ms"] and timing["median_ms"] > was["median_ms"]:
@@ -100,10 +113,19 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     det = flows["deterministic"]
     sizes = answers(det)
     rises = []
+    skipped = []
     if flows_before:
-        rises += flow_rises(flows, flows_before)
+        platform = platform_key(flows.get("machine"))
+        same_machine = platform is not None and platform == platform_key(flows_before.get("machine"))
+        rises += flow_rises(flows, flows_before, compare_time=same_machine)
+        if not same_machine:
+            skipped.append("CLI/MCP")
     if ui and ui_before:
-        rises += ui_rises(ui, ui_before)
+        platform = platform_key(ui.get("machine"))
+        if platform is not None and platform == platform_key(ui_before.get("machine")):
+            rises += ui_rises(ui, ui_before)
+        else:
+            skipped.append("desktop")
     rises.sort(key=lambda r: (r[0], r[1]), reverse=True)
     picks = [r for r in rises if r[3] and (r[0] or r[1] > NOISE_PCT)]
     first = not (flows_before or ui_before)
@@ -114,7 +136,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
         mcp = [(v, s) for v, s, _ in sizes if s.startswith("mcp.")]
         size, step = mcp[0] if mcp else sizes[0][:2]
         why = ("This is the first report, so its numbers are the baseline." if first else
-               f"No process call, journal event or model-read size rose, and no timing rose past "
+               f"No comparable process call, journal event or model-read size rose, and no comparable timing rose past "
                f"+{NOISE_PCT}%.")
         connect = connect_bytes(det)
         if connect is not None and connect > size:
@@ -137,11 +159,14 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             lines += [f"CLI and MCP compared with {flows_run}; desktop compared with {ui_run}.", ""]
         elif flows_run or ui_run:
             lines += [f"Compared with {flows_run or ui_run}.", ""]
+        if skipped:
+            lines += [f"Timing comparison omitted for {' and '.join(skipped)} because the machine "
+                      "descriptions differ or are missing. The tables below give the current medians.", ""]
         if rises:
             lines += [f"- {text}{'' if fixed or pct > NOISE_PCT else ' (within timing noise)'}"
                       for fixed, pct, text, _ in rises] + [""]
         else:
-            lines += ["Nothing rose.", ""]
+            lines += ["Nothing rose among the comparable metrics.", ""]
 
     lines += ["## Largest answers (bytes; tokens ≈ bytes / 4)", "",
               "Model bytes are what the model reads (`structuredContent` for MCP, stdout for the "

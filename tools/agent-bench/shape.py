@@ -54,11 +54,11 @@ def shape(home: Path) -> dict:
     for agent, (rel, pattern) in SESSION_FOLDERS.items():
         files = [p for p in (home / rel).rglob(pattern)] if (home / rel).is_dir() else []
         recent = [p for p in files if p.stat().st_mtime >= cutoff]
-        sessions[agent] = {"sessions_30_days": len(recent), "log_mb_30_days": round(sum(p.stat().st_size for p in recent) / 1e6, 1)}
+        sessions[agent] = {"files_modified_30_days": len(recent), "mb_modified_30_days": round(sum(p.stat().st_size for p in recent) / 1e6, 1)}
     return {
         "library_skills": len(library),
         "from_a_repo": from_repo,
-        "hand_made": len(library) - from_repo,
+        "no_repo_record": len(library) - from_repo,
         "repos": len({lock[name].get("source") for name in repo_backed}),
         "agents": agents,
         "sessions": sessions,

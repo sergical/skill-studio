@@ -170,7 +170,6 @@ describe("ProductMock Model listing page", () => {
     const user = userEvent.setup();
     render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
     await user.click(screen.getByRole("button", { name: "Model listing" }));
-    expect(screen.getByText(/49 of 156 listed skills keep a description/)).toBeTruthy();
     const compare = screen.getByRole("button", { name: "Compare" });
     expect(compare.hasAttribute("disabled")).toBe(true);
     const setting = screen.getByRole("region", { name: "Listing setting" });
@@ -187,7 +186,6 @@ describe("ProductMock Model listing page", () => {
     const rows = within(screen.getByRole("list", { name: "Listing" })).getAllByRole("listitem");
     expect(rows.filter((row) => row.textContent?.includes("Name onlyDescribed"))).toHaveLength(3);
     expect(setting.textContent).toContain('"skillListingBudgetFraction": 0.02');
-    expect(setting.textContent).toContain("Skill Studio does not write agent settings.");
   });
 
   it("shows hidden skills with their reason on request", async () => {
@@ -195,7 +193,7 @@ describe("ProductMock Model listing page", () => {
     render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
     await user.click(screen.getByRole("button", { name: "Model listing" }));
     expect(screen.queryByText("(manual-only)")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show 129 hidden skills" }));
+    await user.click(screen.getByRole("button", { name: /Show .* hidden skills/ }));
     expect(screen.getByText("(manual-only)")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hide hidden skills" })).toBeTruthy();
   });

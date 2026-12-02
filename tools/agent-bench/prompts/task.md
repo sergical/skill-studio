@@ -8,7 +8,7 @@ A use is one time a skill was loaded in a session: the user invoked it, the mode
 
 Q1. How many skills are in the shared skill library `~/.agents/skills`? Count only real skill folders.
 Q2. How many of those library skills were used at least once in the last 30 days, by any agent (Claude Code, Codex, OpenCode, pi, Cursor)?
-Q3. Which 5 library skills had the most uses in the last 30 days? Give the use count and the agents for each.
+Q3. Which 5 library skills had the most uses in the last 30 days? Give the use count for each.
 Q4. How many library skills are manual-only in Claude Code (the model cannot load them by itself) but can be loaded automatically by Codex?
 
 Work as fast as you can while still being correct. Then end your answer with one fenced json block in exactly this shape:
