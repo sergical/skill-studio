@@ -28,7 +28,8 @@ on a persistent stdio connection. History uses an empty history folder.
 Peak RSS is measured for each CLI command with the OS `time` tool. It is
 process RSS, not combined desktop or webview memory. Desktop payload bytes
 come from serializing `Some(SkillSnapshot)` from the real snapshot builder.
-They do not measure paint time or UI responsiveness. Paths in generated homes
+They do not measure paint time or UI responsiveness; `perf:ui` does (see
+Desktop UI below). Paths in generated homes
 can change payload sizes by a few bytes between runs.
 
 The CI job uploads JSON and Markdown. It has no duration assertion and cannot
@@ -166,3 +167,94 @@ them). A run of 5 takes about 3 minutes on an Apple M3 Max with debug builds.
 When runs disagree on a deterministic metric, the result keeps the highest
 value and lists every value under `varies`; the Markdown summary names them.
 Find the cause before updating the baseline.
+
+## Desktop UI
+
+`pnpm --filter skill-studio run perf:ui` times the main interactions of the
+desktop app on the dev harness, in WebKit (the engine of the Tauri window on
+macOS) and Chromium:
+
+| Interaction        | From                              | To (first painted frame that shows it)    |
+| ------------------ | --------------------------------- | ----------------------------------------- |
+| `app-open`         | navigation start                  | Home's "Your skills at a glance"          |
+| `skills-open`      | click Skills in the sidebar       | the Skills heading and a skill row        |
+| `skills-search`    | press `v` in empty Filter skills  | the list with its new, shorter row count  |
+| `row-fix`          | click Fix on a Skills row         | the "Fixed" toast                         |
+| `selection-park`   | click Park 5 in the selection bar | all 5 rows show Parked                    |
+| `activity-undo`    | click Restore in Activity         | the "Restored" toast, and no Restore left |
+| `skill-page-open`  | click a skill row                 | the skill page title                      |
+| `packs-open`       | click Packs in the sidebar        | the `getsentry/skills` pack row           |
+| `pack-update-plan` | click Update on that pack         | the plan's "N to update" count            |
+
+The app opens as a returning user (`?returning=1`, a saved agent choice), so
+`app-open` is one interval from navigation start to Home, with no first-run
+screen in it.
+
+`skills-search` times one keystroke on the full list: `v` cuts the 372 rows
+to 64 skills. The first key a user types is the one that redraws the most. A
+whole name typed by Playwright would mostly time Playwright's own pace, about
+13 ms a key.
+
+How it times. Playwright's own waits poll at 100 to 1,000 ms steps, too
+coarse for a click. A probe in the page (`apps/desktop/e2e/perf/ui-probe.ts`)
+checks the outcome on every animation frame, from the timestamp of the
+trusted pointer, key or input event to the frame that paints the outcome.
+Then the run checks the same outcome with the role and name locators the e2e
+specs use, and fails if the two find different elements. A toast fades in
+from opacity 0, so it counts only once it is painted. Before each action the
+run waits until the page had no long frame for 300 ms; a sample that started
+on a busy page after 5 s of waiting is counted and named in the summary. Each
+interaction also records:
+
+- **Long tasks**: tasks of 50 ms or more that overlap it, from the Long Tasks
+  API, as a count and a total. Chromium has the API; WebKit does not, so its
+  long-task columns read `n/a`.
+- **Long frames**: gaps of 50 ms or more between animation frames, and the
+  longest gap. Both browsers have these.
+
+The data is fixed: the default harness estate padded to 378 skills (`?n=378`),
+the middle size `perf:baseline` uses. It keeps every fixture skill that the
+interactions need: a broken frontmatter for Fix, outdated skills and packs for
+the update plan, and `code-review` to remove and restore. The largest persona,
+`hoarder` (250 skills), keeps only healthy skills, so it has nothing to fix or
+update.
+
+Each flow runs on a new page in a new browser context, one at a time. The
+first run of each flow is a warm-up and is not counted; then `--runs` runs
+(default 5) are. The summary gives the median and the nearest-rank p95 (with
+fewer than 20 runs, the slowest run). The app is a development build served
+as files, as the Tauri window loads it; the harness needs a development
+build, so React runs its development build too. Compare one run with another,
+not with the packaged app.
+
+```bash
+# Run (about 1.5 minutes for 5 runs in both browsers); writes
+# apps/desktop/perf-results/ui-timing.json and ui-timing.md
+pnpm --filter skill-studio run perf:ui
+
+# One browser, more runs, a named file, and the change from an earlier file
+pnpm --filter skill-studio run perf:ui --project webkit --runs 10 \
+  --out perf-results/after.json --check perf-results/before.json
+
+# Compare two files without running
+pnpm --filter skill-studio run perf:ui --compare before.json after.json
+```
+
+Paths are relative to `apps/desktop`. Keep results in `perf-results/`
+(ignored by git): every Playwright run empties `test-results/`. `--check`
+reads the earlier file before the run and refuses the file the run writes.
+The run builds the app into
+`test-results/perf-ui/dist` and serves it on port 1450 (`PERF_UI_PORT`), and
+stops the server when it ends. It is its own Playwright config
+(`apps/desktop/playwright.perf.config.ts`), so `test:e2e` does not run it.
+
+`--check` and `--compare` print the change in median and p95 per interaction.
+They never fail on a time until two weeks of data show the noise. The exit
+code is Playwright's: it fails only when an interaction never reached its
+outcome. A long-task count is marked ▲ when its median rose above every
+earlier run's count. In 10 runs on an Apple M3 Max (2026-12-01, load average
+7 to 11), Chromium gave each interaction the same long-task count in every
+run: 1 for `app-open`, `skills-open`, `skills-search` and `selection-park`,
+0 for the rest. That holds for one machine only: on a slower CI runner, Fix's
+45 to 53 ms would put a 30 to 40 ms task over 50 ms. So the count does not
+fail the check either, until runs on the CI runner show it holds there too.

@@ -14,7 +14,8 @@
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "types:generate": "node scripts/generate-types.mjs",
     "types:check": "node scripts/generate-types.mjs --check",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "perf:ui": "node scripts/perf-ui.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

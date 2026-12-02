@@ -309,9 +309,15 @@ export function installMockTauri(
   const mcpConnections = new Set<string>();
   // Mirrors the `harnesses` key of `~/.agents/skill-studio.json`: the welcome screen saves it,
   // and Settings' agent switches change it.
-  let harnessesChoice: HarnessesChoice | null = null;
   const detectedAgents = (): AgentId[] =>
     HARNESS_CATALOG.flatMap(({ id }) => (discoverySources.get(id) ? [id] : []));
+  // `?returning=1` starts as a returning user who kept every detected agent, so the app opens
+  // on Home without the first-run screen.
+  let harnessesChoice: HarnessesChoice | null = new URLSearchParams(location.search).has(
+    "returning",
+  )
+    ? { kept: detectedAgents(), search_project_folders: true, saved_at: new Date().toISOString() }
+    : null;
   const KNOWN_EDITOR_APPS: EditorOption[] = [
     { app_name: "Cursor", label: "Cursor" },
     { app_name: "Visual Studio Code", label: "Visual Studio Code" },
