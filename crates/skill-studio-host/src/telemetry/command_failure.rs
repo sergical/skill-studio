@@ -89,6 +89,35 @@ impl CommandFailure {
         }
     }
 
+    pub(super) fn span_status(self) -> sentry::protocol::SpanStatus {
+        use sentry::protocol::SpanStatus;
+        match self {
+            Self::Core(
+                ErrorCode::InvalidRequest | ErrorCode::InvalidScope | ErrorCode::AmbiguousTarget,
+            ) => SpanStatus::InvalidArgument,
+            Self::Core(ErrorCode::Unsupported) => SpanStatus::Unimplemented,
+            Self::Core(
+                ErrorCode::BackupExpired | ErrorCode::AlreadyReverted | ErrorCode::RecoveryPending,
+            ) => SpanStatus::FailedPrecondition,
+            Self::Core(
+                ErrorCode::ScopeBusy
+                | ErrorCode::StaleProposal
+                | ErrorCode::DriftConflict
+                | ErrorCode::OwnershipChanged,
+            ) => SpanStatus::Aborted,
+            Self::Core(ErrorCode::Cancelled) => SpanStatus::Cancelled,
+            Self::Core(ErrorCode::Incomplete) => SpanStatus::Unavailable,
+            Self::Core(ErrorCode::Io | ErrorCode::ExecutionFailed) | Self::OtherIo => {
+                SpanStatus::InternalError
+            }
+            Self::PermissionDenied => SpanStatus::PermissionDenied,
+            Self::TooManyOpenFiles => SpanStatus::ResourceExhausted,
+            Self::NotFound => SpanStatus::NotFound,
+            Self::TimedOut => SpanStatus::DeadlineExceeded,
+            Self::Unknown => SpanStatus::UnknownError,
+        }
+    }
+
     /// Only unexpected failures open an issue. Expected refusals stay in traces.
     pub(super) fn opens_issue(self) -> bool {
         match self {
