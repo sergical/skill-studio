@@ -146,19 +146,29 @@ export interface Lift {
   tone?: string;
   /** Margin around the rect, in still px. */
   pad?: number;
+  /** Fade out where it is at `out`, instead of flying back into the window. */
+  fadeOut?: boolean;
   /** A second, larger scale it grows to from frame `at2`. */
   scale2?: number;
   at2?: number;
 }
 
 function liftState(frame: number, lift: Lift, toScreen: ToScreen, camScale: number) {
-  const t = settle(frame, lift.at, 150) * (1 - settle(frame, lift.out ?? Infinity, 150));
+  const exit = settle(frame, lift.out ?? Infinity, 150);
+  const t = settle(frame, lift.at, 150) * (lift.fadeOut ? 1 : 1 - exit);
+  const fade = lift.fadeOut ? 1 - exit : 1;
   const grow = lift.scale2 === undefined ? 0 : settle(frame, lift.at2 ?? Infinity, 120);
   const scale = mix(grow, lift.scale ?? 1.25, lift.scale2 ?? 1);
   const { rect } = lift;
   const from = toScreen(rect.x + rect.w / 2, rect.y + rect.h / 2);
   const to = lift.to ?? from;
-  return { t, k: camScale * mix(t, 1, scale), cx: mix(t, from.x, to.x), cy: mix(t, from.y, to.y) };
+  return {
+    t,
+    fade,
+    k: camScale * mix(t, 1, scale),
+    cx: mix(t, from.x, to.x),
+    cy: mix(t, from.y, to.y),
+  };
 }
 
 /** Where a point of the still sits on screen while `lift` holds it lifted. */
@@ -295,8 +305,8 @@ function Lifted({
 }) {
   const frame = useCurrentFrame();
   const state = liftState(frame, lift, toScreen, camScale);
-  const { t, cx, cy } = state;
-  if (t <= 0.001) return null;
+  const { t, fade, cx, cy } = state;
+  if (t * fade <= 0.001) return null;
   const { rect } = lift;
   const pad = lift.pad ?? 6;
   const k = state.k / LIFT_BASE;
@@ -314,7 +324,7 @@ function Lifted({
         borderRadius: 12 * LIFT_BASE,
         overflow: "hidden",
         background: color.surface,
-        opacity: Math.min(1, t * 2),
+        opacity: Math.min(1, t * 2) * fade,
         boxShadow: `0 ${50 * t}px ${120 * t}px rgba(0,0,0,0.6), 0 0 0 ${3}px color-mix(in oklch, ${tone} ${Math.round(75 * t)}%, transparent)`,
       }}
     >

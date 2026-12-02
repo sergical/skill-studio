@@ -354,7 +354,7 @@ function RevealScene() {
         <Panel at={panels + 16} label="MCP server" title="Your agent" width={460}>
           <PanelText at={panels + 28}>
             <div style={{ color: color.text }}>
-              › which skills haven&apos;t I used in {realRun.mcp.library.days} days?
+              › how many skills haven&apos;t I used in {realRun.mcp.library.days} days?
             </div>
             <div>
               <span style={{ color: color.good }}>⏺ </span>skill-studio · library
@@ -434,6 +434,8 @@ const WARNING: Lift = {
   scale: 2.2,
   to: { x: 960, y: 380 },
   tone: color.poor,
+  // Its place in the window is above the frame: flying back would cross the caption.
+  fadeOut: true,
 };
 /** The row menu, held up long enough to read "Relink to the folder" before the click. */
 const MENU: Lift = {
@@ -514,7 +516,7 @@ function FixScene() {
         cues={[
           { at: 6, line: `Home names the !${BROKEN}! broken skills.` },
           { at: b(6), line: "Relink one." },
-          { at: b(10) + 6, line: "+Fixed.+ _The_ _link_ _works._" },
+          { at: b(10) + 6, line: "+Fixed.+ _release-notes_ _loads_ _again._" },
         ]}
       />
     </AbsoluteFill>
@@ -525,16 +527,21 @@ function FixScene() {
 
 const SOURCES_START = at(SCENE.sources) - HALF;
 const PACK_RECT = rectOf("launch-packs", "skillhub/cloud");
-const PACK_ROW: Lift = {
+/** The row is mostly empty between the pack's name and its count and buttons, so the two ends
+ * are lifted side by side. The count starts about 80 px before Update. */
+const ACTIONS_X = rectOf("launch-packs", "Update").x - 80;
+const packPart = (x: number, w: number, toX: number): Lift => ({
   shot: "launch-packs",
-  rect: PACK_RECT,
+  rect: { x, y: PACK_RECT.y, w, h: PACK_RECT.h },
   at: local(SCENE.sources, SOURCES_START)(1),
   out: local(SCENE.sources, SOURCES_START)(4) + 4,
-  scale: 1.3,
-  to: { x: 960, y: 560 },
+  scale: 2,
+  to: { x: toX, y: 560 },
   tone: color.accent,
-  pad: 2,
-};
+  pad: 4,
+});
+const PACK_NAME = packPart(PACK_RECT.x, 120, 680);
+const PACK_ACTIONS = packPart(ACTIONS_X, PACK_RECT.x + PACK_RECT.w - ACTIONS_X, 1200);
 
 function SourcesScene() {
   const frame = useCurrentFrame();
@@ -561,7 +568,8 @@ function SourcesScene() {
           { at: b(10) + 6, x: 833, y: 420, zoom: 1.2 },
         ]}
         lifts={[
-          PACK_ROW,
+          PACK_NAME,
+          PACK_ACTIONS,
           {
             shot: "launch-pack-remove-plan",
             rect: rectOf("launch-pack-remove-plan", "dialog-summary"),
@@ -584,7 +592,7 @@ function SourcesScene() {
           },
         ]}
         overlay={(toScreen, camScale) => {
-          const target = liftedPoint(frame, PACK_ROW, toScreen, camScale, remove.x, remove.y);
+          const target = liftedPoint(frame, PACK_ACTIONS, toScreen, camScale, remove.x, remove.y);
           return (
             <Cursor
               toScreen={toScreen}
@@ -750,7 +758,7 @@ function PayoffScene() {
       <Headline
         end={dur - HALF}
         cues={[
-          { at: 6, line: `Claude Code sees ~${DESCRIBED}~ of ${LISTED} descriptions.` },
+          { at: 6, line: `Before, Claude Code saw ~${DESCRIBED}~ of ${LISTED} descriptions.` },
           { at: b(8) + 2, line: `Now it sees +all+ +${LISTED_AFTER}.+` },
         ]}
       />
