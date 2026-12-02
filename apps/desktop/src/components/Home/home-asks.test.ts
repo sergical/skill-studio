@@ -44,11 +44,9 @@ const uses = (name: string, byAgent: Record<string, number>): SkillInvocationSta
 
 describe("homeCounts", () => {
   it("lists the same skills under Broken and Warnings as the diagnostic for their headers", () => {
-    const skills = headerDiagnosis.inventory.skills.map(({ name, deployments }) => {
-      const violations = deployments.flatMap((copy) => copy.spec_violations);
-      return skill({
+    const skills = headerDiagnosis.inventory.skills.map(({ name, deployments }) =>
+      skill({
         name,
-        spec_violations: violations,
         deployments: deployments.map((copy) =>
           deployment({
             agent: "Claude Code",
@@ -57,8 +55,8 @@ describe("homeCounts", () => {
             spec_violations: copy.spec_violations,
           }),
         ),
-      });
-    });
+      }),
+    );
     const counts = homeCounts({ ...buildHarnessSnapshot(), skills, invocations: [] }, undefined);
     const namesAt = (severity: string) =>
       [
