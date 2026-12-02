@@ -52,9 +52,21 @@ Lifecycle transitions are in `docs/state-machines.md`; user flows are in
 CLI, MCP and desktop scans have no time budget by default, so they read every
 root of a large fixture. `read_timeout_ms` limits only the wait for the shared
 lease; `scan_budget_ms` (CLI `--scan-budget-ms`) is the only scan time limit,
-and the runner does not set it. The JSON records CLI status,
-MCP status and skill counts, and every desktop sample's skill count and `scan_partial`. The Markdown summary labels mixed desktop counts or completeness. Check these fields before comparing
-results. A partial scan is not a complete inventory benchmark.
+and the runner does not set it. Every fresh and warm core scan, CLI scan,
+MCP scan and desktop snapshot must cover the fixture's full skill count.
+A partial scan, a failed call or a count mismatch stops the run before it
+writes either report. For paged CLI and MCP answers, `page.total` counts the
+inventory and `page.returned` counts the rows in this response. The timed
+operation is one round trip. Doctor may exit 1 with findings when it has
+checked the full fixture.
+
+Run `cargo test --workspace --all-features --test scan_work_count -- --nocapture`
+to see file reads and bytes for the full scan and the inventory used by usage
+reports at 400 and 4,000 skills. Each successful content read counts once,
+including a second read of the same file. Bytes are the payloads returned
+by those reads. Each query returns every skill name on disk. With seed 1, each
+read 400 files (133,113 bytes) at 400 skills and 4,000 files (1,339,527 bytes)
+at 4,000 skills.
 
 The runner copies each executable out of the shared target folder before it
 measures it. Other worktrees can then build without replacing that executable
