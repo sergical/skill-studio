@@ -230,6 +230,11 @@ pub trait Outcome {
         false
     }
 
+    /// All undoable events when this operation can write one event per skill copy.
+    fn event_ids(&self) -> Vec<EventId> {
+        Vec::new()
+    }
+
     /// The history event this outcome created, when it created one.
     ///
     /// Every surface builds its envelope through `from_result`, so an
@@ -237,7 +242,7 @@ pub trait Outcome {
     /// way for the CLI, the MCP server and the desktop. An outcome that
     /// writes nothing keeps the default.
     fn event_id(&self) -> Option<EventId> {
-        None
+        self.event_ids().pop()
     }
 }
 
@@ -372,14 +377,14 @@ impl Outcome for crate::dto::FixSkillOutcome {
         !self.unrepaired.is_empty() || !self.conflicts.is_empty()
     }
 
-    fn event_id(&self) -> Option<EventId> {
-        // A fix can apply several repairs, each its own event; the envelope
-        // names only the last one it wrote, matching the "what this call
-        // itself created" convention every other outcome follows.
-        self.applied.last().map(|applied| {
-            let crate::dto::FixApplied::FrontmatterRepair { event_id, .. } = applied;
-            event_id.clone()
-        })
+    fn event_ids(&self) -> Vec<EventId> {
+        self.applied
+            .iter()
+            .map(|applied| {
+                let crate::dto::FixApplied::FrontmatterRepair { event_id, .. } = applied;
+                event_id.clone()
+            })
+            .collect()
     }
 }
 impl Outcome for crate::dto::ConflictReport {
@@ -469,6 +474,9 @@ pub struct ResultEnvelope<T> {
     pub correlation_id: CorrelationId,
     /// History event created by the call, when one was.
     pub event_id: Option<EventId>,
+    /// Every undoable event for a fix or invocation policy change, in write order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_ids: Vec<EventId>,
     /// This call's timing, taken from `ctx` at envelope-building time.
     /// `None` only when the call failed before an op function ran at all (a
     /// scope that failed to normalize), since every op that runs records its
@@ -499,6 +507,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             errors: vec![error.sanitized(scope)],
             correlation_id,
             event_id: None,
+            event_ids: Vec::new(),
             timings: None,
         }
     }
@@ -531,7 +540,11 @@ impl<T: Outcome> ResultEnvelope<T> {
             }
             Err(err) => (OpStatus::Error, None, vec![err.sanitized(scope)]),
         };
-        let event_id = data.as_ref().and_then(Outcome::event_id);
+        let event_ids = data.as_ref().map(Outcome::event_ids).unwrap_or_default();
+        let event_id = event_ids
+            .last()
+            .cloned()
+            .or_else(|| data.as_ref().and_then(Outcome::event_id));
         ResultEnvelope {
             schema_version: SCHEMA_VERSION,
             operation,
@@ -541,6 +554,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             errors,
             correlation_id: ctx.correlation_id.clone(),
             event_id,
+            event_ids,
             timings: ctx.take_timing(),
         }
     }

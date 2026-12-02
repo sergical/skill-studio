@@ -1041,18 +1041,20 @@ fn exercise(flow: &str, surface: Surface) {
             let malformed = "---\nname: gamma\ndescription: Use this: when broken\n---\nBody\n";
             std::fs::write(f.path("gamma"), malformed).unwrap();
             if flow == "Fix" {
+                let copy = f.home.path().join(".codex/skills/gamma");
+                std::fs::create_dir_all(&copy).unwrap();
+                std::fs::write(copy.join("SKILL.md"), malformed).unwrap();
                 let fixed = f.call(
                     &["fix", "--skill", "gamma"],
                     "fix",
                     "fix_skill",
                     &json!({"skill":"gamma"}),
                 );
-                // The repair also fixes the YAML error behind it, so nothing is left.
-                assert_eq!(
-                    fixed["data"]["applied"].as_array().unwrap().len(),
-                    1,
-                    "{fixed}"
-                );
+                let applied = fixed["data"]["applied"].as_array().unwrap();
+                assert_eq!(applied.len(), 2, "{fixed}");
+                let ids: Vec<_> = applied.iter().map(|repair| &repair["event_id"]).collect();
+                assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
+                assert_eq!(fixed["event_id"], fixed["event_ids"][1], "{fixed}");
                 assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
             } else {
                 let id = f.deployment("universal");

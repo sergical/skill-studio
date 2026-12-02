@@ -63,6 +63,10 @@ pub struct InvocationReport {
 }
 impl Outcome for InvocationReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/skill"])];
+
+    fn event_ids(&self) -> Vec<EventId> {
+        self.event_ids.clone()
+    }
 }
 
 /// Check invocation, or set both skill-owned controls under the write lease.

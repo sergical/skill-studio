@@ -77,7 +77,9 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
         assert!(yaml.contains("  other: true # keep\n"));
         assert!(yaml.contains("  display_name: 'Gamma' # keep\n"));
     }
-    for id in result["data"]["event_ids"].as_array().unwrap() {
+    assert_eq!(result["event_ids"], result["data"]["event_ids"]);
+    assert_eq!(result["event_ids"].as_array().unwrap().len(), 2);
+    for id in result["event_ids"].as_array().unwrap() {
         let undo = headless::cli(
             home.path(),
             &["restore", "--event-id", id.as_str().unwrap()],
