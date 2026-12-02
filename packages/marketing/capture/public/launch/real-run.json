@@ -1,5 +1,5 @@
 {
-  "_about": "Real output of the released CLI and MCP server (skill-studio 0.4.2, npx) run on 2026-12-01 against the launch fixture written to disk in a throwaway HOME. See src/launch/FACTS.md, 'Real CLI and MCP run'. Paths removed.",
+  "_about": "Released Skill Studio 0.4.2 CLI and stdio MCP results from the launch fixture on disk. Diagnose and library were captured on December 1, 2026. Unpark was captured on December 2 after parking the same skill in a fresh fixture home without the removed pack. Home paths are abbreviated.",
   "cli": {
     "diagnose": [
       {
@@ -40,6 +40,9 @@
       "count": 510,
       "used": 114,
       "days": 30
+    },
+    "unpark": {
+      "restored_path": "~/.agents/skills/a11y-audit"
     }
   }
 }

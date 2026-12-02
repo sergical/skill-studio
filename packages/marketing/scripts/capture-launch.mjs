@@ -201,7 +201,26 @@ const flows = {
     await pack.hover();
     await page.waitForTimeout(300);
     await shot(page, "launch-packs", { keepMouse: true });
-    await pack.getByRole("button", { name: "Remove", exact: true }).click();
+    const remove = pack.getByRole("button", { name: "Remove", exact: true });
+    // Measure the visible text within this row. The grid cells also contain empty space.
+    for (const [label, locator] of [
+      ["pack-name", pack.getByText(NPX_PACK, { exact: true })],
+      ["pack-count", pack.getByText(/^\d+ skills?$/)],
+      ["pack-remove", remove],
+    ]) {
+      rects["launch-packs"][label] = await locator.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const rect = range.getBoundingClientRect();
+        return {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+        };
+      });
+    }
+    await remove.click();
     await page.getByRole("alertdialog").waitFor();
     await page.waitForTimeout(900);
     await shot(page, "launch-pack-remove-plan");

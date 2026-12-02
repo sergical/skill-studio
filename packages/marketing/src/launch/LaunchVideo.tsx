@@ -6,7 +6,7 @@
 // broken skills); the rest shows Skill Studio removing each pain, in one session,
 // so every screen shows the result of the one before: the app, CLI and MCP server;
 // relink a broken skill; remove the npx pack; park the unused rest; what Claude
-// Code sees after; the same cleanup through MCP; the end card on the final hit.
+// Code sees after; restore a parked skill through MCP; the end card on the final hit.
 // Locked to the soundtrack's beat grid (audio/launch-music.mp3, Eleven Music,
 // disco house); `SCENE` lists the beat each scene starts on. Each caption holds
 // about 1 s plus 0.3 s a word. Every number on screen is read from the capture
@@ -529,29 +529,25 @@ function FixScene() {
 // --- Where each skill came from -------------------------------------------------------
 
 const SOURCES_START = at(SCENE.sources) - HALF;
-const PACK_RECT = rectOf("launch-packs", "skillhub/cloud");
-/** The row is mostly empty between the pack's name and its count and buttons, so the two ends
- * are lifted side by side. The count starts about 80 px before Update. */
-const ACTIONS_X = rectOf("launch-packs", "Update").x - 80;
-const packPart = (x: number, w: number, toX: number): Lift => ({
+/** Bring the three parts of the wide app row together in reading order. */
+const packPart = (label: string, toX: number): Lift => ({
   shot: "launch-packs",
-  rect: { x, y: PACK_RECT.y, w, h: PACK_RECT.h },
+  rect: rectOf("launch-packs", label),
   at: local(SCENE.sources, SOURCES_START)(1),
   out: local(SCENE.sources, SOURCES_START)(4) + 4,
   scale: 2,
   to: { x: toX, y: 560 },
   tone: color.accent,
-  pad: 4,
+  pad: 8,
 });
-const PACK_NAME = packPart(PACK_RECT.x, 120, 680);
-const PACK_ACTIONS = packPart(ACTIONS_X, PACK_RECT.x + PACK_RECT.w - ACTIONS_X, 1200);
+const PACK_NAME = packPart("pack-name", 710);
+const PACK_COUNT = packPart("pack-count", 990);
+const PACK_REMOVE = packPart("pack-remove", 1190);
 
 function SourcesScene() {
   const frame = useCurrentFrame();
   const b = local(SCENE.sources, SOURCES_START);
-  // Every row has its Remove button in the same column.
-  const column = rectOf("launch-packs", "Remove");
-  const remove = { x: column.x + column.w / 2, y: PACK_RECT.y + PACK_RECT.h / 2 };
+  const remove = center(PACK_REMOVE.rect);
   const confirm = center(rectOf("launch-pack-remove-plan", `Remove ${NPX_SKILLS} skills`));
   const dur = at(SCENE.park) + HALF - SOURCES_START;
   return (
@@ -572,7 +568,8 @@ function SourcesScene() {
         ]}
         lifts={[
           PACK_NAME,
-          PACK_ACTIONS,
+          PACK_COUNT,
+          PACK_REMOVE,
           {
             shot: "launch-pack-remove-plan",
             rect: rectOf("launch-pack-remove-plan", "dialog-summary"),
@@ -595,7 +592,7 @@ function SourcesScene() {
           },
         ]}
         overlay={(toScreen, camScale) => {
-          const target = liftedPoint(frame, PACK_ACTIONS, toScreen, camScale, remove.x, remove.y);
+          const target = liftedPoint(frame, PACK_REMOVE, toScreen, camScale, remove.x, remove.y);
           return (
             <Cursor
               toScreen={toScreen}
@@ -772,11 +769,8 @@ function PayoffScene() {
 // --- Agents ------------------------------------------------------------------------
 
 const AGENTS_START = at(SCENE.agents) - HALF;
-const PROMPT = "park the skills I haven't used in 30 days";
-/** The MCP server parks at most 100 skills a call (`MAX_BATCH_ITEMS` in skill-studio-core). */
-const PARK_CALLS = Array.from({ length: Math.ceil(UNUSED / 100) }, (_, i) =>
-  Math.min(100, UNUSED - i * 100),
-);
+const RESTORED_SKILL = realRun.mcp.unpark.restored_path.split("/").at(-1);
+const PROMPT = `bring back ${RESTORED_SKILL}`;
 
 function AgentsScene() {
   const frame = useCurrentFrame();
@@ -797,7 +791,7 @@ function AgentsScene() {
       <Headline
         end={end}
         cues={[
-          { at: 0, line: "Or ask your *agent* to clean up." },
+          { at: 0, line: "Your *agent* can bring one back." },
           { at: icons, line: `In _any_ _of_ _these_ _${AGENTS.length}_ _agents._` },
         ]}
       />
@@ -824,12 +818,11 @@ function AgentsScene() {
           {typed < PROMPT.length && <span>▍</span>}
         </div>
         <div style={{ opacity: call, color: color.muted }}>
-          <span style={{ color: color.good }}>⏺ </span>skill-studio · park{" "}
-          <span style={{ color: color.text }}>{PARK_CALLS.join(" + ")}</span>
+          <span style={{ color: color.good }}>⏺ </span>skill-studio · unpark{" "}
+          <span style={{ color: color.text }}>{RESTORED_SKILL}</span>
         </div>
         <div style={{ opacity: done }}>
-          <span style={{ color: color.good }}>✓ </span>Parked {UNUSED}.{" "}
-          <span style={{ color: color.muted }}>Undo any time with unpark.</span>
+          <span style={{ color: color.good }}>✓ </span>Restored {RESTORED_SKILL}.
         </div>
       </div>
       <div

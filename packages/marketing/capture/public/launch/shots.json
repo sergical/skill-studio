@@ -1872,7 +1872,7 @@
       "w": 76,
       "h": 24
     },
-    "248 usesWTFSSMT this week. Wednesday 53, Thursday 39, Friday 35, Saturday 53, Su": {
+    "250 usesTFSSMTW this week. Thursday 58, Friday 21, Saturday 38, Sunday 72, Monda": {
       "x": 257,
       "y": 449,
       "w": 472,
@@ -1884,7 +1884,7 @@
       "w": 456,
       "h": 192
     },
-    "commit 27 uses": {
+    "commit 26 uses": {
       "x": 257,
       "y": 518,
       "w": 472,
@@ -1920,19 +1920,19 @@
       "w": 472,
       "h": 32
     },
-    "Claude Code 427 in skill list, 262 name only 220 uses": {
+    "Claude Code 427 in skill list, 262 name only 226 uses": {
       "x": 761,
       "y": 455,
       "w": 472,
       "h": 32
     },
-    "Codex 511 in skill list, 2 name only 7 uses": {
+    "Codex 511 in skill list, 2 name only 5 uses": {
       "x": 761,
       "y": 487,
       "w": 472,
       "h": 32
     },
-    "OpenCode – in its folders 16 uses": {
+    "OpenCode – in its folders 13 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
@@ -1944,7 +1944,7 @@
       "w": 472,
       "h": 32
     },
-    "Cursor 513 in its folders. No estimate 2 uses": {
+    "Cursor 513 in its folders. No estimate 3 uses": {
       "x": 761,
       "y": 583,
       "w": 472,
@@ -3927,15 +3927,21 @@
       "h": 24
     },
     "Check upstream": {
-      "x": 1039,
+      "x": 882,
       "y": 17,
       "w": 136,
       "h": 28
     },
     "Update all": {
-      "x": 1181,
+      "x": 1024,
       "y": 17,
       "w": 80,
+      "h": 28
+    },
+    "Restore project packs": {
+      "x": 1110,
+      "y": 17,
+      "w": 151,
       "h": 28
     },
     "Add from a repo": {
@@ -3962,10 +3968,22 @@
       "w": 1136,
       "h": 32
     },
+    "Copy install command": {
+      "x": 984,
+      "y": 116,
+      "w": 171,
+      "h": 28
+    },
     "Update": {
-      "x": 1262,
+      "x": 1161,
       "y": 116,
       "w": 63,
+      "h": 28
+    },
+    "Move to fork": {
+      "x": 1230,
+      "y": 116,
+      "w": 94,
       "h": 28
     },
     "Remove": {
@@ -4231,6 +4249,24 @@
       "y": 9,
       "w": 1190,
       "h": 882
+    },
+    "pack-name": {
+      "x": 277,
+      "y": 153,
+      "w": 84,
+      "h": 16
+    },
+    "pack-count": {
+      "x": 914,
+      "y": 154,
+      "w": 47,
+      "h": 15
+    },
+    "pack-remove": {
+      "x": 1339,
+      "y": 154,
+      "w": 49,
+      "h": 15
     }
   },
   "launch-pack-remove-plan": {
@@ -4307,15 +4343,21 @@
       "h": 24
     },
     "Check upstream": {
-      "x": 1039,
+      "x": 882,
       "y": 17,
       "w": 136,
       "h": 28
     },
     "Update all": {
-      "x": 1181,
+      "x": 1024,
       "y": 17,
       "w": 80,
+      "h": 28
+    },
+    "Restore project packs": {
+      "x": 1110,
+      "y": 17,
+      "w": 151,
       "h": 28
     },
     "Add from a repo": {
@@ -4342,10 +4384,22 @@
       "w": 1136,
       "h": 32
     },
+    "Copy install command": {
+      "x": 984,
+      "y": 116,
+      "w": 171,
+      "h": 28
+    },
     "Update": {
-      "x": 1262,
+      "x": 1161,
       "y": 116,
       "w": 63,
+      "h": 28
+    },
+    "Move to fork": {
+      "x": 1230,
+      "y": 116,
+      "w": 94,
       "h": 28
     },
     "Remove": {
@@ -4723,15 +4777,21 @@
       "h": 24
     },
     "Check upstream": {
-      "x": 1039,
+      "x": 882,
       "y": 17,
       "w": 136,
       "h": 28
     },
     "Update all": {
-      "x": 1181,
+      "x": 1024,
       "y": 17,
       "w": 80,
+      "h": 28
+    },
+    "Restore project packs": {
+      "x": 1110,
+      "y": 17,
+      "w": 151,
       "h": 28
     },
     "Add from a repo": {
@@ -4758,10 +4818,22 @@
       "w": 1136,
       "h": 32
     },
+    "Copy install command": {
+      "x": 984,
+      "y": 116,
+      "w": 171,
+      "h": 28
+    },
     "Update": {
-      "x": 1262,
+      "x": 1161,
       "y": 116,
       "w": 63,
+      "h": 28
+    },
+    "Move to fork": {
+      "x": 1230,
+      "y": 116,
+      "w": 94,
       "h": 28
     },
     "Remove": {
@@ -6184,7 +6256,7 @@
       "w": 76,
       "h": 24
     },
-    "248 usesWTFSSMT this week. Wednesday 53, Thursday 39, Friday 35, Saturday 53, Su": {
+    "250 usesTFSSMTW this week. Thursday 58, Friday 21, Saturday 38, Sunday 72, Monda": {
       "x": 257,
       "y": 449,
       "w": 472,
@@ -6196,7 +6268,7 @@
       "w": 456,
       "h": 192
     },
-    "commit 27 uses": {
+    "commit 26 uses": {
       "x": 257,
       "y": 518,
       "w": 472,
@@ -6232,19 +6304,19 @@
       "w": 472,
       "h": 32
     },
-    "Claude Code 80 in skill list 220 uses": {
+    "Claude Code 80 in skill list 226 uses": {
       "x": 761,
       "y": 455,
       "w": 472,
       "h": 32
     },
-    "Codex 115 in skill list, 2 name only 7 uses": {
+    "Codex 115 in skill list, 2 name only 5 uses": {
       "x": 761,
       "y": 487,
       "w": 472,
       "h": 32
     },
-    "OpenCode – in its folders 16 uses": {
+    "OpenCode – in its folders 13 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
@@ -6256,7 +6328,7 @@
       "w": 472,
       "h": 32
     },
-    "Cursor 117 in its folders. No estimate 2 uses": {
+    "Cursor 117 in its folders. No estimate 3 uses": {
       "x": 761,
       "y": 583,
       "w": 472,
@@ -6794,7 +6866,7 @@
       "w": 76,
       "h": 24
     },
-    "248 usesWTFSSMT this week. Wednesday 53, Thursday 39, Friday 35, Saturday 53, Su": {
+    "250 usesTFSSMTW this week. Thursday 58, Friday 21, Saturday 38, Sunday 72, Monda": {
       "x": 257,
       "y": 449,
       "w": 472,
@@ -6806,7 +6878,7 @@
       "w": 456,
       "h": 192
     },
-    "commit 27 uses": {
+    "commit 26 uses": {
       "x": 257,
       "y": 518,
       "w": 472,
@@ -6842,19 +6914,19 @@
       "w": 472,
       "h": 32
     },
-    "Claude Code 348 in skill list, 176 name only 220 uses": {
+    "Claude Code 348 in skill list, 176 name only 226 uses": {
       "x": 761,
       "y": 455,
       "w": 472,
       "h": 32
     },
-    "Codex 432 in skill list, 2 name only 7 uses": {
+    "Codex 432 in skill list, 2 name only 5 uses": {
       "x": 761,
       "y": 487,
       "w": 472,
       "h": 32
     },
-    "OpenCode – in its folders 16 uses": {
+    "OpenCode – in its folders 13 uses": {
       "x": 761,
       "y": 519,
       "w": 472,
@@ -6866,7 +6938,7 @@
       "w": 472,
       "h": 32
     },
-    "Cursor 434 in its folders. No estimate 2 uses": {
+    "Cursor 434 in its folders. No estimate 3 uses": {
       "x": 761,
       "y": 583,
       "w": 472,
@@ -6965,15 +7037,21 @@
       "h": 24
     },
     "Check upstream": {
-      "x": 1039,
+      "x": 882,
       "y": 17,
       "w": 136,
       "h": 28
     },
     "Update all": {
-      "x": 1181,
+      "x": 1024,
       "y": 17,
       "w": 80,
+      "h": 28
+    },
+    "Restore project packs": {
+      "x": 1110,
+      "y": 17,
+      "w": 151,
       "h": 28
     },
     "Add from a repo": {
@@ -7000,10 +7078,22 @@
       "w": 1136,
       "h": 32
     },
+    "Copy install command": {
+      "x": 984,
+      "y": 116,
+      "w": 171,
+      "h": 28
+    },
     "Update": {
-      "x": 1262,
+      "x": 1161,
       "y": 116,
       "w": 63,
+      "h": 28
+    },
+    "Move to fork": {
+      "x": 1230,
+      "y": 116,
+      "w": 94,
       "h": 28
     },
     "Remove": {
