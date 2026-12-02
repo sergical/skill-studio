@@ -9,10 +9,10 @@ Find:
 - `duplicates`: skills that one agent sees twice, because two copies are installed.
 - `broken`: skills whose SKILL.md header is not valid YAML.
 - `broken_links`: skill links that point to a folder that does not exist.
-- `unused`: how many skills outside the projects no agent used in the last 30 days.
+- `unused`: skills outside the projects that no agent used in the last 30 days. Leave out the broken skills.
 
 Work as fast as you can while still being correct. Then end your answer with one fenced json block in exactly this shape:
-{"duplicates": [""], "broken": [""], "broken_links": [""], "unused": 0,
+{"duplicates": [""], "broken": [""], "broken_links": [""], "unused": [""],
  "friction": ["each thing that slowed you down or confused you"],
  "missing": ["each tool feature that would have made this easier"]}
 Use skill names, not paths.

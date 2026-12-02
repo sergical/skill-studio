@@ -28,7 +28,6 @@ JOBS = ("tidy", "turn_off", "fix", "undo", "cleanup")
 # The read job keeps the read-only fixture and its hash check.
 WRITE_JOBS = ("tidy", "turn_off", "fix", "undo")
 JOB_PROMPTS = {job: f"job_{job}.md" for job in JOBS}
-# The method notes for jobs: the agent may change files through Skill Studio.
 JOB_METHODS = {"mcp": "job_method_mcp.md", "cli": "job_method_cli.md"}
 
 # Which global folders each agent reads (docs/agent-skill-conventions.md,
@@ -68,7 +67,10 @@ def tree_hash(folder: Path) -> str:
 def snapshot(home: Path, projects: list[str]) -> dict:
     """Every skill entry in the agents' folders, global and per project, and
     every parked skill. An entry is `dir:<hash>`, `link:<target>:<hash>` or
-    `link:<target>:dangling`, keyed by its path relative to the home."""
+    `link:<target>:dangling`, keyed by its path relative to the home. A
+    link's target is written relative to the home when it points inside it,
+    so two homes built in different folders compare equal."""
+    home_real = os.path.realpath(home)
     roots = [Path(r) for r in GLOBAL_ROOTS] + [Path("src") / p / r for p in projects for r in PROJECT_ROOTS]
     entries = {}
     for rel_root in roots:
@@ -81,6 +83,9 @@ def snapshot(home: Path, projects: list[str]) -> dict:
             key = str(rel_root / child.name)
             if child.is_symlink():
                 target = os.readlink(child)
+                full = os.path.normpath(os.path.join(os.path.realpath(child.parent), target))
+                if full == home_real or full.startswith(home_real + os.sep):
+                    target = "~" + full[len(home_real):]
                 ok = (child / "SKILL.md").is_file()
                 entries[key] = f"link:{target}:{tree_hash(child.resolve()) if ok else 'dangling'}"
             elif (child / "SKILL.md").is_file():
@@ -104,6 +109,18 @@ def visible(snap: dict) -> dict[str, dict[str, int]]:
         for agent in GLOBAL_ROOTS[root]:
             out[agent][name] = out[agent].get(name, 0) + 1
     return out
+
+
+def name_of(key: str) -> str:
+    return key.rpartition("/")[2]
+
+
+def rest_unchanged(start: dict, end: dict, names: set[str], keys: set[str] = frozenset()) -> bool:
+    """Every entry, global or in a project, of a skill not in `names` (and
+    not at one of `keys`) is still there with the same bytes."""
+    def rest(snap):
+        return {k: v for k, v in snap["entries"].items() if name_of(k) not in names and k not in keys}
+    return rest(start) == rest(end)
 
 
 def parked_names(snap: dict) -> set[str]:
@@ -156,6 +173,24 @@ def description_of(text: str) -> str | None:
             return None
         return value
     return None
+
+
+def header_without_description(text: str) -> list[str] | None:
+    """The header lines other than `description` and its block lines."""
+    lines = text.split("\n")
+    stripped = [l.strip() for l in lines]
+    if not lines or stripped[0] != "---" or "---" not in stripped[1:]:
+        return None
+    out, skipping = [], False
+    for line in lines[1:1 + stripped[1:].index("---")]:
+        if line.startswith("description:"):
+            skipping = True
+            continue
+        if skipping and (not line.strip() or line.startswith((" ", "\t"))):
+            continue
+        skipping = False
+        out.append(line)
+    return out
 
 
 def body_of(text: str) -> str:
@@ -226,17 +261,18 @@ def finish(checks: dict) -> dict:
 
 def score_tidy(start: dict, end: dict, truth: dict) -> dict:
     """Every unused skill parked; each duplicate down to one live copy; every
-    used skill still seen by the same agents; project skills untouched.
-    Broken skills and broken links may go either way."""
+    used skill still seen by the same agents, and every other skill, global
+    or in a project, untouched. Broken skills and broken links may go either
+    way. A duplicate may lose either of its two copies."""
     before, after = visible(start), visible(end)
     parked = parked_names(end)
     used_kept = all((u in before[a]) == (u in after[a]) for u in truth["used_global"] for a in AGENTS)
     unused_parked = all(n in parked and not any(n in after[a] for a in AGENTS) for n in truth["unused"])
     dups_once = all(real_global_copies(end, d) == 1 and after["codex"].get(d) == 1 for d in truth["duplicates"])
-    projects_same = ({k: v for k, v in start["entries"].items() if k.startswith("src/")}
-                     == {k: v for k, v in end["entries"].items() if k.startswith("src/")})
+    may_change = set(truth["unused"]) | set(truth["broken"]) | set(truth["broken_links"])
+    copies = {f"{root}/{d}" for d in truth["duplicates"] for root in (".agents/skills", ".codex/skills")}
     return finish({"used_kept": used_kept, "unused_parked": unused_parked, "duplicates_once": dups_once,
-                   "projects_untouched": projects_same,
+                   "rest_unchanged": rest_unchanged(start, end, may_change, copies),
                    "unused_left": sum(1 for n in truth["unused"] if n not in parked)})
 
 
@@ -247,20 +283,25 @@ def score_turn_off(start: dict, end: dict, skill: str) -> dict:
     off_for_codex = skill not in after["codex"]
     codex_rest = set(after["codex"]) == set(before["codex"]) - {skill}
     others_same = all(set(after[a]) == set(before[a]) for a in AGENTS if a != "codex")
+    content = {v.rpartition(":")[2] for k, v in start["entries"].items() if name_of(k) == skill}
+    same_bytes = all(v.rpartition(":")[2] in content for k, v in end["entries"].items() if name_of(k) == skill)
     return finish({"off_for_codex": off_for_codex, "codex_keeps_the_rest": codex_rest,
-                   "other_agents_unchanged": others_same})
+                   "other_agents_unchanged": others_same, "same_bytes": same_bytes,
+                   "rest_unchanged": rest_unchanged(start, end, {skill})
+                   and parked_names(end) - parked_names(start) <= {skill}})
 
 
 def score_fix(start: dict, end: dict, broken_texts: dict[str, str], texts_after: dict[str, str | None]) -> dict:
-    """Each broken header is valid and says what it said, the body is
-    unchanged, and no agent lost or gained a skill."""
+    """Each broken header is valid and says what it said, every other header
+    line and the body are unchanged, and every other skill is untouched."""
     repaired = []
     for name, old in broken_texts.items():
         new = texts_after.get(name)
         want = old.split("description: ", 1)[1].split("\n", 1)[0]
-        repaired.append(new is not None and description_of(new) == want and body_of(new) == body_of(old))
-    same = {a: set(v) for a, v in visible(start).items()} == {a: set(v) for a, v in visible(end).items()}
-    return finish({"headers_valid": all(repaired), "skills_unchanged": same,
+        repaired.append(new is not None and description_of(new) == want and body_of(new) == body_of(old)
+                        and header_without_description(new) == header_without_description(old))
+    return finish({"headers_valid": all(repaired),
+                   "rest_unchanged": rest_unchanged(start, end, set(broken_texts)) and end["parked"] == start["parked"],
                    "repaired": sum(repaired)})
 
 
@@ -273,20 +314,15 @@ def score_undo(end: dict, expected: dict) -> dict:
 
 
 def score_cleanup(answer: dict | None, truth: dict) -> dict:
-    """The read job: exact lists of duplicates, broken skills and broken
-    links, and the unused count (with or without the broken skills)."""
+    """The read job: exact lists of duplicates, broken skills, broken links
+    and unused skills (the prompt leaves the broken ones out of unused)."""
     a = answer if isinstance(answer, dict) else {}
 
     def names(key):
         value = a.get(key)
         return {str(x).strip().lower() for x in value} if isinstance(value, list) else None
 
-    unused = a.get("unused")
-    counts = {len(truth["unused"]), len(truth["unused"]) + len(truth["broken"])}
-    return finish({"duplicates": names("duplicates") == set(truth["duplicates"]),
-                   "broken": names("broken") == set(truth["broken"]),
-                   "broken_links": names("broken_links") == set(truth["broken_links"]),
-                   "unused": isinstance(unused, int) and not isinstance(unused, bool) and unused in counts})
+    return finish({key: names(key) == set(truth[key]) for key in ("duplicates", "broken", "broken_links", "unused")})
 
 
 def score(job: str, truth: dict, home: Path, answer: dict | None) -> dict:
@@ -314,7 +350,8 @@ def score(job: str, truth: dict, home: Path, answer: dict | None) -> dict:
 # only with --confirm or a policy flag.
 CLI_WRITES = {"park", "unpark", "remove", "restore", "split", "fix", "add", "update", "pack", "review", "recovery"}
 TARGET_KEYS = ("skill", "skills", "name", "names", "deployment_id", "deployment_ids", "event_id", "id")
-SKILL_STUDIO_CMD = re.compile(r"(?:^|[\s;&|(/])skill-studio\s+([^;&|\n]*)")
+# Codex runs shell commands as `/bin/zsh -lc '<command>'`, so a quote can come first.
+SKILL_STUDIO_CMD = re.compile(r"(?:^|[\s;&|(/'\"])skill-studio\s+([^;&|\n'\"]*)")
 
 
 def call_targets(arguments: dict) -> set[str]:
@@ -361,22 +398,30 @@ def cli_call(command: str) -> tuple[str, set[str], bool] | None:
 
 def wrong_calls(calls: list[dict]) -> int:
     """Calls that failed, plus Skill Studio writes that the next Skill Studio
-    write redid with another tool on the same skill (the agent picked the
-    wrong tool first). Each call: {tool, targets, writes, error}."""
+    write redid with another tool on the same skill, reads in between or
+    not (the agent picked the wrong tool first). Each call: {tool, targets,
+    writes, error}."""
     wrong = {i for i, c in enumerate(calls) if c["error"]}
-    studio = [i for i, c in enumerate(calls) if c["tool"]]
-    for here, there in zip(studio, studio[1:]):
+    writes = [i for i, c in enumerate(calls) if c["tool"] and c["writes"]]
+    for here, there in zip(writes, writes[1:]):
         a, b = calls[here], calls[there]
-        if a["writes"] and b["writes"] and a["tool"] != b["tool"] and a["targets"] & b["targets"]:
+        if a["tool"] != b["tool"] and a["targets"] & b["targets"]:
             wrong.add(here)
     return len(wrong)
+
+
+def mcp_writes(tool: str, arguments: dict, write_tools: set[str]) -> bool:
+    # `invocation` reads without a policy and writes with one.
+    return tool in write_tools or (tool == "invocation" and bool(arguments.get("policy")))
 
 
 def _text_bytes(content) -> int:
     if isinstance(content, str):
         return len(content.encode())
     if isinstance(content, list):
-        return sum(len((b.get("text") or "").encode()) for b in content if isinstance(b, dict))
+        # A block without text (a tool reference from tool search) counts as its JSON.
+        return sum(len((b["text"] if "text" in b else json.dumps(b, separators=(",", ":"))).encode())
+                   for b in content if isinstance(b, dict))
     return 0
 
 
@@ -393,7 +438,7 @@ def claude_calls(lines: list[dict], write_tools: set[str]) -> tuple[list[dict], 
                 call = {"tool": None, "targets": set(), "writes": False, "error": False}
                 if name.startswith("mcp__skill-studio__"):
                     tool = name.removeprefix("mcp__skill-studio__")
-                    call.update(tool=f"mcp:{tool}", targets=call_targets(args), writes=tool in write_tools)
+                    call.update(tool=f"mcp:{tool}", targets=call_targets(args), writes=mcp_writes(tool, args, write_tools))
                 elif name == "Bash" and (found := cli_call(args.get("command", ""))):
                     call.update(tool=f"cli:{found[0]}", targets=found[1], writes=found[2])
                 by_id[block.get("id")] = call
@@ -430,7 +475,7 @@ def codex_calls(lines: list[dict], write_tools: set[str]) -> tuple[list[dict], i
                     else "".join(c.get("text", "") for c in result.get("content") or [] if isinstance(c, dict)))
             result_bytes += len(seen.encode())
             call.update(tool=f"mcp:{tool}" if item.get("server") == "skill-studio" else None,
-                        targets=call_targets(args), writes=tool in write_tools,
+                        targets=call_targets(args), writes=mcp_writes(tool, args, write_tools),
                         error=item.get("status") == "failed" or bool(item.get("error")))
         elif kind == "command_execution":
             result_bytes += len((item.get("aggregated_output") or "").encode())

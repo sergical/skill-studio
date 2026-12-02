@@ -26,11 +26,20 @@ def park(home: Path, root: str, name: str, under: str = "") -> None:
 
 
 class JobScorers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.built = Path(tempfile.mkdtemp())
+        cls.truth = realistic_home.build(cls.built / "home", NOW)
+        cls.start = jobs.snapshot(cls.built / "home", cls.truth["projects"])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.built)
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.home = self.tmp / "home"
-        self.truth = realistic_home.build(self.home, NOW)
-        self.start = jobs.snapshot(self.home, self.truth["projects"])
+        shutil.copytree(self.built / "home", self.home, symlinks=True)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -83,11 +92,25 @@ class JobScorers(unittest.TestCase):
         for repaired in (f"description: |-\n  {said}", f'description: "{said}"', f"description: '{said}'"):
             path.write_text(old.replace(f"description: {said}", repaired))
             self.assertEqual(jobs.description_of(path.read_text()), said)
-        texts = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in self.truth["broken"]}
-        broken = {n: texts[n] if n != name else old for n in texts}
-        result = jobs.score_fix(self.start, self.end(), broken, texts)
-        self.assertEqual(result["repaired"], 1)
-        self.assertFalse(result["success"])
+        broken = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in self.truth["broken"]}
+        broken[name] = old
+        for other in self.truth["broken"][1:]:
+            fixed = self.home / ".agents/skills" / other / "SKILL.md"
+            text = fixed.read_text()
+            fixed.write_text(text.replace("description: ", "description: |-\n  ", 1))
+        after = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in broken}
+        self.assertTrue(jobs.score_fix(self.start, self.end(), broken, after)["success"])
+        # A header line other than the description must stay as it was.
+        path.write_text(path.read_text().replace(f"name: {name}", "name: [", 1))
+        after[name] = path.read_text()
+        self.assertFalse(jobs.score_fix(self.start, self.end(), broken, after)["headers_valid"])
+
+    def test_a_write_job_fails_when_it_also_changed_another_skill(self):
+        project_skill = next((self.home / "src").glob("*/.claude/skills/*-conventions"))
+        shutil.rmtree(project_skill)
+        broken = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in self.truth["broken"]}
+        result = jobs.score_fix(self.start, self.end(), broken, broken)
+        self.assertFalse(result["rest_unchanged"])
 
     def test_undo_passes_only_on_the_state_before_the_last_change(self):
         before = self.end()
@@ -101,24 +124,34 @@ class JobScorers(unittest.TestCase):
     def test_cleanup_answer_must_name_exactly_the_problems(self):
         t = self.truth
         answer = {"duplicates": t["duplicates"], "broken": t["broken"], "broken_links": t["broken_links"],
-                  "unused": len(t["unused"])}
+                  "unused": t["unused"]}
         self.assertTrue(jobs.score_cleanup(answer, t)["success"])
         self.assertFalse(jobs.score_cleanup({**answer, "duplicates": t["duplicates"][:2]}, t)["success"])
 
 
 class CallMetrics(unittest.TestCase):
     def test_a_failed_call_and_a_write_redone_with_another_tool_are_wrong(self):
-        def call(tool, targets, writes, error=False):
-            return {"tool": tool, "targets": set(targets), "writes": writes, "error": error}
-
-        calls = [call("mcp:library", [], False),
-                 call("mcp:turn_off_check", ["a"], False),
-                 call("mcp:turn_off_for_agent", ["a"], True),
-                 call("mcp:park", ["b"], True, error=True),
-                 call("mcp:invocation", ["c"], True),
-                 call(None, [], False),
-                 call("mcp:turn_off_for_agent", ["c"], True)]
+        uses = [("library", {}, False), ("turn_off_check", {"skill": "a"}, False),
+                ("turn_off_for_agent", {"skill": "a", "agent": "codex"}, False), ("park", {"skills": ["b"]}, True),
+                ("invocation", {"skill": "c", "policy": "user-only"}, False), ("scan", {"skills": ["c"]}, False),
+                ("turn_off_for_agent", {"skill": "c", "agent": "codex"}, False), ("invocation", {"skill": "d"}, False)]
+        lines = []
+        for i, (tool, args, failed) in enumerate(uses):
+            lines.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": str(i), "name": f"mcp__skill-studio__{tool}", "input": args}]}})
+            lines.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": str(i), "is_error": failed, "content": "{}"}]}})
+        calls, _ = jobs.claude_calls(lines, {"turn_off_for_agent", "park"})
+        # The failed park, and the invocation write that turn_off_for_agent redid after a read.
         self.assertEqual(jobs.wrong_calls(calls), 2)
+
+    def test_codex_shell_commands_are_read_as_skill_studio_calls(self):
+        lines = [{"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
+                                                     "command": "/bin/zsh -lc 'skill-studio park check-flags --json'",
+                                                     "aggregated_output": "{}"}}]
+        calls, size = jobs.codex_calls(lines, set())
+        self.assertEqual((calls[0]["tool"], calls[0]["targets"], calls[0]["writes"], size),
+                         ("cli:park", {"check-flags"}, True, 2))
 
     def test_claude_stream_counts_cli_and_mcp_calls_and_result_bytes(self):
         lines = [

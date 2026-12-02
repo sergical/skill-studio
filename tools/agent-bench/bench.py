@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -497,13 +499,20 @@ def job_run_id(cell: dict, rep: int, seed: int) -> str:
     return base if seed == jobs.realistic_home.SEED else f"{base}--seed{seed}"
 
 
+def call_metrics(harness: str, lines: list[dict], skill_studio: Path) -> dict:
+    write_tools = set(mcp_tools(skill_studio)[1])
+    calls, result_bytes = (jobs.claude_calls if harness == "claude" else jobs.codex_calls)(lines, write_tools)
+    return {"studio_calls": sum(1 for c in calls if c["tool"]), "wrong_calls": jobs.wrong_calls(calls),
+            "tool_result_bytes": result_bytes, "studio_tools": [c["tool"] for c in calls if c["tool"]]}
+
+
 def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
     run_id = job_run_id(cell, rep, args.seed)
     job = cell["job"]
     root = args.workdir / run_id
     started = datetime.now(timezone.utc)
     if root.exists():
-        for folder, dirs, files in __import__("os").walk(root):
+        for folder, dirs, files in os.walk(root):
             for name in dirs + files:
                 path = Path(folder) / name
                 if not path.is_symlink():
@@ -545,8 +554,7 @@ def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
     error = parsed.get("error") or error
     if parsed["cost_usd"] is None:
         parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
-    write_tools = set(mcp_tools(args.skill_studio)[1])
-    calls, result_bytes = (jobs.claude_calls if cell["harness"] == "claude" else jobs.codex_calls)(lines, write_tools)
+    metrics = call_metrics(cell["harness"], lines, args.skill_studio)
     answer = extract_answer(parsed["answer"])
     if reads_real_home(stdout, args.workdir):
         error, answer = "read the real home", None
@@ -558,10 +566,9 @@ def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
         "method": cell["method"], "rep": rep, "seed": args.seed, "started": started.isoformat(timespec="seconds"),
         "duration_s": round(duration, 1), "cost_usd": parsed["cost_usd"], "cost_source": parsed["cost_source"],
         "tokens": parsed["tokens"], "tokens_in": tokens_in, "tokens_out": tokens_out,
-        "tool_calls": parsed["tool_calls"], "studio_calls": sum(1 for c in calls if c["tool"]),
-        "wrong_calls": jobs.wrong_calls(calls), "tool_result_bytes": result_bytes,
-        "studio_tools": [c["tool"] for c in calls if c["tool"]], "turns": parsed["turns"],
-        "fixture_intact": intact, "error": error, "answer": answer, "score": result, "success": result["success"],
+        "tool_calls": parsed["tool_calls"], **metrics, "turns": parsed["turns"],
+        "fixture_intact": intact, "error": error, "answer": answer, "score": result,
+        "success": result["success"] and intact and not error,
     }
     with WRITE_LOCK:
         with args.out.open("a") as f:
@@ -569,7 +576,7 @@ def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
         args.spent += record["cost_usd"] or 0
     print(
         f"{run_id}: {'OK' if record['success'] else 'FAIL'} {record['duration_s']}s ${record['cost_usd'] if record['cost_usd'] is not None else '?'} "
-        f"calls={record['tool_calls']} wrong={record['wrong_calls']} result_bytes={result_bytes} tokens={tokens_in}/{tokens_out}"
+        f"calls={record['tool_calls']} wrong={record['wrong_calls']} result_bytes={record['tool_result_bytes']} tokens={tokens_in}/{tokens_out}"
         f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(error) if error else ''}",
         flush=True,
     )
@@ -632,7 +639,8 @@ def job_rows(records: list[dict]) -> list[dict]:
         rows.append({
             "job": job, "harness": harness, "model": model, "label": runs[0]["label"], "method": method,
             "runs": len(runs), "scored": len(valid), "errors": sum(1 for r in runs if r["error"]),
-            "success": sum(1 for r in valid if r["success"]),
+            "fixture_changed": sum(1 for r in runs if not r["fixture_intact"]),
+            "success": sum(1 for r in runs if r["success"]),
             "calls": median("tool_calls"), "studio_calls": median("studio_calls"), "wrong_calls": median("wrong_calls"),
             "tokens_in": median("tokens_in"), "tokens_out": median("tokens_out"),
             "tool_result_bytes": median("tool_result_bytes"), "duration_s": median("duration_s"), "cost_usd": median("cost_usd"),
@@ -641,21 +649,46 @@ def job_rows(records: list[dict]) -> list[dict]:
 
 
 def jobs_markdown(rows: list[dict]) -> str:
-    lines = ["| Job | Agent | Method | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes | Time | Cost |",
+    lines = ["Success counts every run; a run that ended in an error or changed a read-only home fails. "
+             "The other columns are medians over the runs without an error.", "",
+             "| Job | Agent | Method | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes | Time | Cost |",
              "| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: |"]
 
     def num(v, fmt="{:,.0f}"):
         return "-" if v is None else fmt.format(v)
 
     for r in rows:
-        lines.append(f"| {r['job']} | {r['harness']} {r['label']} | {r['method']} | {r['success']}/{r['scored']} | "
+        lines.append(f"| {r['job']} | {r['harness']} {r['label']} | {r['method']} | {r['success']}/{r['runs']} | "
                      f"{num(r['calls'])} | {num(r['wrong_calls'])} | {num(r['tokens_in'])} | {num(r['tokens_out'])} | "
                      f"{num(r['tool_result_bytes'])} | {num(r['duration_s'])} s | {num(r['cost_usd'], '${:.3f}')} |")
     return "\n".join(lines) + "\n"
 
 
+def rescore(records: list[dict], args) -> None:
+    """Scores each run again with the current checks, on the home and the
+    output it left in `--workdir`. The start state is rebuilt from the seed:
+    the home's skill files and links do not depend on the day it was built."""
+    built: dict[str, dict] = {}
+    for r in records:
+        home = args.workdir / r["id"] / "fixture" / "home"
+        if not home.is_dir():
+            print(f"{r['id']}: its home is gone, kept as scored", flush=True)
+            continue
+        if r["job"] not in built:
+            scratch = Path(tempfile.mkdtemp(prefix="rescore-"))
+            built[r["job"]] = jobs.build(scratch / "home", datetime.now(timezone.utc), r["job"], args.skill_studio, r.get("seed", args.seed))
+            shutil.rmtree(scratch)
+        truth = built[r["job"]]
+        r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()), args.skill_studio)
+        result = jobs.score(r["job"], truth, home, r["answer"])
+        r["score"], r["success"] = result, result["success"] and r["fixture_intact"] and not r["error"]
+    args.out.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
 def cmd_jobs_report(args) -> None:
     attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
+    if args.rescore:
+        rescore(attempts, args)
     records = list({r["id"]: r for r in attempts}.values())
     rows = job_rows(records)
     summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,
@@ -712,6 +745,9 @@ def main() -> None:
     job_report = sub.add_parser("jobs-report", help="summarise the job runs")
     job_report.add_argument("--seed", type=int, default=jobs.realistic_home.SEED)
     job_report.add_argument("--out", type=Path, default=JOBS_RAW)
+    job_report.add_argument("--rescore", action="store_true", help="score the runs again on the homes they left in --workdir")
+    job_report.add_argument("--workdir", type=Path, default=Path("/tmp/skill-studio-bench"))
+    job_report.add_argument("--skill-studio", type=Path, default=REPO / "target" / "debug" / "skill-studio")
     contract = sub.add_parser("contract", help="check one-call answers without a model")
     contract.add_argument("--size", type=int, action="append")
     contract.add_argument("--seed", type=int, default=fixture.SEED)
@@ -730,6 +766,7 @@ def main() -> None:
         cmd_jobs(args)
         return
     if args.cmd == "jobs-report":
+        args.skill_studio = args.skill_studio.resolve()
         cmd_jobs_report(args)
         return
     if args.cmd == "run":

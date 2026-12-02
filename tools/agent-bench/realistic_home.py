@@ -16,8 +16,8 @@ agent pays on a real machine, not on a home with no projects.
 - Noise that real homes have: 3 headers that are not valid YAML (an
   unquoted `: `), 3 links in `~/.claude/skills` that point nowhere, 3 skills
   with an identical second copy in `~/.codex/skills` (Codex reads both), 20
-  bodies over 500 lines, 5 headers without a description and 5 with a
-  description over 1,024 characters.
+  bodies over 500 lines, 5 headers without a description, and 5 long
+  descriptions under the 1,024-character limit.
 - Uses in the last 30 days for 45 global skills and every project skill, in
   Claude Code transcripts and Codex rollouts, and older uses (35 to 80 days)
   for some unused skills, so "unused" depends on the date.

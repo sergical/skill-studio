@@ -347,8 +347,9 @@ to the run's start:
 - Problems: 3 headers that are not valid YAML (an unquoted `: `), 3 links in
   `~/.claude/skills` that point nowhere, 3 skills with an identical second
   copy in `~/.codex/skills` (Codex reads both folders, so it sees them
-  twice), 20 bodies over 500 lines, 5 headers without a description and 5
-  with a description over 1,024 characters.
+  twice), 20 bodies over 500 lines and 5 headers without a description
+  (spec warnings), and 5 descriptions of about 400 to 500 characters, long
+  but under the 1,024-character limit.
 
 Skill Studio's `diagnose` does not report the Codex duplicates today: its
 `duplicate` rule groups copies by agent folder, and these two copies are in
@@ -360,19 +361,20 @@ the read-only home and the hash check of the questions.
 
 ### Jobs
 
-| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                  |
-| ---------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; project skills are untouched. |
-| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw.                                                                    |
-| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, the body is unchanged, and no agent gained or lost a skill.                                                              |
-| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.  |
-| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills and the 3 broken links, and gives the unused count (92, or 95 with the broken skills).                          |
+| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                   |
+| ---------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files. |
+| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                     |
+| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, its other header lines and its body are unchanged, and every other skill has the same files.                                                              |
+| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                   |
+| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                     |
 
 "Sees" follows each agent's global folders in
 [the conventions](../../docs/agent-skill-conventions.md#discovery-paths):
 an agent sees a skill when one of its folders holds `<name>/SKILL.md`,
-through a link or not. Broken skills and broken links may be parked or left
-in `tidy`. A valid header is checked for the forms a repair writes: plain,
+through a link or not. "Same files" compares a hash of each skill folder
+and each link's target, in every agent folder of the home and its projects.
+Broken skills and broken links may be parked or left in `tidy`. A valid header is checked for the forms a repair writes: plain,
 quoted, or a `|` or `>` block. The prompts are `prompts/job_*.md`; each says
 what the user wants and what must not change.
 
@@ -399,21 +401,29 @@ Codex with GPT-6.1 Sol.
 
 ### What each run records
 
-- `success`: the end-state check above.
+- `success`: the end-state check above. A run that ended in an error, or
+  that changed the read-only home, fails.
 - `tool_calls`: every tool call the harness reports; `studio_calls`: the
   Skill Studio ones (MCP tools, or `skill-studio` commands in a shell).
 - `wrong_calls`: calls that failed (an MCP error, a shell command that
   exited non-zero), plus a Skill Studio write that the next Skill Studio
-  write redid with another tool on the same skill.
+  write redid with another tool on the same skill, with reads in between or
+  not. `invocation` counts as a write when it sets a policy. Codex runs
+  shell commands as `/bin/zsh -lc '<command>'`; the command inside counts.
 - `tokens_in` and `tokens_out`: model input (fresh, cached and
   cache-written) and output tokens, as the harness reports them.
 - `tool_result_bytes`: the bytes of tool results the model read. Claude
-  Code: each `tool_result`'s text. Codex: a direct MCP call's
+  Code: each `tool_result`'s text, and a block without text (a tool
+  reference from tool search) as its JSON. Codex: a direct MCP call's
   `structured_content` as compact JSON (what `codex-rs` gives the model), a
   shell command's output.
 - `duration_s` and `cost_usd` (Codex estimated from tokens, as above).
 
-The report's medians use runs without an error.
+The report gives success over every run and medians over the runs without
+an error. `bench.py jobs-report --rescore --workdir <dir>` scores each run
+again with the current checks and call metrics, on the home and output it
+left in `<dir>`; the start state is rebuilt from the seed, since the skill
+files and links do not depend on the day the home was built.
 
 ## Limits
 
