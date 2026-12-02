@@ -5956,6 +5956,14 @@
             "type": "string",
             "x-untrusted": true
           },
+          "subagents_not_installed": {
+            "description": "Subagents upstream ships that `npx skills` does not install, for a\nskills.sh pack after a remote check. dotagents `[[subagents]]` installs them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
           "summary": {
             "description": "One line for a person or agent.",
             "type": "string",

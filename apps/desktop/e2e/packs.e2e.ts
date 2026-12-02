@@ -119,6 +119,14 @@ test("Check upstream offers the pack's new skills, and adding them installs them
   await expect(row.getByRole("button", { name: "Add 1 new" })).toHaveCount(0);
 });
 
+test("Check upstream shows which subagents need a separate install", async ({ page }) => {
+  const row = packRow(page, "vitest-dev/vitest");
+  await page.getByRole("button", { name: "Check upstream" }).click();
+  await row.getByText("1 subagent outside the skills.sh install").click();
+  await expect(row.getByRole("list", { name: "Subagents" })).toHaveText("triage-reviewer");
+  await expect(row.getByText("npx @sentry/dotagents install", { exact: true })).toBeVisible();
+});
+
 test("a pack's added skill reaches Claude Code, not only the shared folder", async ({ page }) => {
   const row = packRow(page, "getsentry/skills");
   await page.getByRole("button", { name: "Check upstream" }).click();
