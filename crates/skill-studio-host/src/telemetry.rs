@@ -389,7 +389,20 @@ pub fn message_from_location(location: Option<&std::panic::Location<'_>>) -> Str
 fn panic_event(info: &PanicHookInfo<'_>, surface: Surface) -> Event<'static> {
     let mut tags = Map::new();
     tags.insert("surface".to_string(), surface.as_str().to_string());
+    let mut contexts = Map::new();
+    if let Some(span) = CommandSpan::current() {
+        contexts.insert(
+            "trace".into(),
+            Context::Trace(Box::new(TraceContext {
+                trace_id: span.trace_id,
+                span_id: span.span_id,
+                parent_span_id: span.parent_span_id,
+                ..Default::default()
+            })),
+        );
+    }
     Event {
+        contexts,
         message: Some(message_from_location(info.location())),
         level: Level::Fatal,
         tags,
@@ -1774,9 +1787,10 @@ mod tests {
             sentry::integrations::backtrace::AttachStacktraceIntegration,
         ));
 
+        let span = CommandSpan::start(Trigger::User, None);
         let events = sentry::test::with_captured_events_options(
             || {
-                let _ = std::panic::catch_unwind(panic_with_a_sensitive_message);
+                let _ = span.enter(|| std::panic::catch_unwind(panic_with_a_sensitive_message));
             },
             opts,
         );
@@ -1805,12 +1819,18 @@ mod tests {
         let context_keys: std::collections::BTreeSet<&str> =
             event.contexts.keys().map(String::as_str).collect();
         let allowed: std::collections::BTreeSet<&str> =
-            ["os", "device", "rust"].into_iter().collect();
+            ["os", "device", "rust", "runtime", "trace"]
+                .into_iter()
+                .collect();
         assert!(
             context_keys.is_subset(&allowed),
             "unexpected context keys {context_keys:?}"
         );
         assert!(context_keys.contains("os"), "expected an os context");
+        assert!(
+            matches!(event.contexts.get("trace"), Some(Context::Trace(trace))
+            if trace.trace_id == span.trace_id && trace.span_id == span.span_id)
+        );
 
         let mut saw_function = false;
         let mut saw_stacktrace = false;
