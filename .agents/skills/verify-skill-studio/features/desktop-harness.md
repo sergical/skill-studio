@@ -12,6 +12,7 @@ The React app runs in a browser against `src/dev/harness`, which mocks every Tau
 - `ui-split` Split into agent folders from the Universal row's menu on the skill page (`e2e/skill-locations.e2e.ts`).
 - `ui-fix` Fix on a Skills row quotes an unquoted colon in the frontmatter, the one problem the core's Fix repairs (`e2e/skill-fix.e2e.ts`). The fixture skill is `release-notes-draft`.
 - `ui-invocation` the skill page's invocation control (`e2e/skill-invocation.e2e.ts`).
+- `ui-timing` how fast the main interactions respond (`e2e/perf/ui-timing.perf.ts`, run by `perf:ui`, not by `test:e2e`).
 
 ## How to get to it (user POV)
 
@@ -24,6 +25,7 @@ Preconditions: dependencies installed (`pnpm install`).
 
 - **Run one spec file.** Run `cd apps/desktop && CI=1 pnpm exec playwright test e2e/packs.e2e.ts`. Each test passes on both browsers.
 - **Write a new journey.** Start from `openApp(page)` in `e2e/app-harness.ts`, then use `getByRole` with accessible names, for example `page.getByRole("button", { name: "Add from a repo" })` and `sheet.getByRole("textbox", { name: "Source" })`.
+- **Time the main interactions.** Run `pnpm --filter skill-studio run perf:ui` (about 2 minutes). It writes `test-results/perf-ui/ui-timing.json` and a Markdown summary: per interaction and browser, the median and p95 ms from the click or key to the painted outcome, long tasks (Chromium only) and long frames. Add `--check <earlier.json>` to print the change from an earlier run. Run it before and after a change that touches a list, a page or the store, on an idle machine, and compare the two files; two runs' medians differed by up to 8%, and by 3 to 4 ms on interactions under 30 ms. See `docs/perf/README.md` ("Desktop UI").
 - **Prove it fails without the change.** Put the changed component back to `main` (`git show origin/main:<path> > <path>`), run the spec, see it fail, and restore the file.
 
 ## Gotchas

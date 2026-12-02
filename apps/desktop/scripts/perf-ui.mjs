@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// ============================================================================
+// perf-ui - times the desktop app's main interactions on the dev harness and
+// writes a JSON file and a Markdown summary. See docs/perf/README.md
+// ("Desktop UI").
+//
+//   pnpm --filter skill-studio run perf:ui [--runs 5] [--project webkit|chromium]
+//        [--out <file.json>] [--label <text>] [--check <earlier.json>]
+//   pnpm --filter skill-studio run perf:ui --compare <earlier.json> <later.json>
+//
+// Paths are relative to the current folder; through `pnpm --filter` that is
+// apps/desktop. The default --out is test-results/perf-ui/ui-timing.json there.
+// --check and --compare print the change per interaction. They never fail on
+// a time: the noise is not known yet. The exit code is Playwright's, so it
+// fails only when an interaction did not reach its outcome.
+// ============================================================================
+
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpus, loadavg, release, totalmem, type } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SAMPLES = join(APP_DIR, "test-results/perf-ui/samples");
+
+/** Each interaction in report order: what the user does and what counts as done. */
+const INTERACTIONS = [
+  ["app-open", "Open the app to Home ready (first-run screen left out)"],
+  ["skills-open", "Home → Skills list with rows"],
+  ["skills-search", "Filter skills: a name in, the list down to its rows"],
+  ["row-fix", "Fix on a Skills row → Fixed toast"],
+  ["selection-park", "Park 5 from the selection bar → all 5 rows Parked"],
+  ["activity-undo", "Restore in Activity → Restored toast"],
+  ["skill-page-open", "Click a skill row → its page title"],
+  ["packs-open", "Home → Packs list"],
+  ["pack-update-plan", "Update on a pack → the plan's count"],
+];
+
+function parseArgs(argv) {
+  const args = {
+    runs: 5,
+    project: null,
+    out: join(APP_DIR, "test-results/perf-ui/ui-timing.json"),
+    label: null,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    const next = () => {
+      const value = argv[++i];
+      if (value === undefined) throw new Error(`${flag} needs a value`);
+      return value;
+    };
+    if (flag === "--runs") args.runs = Number(next());
+    else if (flag === "--project") args.project = next();
+    else if (flag === "--out") args.out = next();
+    else if (flag === "--label") args.label = next();
+    else if (flag === "--check") args.check = next();
+    else if (flag === "--compare") args.compare = [next(), next()];
+    else if (flag === "--help" || flag === "-h") args.help = true;
+    else throw new Error(`unknown argument ${flag}`);
+  }
+  if (!Number.isInteger(args.runs) || args.runs < 1)
+    throw new Error("--runs takes a whole number from 1");
+  return args;
+}
+
+/** Nearest-rank percentile, as `perf:baseline` reports it. With 5 runs, p95 is the slowest. */
+function percentile(sorted, p) {
+  return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
+}
+
+function stats(values) {
+  if (values.some((value) => value === null)) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    median: percentile(sorted, 50),
+    p95: percentile(sorted, 95),
+    min: sorted[0],
+    max: sorted[sorted.length - 1],
+    samples: values,
+  };
+}
+
+function git(...args) {
+  const result = spawnSync("git", args, { cwd: APP_DIR, encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function readSamples() {
+  const browsers = {};
+  if (!existsSync(SAMPLES)) return browsers;
+  for (const project of readdirSync(SAMPLES)) {
+    const files = readdirSync(join(SAMPLES, project)).filter((file) => file.endsWith(".json"));
+    const byInteraction = {};
+    let version = null;
+    let skillCount = null;
+    for (const file of files.sort()) {
+      const sample = JSON.parse(readFileSync(join(SAMPLES, project, file), "utf8"));
+      version = sample.browser;
+      skillCount = sample.skillCount;
+      if (sample.warmup) continue;
+      for (const [name, measured] of Object.entries(sample.samples)) {
+        (byInteraction[name] ??= []).push({ run: sample.run, ...measured });
+      }
+    }
+    const interactions = {};
+    for (const [name] of INTERACTIONS) {
+      const runs = (byInteraction[name] ?? []).sort((a, b) => a.run - b.run);
+      if (runs.length === 0) continue;
+      interactions[name] = {
+        ms: stats(runs.map((r) => r.ms)),
+        longTasks: stats(runs.map((r) => r.longTasks)),
+        longTaskMs: stats(runs.map((r) => r.longTaskMs)),
+        longFrames: stats(runs.map((r) => r.longFrames)),
+        longestFrameMs: stats(runs.map((r) => r.longestFrameMs)),
+      };
+    }
+    const longTaskApi = Object.values(interactions).some((i) => i.longTasks !== null);
+    browsers[project] = { version, skillCount, longTaskApi, interactions };
+  }
+  return browsers;
+}
+
+const cell = (value) => (value === null || value === undefined ? "n/a" : String(value));
+
+function summary(results) {
+  const lines = [
+    `# Desktop UI timing${results.label ? `: ${results.label}` : ""}`,
+    "",
+    `Commit ${results.commit ?? "unknown"}${results.dirty ? " (uncommitted changes)" : ""}, ${results.date}.`,
+    `${results.runs} counted runs per interaction after 1 warm-up, ${results.durationSeconds} s in all.`,
+    `${results.machine.cpu}, ${results.machine.cores} cores, ${results.machine.memoryGb} GB, ${results.machine.os}.`,
+    `Load average before ${results.loadAverage.before}, after ${results.loadAverage.after}.`,
+    "",
+    "Times are from the user's input event to the first painted frame that shows the outcome, in ms.",
+    "Long tasks are 50 ms or longer (Long Tasks API); long frames are animation-frame gaps of 50 ms or more.",
+    `Each cell is the median. p95 is the nearest rank${results.runs < 20 ? `, so with ${results.runs} runs it is the slowest` : ""}.`,
+  ];
+  for (const [project, browser] of Object.entries(results.browsers)) {
+    lines.push(
+      "",
+      `## ${project} ${browser.version ?? ""}`.trimEnd(),
+      "",
+      browser.longTaskApi
+        ? `Estate: ${browser.skillCount} skills.`
+        : `Estate: ${browser.skillCount} skills. This browser has no Long Tasks API, so only long frames are shown.`,
+      "",
+      "| Interaction | Median ms | p95 ms | Long tasks | Long-task ms | Long frames | Longest frame ms |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    );
+    for (const [name, label] of INTERACTIONS) {
+      const row = browser.interactions[name];
+      if (!row) continue;
+      lines.push(
+        `| ${label} | ${row.ms.median} | ${row.ms.p95} | ${cell(row.longTasks?.median)} | ${cell(row.longTaskMs?.median)} | ${row.longFrames.median} | ${row.longestFrameMs.median} |`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function signed(value, unit = "") {
+  if (value === null) return "n/a";
+  return `${value > 0 ? "+" : ""}${value}${unit}`;
+}
+
+/** The change per interaction from `before` to `after`, as Markdown. Reports; never judges. */
+function comparison(before, after, beforeName, afterName) {
+  const lines = [
+    `# Desktop UI timing: change`,
+    "",
+    `Before: ${beforeName} (commit ${before.commit ?? "unknown"}, ${before.date}, ${before.machine?.cpu ?? "unknown machine"}).`,
+    `After: ${afterName} (commit ${after.commit ?? "unknown"}, ${after.date}, ${after.machine?.cpu ?? "unknown machine"}).`,
+  ];
+  if (before.machine?.cpu !== after.machine?.cpu)
+    lines.push("", "The two runs come from different machines; their times do not compare.");
+  lines.push(
+    "",
+    "Report only: nothing here fails the check until the noise is known.",
+    "Long tasks marked ▲ rose above every earlier run's count; in 10 runs on one Mac each",
+    "interaction but app open kept one count, so a rise there is worth a look.",
+  );
+  for (const [project, later] of Object.entries(after.browsers)) {
+    const earlier = before.browsers?.[project];
+    if (!earlier) continue;
+    lines.push(
+      "",
+      `## ${project}`,
+      "",
+      "| Interaction | Median ms | Change | p95 ms | Long tasks (median) | Long frames (median) |",
+      "| --- | ---: | ---: | ---: | ---: | ---: |",
+    );
+    for (const [name, label] of INTERACTIONS) {
+      const a = earlier.interactions[name];
+      const b = later.interactions[name];
+      if (!a || !b) continue;
+      const delta = b.ms.median - a.ms.median;
+      const percent = a.ms.median ? Math.round((delta / a.ms.median) * 100) : null;
+      const rose = a.longTasks && b.longTasks && b.longTasks.median > a.longTasks.max;
+      const tasks =
+        a.longTasks && b.longTasks
+          ? `${a.longTasks.median} → ${b.longTasks.median}${rose ? " ▲" : ""}`
+          : "n/a";
+      lines.push(
+        `| ${label} | ${a.ms.median} → ${b.ms.median} | ${signed(delta, " ms")} (${signed(percent, "%")}) | ${a.ms.p95} → ${b.ms.p95} | ${tasks} | ${a.longFrames.median} → ${b.longFrames.median} |`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function readResults(path) {
+  return JSON.parse(readFileSync(resolve(path), "utf8"));
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    const header = readFileSync(fileURLToPath(import.meta.url), "utf8")
+      .split("\n")
+      .slice(2);
+    const end = header.findIndex((line) => line.startsWith("// ===="));
+    process.stdout.write(`${header.slice(0, end).join("\n")}\n`);
+    return 0;
+  }
+  if (args.compare) {
+    const [earlier, later] = args.compare;
+    process.stdout.write(comparison(readResults(earlier), readResults(later), earlier, later));
+    return 0;
+  }
+
+  const loadBefore = loadavg()[0].toFixed(2);
+  const started = Date.now();
+  rmSync(SAMPLES, { recursive: true, force: true });
+  const playwright = spawnSync(
+    "pnpm",
+    [
+      "exec",
+      "playwright",
+      "test",
+      "-c",
+      "playwright.perf.config.ts",
+      ...(args.project ? ["--project", args.project] : []),
+    ],
+    {
+      cwd: APP_DIR,
+      stdio: "inherit",
+      env: { ...process.env, PERF_UI_RUNS: String(args.runs), PERF_UI_SAMPLES: SAMPLES },
+    },
+  );
+  const status = playwright.status ?? 1;
+
+  const results = {
+    schema: 1,
+    label: args.label,
+    commit: git("rev-parse", "--short", "HEAD"),
+    dirty: (git("status", "--porcelain") ?? "") !== "",
+    date: new Date(started).toISOString(),
+    runs: args.runs,
+    durationSeconds: Math.round((Date.now() - started) / 1000),
+    machine: {
+      cpu: cpus()[0]?.model ?? "unknown",
+      cores: cpus().length,
+      memoryGb: Math.round(totalmem() / 2 ** 30),
+      os: `${type()} ${release()}`,
+    },
+    loadAverage: { before: loadBefore, after: loadavg()[0].toFixed(2) },
+    browsers: readSamples(),
+  };
+  const out = resolve(args.out);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`);
+  const markdown = summary(results);
+  writeFileSync(out.replace(/\.json$/, "") + ".md", markdown);
+  process.stdout.write(`\n${markdown}\nWrote ${out} and its .md summary.\n`);
+  if (args.check) {
+    process.stdout.write(`\n${comparison(readResults(args.check), results, args.check, args.out)}`);
+  }
+  if (status !== 0)
+    process.stderr.write(
+      `Playwright exited ${status}: an interaction did not reach its outcome.\n`,
+    );
+  return status;
+}
+
+process.exitCode = main();
