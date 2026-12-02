@@ -5,11 +5,8 @@ name: Cost
 # and timings (compared with main and reported, never a failure yet). See
 # docs/perf/README.md and https://github.com/sergical/skill-studio/issues/826.
 on:
+  # Every pull request, with no path filter: `flows` is a required check.
   pull_request:
-    paths-ignore:
-      - "packages/marketing/**"
-      - "apps/server/**"
-      - "tools/oxlint/**"
   # Main runs are what pull requests compare their timings with.
   push:
     branches: [main]
@@ -52,6 +49,7 @@ jobs:
           name: cost-flows
           path: cost/
       - run: cat cost/flows.md >> "$GITHUB_STEP_SUMMARY"
+      - run: python3 -m unittest tools/test_cost_report.py
       - name: Process calls, journal events and answer bytes are at or below the baseline
         run: python3 tools/perf-flows.py --from-results cost/flows.json --check
 
@@ -82,7 +80,9 @@ jobs:
   # Timings against the latest main run. Reported only: a shared runner moves
   # them by tens of percent, so no threshold yet (see #826).
   compare:
-    if: github.event_name == 'pull_request'
+    # Also after a failed check in flows or ui: whatever was measured is
+    # still compared.
+    if: github.event_name == 'pull_request' && !cancelled()
     needs: [flows, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -100,21 +100,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          {
-            if tools/cost-earlier-results.sh main cost-flows main-flows; then
-              python3 tools/perf-flows.py --from-results now/cost-flows/flows.json --compare main-flows/flows.json
+          earlier() {
+            if url=$(tools/cost-earlier-results.sh main "$1" "$2"); then
+              echo "Compared with $url"
             else
-              echo "No main flow results to compare timings with yet."
+              case $? in
+                1) echo "No main run has $1 yet: nothing to compare with." ;;
+                *) echo "Could not fetch $1 from main runs."; return 2 ;;
+              esac
+              return 1
             fi
-            if tools/cost-earlier-results.sh main cost-ui main-ui; then
+          }
+          {
+            if [ ! -f now/cost-flows/flows.json ]; then
+              echo "The flows job measured nothing."
+            elif earlier cost-flows main-flows; then
+              python3 tools/perf-flows.py --from-results now/cost-flows/flows.json --compare main-flows/flows.json
+            fi
+            if [ ! -f now/cost-ui/ui.json ]; then
+              echo "The ui job measured nothing."
+            elif earlier cost-ui main-ui; then
               node apps/desktop/scripts/perf-ui.mjs --compare main-ui/ui.json now/cost-ui/ui.json
-            else
-              echo "No main desktop results to compare timings with yet."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   weekly-report:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Only main's numbers go to the issue, also after a failed check in ui.
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && !cancelled()
     needs: [flows, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -133,10 +145,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tools/cost-earlier-results.sh schedule cost-flows before-flows || true
-          tools/cost-earlier-results.sh schedule cost-ui before-ui || true
+          # Exit 1 is a first report; any other failure stops the job rather
+          # than posting a report that compares with nothing.
+          url=$(tools/cost-earlier-results.sh schedule cost-flows before-flows) || [ $? -eq 1 ]
+          tools/cost-earlier-results.sh schedule cost-ui before-ui > /dev/null || [ $? -eq 1 ]
           python3 tools/cost-report.py --flows now/cost-flows/flows.json --ui now/cost-ui/ui.json \
-            --flows-before before-flows/flows.json --ui-before before-ui/ui.json --out report.md
+            --flows-before before-flows/flows.json --ui-before before-ui/ui.json \
+            --before-run "${url:-}" --out report.md
           echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')
