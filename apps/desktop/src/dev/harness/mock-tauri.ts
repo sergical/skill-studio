@@ -108,6 +108,7 @@ interface AskedDialog {
 
 /** What the harness exposes on `window.__harness` for an agent driving the app. */
 interface HarnessControl {
+  setHistory(events: SkillEvent[]): void;
   snapshot(): SkillSnapshot;
   /** Bumps `revision` and emits `skills://snapshot`, exactly like a real background rebuild. */
   publish(next: SkillSnapshot): Promise<void>;
@@ -2055,6 +2056,9 @@ export function installMockTauri(
   );
 
   return {
+    setHistory: (rows) => {
+      events.splice(0, events.length, ...rows);
+    },
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,

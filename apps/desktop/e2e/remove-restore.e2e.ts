@@ -58,3 +58,30 @@ test("a removed skill shows in Activity, and Restore there puts it back on the S
   await openSkillsPage(page, "Skills", SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(1);
 });
+
+test("Activity shows the revision held by an Undo after the forked skill changed upstream", async ({
+  page,
+}) => {
+  await page.evaluate(() =>
+    window.__harness?.setHistory([
+      {
+        id: "fixture/restore/pinned",
+        ts: new Date().toISOString(),
+        kind: "restore",
+        skill: "code-review",
+        harness: null,
+        scope: "global",
+        project_path: null,
+        status: "done",
+        restorable: false,
+        force_restorable: false,
+        reverted_by: null,
+        pinned_commit: "f123456789abcdef0123456789abcdef01234567",
+      },
+    ]),
+  );
+  await openSidebarPage(page, "Activity");
+  await expect(
+    page.getByRole("group", { name: "code-review Restored and pinned to f1234567" }),
+  ).toBeVisible();
+});

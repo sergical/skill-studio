@@ -1,0 +1,20 @@
+# Fork an installed skill
+
+Fork keeps a global shared skill editable and remembers its upstream Git tree. The skill's installer detaches it. The CLI returns the event that restores the original ownership and files.
+
+## Sub-features
+
+- Fork a named skill or a member of a dotagents wildcard.
+- Restore its installer ownership and local files with Activity Undo.
+
+## How to get to it (user POV)
+
+Choose **Fork** on the skill page, run `skill-studio fork NAME`, or call the MCP tool `fork` with `{"skill":"NAME"}`. Use the Activity event, `skill-studio restore --event-id ID` or MCP `restore_event` to undo it.
+
+## Driving it with control-skill-studio
+
+Install one skill from the Git fixture and edit its shared copy. Fork it. Check its original owner no longer supplies it, the shared folder still contains the edit and the saved upstream tree contains the original. Undo. Check the installer manages it again, local changes survive, and other skills are untouched. Repeat with a skill from a dotagents wildcard.
+
+## Gotchas
+
+Fork requires a global shared skill installed from Git. Keep the returned event ID to undo it through the same surface.

@@ -214,14 +214,6 @@ impl SkillRefreshState {
             update_check_path: PathBuf::new(),
         }
     }
-
-    pub(crate) fn fixture_with_paths(snapshot: SkillSnapshot, paths: BuildPaths<'_>) -> Self {
-        Self {
-            cache_path: paths.cache_path.to_path_buf(),
-            update_check_path: paths.update_check_path.to_path_buf(),
-            ..Self::fixture(snapshot)
-        }
-    }
 }
 
 /// The (UTC date, hour) `now` falls in, used to detect an hour boundary

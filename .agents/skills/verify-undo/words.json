@@ -35,6 +35,8 @@
     "RecoveryEnds": "The recovery pass ends.",
     "CoreOpensSwapPlan": "The core records the folder swap in a journal plan.",
     "CoreWritesAtOnce": "The core puts the files back in one operation.",
+    "CoreOwnerChangesFolder": "The original installer changes the skill folder or its agent links before the archived files are put back.",
+    "CoreRestoresAgentLinks": "The core puts the skill's original agent links back.",
     "CoreStartsWrite": "The core starts to write: the files are half way.",
     "CoreEndsWrite": "The core finishes the write.",
     "DesktopWritesAtOnce": "The desktop puts the files back in one operation.",
