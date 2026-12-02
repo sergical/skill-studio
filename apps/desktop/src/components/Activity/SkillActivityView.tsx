@@ -73,6 +73,7 @@ export function SkillActivityView({
     return (
       <PageShell title="Activity" refreshing={usageRefreshing}>
         <div className="flex flex-col gap-8">
+          <ActivityScope />
           {!usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
               {lens.agents.length > 0
@@ -106,6 +107,7 @@ export function SkillActivityView({
         className={`@container flex flex-col gap-8 ${usageRefreshing ? "opacity-50" : ""}`}
         aria-busy={usageRefreshing}
       >
+        <ActivityScope />
         {/* One column: calendar, skills, then sources, so a picked day opens right under the
             calendar. Two columns: calendar over sources on the left; the skills or the day span
             both rows on the right, and the `1fr` row takes any extra height. */}
@@ -144,5 +146,16 @@ export function SkillActivityView({
         <SkillHistorySection />
       </div>
     </PageShell>
+  );
+}
+
+/** What Activity reads, beside every result, so a user who has used only
+ * skills an MCP server serves knows why they are missing. */
+function ActivityScope() {
+  return (
+    <p className="m-0 text-small text-text-tertiary">
+      From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the skills
+      they serve.
+    </p>
   );
 }

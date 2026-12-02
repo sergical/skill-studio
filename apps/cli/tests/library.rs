@@ -156,7 +156,9 @@ fn library_matches_usage_scan_and_mcp() {
         "{}",
         String::from_utf8_lossy(&text.stderr)
     );
-    assert!(String::from_utf8_lossy(&text.stdout).starts_with("Skills: 40 skills, 1 used;"));
+    assert!(String::from_utf8_lossy(&text.stdout)
+        .lines()
+        .any(|line| line.starts_with("Skills: 40 skills, 1 used;")));
     eprintln!(
         "40-skill fixture: JSON data={} bytes; JSON envelope={} bytes; text={} bytes",
         data.to_string().len(),

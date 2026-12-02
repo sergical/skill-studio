@@ -419,8 +419,9 @@ pub struct RecoveryReport {
     pub completed: Vec<EventId>,
 }
 
-/// Flips every `pending` row to `interrupted`, and releases the revert
-/// claim every interrupted restore row still holds on its target.
+/// Flips every `pending` row to `interrupted`, and releases every revert
+/// claim that no finished restore holds, so a change is marked undone only
+/// when an undo of it finished.
 ///
 /// Ports the desktop's `reconcile_at_startup`
 /// (`apps/desktop/src-tauri/src/skills/event_store.rs`) byte-for-byte in
@@ -459,10 +460,11 @@ pub fn recover_interrupted(
 }
 
 /// A restore claims its target before it mutates. A restore that never
-/// finished would otherwise leave its target shown as reverted, with no way
-/// to restore it again. The release clears only a claim this row holds, and
-/// a retry's drift check guards the files. The desktop resumes restores of
-/// `make_independent_copy` itself, so their claims stay.
+/// finished, failed, or was never recorded would otherwise leave its target
+/// shown as reverted, with no way to restore it again. The release clears
+/// only the claim this id holds, and a retry's drift check guards the files.
+/// The desktop resumes restores of `make_independent_copy` itself, so their
+/// claims stay.
 fn release_restore_claim(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,

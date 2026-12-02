@@ -28,7 +28,8 @@ on a persistent stdio connection. History uses an empty history folder.
 Peak RSS is measured for each CLI command with the OS `time` tool. It is
 process RSS, not combined desktop or webview memory. Desktop payload bytes
 come from serializing `Some(SkillSnapshot)` from the real snapshot builder.
-They do not measure paint time or UI responsiveness. Paths in generated homes
+They do not measure paint time or UI responsiveness; `perf:ui` does (see
+Desktop UI below). Paths in generated homes
 can change payload sizes by a few bytes between runs.
 
 The CI job uploads JSON and Markdown. It has no duration assertion and cannot
@@ -101,3 +102,177 @@ Measured on 2026-11-19, Apple M3 Max, debug builds, idle machine, 5 runs,
 medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 `pack update` 8.4 s (5 calls); with #690, 5.5 s (1 call) and 2.7 s (1 call).
 `park` and `unpark` take 0.45 s and 0.12 s and run no `npx`.
+
+## Cleanup flows
+
+`tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
+Remove, Turn off for one agent (check and confirm), Split, Fix on a header
+with an unquoted `: `, and Set invocation (check and set). Each step that
+changes files except Fix is followed by its Undo (`restore` in the CLI,
+`restore_event` in MCP), and the Undo is measured as its own step. The run
+stops if Fix repairs nothing. It drives the built
+CLI and one `skill-studio mcp` process per run (kept open, as an agent keeps
+it), with the real `npx skills@1.8.1` and the local pack, `npx` wrapper and
+clean environment of `tools/perf-writes.py`. Each run uses a new temporary
+home with 388 skills: 378 hand-made filler skills (240 in `.agents/skills`,
+90 in `.claude/skills`, 48 in `.codex/skills`), 2 with broken YAML for Fix,
+and 8 pack skills added with `pack add` and tracked. 378 is the middle
+fixture of `perf:baseline`, between a new user's 20 skills and the owner's
+529, and large enough that the scan each command runs shows in its time. The
+CLI steps use 4 pack skills and the MCP steps the other 4.
+
+For each step it records:
+
+- **Deterministic metrics**, the same on every run: `npx` calls (the
+  wrapper's log), journal events written (rows added to the home's
+  `events.sqlite3`), and answer bytes. Answer bytes are the CLI's raw `--json`
+  stdout, and for MCP the whole `tools/call` response line the server writes
+  (without its newline). Before counting, the temp home path (also
+  percent-encoded, as in deployment ids) becomes `/Users/someone`, the pack
+  URL gets port 65535, and timestamps become one fixed time, so the size does
+  not depend on the temp path, the server port or the clock; the run stops if
+  an answer still names the temp folder. Ids keep their real, fixed width.
+  Request ids start at 100, so they add the same bytes to every answer. Answer bytes are the token proxy: the summary shows bytes / 4 next
+  to them, labelled as an estimate.
+- **Timings**: wall time per step, median and p95 over the runs (`--runs`,
+  default 5). They include process start for the CLI, not for MCP.
+
+Run it from the repository root:
+
+```bash
+cargo build --workspace --all-features --bins
+python3 tools/perf-flows.py --cli target/debug/skill-studio --label "$(git rev-parse --short HEAD)" --check
+```
+
+It writes `target/perf-flows/flows.json` and `flows.md` (`--out` moves
+them). A run of 5 takes about 3 minutes on an Apple M3 Max with debug builds.
+
+- `--check` exits 1 when any deterministic metric is higher than
+  [`flows-baseline.json`](flows-baseline.json), and names the metric, the old
+  and the new value. It also fails when a baseline metric was not measured
+  (a step renamed or dropped). A metric the baseline lacks is listed and not
+  checked. A lower value passes; update the baseline to keep the gain.
+- `--compare <earlier flows.json>` prints each step's median and p95 before
+  and now, with the change. Timings never fail a run: they move with machine load (the
+  committed baseline's run had a load average near 100 from other builds).
+- `--from-results <flows.json>` checks or compares a saved result without
+  measuring again.
+- `--update-baseline` rewrites `flows-baseline.json` from this run (not
+  together with `--check`). Do it
+  only in a PR that says why each metric went up (a new field an agent needs,
+  one more journal event an Undo needs). A metric that went down may be
+  updated without a reason. When a step is added, its metrics join the
+  baseline the same way.
+
+When runs disagree on a deterministic metric, the result keeps the highest
+value and lists every value under `varies`; the Markdown summary names them.
+Find the cause before updating the baseline.
+
+## Desktop UI
+
+`pnpm --filter skill-studio run perf:ui` times the main interactions of the
+desktop app on the dev harness, in WebKit (the engine of the Tauri window on
+macOS) and Chromium:
+
+| Interaction        | From                              | To (first painted frame that shows it)    |
+| ------------------ | --------------------------------- | ----------------------------------------- |
+| `app-open`         | navigation start                  | Home's "Your skills at a glance"          |
+| `skills-open`      | click Skills in the sidebar       | the Skills heading and a skill row        |
+| `skills-search`    | press `v` in empty Filter skills  | the list with its new, shorter row count  |
+| `row-fix`          | click Fix on a Skills row         | the "Fixed" toast                         |
+| `selection-park`   | click Park 5 in the selection bar | all 5 rows show Parked                    |
+| `activity-undo`    | click Restore in Activity         | the "Restored" toast, and no Restore left |
+| `skill-page-open`  | click a skill row                 | the skill page title                      |
+| `packs-open`       | click Packs in the sidebar        | the `getsentry/skills` pack row           |
+| `pack-update-plan` | click Update on that pack         | the plan's "N to update" count            |
+
+The app opens as a returning user (`?returning=1`, a saved agent choice), so
+`app-open` is one interval from navigation start to Home, with no first-run
+screen in it.
+
+`skills-search` times one keystroke on the full list: `v` cuts the 372 rows
+to 64 skills. The first key a user types is the one that redraws the most. A
+whole name typed by Playwright would mostly time Playwright's own pace, about
+13 ms a key.
+
+How it times. Playwright's own waits poll at 100 to 1,000 ms steps, too
+coarse for a click. A probe in the page (`apps/desktop/e2e/perf/ui-probe.ts`)
+checks the outcome on every animation frame, from the timestamp of the
+trusted pointer, key or input event to the frame that paints the outcome.
+Then the run checks the same outcome with the role and name locators the e2e
+specs use, and fails if the two find different elements. A toast fades in
+from opacity 0, so it counts only once it is painted. Before each action the
+run waits until the page had no long frame for 300 ms; a sample that started
+on a busy page after 5 s of waiting is counted and named in the summary. Each
+interaction also records:
+
+- **Long tasks**: tasks of 50 ms or more that overlap it, from the Long Tasks
+  API, as a count and a total. Chromium has the API; WebKit does not, so its
+  long-task columns read `n/a`.
+- **Long frames**: gaps of 50 ms or more between animation frames, and the
+  longest gap. Both browsers have these.
+
+The data is fixed: the default harness estate padded to 378 skills (`?n=378`),
+the middle size `perf:baseline` uses. It keeps every fixture skill that the
+interactions need: a broken frontmatter for Fix, outdated skills and packs for
+the update plan, and `code-review` to remove and restore. The largest persona,
+`hoarder` (250 skills), keeps only healthy skills, so it has nothing to fix or
+update.
+
+Each flow runs on a new page in a new browser context, one at a time. The
+first run of each flow is a warm-up and is not counted; then `--runs` runs
+(default 5) are. The summary gives the median and the nearest-rank p95 (with
+fewer than 20 runs, the slowest run). The app is a development build served
+as files, as the Tauri window loads it; the harness needs a development
+build, so React runs its development build too. Compare one run with another,
+not with the packaged app.
+
+```bash
+# Run (about 1.5 minutes for 5 runs in both browsers); writes
+# apps/desktop/perf-results/ui-timing.json and ui-timing.md
+pnpm --filter skill-studio run perf:ui
+
+# One browser, more runs, a named file, and the change from an earlier file
+pnpm --filter skill-studio run perf:ui --project webkit --runs 10 \
+  --out perf-results/after.json --check perf-results/before.json
+
+# Compare two files without running
+pnpm --filter skill-studio run perf:ui --compare before.json after.json
+```
+
+Paths are relative to `apps/desktop`. Keep results in `perf-results/`
+(ignored by git): every Playwright run empties `test-results/`. `--check`
+reads the earlier file before the run and refuses the file the run writes.
+The run builds the app into
+`test-results/perf-ui/dist` and serves it on port 1450 (`PERF_UI_PORT`), and
+stops the server when it ends. It is its own Playwright config
+(`apps/desktop/playwright.perf.config.ts`), so `test:e2e` does not run it.
+
+`--check` and `--compare` print the change in median and p95 per interaction.
+They never fail on a time until two weeks of data show the noise. The exit
+code is Playwright's: it fails only when an interaction never reached its
+outcome. A long-task count is marked ▲ when its median rose above every
+earlier run's count. In 10 runs on an Apple M3 Max (2026-12-01, load average
+7 to 11), Chromium gave each interaction the same long-task count in every
+run: 1 for `app-open`, `skills-open`, `skills-search` and `selection-park`,
+0 for the rest. That holds for one machine only: on a slower CI runner, Fix's
+45 to 53 ms would put a 30 to 40 ms task over 50 ms. So the count does not
+fail the check either, until runs on the CI runner show it holds there too.
+
+## In CI
+
+`.github/workflows/cost.yml` runs on every pull request, every push to main,
+and Mondays:
+
+- **`flows`** runs `tools/perf-flows.py --runs 3` on the CLI and MCP server
+  and fails when an `npx` call count, journal event count or answer size is
+  above `docs/perf/flows-baseline.json`. A PR that raises one on purpose runs
+  `--update-baseline` and says why. It is a required check.
+- **`ui`** runs `perf:ui` on the dev harness and uploads the result.
+- **`compare`** (pull requests) prints both runs' timings against the latest
+  main run. It never fails: timings are reported until a threshold is chosen
+  from two weeks of main runs ([#826](https://github.com/sergical/skill-studio/issues/826)).
+- **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
+  the previous Monday's run and comments on the open issue labelled
+  `cost-report`: every cost that rose, and a pick to make cheaper next.
+  `tools/cost-earlier-results.sh` finds the earlier run's results.

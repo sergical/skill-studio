@@ -136,6 +136,8 @@ enum Command {
         json: bool,
     },
     /// List every skill installed for your agents.
+    ///
+    /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
         /// Only show skills from this owner/repo, plugin@marketplace, or manual.
         #[arg(long)]
@@ -193,6 +195,8 @@ enum Command {
         action: ReviewCommand,
     },
     /// Show library skills, their sources, uses, invocation modes and agent copies.
+    ///
+    /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Library {
         /// Include skills outside ~/.agents/skills.
         #[arg(long)]
@@ -248,6 +252,8 @@ enum Command {
     /// Show which skills your agents used in the last 30 days, and which they did not.
     ///
     /// Uses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count.
+    ///
+    /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Usage {
         /// Keep uses from this agent id only.
         #[arg(long, value_name = "AGENT")]
@@ -509,6 +515,8 @@ enum Command {
     },
     /// Show which skills each agent lists for the model with a description,
     /// with a name only, or not at all. This writes nothing.
+    ///
+    /// Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
     Listing {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -553,6 +561,8 @@ enum Command {
         json: bool,
     },
     /// Check skill state and model listing budgets. This writes nothing.
+    ///
+    /// Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
     Doctor {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -2561,13 +2571,14 @@ fn run_usage(
         started,
     )];
     let scan_start = clock.monotonic();
+    let now = chrono::Utc::now();
     let result = filter
-        .check_window(days, chrono::Utc::now())
+        .checked_window(days, now)
         .map_err(|message| {
             skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
         })
-        .and_then(|()| ops::scan_for_usage(&rt, &ctx))
-        .map(|inventory| {
+        .and_then(|filter| ops::scan_for_usage(&rt, &ctx).map(|inventory| (filter, inventory)))
+        .map(|(filter, inventory)| {
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "installed_scan",
@@ -2587,13 +2598,8 @@ fn run_usage(
             ));
             let step_start = clock.monotonic();
             usage.set_codex_home(rt.scope.codex_home.clone());
-            let report = usage.report_filtered(
-                &rt.scope.home.canonical,
-                &inventory,
-                days,
-                chrono::Utc::now(),
-                filter,
-            );
+            let report =
+                usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter);
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "history_refresh_and_tally",

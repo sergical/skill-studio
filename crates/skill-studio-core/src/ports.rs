@@ -709,10 +709,11 @@ pub trait HistoryOpener: Send + Sync {
     ) -> Result<Option<Box<dyn HistoryStore>>, CoreError>;
 }
 
-/// A target's revert claim held by a restore row that never finished.
+/// A target's revert claim that no finished restore holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldRestoreClaim {
-    /// The unfinished restore row that holds the claim.
+    /// The id in the target's `reverted_by`: a restore row that did not
+    /// finish, or an id that names no row.
     pub restore: EventId,
     /// The row the restore was undoing.
     pub target: EventId,
@@ -799,10 +800,13 @@ pub trait HistoryStore: Send {
     ) -> Result<bool, CoreError>;
     /// Rows still `pending`; only a crash leaves one behind.
     fn pending(&self) -> Result<Vec<EventRecord>, CoreError>;
-    /// Claims that `pending` or `interrupted` restore rows still hold on
-    /// their targets, oldest restore first. An older build or the desktop
-    /// startup pass can leave one behind. Reads only the ids and the target
-    /// kind, so a row whose other columns an older build wrote still lists.
+    /// Marks that no finished undo holds: the row named in `reverted_by`
+    /// does not exist, or it is a `restore` row that is not `done`. A crash,
+    /// an older desktop build that claimed before it recorded, or a release
+    /// that failed before `finish(Failed)` can leave one behind. A mark held
+    /// by any other kind of row, such as an `unpark` on its park row, is not
+    /// listed. Reads only the ids and the target kind, so a row whose other
+    /// columns an older build wrote still lists.
     fn held_restore_claims(&self) -> Result<Vec<HeldRestoreClaim>, CoreError>;
     /// Reads back the manifest a prior [`Self::backup_paths`] call wrote for
     /// `backup_dir` (an [`EventRecord::backup_dir`] value). A restore uses

@@ -41,13 +41,21 @@ This is how Skill Studio 0.4.1 behaves. Each requirement applies to the task in 
 
 Session and usage data is local and covers the last 30 days. A disabled discovery source is skipped. Usage reports can mark unreadable or skipped history as partial, while an absent history directory can simply produce no activity. A zero count is limited to the history Skill Studio can read. [Usage report](../crates/skill-studio-host/src/usage_report.rs#L65), [history observations](../crates/skill-studio-host/src/skill_uses.rs#L1360), [session window and readers](../crates/skill-studio-core/src/skill_sessions.rs#L295).
 
+## What the counts cover
+
+Skill Studio does not ask MCP servers for the skills they serve ([MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)). Each report says what it reads instead:
+
+- The inventory (Skills, `scan`, `library`) reads skill folders on this Mac. A skill that only a server serves is not in it.
+- The use counts read agent sessions recorded on this Mac. `usage` and `skill_usage` count only skills in those folders. Activity also keeps uses of skills whose folder is gone.
+- The skill list estimate (Agents › What it sees, `listing`, `doctor`) reads skill folders and recorded sessions. A recorded session can add entries without a folder, such as bundled skills or MCP prompts it saw. An agent that loads served skills can list more than the estimate says. [#770](https://github.com/sergical/skill-studio/issues/770)
+
 ## macOS open-file limit
 
 A Finder-launched app can inherit a soft limit of 256 open files. On the Mac where 0.4.1 was checked, `launchctl limit maxfiles` printed `256 unlimited`. With 438 skills, the shipped app logged six “Too many open files” errors in `~/Library/Application Support/com.skillstudio.app/timing.jsonl` across Model listing, Sessions and Packs. A separate fix is in progress. [Desktop command timing log](../apps/desktop/src-tauri/src/timing_log.rs), [machine requirements issue](https://github.com/sergical/skill-studio/issues/760).
 
 ## Gaps
 
-1. First run detects agents and asks about telemetry. Users can reach install, packs, and updates without a check that Node and `npx` actually run, Git works, or `gh` is signed in and can reach GitHub. The desktop checks for `gh` separately from its usual tool lookup, so seeing it in a terminal is not always enough. [First-run screen](../apps/desktop/src/components/FirstRun/FirstRunScreen.tsx#L85), [Node preflight](../crates/skill-studio-core/src/install_tools.rs#L26), [GitHub CLI lookup](../apps/desktop/src-tauri/src/skills/skill_update_check.rs#L883).
+1. Fixed by [#760](https://github.com/sergical/skill-studio/issues/760): the first-run screen checks Node.js 18 or later with `npx`, Git, a signed-in `gh`, and network access to npm and GitHub through the desktop's login-shell tool lookup, and gives the fix for each one that is missing. `doctor` on the CLI and MCP reports the same list. [Requirement check](../crates/skill-studio-core/src/requirements.rs), [first-run screen](../apps/desktop/src/components/FirstRun/FirstRunScreen.tsx).
 2. The background skill-update status gives a generic message when `gh` is missing. Fork and GitHub Copy say “Run Check for updates first,” which leaves the real dependency unstated. Cached badges can outlive a working check. [Home status](../apps/desktop/src/components/Home/useUpdateCheck.ts#L47), [Copy lookup](../apps/desktop/src-tauri/src/skills/skill_install.rs#L637), [cached badges](../apps/desktop/src-tauri/src/skills/skill_update_check.rs#L1500).
 3. The Finder launch can exhaust open files with an ordinary large collection. The app has no startup check for that limit, and individual watch failures only appear in logs. [Refresh startup](../apps/desktop/src-tauri/src/skills/skill_refresh.rs#L1350), [watch errors](../apps/desktop/src-tauri/src/skills/skill_refresh.rs#L1824).
 4. The npm launcher tells users to reinstall globally if the matching binary is missing. A client configured to use `npx` can still reuse the broken cached entry and show only a failed connection. [Launcher error](../packages/npm/skill-studio/bin/skill-studio.js#L13), [release startup failure](https://github.com/sergical/skill-studio/issues/759).

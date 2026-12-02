@@ -401,7 +401,7 @@ fn doctor_checks_links_against_every_scope_or_mislabels_a_valid_development_link
             builder = builder.file(&format!("{target}/SKILL.md"), &skill_md("dev-skill"));
         }
         let rt = runtime_with_projects(Arc::new(builder.build_fs()), vec!["/selected".into()]);
-        let report = ops::doctor(&rt, &ctx(), &DoctorRequest {}).unwrap();
+        let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
         let links: Vec<_> = report
             .violations
             .iter()
@@ -454,7 +454,7 @@ fn doctor_reports_a_corrupt_journal_or_calls_unreadable_plans_empty() {
         journal.all().is_err(),
         "fixture must contain an unreadable plan"
     );
-    let report = ops::doctor(&rt, &ctx(), &DoctorRequest {}).unwrap();
+    let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
     assert!(
         report
             .violations
@@ -511,7 +511,7 @@ fn doctor_warns_for_old_unreferenced_entries_and_preserves_active_parked_and_for
     let fs: Arc<dyn ScopeFs> = Arc::new(builder.build_fs());
     let mut rt = runtime(fs.clone());
     rt.ports.clock = clock;
-    let report = ops::doctor(&rt, &ctx(), &DoctorRequest {}).unwrap();
+    let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
     let old_paths: std::collections::BTreeSet<_> = report
         .violations
         .iter()
@@ -588,7 +588,7 @@ fn doctor_checks_every_harness_and_the_shared_root_without_warning_on_healthy_sk
         .map(|skill| skill.name.0.clone())
         .collect();
     assert_eq!(found, expected);
-    let report = ops::doctor(&rt, &ctx(), &DoctorRequest {}).unwrap();
+    let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
     assert!(report.violations.is_empty(), "{report:?}");
     assert_eq!(report.checked as usize, expected.len());
 }
@@ -612,7 +612,7 @@ fn doctor_warns_for_old_trash_in_a_selected_project_or_checks_only_the_home() {
     );
     let mut rt = runtime_with_projects(fs.clone(), vec!["/projects/work".into()]);
     rt.ports.clock = clock;
-    let report = ops::doctor(&rt, &ctx(), &DoctorRequest {}).unwrap();
+    let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
     assert!(
         report
             .violations
