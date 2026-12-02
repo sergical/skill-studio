@@ -644,7 +644,7 @@ struct RecordedListing {
 }
 
 impl RecordedListing {
-    fn from_home(&self, rt: &Runtime) -> bool {
+    fn was_recorded_at_home(&self, rt: &Runtime) -> bool {
         let home = &rt.scope.home;
         if let Some(cwd) = &self.cwd {
             return cwd == &home.lexical || cwd == &home.canonical;
@@ -966,10 +966,10 @@ fn claude_entries(
     let recording_scope = recorded.and_then(|r| r.project_scope(rt));
     let unknown_project = matches!(scope, RootScope::Global)
         && recording_scope.is_none()
-        && recorded.is_some_and(|r| !r.from_home(rt));
+        && recorded.is_some_and(|r| !r.was_recorded_at_home(rt));
     let home_names: BTreeSet<&str> = history
         .iter()
-        .filter(|r| unknown_project && r.from_home(rt))
+        .filter(|r| unknown_project && r.was_recorded_at_home(rt))
         .flat_map(|r| r.lines.iter().map(|(name, _, _)| name.as_str()))
         .collect();
     let mut unclassified_count = 0;
