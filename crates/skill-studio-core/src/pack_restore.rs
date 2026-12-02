@@ -53,7 +53,10 @@ impl LockedSkill {
 
     /// Whether an explicit package declaration already has this source and pin.
     pub fn is_declared_by(&self, package: &str, source: &str, pin: Option<&str>) -> bool {
-        self.via.as_deref() == Some(package) && self.source == source && self.pin.as_deref() == pin
+        self.via.as_deref() == Some(package)
+            && self.pin.as_deref() == pin
+            && crate::pack::source_identity(crate::pack::PackKind::SkillsSh, &self.source)
+                == crate::pack::source_identity(crate::pack::PackKind::SkillsSh, source)
     }
 }
 

@@ -55,9 +55,15 @@ fn read_package(
 
 type LockEntries = BTreeMap<String, LockedSkill>;
 
-/// Only skip the owner when every explicitly named skill already has its lock row.
-/// Package references, shorthand sources and open-ended selections go to the owner.
-fn declarations_locked(package: &str, manifest: &serde_json::Value, lock: &LockEntries) -> bool {
+/// The owner treats an open selection as installed once a matching locked skill
+/// exists in the project. Named selections can be restored directly from their pins.
+fn declarations_locked(
+    rt: &Runtime,
+    project: &Path,
+    package: &str,
+    manifest: &serde_json::Value,
+    lock: &LockEntries,
+) -> bool {
     let Some(field) = manifest.get("skills") else {
         return true;
     };
@@ -65,19 +71,43 @@ fn declarations_locked(package: &str, manifest: &serde_json::Value, lock: &LockE
         return false;
     };
     entries.iter().all(|spec| {
-        let Some(source) = spec["source"].as_str() else {
+        let Some(source) = spec.as_str().or_else(|| spec["source"].as_str()) else {
             return false;
         };
-        let Some(names) = spec["skills"].as_array() else {
+        if source.starts_with("npm:") {
             return false;
+        }
+        let (source, embedded_pin) = source
+            .split_once('#')
+            .map_or((source, None), |(s, r)| (s, Some(r)));
+        let explicit_pin = spec.get("ref").and_then(serde_json::Value::as_str);
+        if embedded_pin.is_some() && explicit_pin.is_some() {
+            return false;
+        }
+        let matches = |entry: &LockedSkill| {
+            entry.is_declared_by(package, source, explicit_pin.or(embedded_pin))
         };
-        let pin = spec.get("ref").and_then(serde_json::Value::as_str);
-        !names.is_empty()
-            && names.iter().all(|name| {
-                name.as_str()
-                    .and_then(|name| lock.get(name))
-                    .is_some_and(|row| row.is_declared_by(package, source, pin))
-            })
+        if let Some(names) = spec.get("skills") {
+            let Some(names) = names.as_array() else {
+                return false;
+            };
+            if !names.is_empty() {
+                return names.iter().all(|name| {
+                    name.as_str()
+                        .and_then(|name| lock.get(name))
+                        .is_some_and(matches)
+                });
+            }
+        }
+        lock.iter().any(|(name, entry)| {
+            matches(entry)
+                && skill_studio_core::frontmatter::is_valid_skill_name(name)
+                && rt
+                    .ports
+                    .fs
+                    .canonicalize(&project.join(".agents/skills").join(name))
+                    .is_ok_and(|path| rt.scope.contains(&path))
+        })
     })
 }
 
@@ -138,7 +168,7 @@ fn dependency_entries(
     }
     // Ordinary JS projects need no installer. Only recognize the owner's entry
     // points here; the owner itself resolves every skill name, hash and pin.
-    let mut needs_discovery = !declarations_locked(".", &package, lock);
+    let mut needs_discovery = !declarations_locked(rt, project, ".", &package, lock);
     for name in dependencies {
         if name.contains('\\') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Err(CoreError::new(
@@ -153,7 +183,7 @@ fn dependency_entries(
                 continue;
             };
             let version = manifest.get("version").and_then(serde_json::Value::as_str);
-            needs_discovery |= !declarations_locked(name, &manifest, lock)
+            needs_discovery |= !declarations_locked(rt, project, name, &manifest, lock)
                 || !bundled_files_locked(rt, &dir, name, version, lock)?;
             break;
         }
