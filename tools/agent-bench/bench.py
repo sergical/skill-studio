@@ -640,7 +640,7 @@ def job_rows(records: list[dict]) -> list[dict]:
             "job": job, "harness": harness, "model": model, "label": runs[0]["label"], "method": method,
             "runs": len(runs), "scored": len(valid), "errors": sum(1 for r in runs if r["error"]),
             "fixture_changed": sum(1 for r in runs if not r["fixture_intact"]),
-            "success": sum(1 for r in runs if r["success"]),
+            "success": sum(1 for r in runs if r["success"] and not r["error"] and r["fixture_intact"]),
             "calls": median("tool_calls"), "studio_calls": median("studio_calls"), "wrong_calls": median("wrong_calls"),
             "tokens_in": median("tokens_in"), "tokens_out": median("tokens_out"),
             "tool_result_bytes": median("tool_result_bytes"), "duration_s": median("duration_s"), "cost_usd": median("cost_usd"),
@@ -682,13 +682,16 @@ def rescore(records: list[dict], args) -> None:
         r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()), args.skill_studio)
         result = jobs.score(r["job"], truth, home, r["answer"])
         r["score"], r["success"] = result, result["success"] and r["fixture_intact"] and not r["error"]
-    args.out.write_text("".join(json.dumps(r) + "\n" for r in records))
+
 
 
 def cmd_jobs_report(args) -> None:
-    attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
+    everything = load_jsonl(args.out)
+    attempts = [r for r in everything if r.get("seed", jobs.realistic_home.SEED) == args.seed]
     if args.rescore:
+        # Records of other seeds are written back untouched.
         rescore(attempts, args)
+        args.out.write_text("".join(json.dumps(r) + "\n" for r in everything))
     records = list({r["id"]: r for r in attempts}.values())
     rows = job_rows(records)
     summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,

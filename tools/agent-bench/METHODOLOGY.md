@@ -361,13 +361,13 @@ the read-only home and the hash check of the questions.
 
 ### Jobs
 
-| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                   |
-| ---------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files. |
-| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                     |
-| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, its other header lines and its body are unchanged, and every other skill has the same files.                                                              |
-| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                   |
-| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                     |
+| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                              |
+| ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files.            |
+| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                                |
+| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, it has one `description`, its other header lines and its body are unchanged, each of its copies and links is where it was, and every other skill has the same files. |
+| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                              |
+| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                                |
 
 "Sees" follows each agent's global folders in
 [the conventions](../../docs/agent-skill-conventions.md#discovery-paths):

@@ -100,17 +100,29 @@ class JobScorers(unittest.TestCase):
             fixed.write_text(text.replace("description: ", "description: |-\n  ", 1))
         after = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in broken}
         self.assertTrue(jobs.score_fix(self.start, self.end(), broken, after)["success"])
+        # A second description above the broken one is not a repair.
+        path.write_text(old.replace(f"description: {said}", f'description: "{said}"\ndescription: {said}'))
+        after[name] = path.read_text()
+        self.assertFalse(jobs.score_fix(self.start, self.end(), broken, after)["headers_valid"])
         # A header line other than the description must stay as it was.
+        path.write_text(old.replace(f"description: {said}", f"description: |-\n  {said}"))
         path.write_text(path.read_text().replace(f"name: {name}", "name: [", 1))
         after[name] = path.read_text()
         self.assertFalse(jobs.score_fix(self.start, self.end(), broken, after)["headers_valid"])
 
-    def test_a_write_job_fails_when_it_also_changed_another_skill(self):
-        project_skill = next((self.home / "src").glob("*/.claude/skills/*-conventions"))
-        shutil.rmtree(project_skill)
+    def test_a_fix_fails_when_it_also_changed_another_skill_or_dropped_a_link(self):
         broken = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in self.truth["broken"]}
-        result = jobs.score_fix(self.start, self.end(), broken, broken)
-        self.assertFalse(result["rest_unchanged"])
+        for name in broken:
+            path = self.home / ".agents/skills" / name / "SKILL.md"
+            path.write_text(broken[name].replace("description: ", "description: |-\n  ", 1))
+        after = {n: (self.home / ".agents/skills" / n / "SKILL.md").read_text() for n in broken}
+        self.assertTrue(jobs.score_fix(self.start, self.end(), broken, after)["success"])
+        linked = next(n for n in broken if (self.home / ".claude/skills" / n).is_symlink())
+        (self.home / ".claude/skills" / linked).unlink()
+        self.assertFalse(jobs.score_fix(self.start, self.end(), broken, after)["success"])
+        (self.home / ".claude/skills" / linked).symlink_to(Path("..", "..", ".agents", "skills", linked))
+        shutil.rmtree(next((self.home / "src").glob("*/.claude/skills/*-conventions")))
+        self.assertFalse(jobs.score_fix(self.start, self.end(), broken, after)["success"])
 
     def test_undo_passes_only_on_the_state_before_the_last_change(self):
         before = self.end()
@@ -147,11 +159,14 @@ class CallMetrics(unittest.TestCase):
 
     def test_codex_shell_commands_are_read_as_skill_studio_calls(self):
         lines = [{"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
-                                                     "command": "/bin/zsh -lc 'skill-studio park check-flags --json'",
-                                                     "aggregated_output": "{}"}}]
+                                                     "command": command, "aggregated_output": "{}"}}
+                 for command in ("/bin/zsh -lc 'skill-studio park check-flags --json'",
+                                 "/bin/zsh -lc 'skill-studio turn-off \"check-flags\" --agent codex --confirm'")]
         calls, size = jobs.codex_calls(lines, set())
-        self.assertEqual((calls[0]["tool"], calls[0]["targets"], calls[0]["writes"], size),
-                         ("cli:park", {"check-flags"}, True, 2))
+        self.assertEqual([(c["tool"], c["targets"], c["writes"]) for c in calls],
+                         [("cli:park", {"check-flags"}, True), ("cli:turn-off", {"check-flags"}, True)])
+        self.assertEqual(jobs.wrong_calls(calls), 1)
+        self.assertEqual(size, 4)
 
     def test_claude_stream_counts_cli_and_mcp_calls_and_result_bytes(self):
         lines = [

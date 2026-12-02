@@ -114,7 +114,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
         mcp = [(v, s) for v, s, _ in sizes if s.startswith("mcp.")]
         size, step = mcp[0] if mcp else sizes[0][:2]
         why = ("This is the first report, so its numbers are the baseline." if first else
-               f"No process call, journal event or answer size rose, and no timing rose past "
+               f"No process call, journal event or model-read size rose, and no timing rose past "
                f"+{NOISE_PCT}%.")
         connect = connect_bytes(det)
         if connect is not None and connect > size:

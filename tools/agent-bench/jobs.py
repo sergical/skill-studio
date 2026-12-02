@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shlex
 import subprocess
 from datetime import datetime
@@ -146,6 +145,9 @@ def description_of(text: str) -> str | None:
         return None
     end = 1 + [l.strip() for l in lines[1:]].index("---")
     header = lines[1:end]
+    # A second `description` key is not valid YAML.
+    if sum(1 for line in header if line.startswith("description:")) != 1:
+        return None
     for i, line in enumerate(header):
         if not line.startswith("description:"):
             continue
@@ -300,7 +302,11 @@ def score_fix(start: dict, end: dict, broken_texts: dict[str, str], texts_after:
         want = old.split("description: ", 1)[1].split("\n", 1)[0]
         repaired.append(new is not None and description_of(new) == want and body_of(new) == body_of(old)
                         and header_without_description(new) == header_without_description(old))
-    return finish({"headers_valid": all(repaired),
+    def places(snap):
+        # Each copy and link of a repaired skill keeps its place and kind; only its bytes change.
+        return {k: v.rpartition(":")[0] for k, v in snap["entries"].items() if name_of(k) in broken_texts}
+
+    return finish({"headers_valid": all(repaired), "copies_kept": places(start) == places(end),
                    "rest_unchanged": rest_unchanged(start, end, set(broken_texts)) and end["parked"] == start["parked"],
                    "repaired": sum(repaired)})
 
@@ -350,8 +356,22 @@ def score(job: str, truth: dict, home: Path, answer: dict | None) -> dict:
 # only with --confirm or a policy flag.
 CLI_WRITES = {"park", "unpark", "remove", "restore", "split", "fix", "add", "update", "pack", "review", "recovery"}
 TARGET_KEYS = ("skill", "skills", "name", "names", "deployment_id", "deployment_ids", "event_id", "id")
-# Codex runs shell commands as `/bin/zsh -lc '<command>'`, so a quote can come first.
-SKILL_STUDIO_CMD = re.compile(r"(?:^|[\s;&|(/'\"])skill-studio\s+([^;&|\n'\"]*)")
+SHELLS = ("sh", "bash", "zsh")
+
+
+def shell_words(command: str) -> list[str]:
+    """The words of a shell command, with `&&`, `|`, `;` and the like as
+    words of their own. Codex runs each command as `/bin/zsh -lc '<command>'`:
+    the command inside is the one that counts."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        words = command.split()
+    if len(words) >= 3 and words[0].rpartition("/")[2] in SHELLS and words[1] in ("-c", "-lc", "-lic"):
+        return shell_words(words[2])
+    return words
 
 
 def call_targets(arguments: dict) -> set[str]:
@@ -367,13 +387,13 @@ def call_targets(arguments: dict) -> set[str]:
 def cli_call(command: str) -> tuple[str, set[str], bool] | None:
     """(subcommand, targets, writes) of the first `skill-studio` command in a
     shell command, or None when it runs none."""
-    match = SKILL_STUDIO_CMD.search(command)
-    if not match:
+    words = shell_words(command)
+    start = next((i for i, w in enumerate(words) if w.rpartition("/")[2] == "skill-studio"), None)
+    if start is None:
         return None
-    try:
-        words = shlex.split(match.group(1))
-    except ValueError:
-        words = match.group(1).split()
+    words = words[start + 1:]
+    end = next((i for i, w in enumerate(words) if w and set(w) <= set(";&|<>()")), len(words))
+    words = words[:end]
     if not words:
         return ("help", set(), False)
     sub, rest = words[0], words[1:]
