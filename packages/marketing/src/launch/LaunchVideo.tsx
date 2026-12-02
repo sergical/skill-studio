@@ -294,14 +294,14 @@ function PanelText({ at, children }: { at: number; children: ReactNode }) {
 }
 
 function RevealScene() {
-  // Local frame 0 is the drop. The logo holds two beats, then the three ways in.
+  // Local frame 0 is the drop. The logo holds 2.6 beats, then the three ways in.
   const frame = useCurrentFrame();
   const b = (n: number) => Math.round(n * G.beat);
   const end = b(SCENE.fix);
   const land = settle(frame, 0, 160);
-  const leave = settle(frame, b(2.2), 150);
-  const panels = b(2.5);
-  const lines = b(2.4);
+  const leave = settle(frame, b(2.6), 150);
+  const panels = b(2.9);
+  const lines = b(2.8);
   return (
     <AbsoluteFill>
       <div
