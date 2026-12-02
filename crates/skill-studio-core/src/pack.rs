@@ -101,6 +101,9 @@ pub struct PackSkill {
     pub edited: Option<bool>,
     /// Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
     pub behind: Option<bool>,
+    /// This local skill follows the pack through a three-way Pull.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forked: bool,
 }
 
 /// One source that ships installed skills.
@@ -174,11 +177,13 @@ fn install_command(
     }
     let names: BTreeSet<&str> = entries
         .iter()
+        .filter(|entry| !entry.forked)
         .map(|e| e.plugin_name.as_deref().unwrap_or(&e.name))
         .collect();
-    if names
-        .iter()
-        .any(|name| name.is_empty() || name.starts_with('-'))
+    if names.is_empty()
+        || names
+            .iter()
+            .any(|name| name.is_empty() || name.starts_with('-'))
     {
         return None;
     }
@@ -483,6 +488,7 @@ struct Entry {
     agents: Vec<String>,
     update_command: Option<String>,
     edited: Option<bool>,
+    forked: bool,
 }
 
 fn requested_remote(
@@ -514,6 +520,9 @@ pub(crate) fn build(
     for (scope, root) in selected_scopes(rt, project_path)? {
         ctx.checkpoint()?;
         let (global_lock, _) = ledger_entries(rt, &fs, &scope, root.as_deref(), &mut entries)?;
+        if scope == RootScope::Global {
+            local_forks(rt, &fs, &inventory, &mut entries)?;
+        }
         for entry in entries.iter_mut().filter(|e| e.scope == scope) {
             if entry.path.is_none() {
                 locate(rt, &inventory, entry);
@@ -789,6 +798,7 @@ fn ledger_entries(
             agents: Vec::new(),
             update_command: None,
             edited: None,
+            forked: false,
         });
     }
 
@@ -949,7 +959,85 @@ fn dotagents_entry(
         agents: Vec::new(),
         update_command: None,
         edited: None,
+        forked: false,
     }
+}
+
+/// A detached fork has no installer lock row. Its recorded source joins it
+/// to its original pack, while its saved base distinguishes local edits from updates.
+fn local_forks(
+    rt: &Runtime,
+    fs: &dyn ScopeFs,
+    inventory: &Inventory,
+    entries: &mut Vec<Entry>,
+) -> Result<(), CoreError> {
+    use crate::identity::LifecycleOwnerKind;
+    use crate::ops_fork::{ForkRecord, OriginTool};
+    let home = &rt.scope.home.lexical;
+    let candidates = inventory.skills.iter().filter(|skill| {
+        skill.deployments.iter().any(|d| {
+            d.owner_kind == LifecycleOwnerKind::Fork
+                && d.root.kind == RootKind::Universal
+                && d.root.scope == RootScope::Global
+        })
+    });
+    let mut candidates = candidates.peekable();
+    if candidates.peek().is_none() {
+        return Ok(());
+    }
+    let document = crate::ops_install::read_registry_document(fs, home)?;
+    let base_root = crate::scope::desktop_fork_storage_root(
+        home,
+        rt.scope
+            .data_root
+            .as_deref()
+            .unwrap_or(&rt.scope.history_root),
+    );
+    for skill in candidates {
+        let name = &skill.name.0;
+        let Some(value) = document.get("forks").and_then(|rows| rows.get(name)) else {
+            continue;
+        };
+        let Ok(fork) = serde_json::from_value::<ForkRecord>(value.clone()) else {
+            continue;
+        };
+        // A previous interrupted detach can leave its owner row. Protect it too.
+        entries.retain(|entry| {
+            entry.scope != RootScope::Global
+                || &entry.name != name
+                || entry.plugin_name.is_some()
+                || !matches!(entry.key.kind, PackKind::Dotagents | PackKind::SkillsSh)
+        });
+        let kind = match fork.origin_tool {
+            OriginTool::SkillsSh => PackKind::SkillsSh,
+            OriginTool::Dotagents => PackKind::Dotagents,
+        };
+        let git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let recorded_hash = fs
+            .canonicalize(&base_root.join(name).join("base"))
+            .ok()
+            .filter(|base| rt.scope.contains(base))
+            .and_then(|base| skills_cli_folder_hash(fs, &base).ok());
+        entries.push(Entry {
+            key: PackKey {
+                kind,
+                source: fork.origin_source,
+                ref_pin: fork.declared_ref,
+            },
+            git_url,
+            scope: RootScope::Global,
+            name: name.clone(),
+            plugin_name: None,
+            upstream_dir: Some(skill_dir(&fork.path)),
+            recorded_hash,
+            path: None,
+            agents: vec![],
+            update_command: None,
+            edited: None,
+            forked: true,
+        });
+    }
+    Ok(())
 }
 
 /// Fills the folder and agents of a ledger entry from the scan.
@@ -1014,6 +1102,7 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 agents: vec![agent.as_str().to_string()],
                 update_command,
                 edited: None,
+                forked: false,
             });
         }
     }
@@ -1102,6 +1191,7 @@ fn pack(
             path: entry.path,
             agents: entry.agents,
             edited: entry.edited,
+            forked: entry.forked,
             behind,
         });
     }

@@ -127,8 +127,7 @@ struct DotagentsPlan {
     lock: PathBuf,
     /// The folder holding `agents.toml` and `agents.lock`, before link resolution.
     dir: PathBuf,
-    /// Names of the non-wildcard `[[skills]]` entries, which `install`
-    /// refreshes along with the one being updated.
+    /// Named entries and locked wildcard members that the same install refreshes.
     declared: Vec<String>,
     /// Shared folders that a park or split deliberately removed.
     folders_to_keep_absent: Vec<PathBuf>,
@@ -142,8 +141,8 @@ struct DotagentsPlan {
     edited_config: Option<String>,
 }
 
-/// Reads `agents.toml`, checks it declares a `[[skills]]` entry named
-/// `req.skill`, and - when `req.ref_pin` is set - sets that entry's `ref`
+/// Reads the declarations that select `req.skill`. For a named entry,
+/// a request with `ref_pin` sets that entry's `ref`
 /// with `toml_edit`, so comments and formatting survive. Writes nothing:
 /// `update` calls this before `backup_paths`, so a refusal leaves no
 /// journal row.
@@ -185,37 +184,56 @@ fn plan_dotagents_update(
         )
         .at(&config)
     })?;
-    let declared: Vec<String> = doc
+    let mut declared: Vec<String> = doc
         .get("skills")
         .and_then(toml_edit::Item::as_array_of_tables)
         .into_iter()
         .flatten()
         .filter_map(|row| row.get("name").and_then(toml_edit::Item::as_str))
-        .filter(|name| *name != "*")
         .map(str::to_string)
         .collect();
-    let entry = doc
-        .get_mut("skills")
-        .and_then(toml_edit::Item::as_array_of_tables_mut)
-        .and_then(|rows| {
-            rows.iter_mut().find(|row| {
-                row.get("name").and_then(toml_edit::Item::as_str) == Some(req.skill.0.as_str())
+    if declared.iter().any(|name| name == "*") {
+        declared.retain(|name| name != "*");
+        let wildcard_skills = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?
+            .into_iter()
+            .filter(|row| row.supplied_by_wildcard && !row.has_manifest_row);
+        declared.extend(wildcard_skills.map(|row| row.name));
+    }
+    if !declared.contains(&req.skill.0) {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "{} has no [[skills]] entry for {}; dotagents install would not update it",
+                config.display(),
+                req.skill.0
+            ),
+        )
+        .at(&config));
+    }
+    let edited_config = if let Some(commit) = &req.ref_pin {
+        let entry = doc
+            .get_mut("skills")
+            .and_then(toml_edit::Item::as_array_of_tables_mut)
+            .and_then(|rows| {
+                rows.iter_mut().find(|row| {
+                    row.get("name").and_then(toml_edit::Item::as_str) == Some(req.skill.0.as_str())
+                })
             })
-        })
-        .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!(
-                    "{} has no [[skills]] entry named {}; dotagents install would not update it",
-                    config.display(),
-                    req.skill.0
-                ),
-            )
-            .at(&config)
-        })?;
-    let pinned = req.ref_pin.as_deref().map(|commit| {
-        entry["ref"] = toml_edit::value(commit);
-    });
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "A separate pin for {} needs a named dotagents declaration",
+                        req.skill.0
+                    ),
+                )
+                .at(&config)
+            })?;
+        entry["ref"] = toml_edit::value(commit.as_str());
+        Some(doc.to_string())
+    } else {
+        None
+    };
     Ok(DotagentsPlan {
         config,
         lock: crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?,
@@ -224,7 +242,7 @@ fn plan_dotagents_update(
         folders_to_keep_absent: Vec::new(),
         files_when_listed: read_dotagents_files(rt, &req.scope),
         original_config: text,
-        edited_config: pinned.map(|()| doc.to_string()),
+        edited_config,
     })
 }
 

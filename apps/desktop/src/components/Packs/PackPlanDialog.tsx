@@ -52,6 +52,7 @@ function title(intent: PackIntent): string {
 const PLANNED_WORD = {
   install: "to install",
   update: "to update",
+  pull_upstream: "to update",
   remove: "to remove",
   switch_source: "to switch",
 } satisfies Record<PackStep["action"], string>;
@@ -59,6 +60,7 @@ const PLANNED_WORD = {
 const DONE_WORD = {
   install: "installed",
   update: "updated",
+  pull_upstream: "updated",
   remove: "removed",
   switch_source: "switched",
 } satisfies Record<PackStep["action"], string>;
@@ -176,6 +178,14 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
         );
       })}
       {reason && <span className="text-small text-text-tertiary">{reason}</span>}
+      {steps[0].action === "pull_upstream" && state === "planned" && (
+        <span className="text-small text-text-secondary">Pull upstream into your local fork</span>
+      )}
+      {steps[0].conflicts?.length ? (
+        <span className="break-words text-small text-warning">
+          Resolve {steps[0].conflicts.join(", ")}
+        </span>
+      ) : null}
     </li>
   );
 }

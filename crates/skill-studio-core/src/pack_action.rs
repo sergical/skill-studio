@@ -109,6 +109,8 @@ pub enum PackStepAction {
     Update,
     /// Remove the skill.
     Remove,
+    /// Merge upstream changes into an editable local fork.
+    PullUpstream,
     /// Install the skill from another source over its current copy.
     SwitchSource,
 }
@@ -154,6 +156,10 @@ pub struct PackStep {
     pub action: PackStepAction,
     /// Where the step is.
     pub state: PackStepState,
+    /// Relative paths the local fork owner must resolve after pulling.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub conflicts: Vec<String>,
 }
 
 /// Result of `pack_add`, `pack_update`, and `pack_remove`.
@@ -218,6 +224,7 @@ pub fn pack_add(
                     skill.name.0 == name && skill.deployments.iter().any(|d| d.root.scope == scope)
                 });
                 PackStep {
+                    conflicts: Vec::new(),
                     source: req.source.clone(),
                     state: planned_or_skipped(
                         installed.then(|| "already installed here".to_string()),
@@ -289,8 +296,13 @@ fn pack_update_with_limit(
         }
         let mut steps = Vec::new();
         let mut methods = Vec::new();
+        let mut forks = Vec::new();
         for pack in &report.packs {
             for skill in &pack.skills {
+                if skill.forked {
+                    forks.push(step(pack, skill, PackStepAction::PullUpstream, None));
+                    continue;
+                }
                 let skip = match pack.kind {
                     PackKind::Plugin => Some(format!(
                         "a plugin; the agent updates it with {}",
@@ -316,15 +328,48 @@ fn pack_update_with_limit(
         }
         if bounded {
             crate::ops::check_batch_size(
-                steps.iter().filter(|step| step.state == PackStepState::Planned).count(),
+                steps.iter().filter(|step| step.state == PackStepState::Planned).count() + forks.len(),
             )?;
         }
         require_node_for(rt, &steps)?;
         if !req.dry_run {
             update_by_scope(rt, ctx, &mut steps, &methods);
+            for step in &mut forks {
+                pull_fork_step(rt, ctx, step);
+            }
         }
-        Ok(action_report(req.dry_run, PackStepAction::Update, steps))
+        steps.extend(forks);
+        let conflicts: usize = steps.iter().map(|step| step.conflicts.len()).sum();
+        let mut report = action_report(req.dry_run, PackStepAction::Update, steps);
+        if conflicts > 0 {
+            use std::fmt::Write as _;
+            let count = pack::plural(conflicts, "conflict");
+            let _ = write!(report.summary, " Resolve {count} in the local forks.");
+        }
+        Ok(report)
     })
+}
+
+fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
+    let request = crate::ops_fork::ForkRequest {
+        skill: SkillName(step.skill.clone()),
+        deployment_id: None,
+    };
+    let pull = ctx
+        .checkpoint()
+        .and_then(|()| crate::ops_fork::pull_upstream(rt, ctx, &request));
+    step.state = match pull {
+        Ok(pull) => {
+            step.conflicts = pull.conflicts;
+            match pull.event_id {
+                Some(event_id) => PackStepState::Done { event_id },
+                None => PackStepState::Skipped {
+                    reason: "the fork already has the latest upstream".into(),
+                },
+            }
+        }
+        Err(error) => cancelled_or_failed(&error),
+    };
 }
 
 /// Removes every skill of one pack through its owner tool. Skips skills with
@@ -352,6 +397,7 @@ pub fn pack_remove(
             for skill in &pack.skills {
                 let target = removable(&inventory, skill);
                 let skip = match (pack.kind, &target) {
+                    _ if skill.forked => Some("a local fork; un-fork it before removing it with the pack".into()),
                     (PackKind::Plugin, _) => Some("a plugin; remove it in the agent".to_string()),
                     (PackKind::Npm, _) => Some(format!(
                         "comes from the npm package {}; remove the package, then run npx skills sync",
@@ -449,6 +495,7 @@ pub fn pack_switch_source(
                     continue;
                 }
                 let skip = match pack.kind {
+                    _ if skill.forked => Some("a local fork; un-fork it before moving it with the pack".into()),
                     PackKind::SkillsSh if removable(&inventory, skill).is_none() => {
                         Some("no copy in .agents/skills to switch".to_string())
                     }
@@ -623,6 +670,7 @@ fn planned_or_skipped(skip: Option<String>) -> PackStepState {
 
 fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<String>) -> PackStep {
     PackStep {
+        conflicts: Vec::new(),
         source: pack.source.clone(),
         skill: skill.name.clone(),
         scope: skill.scope.clone(),
@@ -785,6 +833,7 @@ pub(crate) fn action_report(
     let (verb, past) = match action {
         PackStepAction::Install => ("install", "Installed"),
         PackStepAction::Update => ("update", "Updated"),
+        PackStepAction::PullUpstream => ("pull", "Pulled"),
         PackStepAction::Remove => ("remove", "Removed"),
         PackStepAction::SwitchSource => ("switch", "Switched"),
     };

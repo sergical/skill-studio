@@ -51,6 +51,14 @@
         "state": {
           "description": "Where the step is.",
           "$ref": "#/$defs/PackStepState"
+        },
+        "conflicts": {
+          "description": "Relative paths the local fork owner must resolve after pulling.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-untrusted": true
         }
       },
       "required": [
@@ -118,6 +126,11 @@
           "description": "Remove the skill.",
           "type": "string",
           "const": "remove"
+        },
+        {
+          "description": "Merge upstream changes into an editable local fork.",
+          "type": "string",
+          "const": "pull_upstream"
         },
         {
           "description": "Install the skill from another source over its current copy.",

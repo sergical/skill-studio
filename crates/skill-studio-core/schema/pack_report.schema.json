@@ -247,6 +247,10 @@
             "boolean",
             "null"
           ]
+        },
+        "forked": {
+          "description": "This local skill follows the pack through a three-way Pull.",
+          "type": "boolean"
         }
       },
       "required": [
