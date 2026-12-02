@@ -5902,6 +5902,14 @@
             ],
             "x-untrusted": true
           },
+          "install_command": {
+            "description": "A shell command a teammate can use to install this pack. Included in pack details.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
           "kind": {
             "$ref": "#/$defs/PackKind",
             "description": "The tool that installed it."

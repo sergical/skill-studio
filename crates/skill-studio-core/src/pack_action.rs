@@ -283,7 +283,7 @@ fn pack_update_with_limit(
                 ))
             }
         };
-        let (report, _) = pack::build(rt, ctx, req.project_path.as_deref(), source, false, None)?;
+        let (report, _) = pack::build(rt, ctx, req.project_path.as_deref(), source, None, false)?;
         if let (Some(source), true) = (source, report.packs.is_empty()) {
             return Err(pack::no_pack(source));
         }
@@ -340,8 +340,8 @@ pub fn pack_remove(
             ctx,
             req.project_path.as_deref(),
             Some(&req.source),
-            false,
             None,
+            false,
         )?;
         if report.packs.is_empty() {
             return Err(pack::no_pack(&req.source));
@@ -408,8 +408,8 @@ pub fn pack_switch_source(
             ctx,
             req.project_path.as_deref(),
             Some(&req.source),
-            false,
             None,
+            false,
         )?;
         if report.packs.is_empty() {
             return Err(pack::no_pack(&req.source));

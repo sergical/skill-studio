@@ -226,6 +226,10 @@ fn pack_show_finds_one_source_or_names_the_missing_pack() {
     )
     .unwrap();
     assert_eq!(shown.packs.len(), 1);
+    assert_eq!(
+        shown.packs[0].install_command.as_deref(),
+        Some("npx skills add owner/pinned#v1.2 --skill pinned")
+    );
     let missing = ops::pack_show(
         &rt,
         &ctx(),
