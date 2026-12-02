@@ -420,7 +420,9 @@ const BROKEN_ROWS: Lift = {
   // The four broken rows of Home's lead card.
   rect: { x: 265, y: 142, w: 960, h: 136 },
   at: local(SCENE.fix, FIX_START)(1),
-  out: local(SCENE.fix, FIX_START)(5) + 2,
+  out: local(SCENE.fix, FIX_START)(5),
+  // The camera cuts to the skill page on the next beat.
+  end: local(SCENE.fix, FIX_START)(6),
   scale: 1.8,
   to: { x: 960, y: 620 },
   tone: color.poor,
@@ -466,14 +468,14 @@ function FixScene() {
         // with Codex's estimated length, are never on screen.
         stills={[
           { at: 0, shot: "launch-home" },
-          { at: b(6) - 2, shot: "launch-skill", cut: true },
+          { at: b(6), shot: "launch-skill", cut: true },
           { at: b(8) + 3, shot: "launch-fix-menu" },
           { at: b(10) + 3, shot: "launch-fixed" },
         ]}
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          // After the clicked card has settled back into Home (a spring settles in ~24 frames).
-          { at: b(6) - 2, x: 700, y: 640, zoom: 1.7, cut: true },
+          // On the beat after the click, once the clicked card has settled back into Home.
+          { at: b(6), x: 700, y: 640, zoom: 1.7, cut: true },
           { at: b(10) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
@@ -758,7 +760,7 @@ function PayoffScene() {
       <Headline
         end={dur - HALF}
         cues={[
-          { at: 6, line: `Before, Claude Code saw ~${DESCRIBED}~ of ${LISTED} descriptions.` },
+          { at: 6, line: `Claude Code saw ~${DESCRIBED}~ of ${LISTED} descriptions.` },
           { at: b(8) + 2, line: `Now it sees +all+ +${LISTED_AFTER}.+` },
         ]}
       />

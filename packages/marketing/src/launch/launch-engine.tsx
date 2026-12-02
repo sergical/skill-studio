@@ -148,6 +148,8 @@ export interface Lift {
   pad?: number;
   /** Fade out where it is at `out`, instead of flying back into the window. */
   fadeOut?: boolean;
+  /** Gone from this frame on, for a camera cut that must not show it still settling. */
+  end?: number;
   /** A second, larger scale it grows to from frame `at2`. */
   scale2?: number;
   at2?: number;
@@ -280,7 +282,12 @@ export function AppStage({
           <AbsoluteFill style={{ background: "#000", opacity: dim * 0.32 }} />
         </div>
         {lifts.map((l) => (
-          <Lifted key={`${l.shot}-${l.at}`} lift={l} toScreen={cam.toScreen} camScale={cam.scale} />
+          <Lifted
+            key={`${l.shot}-${l.at}-${l.rect.x}`}
+            lift={l}
+            toScreen={cam.toScreen}
+            camScale={cam.scale}
+          />
         ))}
       </AbsoluteFill>
       {/* The overlay gets the window's push-in too, so a cursor stays on its target. */}
@@ -306,7 +313,7 @@ function Lifted({
   const frame = useCurrentFrame();
   const state = liftState(frame, lift, toScreen, camScale);
   const { t, fade, cx, cy } = state;
-  if (t * fade <= 0.001) return null;
+  if (t * fade <= 0.001 || frame >= (lift.end ?? Infinity)) return null;
   const { rect } = lift;
   const pad = lift.pad ?? 6;
   const k = state.k / LIFT_BASE;
