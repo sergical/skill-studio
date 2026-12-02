@@ -1447,7 +1447,13 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
     let catalog = Arc::new(HarnessCatalog::builtin());
     let db_path = runtime_scope.history_root.join("events.sqlite3");
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
-    ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+    ports.history = Arc::new(
+        skill_studio_host::SqliteHistoryOpener::new(db_path).with_original_desktop(
+            scope
+                .platform_data_root()
+                .map(|dir| skill_studio_host::desktop_app_data_path(&dir)),
+        ),
+    );
     ports.telemetry = skill_studio_host::telemetry::port(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),

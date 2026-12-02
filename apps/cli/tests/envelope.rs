@@ -1390,36 +1390,61 @@ fn cli_fixture_scan_refuses_newer_history_without_tree_changes_or_creates_read_l
 }
 
 #[test]
-fn cli_lists_an_old_desktop_event_without_migrating_its_database() {
+fn cli_lists_original_desktop_activity_before_import_without_changing_either_database() {
     let home = tempfile::tempdir().unwrap();
-    let history = home.path().join(".skill-studio/history");
-    std::fs::create_dir_all(&history).unwrap();
-    let path = history.join("events.sqlite3");
-    let legacy = rusqlite::Connection::open(&path).unwrap();
+    let xdg = home.path().join(".local/share");
+    let platform = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else {
+        xdg.clone()
+    };
+    let original = skill_studio_host::desktop_app_data_path(&platform).join("events.sqlite3");
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    let legacy = rusqlite::Connection::open(&original).unwrap();
     legacy
         .execute_batch(
             "CREATE TABLE events (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL,
             skill TEXT NOT NULL, harness TEXT, scope TEXT, project_path TEXT, payload TEXT NOT NULL,
             inverse TEXT, status TEXT NOT NULL, reverted_by TEXT REFERENCES events(id));
          INSERT INTO events (id, ts, kind, skill, payload, status)
-         VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done');",
+         VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done'),
+                ('common', '2025-12-31T00:00:00Z', 'install', 'existing', '{}', 'done');",
         )
         .unwrap();
     drop(legacy);
-    let before = std::fs::read(&path).unwrap();
-    let result = run_with_env(
-        &["events", "--home", home.path().to_str().unwrap(), "--json"],
-        &[
-            ("HOME", home.path().to_str().unwrap()),
-            ("SKILL_STUDIO_TELEMETRY", "off"),
-        ],
-    );
-    assert_eq!(result.status, 0, "{:?}", result.json);
-    let rows = result.json["data"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["id"], "legacy");
-    assert_eq!(rows[0]["skill"], "old");
-    assert_eq!(std::fs::read(path).unwrap(), before);
+    let before = std::fs::read(&original).unwrap();
+    let environment = [
+        ("HOME", home.path().to_str().unwrap()),
+        ("XDG_DATA_HOME", xdg.to_str().unwrap()),
+        ("SKILL_STUDIO_TELEMETRY", "off"),
+    ];
+    let list = || {
+        let result = run_with_env(&["events", "--json"], &environment);
+        assert_eq!(result.status, 0, "{:?}", result.json);
+        result.json["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(list(), ["legacy", "common"]);
+    let shared = xdg.join("skill-studio/history/events.sqlite3");
+    assert!(!shared.exists());
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::copy(&original, &shared).unwrap();
+    let recent = rusqlite::Connection::open(&shared).unwrap();
+    recent
+        .execute(
+            "UPDATE events SET id='recent', ts='2026-02-01T00:00:00Z' WHERE id='legacy'",
+            [],
+        )
+        .unwrap();
+    drop(recent);
+    let shared_before = std::fs::read(&shared).unwrap();
+    assert_eq!(list(), ["recent", "legacy", "common"]);
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+    assert_eq!(std::fs::read(&shared).unwrap(), shared_before);
 }
 
 #[test]

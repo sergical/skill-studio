@@ -33,7 +33,12 @@ pub const DEFAULT_USAGE_DAYS: u32 = HISTORY_DAYS;
 /// the `com.skillstudio.app` identifier, joined with the file name the app
 /// writes.
 pub fn desktop_usage_cache_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("com.skillstudio.app").join("skill-uses.json")
+    desktop_app_data_path(data_dir).join("skill-uses.json")
+}
+
+/// The original desktop data directory under the platform's application-data root.
+pub fn desktop_app_data_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("com.skillstudio.app")
 }
 
 /// The CLI and MCP cache beside the desktop cache. Only the desktop app writes the desktop cache.

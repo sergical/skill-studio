@@ -341,6 +341,7 @@ pub fn park_event_times(
 #[derive(Debug, Clone)]
 pub struct SqliteHistoryOpener {
     db_path: PathBuf,
+    original_desktop: Option<PathBuf>,
     backup_roots: Vec<PathBuf>,
 }
 
@@ -349,8 +350,17 @@ impl SqliteHistoryOpener {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         SqliteHistoryOpener {
             db_path: db_path.into(),
+            original_desktop: None,
             backup_roots: Vec::new(),
         }
+    }
+
+    /// The default live CLI and MCP home can read Activity before desktop startup
+    /// imports its first database. Explicit homes and fixtures leave this unset.
+    #[must_use]
+    pub fn with_original_desktop(mut self, directory: Option<PathBuf>) -> Self {
+        self.original_desktop = directory;
+        self
     }
 
     /// Runs retention under the caller's existing write lease. This lets
@@ -399,6 +409,34 @@ impl HistoryOpener for SqliteHistoryOpener {
                 let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
                 let folder_guard = crate::data_folder_version::guard_read_data_folder(parent)
                     .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+                if let Some(folder) = &self.original_desktop {
+                    let original = folder.join("events.sqlite3");
+                    if original != self.db_path
+                        && original
+                            .try_exists()
+                            .map_err(|err| CoreError::io(&original, err))?
+                    {
+                        let original_guard = crate::guard_read_data_folder(folder)
+                            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+                        // Desktop may finish the import while the reader acquires its guard.
+                        if original.exists() {
+                            let mut store = SqliteHistoryStore::open_read_only(
+                                &original,
+                                original_guard,
+                                &self.backup_roots,
+                            )?;
+                            if self
+                                .db_path
+                                .try_exists()
+                                .map_err(|err| CoreError::io(&self.db_path, err))?
+                            {
+                                store.include_shared_history(&self.db_path)?;
+                            }
+                            store.folder_guards.push(folder_guard);
+                            return Ok(Some(Box::new(store)));
+                        }
+                    }
+                }
                 if !self.db_path.exists() {
                     return Ok(None);
                 }
@@ -455,7 +493,7 @@ impl HistoryOpener for SqliteHistoryOpener {
                         .chain(self.backup_roots.iter().cloned())
                         .collect(),
                     root,
-                    _folder_guard: None,
+                    folder_guards: Vec::new(),
                 })))
             }
             HistoryAccess::ReadWrite => Ok(Some(Box::new(
@@ -475,7 +513,7 @@ pub struct SqliteHistoryStore {
     backups_root: PathBuf,
     fs: Arc<dyn ScopeFs>,
     backup_roots: Vec<PathBuf>,
-    _folder_guard: Option<crate::DataFolderGuard>,
+    folder_guards: Vec<crate::DataFolderGuard>,
 }
 
 impl SqliteHistoryStore {
@@ -485,8 +523,11 @@ impl SqliteHistoryStore {
         legacy_roots: &[PathBuf],
     ) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sql_err)?;
+        let conn = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(sql_err)?;
         Ok(Self {
             conn,
             root: parent.to_path_buf(),
@@ -495,8 +536,49 @@ impl SqliteHistoryStore {
             backup_roots: std::iter::once(parent.join("backups"))
                 .chain(legacy_roots.iter().cloned())
                 .collect(),
-            _folder_guard: Some(folder_guard),
+            folder_guards: vec![folder_guard],
         })
+    }
+
+    fn include_shared_history(&mut self, shared_path: &Path) -> Result<(), CoreError> {
+        let mut uri = url::Url::from_file_path(shared_path)
+            .map_err(|()| CoreError::new(ErrorCode::Io, "history path must be absolute"))?;
+        uri.set_query(Some("mode=ro"));
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS shared", [uri.as_str()])
+            .map_err(sql_err)?;
+        let columns = |schema: &str| -> rusqlite::Result<String> {
+            let (backup, restore): (bool, bool) = self.conn.query_row(
+                "SELECT COUNT(*) FILTER (WHERE name = 'backup_dir') > 0,
+                        COUNT(*) FILTER (WHERE name = 'restorable') > 0
+                 FROM pragma_table_info('events', ?1)",
+                [schema],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let backup = if backup {
+                "backup_dir"
+            } else {
+                "NULL AS backup_dir"
+            };
+            let restore = if restore {
+                "restorable"
+            } else {
+                "1 AS restorable"
+            };
+            Ok(format!("id, ts, kind, skill, harness, scope, project_path, payload, inverse, status, reverted_by, {backup}, {restore}"))
+        };
+        let shared = columns("shared").map_err(sql_err)?;
+        let original = columns("main").map_err(sql_err)?;
+        // Match the import: shared ids win, and original rows follow shared rows
+        // when timestamps tie. A TEMP view leaves both databases untouched.
+        self.conn.execute_batch(&format!(
+            "CREATE TEMP VIEW events AS
+             SELECT rowid AS rowid, {shared} FROM shared.events
+             UNION ALL
+             SELECT e.rowid + (SELECT COALESCE(MAX(rowid),0) FROM shared.events) AS rowid, {original}
+             FROM main.events AS e WHERE NOT EXISTS (SELECT 1 FROM shared.events AS s WHERE s.id=e.id)"
+        )).map_err(sql_err)?;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -518,7 +600,7 @@ impl SqliteHistoryStore {
             backup_roots: std::iter::once(parent.join("backups"))
                 .chain(legacy_roots.iter().cloned())
                 .collect(),
-            _folder_guard: Some(folder_guard),
+            folder_guards: vec![folder_guard],
         })
     }
 
