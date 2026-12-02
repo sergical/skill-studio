@@ -180,18 +180,28 @@ pub fn pick_skill_md(files: &[SkillFileEntry]) -> Option<String> {
         .map(|f| f.contents.clone())
 }
 
+fn browse_quota_wait(access: &SkillsShAccess) -> Duration {
+    match access {
+        SkillsShAccess::Server { .. } => Duration::from_secs(60),
+        SkillsShAccess::Direct { .. } => DEFAULT_RATE_LIMIT_WAIT,
+    }
+}
+
 /// Status failures share one path across search, lists and detail lookups.
-async fn status_error(access: &SkillsShAccess, mut response: reqwest::Response) -> DetailsFailure {
+async fn status_error(
+    access: &SkillsShAccess,
+    mut response: reqwest::Response,
+    fallback: Duration,
+) -> DetailsFailure {
     let status = response.status();
     let through_proxy = matches!(access, SkillsShAccess::Server { .. });
-    let rate_limit_wait = (status == reqwest::StatusCode::TOO_MANY_REQUESTS).then(|| {
-        let fallback = if through_proxy {
-            Duration::from_secs(60)
-        } else {
-            DEFAULT_RATE_LIMIT_WAIT
-        };
-        rate_limit_wait_or(response.headers(), fallback)
-    });
+    let rate_limit_wait = match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            Some(rate_limit_wait_or(response.headers(), fallback))
+        }
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => retry_after(response.headers()),
+        _ => None,
+    };
     let message = if status == reqwest::StatusCode::UNAUTHORIZED {
         if through_proxy {
             "The Skill Studio catalog could not authenticate with skills.sh. Try again later."
@@ -210,7 +220,8 @@ async fn status_error(access: &SkillsShAccess, mut response: reqwest::Response) 
             if !message.ends_with(['.', '!', '?']) {
                 message.push('.');
             }
-            message.push_str(&format!(" Try again in {} seconds.", wait.as_secs()));
+            let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() != 0);
+            message.push_str(&format!(" Try again in {seconds} seconds."));
         }
         message
     };
@@ -353,7 +364,9 @@ pub async fn search_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response).await.message);
+        return Err(status_error(access, response, browse_quota_wait(access))
+            .await
+            .message);
     }
 
     let data: SkillsSearchResponse = response
@@ -395,7 +408,9 @@ pub async fn get_popular_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response).await.message);
+        return Err(status_error(access, response, browse_quota_wait(access))
+            .await
+            .message);
     }
 
     let data: SkillsListResponse = response
@@ -470,14 +485,14 @@ pub async fn get_skill_details_by_segments(
     skill: &str,
 ) -> Result<SkillDetails, DetailsFailure> {
     let url = skill_details_url(access, owner, repo, skill)?;
-    send_skill_details(access, url).await
+    send_skill_details(access, url, DEFAULT_RATE_LIMIT_WAIT).await
 }
 
 async fn fetch_skill_details(
     access: &SkillsShAccess,
     url: reqwest::Url,
 ) -> Result<SkillDetails, String> {
-    send_skill_details(access, url)
+    send_skill_details(access, url, browse_quota_wait(access))
         .await
         .map_err(|failure| failure.message)
 }
@@ -505,11 +520,27 @@ pub fn rate_limit_wait(headers: &reqwest::header::HeaderMap) -> Duration {
     rate_limit_wait_or(headers, DEFAULT_RATE_LIMIT_WAIT)
 }
 
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    let wait = match value.parse::<u64>() {
+        Ok(seconds) => Duration::from_secs(seconds),
+        Err(_) => httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(std::time::SystemTime::now())
+            .unwrap_or_default(),
+    };
+    std::time::Instant::now().checked_add(wait).map(|_| wait)
+}
+
 fn rate_limit_wait_or(headers: &reqwest::header::HeaderMap, fallback: Duration) -> Duration {
     let number =
         |name: &str| -> Option<u64> { headers.get(name)?.to_str().ok()?.trim().parse().ok() };
-    if let Some(seconds) = number("retry-after") {
-        return Duration::from_secs(seconds);
+    if let Some(wait) = retry_after(headers) {
+        return wait;
     }
     if number("x-ratelimit-remaining") == Some(0) {
         if let Some(reset) = number("x-ratelimit-reset") {
@@ -527,6 +558,7 @@ const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_mins(15);
 async fn send_skill_details(
     access: &SkillsShAccess,
     url: reqwest::Url,
+    fallback: Duration,
 ) -> Result<SkillDetails, DetailsFailure> {
     let (client, headers) = client_for(access)?;
     let response = client
@@ -541,7 +573,7 @@ async fn send_skill_details(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(access, response).await);
+        return Err(status_error(access, response, fallback).await);
     }
 
     let data: SkillDetailsResponse = response
@@ -660,6 +692,12 @@ mod tests {
             let err = search_skills(&access, "", None).await.unwrap_err();
             assert_eq!(err, expected);
         }
+        let (access, _) = fake_skills_server("429 Too Many Requests", "{}").await;
+        let Err(failure) = get_skill_details_by_segments(&access, "owner", "repo", "skill").await
+        else {
+            panic!("the upstream refused the count");
+        };
+        assert_eq!(failure.rate_limit_wait, Some(DEFAULT_RATE_LIMIT_WAIT));
     }
 
     /// Serves one connection: reads the request head, writes `head` (possibly
@@ -779,6 +817,9 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
+        let date = httpdate::fmt_http_date(std::time::UNIX_EPOCH + Duration::from_secs(now + 600));
+        let wait = rate_limit_wait(&headers(&[("retry-after", date)]));
+        assert!((598..=600).contains(&wait.as_secs()), "{wait:?}");
         let reset = (now + 600).to_string();
         let wait = rate_limit_wait(&headers(&[
             ("x-ratelimit-remaining", "0".into()),

@@ -142,7 +142,10 @@ export async function proxyGet(
     if (upstreamFailure) {
       reportServerError?.(new Error(`skills.sh answered ${response.status}`), { kind: "upstream" });
     }
-    const retryAfter = response.status === 429 ? response.headers.get("Retry-After") : null;
+    const retryAfter =
+      response.status === 429 || response.status === 503
+        ? response.headers.get("Retry-After")
+        : null;
     return {
       status: response.status,
       body,
