@@ -202,26 +202,38 @@ class CallMetrics(unittest.TestCase):
 
     def test_parallel_cli_calls_each_leave_one_whole_record(self):
         import harnesses
-        import os
+        import fcntl
         from types import SimpleNamespace
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        binary = tmp / "skill-studio-real"
-        binary.write_text("#!/bin/sh\ncat >/dev/null\n")
-        binary.chmod(0o755)
-        run = SimpleNamespace(wrapper_dir=tmp / "bin", skill_studio=binary, home=tmp / "home")
-        harnesses.write_cli_wrapper(run)
-        wrapper = run.wrapper_dir / "skill-studio"
-        batches = [tuple(f"skill-{batch}-{i}" for i in range(32)) for batch in range(16)]
-        # Closing the pipe releases the parallel calls together, as a batch of CLI jobs finishing.
-        reader, writer = os.pipe()
-        with os.fdopen(reader) as start, os.fdopen(writer, "w"):
-            processes = [subprocess.Popen([wrapper, "park", *batch], stdin=start) for batch in batches]
-        for process in processes:
-            self.assertEqual(process.wait(timeout=10), 0)
-        calls = jobs.logged_cli_calls(tmp / "bin" / harnesses.CALL_LOG)
-        self.assertCountEqual([c["targets"] for c in calls], [set(batch) for batch in batches])
-        self.assertTrue(all(c["tool"] == "cli:park" and not c["error"] for c in calls))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "real-cli"
+            binary.write_text("#!/bin/sh\necho finished\n")
+            binary.chmod(0o755)
+            run = SimpleNamespace(wrapper_dir=root / "bin", skill_studio=binary, home=root / "home")
+            harnesses.write_cli_wrapper(run)
+            log = run.wrapper_dir / harnesses.CALL_LOG
+            # One writer owns the log and has written only half its record.
+            # The other CLI finishes while that record is still open.
+            with log.open("ab", buffering=0) as writer:
+                fcntl.flock(writer, fcntl.LOCK_EX)
+                writer.write(b"0\x1fpark\x1f")
+                other = subprocess.Popen([run.wrapper_dir / "skill-studio", "park", "second"],
+                                         stdout=subprocess.PIPE)
+                try:
+                    self.assertEqual(other.stdout.readline(), b"finished\n")
+                    try:
+                        other.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass  # The finished call is waiting to append.
+                    writer.write(b"first\x1e")
+                finally:
+                    fcntl.flock(writer, fcntl.LOCK_UN)
+                    other.stdout.close()
+                    other.wait(timeout=10)
+            self.assertEqual(other.returncode, 0)
+            calls = jobs.logged_cli_calls(log)
+            self.assertEqual([(c["targets"], c["error"]) for c in calls],
+                             [({"first"}, False), ({"second"}, False)])
 
     def test_a_report_with_rescore_never_rewrites_the_results_file(self):
         import bench

@@ -18,13 +18,13 @@ class CheckTest(unittest.TestCase):
         runs = [{"cli.remove": {"ms": 900, "npx_calls": 1, "journal_events": 1, "answer_bytes": 700}},
                 {"cli.remove": {"ms": 800, "npx_calls": 1, "journal_events": 2, "answer_bytes": 600}}]
         deterministic, varies, timings = perf_flows.summarise(runs)
-        result = {"label": "now", "deterministic": deterministic, "varies": varies, "timings": timings}
+        result = {"fixture_version": "v2", "label": "now", "deterministic": deterministic, "varies": varies, "timings": timings}
         with tempfile.TemporaryDirectory() as tmp:
             results, baseline = Path(tmp) / "flows.json", Path(tmp) / "baseline.json"
             results.write_text(json.dumps(result))
 
             def check(metrics):
-                baseline.write_text(json.dumps({"metrics": metrics}))
+                baseline.write_text(json.dumps({"fixture_version": "v2", "metrics": metrics}))
                 return subprocess.run([sys.executable, str(RUNNER), "--from-results", str(results),
                                        "--baseline", str(baseline), "--check"],
                                       capture_output=True, text=True, check=False)

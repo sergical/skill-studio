@@ -44,19 +44,20 @@ GROUPS = ("cli_mcp", "desktop")
 
 
 def timings(run_dir):
-    """{(group, step): median ms} for one run folder."""
+    """{(group, step, fixture version): median ms} for one run folder."""
     found = {}
     flows = Path(run_dir) / "cost-flows/flows.json"
     if flows.exists():
-        for step, t in json.loads(flows.read_text())["timings"].items():
+        report = json.loads(flows.read_text())
+        for step, t in report["timings"].items():
             if t.get("median_ms"):
-                found[("cli_mcp", step)] = t["median_ms"]
+                found[("cli_mcp", step, report.get("fixture_version"))] = t["median_ms"]
     ui = Path(run_dir) / "cost-ui/ui.json"
     if ui.exists():
         for browser, data in json.loads(ui.read_text())["browsers"].items():
             for name, row in data["interactions"].items():
                 if row["ms"]["median"]:
-                    found[("desktop", f"{browser}:{name}")] = row["ms"]["median"]
+                    found[("desktop", f"{browser}:{name}", None)] = row["ms"]["median"]
     return found
 
 
@@ -65,15 +66,17 @@ def baseline(runs):
     values = {}
     for run in runs:
         for key, ms in run.items():
-            values.setdefault(key, []).append(ms)
+            if key[0] != "cli_mcp" or key[2]:
+                values.setdefault(key, []).append(ms)
     return {key: statistics.median(ms) for key, ms in values.items()}
 
 
 def failures(now, main, thresholds):
     """Steps of `now` past both limits of their group, slowest first."""
     out = []
-    for (group, step), ms in now.items():
-        was = main.get((group, step))
+    for key, ms in now.items():
+        group, step, _ = key
+        was = main.get(key)
         if not was:
             continue
         limit = thresholds[group]
@@ -94,7 +97,9 @@ def tune(runs, main=None, window=5):
     pairs = {group: [] for group in GROUPS}
     for run_id, run in sorted(runs):
         for group in GROUPS:
-            earlier = [t for i, t in main if i < run_id and any(k[0] == group for k in t)]
+            workloads = {(g, fixture) for g, _, fixture in run if g == group and (g != "cli_mcp" or fixture)}
+            earlier = [t for i, t in main if i < run_id
+                       and any((g, fixture) in workloads for g, _, fixture in t)]
             before = baseline(earlier[-window:])
             for key, ms in run.items():
                 was = before.get(key) if key[0] == group else None
@@ -212,12 +217,14 @@ def main():
     failed = failures(now, main, thresholds)
     limits = ", ".join(f"{g} ≥ {t['ratio']}× and ≥ +{t['floor_ms']} ms"
                        for g, t in thresholds.items())
-    print(f"Timing gate against the median of {len(main_runs)} main runs ({limits}):")
+    print(f"Timing gate against main ({limits}):")
     for group in GROUPS:
         steps = [key for key in now if key[0] == group]
-        unmatched = sorted(step for g, step in steps if (g, step) not in main)
-        print(f"- {group}: {len(steps) - len(unmatched)} of {len(steps)} steps compared"
-              + (f"; new or renamed, not judged: {', '.join(unmatched)}" if unmatched else ""))
+        unmatched = sorted(step for g, step, fixture in steps if (g, step, fixture) not in main)
+        matching = sum(any(key in run and key in main for key in steps) for run in main_runs)
+        unit = "run" if matching == 1 else "runs"
+        print(f"- {group}: {len(steps) - len(unmatched)} of {len(steps)} steps compared with {matching} matching main {unit}"
+              + (f"; no matching fixture or step, not judged: {', '.join(unmatched)}" if unmatched else ""))
     if not failed:
         print("No step is past its limit.")
         return 0

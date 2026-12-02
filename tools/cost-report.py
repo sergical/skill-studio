@@ -114,6 +114,11 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     sizes = answers(det)
     rises = []
     skipped = []
+    different_fixture = bool(flows_before) and (not flows.get("fixture_version")
+        or flows["fixture_version"] != flows_before.get("fixture_version"))
+    if different_fixture:
+        lines += ["CLI/MCP costs start a new baseline because the fixture versions differ or are missing.", ""]
+        flows_before = None
     if flows_before:
         platform = platform_key(flows.get("machine"))
         same_machine = platform is not None and platform == platform_key(flows_before.get("machine"))
@@ -128,14 +133,15 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             skipped.append("desktop")
     rises.sort(key=lambda r: (r[0], r[1]), reverse=True)
     picks = [r for r in rises if r[3] and (r[0] or r[1] > NOISE_PCT)]
-    first = not (flows_before or ui_before)
+    first = not (flows_before or (ui and ui_before))
 
     if picks:
         pick = f"Bring back down: {picks[0][2]}."
     else:
         mcp = [(v, s) for v, s, _ in sizes if s.startswith("mcp.")]
         size, step = mcp[0] if mcp else sizes[0][:2]
-        why = ("This is the first report, so its numbers are the baseline." if first else
+        why = ("These costs are the new baseline." if different_fixture and first else
+               "This is the first report, so its numbers are the baseline." if first else
                f"No comparable process call, journal event or model-read size rose, and no comparable timing rose past "
                f"+{NOISE_PCT}%.")
         connect = connect_bytes(det)

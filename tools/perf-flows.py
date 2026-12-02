@@ -45,6 +45,8 @@ _spec = importlib.util.spec_from_file_location("realistic_home", REPO / "tools/a
 realistic_home = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(realistic_home)
 
+# Bump when the workload changes, including the fixture created by realistic_home.
+FIXTURE_VERSION = "realistic-home-v1"
 # The pack: the CLI steps use the first four skills, the MCP steps the last four.
 PACK_SKILLS = 8
 FIX_SKILLS = ("broken-yaml-cli", "broken-yaml-mcp")
@@ -366,6 +368,8 @@ def markdown(result):
 
 
 def compare_timings(earlier, result):
+    if not result.get("fixture_version") or result["fixture_version"] != earlier.get("fixture_version"):
+        return "CLI/MCP timings skipped: the fixture versions differ or are missing."
     lines = ["", f"Timings against {earlier.get('label')} (reported, never a failure):", "",
              "| Step | Median before → now | Change | p95 before → now | Change |",
              "| --- | --: | --: | --: | --: |"]
@@ -449,6 +453,7 @@ def main():
             "label": args.label, "runs": args.runs, "skills_cli": pw.SKILLS_CLI,
             "cli": str(args.cli),
             "machine": f"{platform.system()} {platform.release()} {platform.machine()}",
+            "fixture_version": FIXTURE_VERSION,
             "home_skills": home_skills, "home_projects": realistic_home.PROJECTS,
             "duration_s": round(time.monotonic() - started, 1),
             "deterministic": deterministic, "varies": varies, "timings": timings,
@@ -463,13 +468,19 @@ def main():
     if args.compare:
         print(compare_timings(json.loads(args.compare.read_text()), result))
     if args.update_baseline:
+        if not result.get("fixture_version"):
+            parser.error("Cannot update the baseline from results without a fixture version.")
         args.baseline.write_text(json.dumps(
             {"label": result["label"], "skills_cli": result["skills_cli"],
-             "home_skills": result["home_skills"], "metrics": result["deterministic"]},
+             "fixture_version": result["fixture_version"], "home_skills": result["home_skills"], "metrics": result["deterministic"]},
             indent=2) + "\n")
         print(f"wrote {args.baseline}")
     if args.check:
-        baseline = json.loads(args.baseline.read_text())["metrics"]
+        saved = json.loads(args.baseline.read_text())
+        if not result.get("fixture_version") or result["fixture_version"] != saved.get("fixture_version"):
+            print("Cannot check deterministic costs: the fixture versions differ or are missing. Measure a matching baseline.")
+            return 1
+        baseline = saved["metrics"]
         worse = regressions(baseline, result["deterministic"])
         missing = sorted(set(result["deterministic"]) - set(baseline))
         if missing:

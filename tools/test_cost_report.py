@@ -14,6 +14,7 @@ spec.loader.exec_module(cost_report)
 
 def flows(fix_ms=100.0):
     return {
+        "fixture_version": "v2",
         "machine": "Linux x86_64",
         "deterministic": {"cli.fix.answer_bytes": 600, "mcp.fix.answer_bytes": 1900,
                           "cli.fix.npx_calls": 0},
@@ -52,6 +53,16 @@ class WeeklyPick(unittest.TestCase):
         previous, current = flows(100), flows(200)
         previous["machine"], current["machine"] = "Linux 6.1 x86_64", "Linux 6.2 x86_64"
         self.assertIn("100 → 200 ms", cost_report.report(current, previous, None, None))
+
+    def test_a_fixture_change_cannot_be_picked_as_a_regression(self):
+        current = flows()
+        current["deterministic"]["mcp.fix.answer_bytes"] = 16131
+        for previous_version in (None, "v1"):
+            before = dict(flows(), fixture_version=previous_version)
+            report = cost_report.report(current, before, None, None)
+            self.assertIn("fixture versions", report)
+            self.assertNotIn("+749%", report)
+            self.assertNotIn("Bring back down", report)
 
     def test_a_bigger_answer_is_the_pick(self):
         bigger = flows()

@@ -1,6 +1,7 @@
 {
   "label": "f68e7578",
   "skills_cli": "skills@1.8.1",
+  "fixture_version": "realistic-home-v1",
   "home_skills": 190,
   "metrics": {
     "cli.library.npx_calls": 0,

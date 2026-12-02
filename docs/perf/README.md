@@ -300,7 +300,13 @@ fail the check either, until runs on the CI runner show it holds there too.
 ## In CI
 
 `.github/workflows/cost.yml` runs on every pull request, every push to main,
-and Mondays:
+and Mondays.
+
+CLI and MCP results and the deterministic baseline carry a `fixture_version`.
+Bump it when the home layout, usage history, or measured workload changes.
+The timing gate, retuning, and weekly report compare matching versions only.
+Untagged historical artifacts still supply desktop comparisons. The first
+main run with the new fixture establishes the CLI and MCP timing baseline.
 
 - **`flows`** runs `tools/perf-flows.py --runs 3` on the CLI and MCP server
   and fails when an `npx` call count, journal event count, answer or model
