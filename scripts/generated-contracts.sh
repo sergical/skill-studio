@@ -1,6 +1,7 @@
 #!/bin/sh
 # Regenerate or check the artifacts used by the CLI, MCP and desktop contract checks.
 set -eu
+cd "$(dirname "$0")/.."
 
 case "${1:-}" in
   write|check) ;;

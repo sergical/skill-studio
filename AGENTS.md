@@ -169,9 +169,10 @@ pnpm run regen
 pnpm run prepush
 ```
 
-The repository pre-push hook runs the landing checks below. If you maintain
-your own pre-push hook, add `pnpm run prepush || exit 1` to opt into the
-focused contract check.
+Run `pnpm run prepush` by hand for the focused check, or add
+`pnpm run prepush || exit 1` to your own pre-push hook. The repository's
+[`.githooks/pre-push`](.githooks/pre-push) runs the full landing checks
+when Rust changes.
 
 ### Versions
 
