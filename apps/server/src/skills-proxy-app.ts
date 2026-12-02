@@ -188,6 +188,7 @@ export interface ResponseCache {
 
 interface CreateSkillsProxyAppOptions {
   apiKey: string;
+  paused?: boolean;
   /** Defaults to the global `fetch` - overridable so tests never hit the network. */
   fetch?: typeof fetch;
   /** Only set on the public Worker entry; the Node dev server leaves this unset. */
@@ -269,6 +270,7 @@ function normalizedSearch(path: string, url: string): string {
  * Node and Worker entries share one implementation. */
 export function createSkillsProxyApp({
   apiKey,
+  paused = false,
   fetch: fetchImpl = fetch,
   limiter,
   cache,
@@ -321,6 +323,11 @@ export function createSkillsProxyApp({
   app.use("/api/v1/*", async (c, next) => {
     if (c.req.method !== "GET") {
       return c.json({ error: "Method not allowed" }, 405);
+    }
+    if (paused) {
+      return c.json({ error: "Skill browsing is temporarily paused" }, 503, {
+        "Cache-Control": "no-store",
+      });
     }
     return next();
   });
