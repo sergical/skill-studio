@@ -8,6 +8,7 @@
 // key - see `SkillsShAccess`/`resolve_skills_sh_access`.
 // ============================================================================
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -182,7 +183,7 @@ pub fn pick_skill_md(files: &[SkillFileEntry]) -> Option<String> {
 
 fn browse_quota_wait(access: &SkillsShAccess) -> Duration {
     match access {
-        SkillsShAccess::Server { .. } => Duration::from_secs(60),
+        SkillsShAccess::Server { .. } => Duration::from_mins(1),
         SkillsShAccess::Direct { .. } => DEFAULT_RATE_LIMIT_WAIT,
     }
 }
@@ -221,7 +222,7 @@ async fn status_error(
                 message.push('.');
             }
             let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() != 0);
-            message.push_str(&format!(" Try again in {seconds} seconds."));
+            let _ = write!(message, " Try again in {seconds} seconds.");
         }
         message
     };
