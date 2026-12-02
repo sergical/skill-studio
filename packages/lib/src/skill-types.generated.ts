@@ -1934,6 +1934,11 @@ export interface Pack {
    */
   new_upstream: string[];
   /**
+   * Subagents upstream ships that `npx skills` does not install, for a
+   * skills.sh pack after a remote check. dotagents `[[subagents]]` installs them.
+   */
+  subagents_not_installed?: string[];
+  /**
    * Skills with local edits.
    */
   edited_count: number;
