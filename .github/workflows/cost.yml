@@ -1,0 +1,147 @@
+name: Cost
+
+# What the CLI, MCP and desktop flows cost: process calls, journal events and
+# answer bytes (fail a PR when they rise above docs/perf/flows-baseline.json),
+# and timings (compared with main and reported, never a failure yet). See
+# docs/perf/README.md and https://github.com/sergical/skill-studio/issues/826.
+on:
+  pull_request:
+    paths-ignore:
+      - "packages/marketing/**"
+      - "apps/server/**"
+      - "tools/oxlint/**"
+  # Main runs are what pull requests compare their timings with.
+  push:
+    branches: [main]
+  # Monday report: the issue labelled cost-report names this week's pick.
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-09
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-test
+          save-if: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The CLI and MCP server only: neither links GTK, WebKit or Tauri.
+      - run: cargo build -p skill-studio-cli -p skill-studio-mcp --bins
+      - name: Measure the cleanup flows
+        run: python3 tools/perf-flows.py --cli target/debug/skill-studio --runs 3 --label "$GITHUB_SHA" --out cost/flows.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cost-flows
+          path: cost/
+      - run: cat cost/flows.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Process calls, journal events and answer bytes are at or below the baseline
+        run: python3 tools/perf-flows.py --from-results cost/flows.json --check
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Browsers and their system libraries come baked into this image, as in
+    # the e2e job.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: Time the desktop interactions
+        run: pnpm --filter skill-studio run perf:ui --runs 5 --label "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/cost/ui.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cost-ui
+          path: cost/
+      - run: cat cost/ui.md >> "$GITHUB_STEP_SUMMARY"
+
+  # Timings against the latest main run. Reported only: a shared runner moves
+  # them by tens of percent, so no threshold yet (see #826).
+  compare:
+    if: github.event_name == 'pull_request'
+    needs: [flows, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: now
+      - name: Compare with main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            if tools/cost-earlier-results.sh main cost-flows main-flows; then
+              python3 tools/perf-flows.py --from-results now/cost-flows/flows.json --compare main-flows/flows.json
+            else
+              echo "No main flow results to compare timings with yet."
+            fi
+            if tools/cost-earlier-results.sh main cost-ui main-ui; then
+              node apps/desktop/scripts/perf-ui.mjs --compare main-ui/ui.json now/cost-ui/ui.json
+            else
+              echo "No main desktop results to compare timings with yet."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  weekly-report:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [flows, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: now
+      - name: Write the report and update the cost-report issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/cost-earlier-results.sh schedule cost-flows before-flows || true
+          tools/cost-earlier-results.sh schedule cost-ui before-ui || true
+          python3 tools/cost-report.py --flows now/cost-flows/flows.json --ui now/cost-ui/ui.json \
+            --flows-before before-flows/flows.json --ui-before before-ui/ui.json --out report.md
+          echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file report.md
+          else
+            gh issue create --title "Weekly cost report" --label cost-report --body-file report.md
+          fi
