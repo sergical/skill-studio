@@ -1,0 +1,31 @@
+$ playwright test measure-share-615.e2e.ts --project chromium --repeat-each 5 --workers 1
+[WebServer] (node:26781) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 5 tests using 1 worker
+
+(node:26877) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Install line copied in 37 ms
+  ✓  1 [chromium] › e2e/measure-share-615.e2e.ts:4:1 › Time copying an installed pack's install command (1.3s)
+(node:26891) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Install line copied in 36 ms
+  ✓  2 [chromium] › e2e/measure-share-615.e2e.ts:4:1 › Time copying an installed pack's install command (1.3s)
+(node:26907) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Install line copied in 38 ms
+  ✓  3 [chromium] › e2e/measure-share-615.e2e.ts:4:1 › Time copying an installed pack's install command (1.2s)
+(node:26938) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Install line copied in 36 ms
+  ✓  4 [chromium] › e2e/measure-share-615.e2e.ts:4:1 › Time copying an installed pack's install command (1.3s)
+(node:26945) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Install line copied in 36 ms
+  ✓  5 [chromium] › e2e/measure-share-615.e2e.ts:4:1 › Time copying an installed pack's install command (1.3s)
+
+  5 passed (13.7s)

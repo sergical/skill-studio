@@ -1,0 +1,2 @@
+Install line: npx @sentry/dotagents --project add getsentry/ss-probe alpha beta --ref v1
+The teammate project installed both named skills at v1. No global skill was added.

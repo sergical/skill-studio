@@ -1,0 +1,4 @@
+cli median ms/npx/events/bytes 45 0 0 1650
+mcp median ms/npx/events/bytes 92 0 0 4742
+shared command npx skills add http://127.0.0.1:55862/owner/pack.git#team-v1 --skill bench-skill-00 --skill bench-skill-01
+Replaying the command restored exactly the two selected skills pinned at team-v1.

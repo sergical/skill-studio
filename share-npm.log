@@ -1,0 +1,2 @@
+Install line: npm install team-pack@1.0.0 && npx skills sync
+Restored the shipped skill and the pinned Git dependency with identical lock rows.
