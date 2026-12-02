@@ -1,0 +1,14 @@
+cli 1 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+cli 2 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+cli 3 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+cli 4 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+cli 5 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+mcp 1 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+mcp 2 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+mcp 3 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+mcp 4 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+mcp 5 unfork skills original f0235af2 new upstream 20e6fc1f edits preserved
+cli unfork median [ms, npx calls, journal events, bytes] [1274, 1, 1, 657]
+cli restore_event median [ms, npx calls, journal events, bytes] [1202, 1, 1, 848]
+mcp unfork median [ms, npx calls, journal events, bytes] [1146, 1, 1, 1682]
+mcp restore_event median [ms, npx calls, journal events, bytes] [1104, 1, 1, 2082]

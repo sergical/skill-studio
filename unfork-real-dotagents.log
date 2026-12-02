@@ -1,0 +1,14 @@
+cli 1 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+cli 2 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+cli 3 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+cli 4 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+cli 5 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+mcp 1 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+mcp 2 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+mcp 3 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+mcp 4 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+mcp 5 unfork dotagents original 875bd415 new upstream 857c5bf6 edits preserved
+cli unfork median [ms, npx calls, journal events, bytes] [1154, 1, 1, 648]
+cli restore_event median [ms, npx calls, journal events, bytes] [944, 1, 1, 839]
+mcp unfork median [ms, npx calls, journal events, bytes] [1143, 1, 1, 1664]
+mcp restore_event median [ms, npx calls, journal events, bytes] [838, 1, 1, 2064]
