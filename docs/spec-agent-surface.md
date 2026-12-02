@@ -81,7 +81,9 @@ Success:
 }
 ```
 
-A write adds `undo` (a handle) and `changed` (what it did). `page` appears
+A write adds `undo` (a handle) and `changed` (what it did). In `overview`,
+each job is `{total, skills: [...], call}`: `call` acts on the listed
+candidates that nothing blocks, so the agent can show it and make it. `page` appears
 only when a list was cut. `partial: true` and `notes` appear only when some
 of the disk or history could not be read.
 
@@ -91,7 +93,7 @@ Error (`isError: true`):
 {
   "untrusted": ["error.message"],
   "error": {
-    "code": "not_found",
+    "code": "invalid_request",
     "message": "No skill named pdff.",
     "fix": { "tool": "skills", "args": { "query": "pdf" } }
   }
@@ -113,13 +115,17 @@ A row that alone is over the limit is shortened to its name and status, with
 ### Refs and `where`
 
 - A `ref` is the first 8 hex characters of the SHA-256 of a copy's full id.
-  Inputs accept a ref or a full id. A ref that matches no copy or several is
-  an error whose `fix` lists the matches.
+  Inputs accept a ref or a full id. A ref that matches no copy is
+  `invalid_request`; one that matches several is `ambiguous_target`, with the matching full ids in
+  `fix.matches`. Use `fix.tool` and `fix.args` for the suggested read.
 - `where` is a place, then optionally `/` and an agent for that agent's own
   folder there: `global` (the shared `~/.agents/skills`), `global/codex`
   (Codex's own folder), `project:app` or `project:app/codex`. A project is
   named by its folder name, or by its path when two projects share a folder
-  name. Omitted on an input means every place the skill is installed.
+  name. Two places sit outside a home or project: `parked` (or
+  `parked/codex` for a copy parked from Codex's folder) and
+  `plugin/claude-code` (an agent's plugin cache). Omitted on an input means
+  every place the skill is installed.
 
 ## Tools
 

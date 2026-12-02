@@ -307,6 +307,45 @@ pub(crate) fn deployment_invocation(
     rt: &Runtime,
     d: &crate::dto::DeploymentDto,
 ) -> Result<Vec<InvocationDeployment>, CoreError> {
+    let harnesses = d.harness.clone().map_or_else(
+        || {
+            rt.ports
+                .catalog
+                .facts
+                .iter()
+                .filter(|facts| facts.reads_universal_root.is_yes())
+                .map(|h| h.id.clone())
+                .collect()
+        },
+        |h| vec![h],
+    );
+    invocation_for_readers(rt, d, harnesses)
+}
+
+/// Reads the mode of each agent that can load this particular copy.
+pub fn copy_reader_modes(
+    rt: &Runtime,
+    d: &crate::dto::DeploymentDto,
+) -> Result<Vec<InvocationDeployment>, CoreError> {
+    let readers = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| crate::ops_skill_links::agent_loads_copy(d, facts))
+        .map(|facts| facts.id.clone())
+        .collect::<Vec<_>>();
+    if readers.is_empty() {
+        return Ok(Vec::new());
+    }
+    invocation_for_readers(rt, d, readers)
+}
+
+fn invocation_for_readers(
+    rt: &Runtime,
+    d: &crate::dto::DeploymentDto,
+    harnesses: Vec<AgentId>,
+) -> Result<Vec<InvocationDeployment>, CoreError> {
     let mut rows = Vec::new();
     let manual = d
         .frontmatter
@@ -333,18 +372,6 @@ pub(crate) fn deployment_invocation(
         .and_then(|p| p.get("allow_implicit_invocation"))
         .and_then(serde_json::Value::as_bool)
         == Some(false);
-    let harnesses = d.harness.clone().map_or_else(
-        || {
-            rt.ports
-                .catalog
-                .facts
-                .iter()
-                .filter(|facts| facts.reads_universal_root.is_yes())
-                .map(|h| h.id.clone())
-                .collect()
-        },
-        |h| vec![h],
-    );
     for harness in harnesses {
         let mode = match harness.as_str() {
             AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => {

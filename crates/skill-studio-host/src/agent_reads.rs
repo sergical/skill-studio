@@ -1,0 +1,590 @@
+//! The schema 2 reads (`overview`, `skills`, `skill`) with their real-world
+//! inputs: one scan, session history, links between skills, review dates
+//! and, for one skill, its past changes. Gathered here, built by the pure
+//! builders in `skill_studio_core::agent`, so the MCP server and the CLI
+//! give the same answer.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use skill_studio_core::agent::overview::{build_overview, OverviewAnswer};
+use skill_studio_core::agent::skill_detail::{
+    build_skill_detail, find_skill, SkillAnswer, SkillDetailRecords,
+};
+use skill_studio_core::agent::skill_facts::AgentReadInputs;
+use skill_studio_core::agent::skills_list::{build_skills_list, SkillsAnswer, SkillsRequest};
+use skill_studio_core::agent::AnswerDetail;
+use skill_studio_core::dto::{Completeness, Inventory, ListEventsRequest};
+use skill_studio_core::identity::SkillName;
+use skill_studio_core::library::{LibraryReport, LibraryUses};
+use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
+use skill_studio_core::ports::{OpContext, Runtime};
+use skill_studio_core::skill_uses::HISTORY_DAYS;
+use skill_studio_core::{CoreError, ErrorCode};
+
+use crate::usage_report::{SkillUsage, UsageFilter};
+
+/// One scan and what the reads need around it.
+struct AgentReadData {
+    inventory: Inventory,
+    library: LibraryReport,
+    agents_with_history: BTreeSet<String>,
+    links: Vec<NamedSkillLink>,
+    review_due: BTreeSet<String>,
+    review_dates: BTreeMap<String, chrono::NaiveDate>,
+    window_days: u32,
+    partial: bool,
+    notes: Vec<String>,
+}
+
+impl AgentReadData {
+    fn inputs<'a>(&'a self, rt: &'a Runtime) -> AgentReadInputs<'a> {
+        AgentReadInputs {
+            inventory: &self.inventory,
+            library: &self.library,
+            agents_with_history: &self.agents_with_history,
+            links: &self.links,
+            review_due: &self.review_due,
+            catalog: &rt.ports.catalog,
+            window_days: self.window_days,
+        }
+    }
+}
+
+/// Scans once, reads history over the last 30 days (which agents have
+/// readable history) and over `window_days` (uses), then links and review
+/// dates. A part that cannot be read becomes a note and `partial`, not an
+/// error.
+fn gather_agent_read_data(
+    rt: &Runtime,
+    ctx: &OpContext,
+    window_days: u32,
+    with_links: bool,
+    cache: Option<&Path>,
+) -> Result<AgentReadData, CoreError> {
+    if !(1..=HISTORY_DAYS).contains(&window_days) {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!("Days must be 1 to {HISTORY_DAYS}; got {window_days}."),
+        ));
+    }
+    let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
+    let mut notes = Vec::new();
+    let mut partial = inventory.completeness == Completeness::Partial;
+    if partial {
+        notes.push("Some skill folders could not be read.".to_owned());
+    }
+
+    let now = rt.ports.clock.now();
+    let home = &rt.scope.home.canonical;
+    let mut usage = SkillUsage::load_read_only(cache);
+    usage.set_codex_home(rt.scope.codex_home.clone());
+    let month = usage.report_filtered(home, &inventory, HISTORY_DAYS, now, &UsageFilter::default());
+    let agents_with_history: BTreeSet<String> = month
+        .rows
+        .iter()
+        .flat_map(|row| row.agents.iter())
+        .filter(|(_, uses)| **uses > 0)
+        .map(|(agent, _)| agent.clone())
+        .collect();
+    // The scan's own gaps are already a note above.
+    let history_partial = month
+        .observations
+        .iter()
+        .any(|o| !o.reason.starts_with("Installed skill scan is partial"));
+    let window = if window_days == HISTORY_DAYS {
+        month
+    } else {
+        usage.report_filtered(home, &inventory, window_days, now, &UsageFilter::default())
+    };
+    if history_partial {
+        partial = true;
+        notes.push(
+            "Some session history could not be read, so a skill counted unused may have uses."
+                .to_owned(),
+        );
+    }
+    let uses: Vec<LibraryUses> = window
+        .rows
+        .into_iter()
+        .map(|row| LibraryUses {
+            name: row.skill,
+            uses: row.recent_uses,
+            agents: row.agents,
+        })
+        .collect();
+    let library =
+        skill_studio_core::library::agent_read_library(rt, ctx, &inventory, &uses, window_days)?;
+    if library.partial {
+        partial = true;
+        notes.push("Some skill modes or the lock file could not be read.".to_owned());
+    }
+    let mut links = Vec::new();
+    if with_links {
+        match skill_links_by_name(rt, ctx, &inventory) {
+            Ok(report) => {
+                links = report.links;
+                if !report.unreadable.is_empty() {
+                    partial = true;
+                    notes.push(
+                        "Some skill folders could not be read for dependency links.".to_owned(),
+                    );
+                }
+            }
+            Err(error) => {
+                partial = true;
+                notes.push(format!(
+                    "Links between skills could not be read: {}",
+                    error.text()
+                ));
+            }
+        }
+    }
+    let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
+        Ok(dates) => dates,
+        Err(error) => {
+            partial = true;
+            notes.push(format!("Review dates could not be read: {}", error.text()));
+            BTreeMap::new()
+        }
+    };
+    let review_due = review_dates
+        .iter()
+        .filter(|(_, date)| **date < now.date_naive())
+        .map(|(name, _)| name.clone())
+        .collect();
+    Ok(AgentReadData {
+        inventory,
+        library,
+        agents_with_history,
+        links,
+        review_due,
+        review_dates,
+        window_days,
+        partial,
+        notes,
+    })
+}
+
+/// The `overview` answer over the last 30 days.
+pub fn overview_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    cache: Option<&Path>,
+) -> Result<OverviewAnswer, CoreError> {
+    let data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+    Ok(build_overview(
+        &data.inputs(rt),
+        data.partial,
+        data.notes.clone(),
+    ))
+}
+
+/// The `skills` answer. `unused` sets the window; else 30 days.
+pub fn skills_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &SkillsRequest,
+    cache: Option<&Path>,
+) -> Result<SkillsAnswer, CoreError> {
+    let data = gather_agent_read_data(
+        rt,
+        ctx,
+        request.unused.unwrap_or(HISTORY_DAYS),
+        false,
+        cache,
+    )?;
+    Ok(build_skills_list(
+        &data.inputs(rt),
+        request,
+        data.partial,
+        data.notes.clone(),
+    ))
+}
+
+/// The `skill` answer for a name, ref or full id, with the skill's last
+/// changes from history. `rt` must open the real history to list them.
+pub fn skill_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    input: &str,
+    detail: AnswerDetail,
+    cache: Option<&Path>,
+) -> Result<SkillAnswer, CoreError> {
+    let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+    let found = find_skill(&data.inputs(rt), input)?;
+    let name = found.map_or_else(|| input.trim().to_owned(), |skill| skill.name.0.clone());
+    let mut modes = Vec::new();
+    let mut modes_partial = false;
+    for copy in found.into_iter().flat_map(|skill| &skill.deployments) {
+        match skill_studio_core::ops_invocation::copy_reader_modes(rt, copy) {
+            Ok(reads) => modes.extend(reads),
+            Err(_) => modes_partial = true,
+        }
+    }
+    if modes_partial {
+        data.partial = true;
+        data.notes.push("Some copy modes could not be read.".into());
+    }
+    let events = skill_studio_core::ops::list_events(
+        rt,
+        ctx,
+        &ListEventsRequest {
+            skill: Some(SkillName(name.clone())),
+            limit: 3,
+            ..ListEventsRequest::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        data.partial = true;
+        data.notes
+            .push(format!("Past changes could not be read: {}", error.text()));
+        Vec::new()
+    });
+    let records = SkillDetailRecords {
+        events: &events,
+        modes: &modes,
+        review_date: data.review_dates.get(&name).copied(),
+    };
+    build_skill_detail(
+        &data.inputs(rt),
+        input,
+        detail,
+        records,
+        data.partial,
+        data.notes.clone(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use skill_studio_core::agent::copy_ref::{copy_ref, resolve_copy};
+    use skill_studio_core::agent::skill_facts::{ProblemCode, SkillStatus};
+    use skill_studio_core::harness::HarnessCatalog;
+    use skill_studio_core::identity::CorrelationId;
+    use skill_studio_core::ops_invocation::InvocationMode::{Auto, Manual};
+    use skill_studio_core::scope::ProjectSelection;
+    use skill_studio_core::{ErrorCode, RuntimeScope};
+
+    use super::*;
+
+    fn write_skill(dir: &Path, name: &str, body: &str) {
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(
+            dir.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n---\n{body}\n"),
+        )
+        .unwrap();
+    }
+
+    fn link(target: &Path, at: &Path) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    /// A home as a person has it after a few weeks:
+    /// - `used`, `idle`, `needs-idle` and `drift` in the library, linked
+    ///   into Claude Code's folder, which has history (`used`, 2 days ago);
+    /// - `needs-idle` reads `../idle/SKILL.md`, so it depends on `idle`;
+    /// - Claude Code's `drift` is a real copy with other content;
+    /// - `gone` is a Claude Code link to a folder that no longer exists;
+    /// - `codex-only` sits in Codex's folder, and Codex has no history;
+    /// - two projects named `app` and one named `solo`, each with `local`.
+    struct TestHome {
+        _dir: tempfile::TempDir,
+        home: PathBuf,
+        projects: Vec<PathBuf>,
+    }
+
+    fn home(with_history: bool) -> TestHome {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let library = home.join(".agents/skills");
+        let claude = home.join(".claude/skills");
+        write_skill(&library, "used", "Body.");
+        write_skill(&library, "idle", "Body.");
+        write_skill(&library, "needs-idle", "Read ../idle/SKILL.md first.");
+        write_skill(&library, "drift", "Library body.");
+        for name in ["used", "idle", "needs-idle"] {
+            link(&library.join(name), &claude.join(name));
+        }
+        write_skill(&claude, "drift", "Changed in Claude Code.");
+        let header = claude.join("drift/SKILL.md");
+        let manual = fs::read_to_string(&header)
+            .unwrap()
+            .replace("name: drift", "name: drift\ndisable-model-invocation: true");
+        fs::write(header, manual).unwrap();
+        // Codex loads both real folders even when their contents are identical.
+        write_skill(&home.join(".codex/skills"), "used", "Body.");
+        link(&home.join(".agents/skills/vanished"), &claude.join("gone"));
+        write_skill(&home.join(".codex/skills"), "codex-only", "Body.");
+        let projects: Vec<PathBuf> = ["work/app", "other/app", "solo"]
+            .iter()
+            .map(|p| home.join(p))
+            .collect();
+        for project in &projects {
+            write_skill(&project.join(".agents/skills"), "local", "Body.");
+        }
+        if with_history {
+            let transcripts = home.join(".claude/projects/-work");
+            fs::create_dir_all(&transcripts).unwrap();
+            let at = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+            fs::write(
+                transcripts.join("session.jsonl"),
+                format!(
+                    "{}\n",
+                    serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":at,"cwd":"/work",
+                        "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"used"}}]}})
+                ),
+            )
+            .unwrap();
+        }
+        TestHome {
+            _dir: dir,
+            home,
+            projects,
+        }
+    }
+
+    fn runtime(home: &TestHome) -> Runtime {
+        let mut scope =
+            RuntimeScope::live(home.home.clone(), home.home.join(".skill-studio/history"));
+        scope.projects = ProjectSelection::Explicit {
+            paths: home.projects.clone(),
+        };
+        let ports = crate::default_ports(
+            home.home.join(".skill-studio/leases"),
+            Arc::new(HarnessCatalog::builtin()),
+        );
+        Runtime::new(&scope, ports).unwrap()
+    }
+
+    fn ctx() -> OpContext {
+        OpContext::uncancellable(CorrelationId("agent-reads-test".into()))
+    }
+
+    fn names(group: &skill_studio_core::agent::overview::CandidateGroup) -> Vec<&str> {
+        group.skills.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    /// Flow: an agent calls `overview` on a home with unused, duplicate and
+    /// broken skills. Expectation: Home's counts, and each job's candidates
+    /// with their dependents, places and the call that acts on them. A
+    /// failure means the first answer an agent reads sends it the wrong way.
+    #[test]
+    fn overview_counts_like_home_and_names_each_job_with_its_call() {
+        let home = home(true);
+        let rt = runtime(&home);
+        let answer = overview_answer(&rt, &ctx(), None).unwrap();
+
+        let counts = &answer.counts;
+        assert_eq!(
+            (counts.skills, counts.used, counts.parked),
+            (7, 1, 0),
+            "{counts:?}"
+        );
+        // Claude Code has history: the skills it reads count as unused. No
+        // agent with history reads `codex-only` or the projects' `local`,
+        // and only a broken link holds `gone`.
+        assert_eq!(counts.unused, 3, "{counts:?}");
+        assert_eq!(counts.no_history, 3, "{counts:?}");
+        assert_eq!(answer.needs_attention.broken, 1);
+        assert_eq!(answer.needs_attention.warnings, 1);
+
+        assert_eq!(names(&answer.unused), ["drift", "idle", "needs-idle"]);
+        let idle = &answer.unused.skills[1];
+        assert_eq!(idle.dependents, ["needs-idle"]);
+        assert_eq!(idle.r#where, ["global", "global/claude-code"]);
+        let call = answer.unused.call.as_ref().unwrap();
+        assert_eq!(call.tool, "park");
+        assert_eq!(
+            call.args["skills"],
+            serde_json::json!(["drift", "idle", "needs-idle"])
+        );
+
+        assert_eq!(names(&answer.duplicate), ["used", "drift"]);
+        assert_eq!(answer.duplicate.skills[0].r#where, ["global/codex"]);
+        let drift = &answer.duplicate.skills[1];
+        assert_eq!(drift.r#where, ["global/claude-code"]);
+        let call = answer.duplicate.call.as_ref().unwrap();
+        assert_eq!(
+            (call.tool.as_str(), &call.args["copies"]),
+            (
+                "remove",
+                &serde_json::json!([answer.duplicate.skills[0].copies[0], drift.copies[0]])
+            )
+        );
+
+        assert_eq!(names(&answer.broken), ["gone"]);
+        assert_eq!(answer.broken.skills[0].why, Some(ProblemCode::BrokenLink));
+        assert_eq!(answer.broken.call.as_ref().unwrap().tool, "fix");
+    }
+
+    /// Flow: the person has no session history that Skill Studio can read.
+    /// Expectation: no skill is called unused; every one is `no_history`.
+    /// A failure means an agent parks skills the person uses every day.
+    #[test]
+    fn with_no_readable_history_no_skill_is_unused() {
+        let home = home(false);
+        let rt = runtime(&home);
+        let answer = overview_answer(&rt, &ctx(), None).unwrap();
+        assert_eq!(answer.counts.unused, 0);
+        assert_eq!(answer.counts.no_history, answer.counts.skills);
+        assert!(answer.unused.skills.is_empty() && answer.unused.call.is_none());
+
+        let unused = skills_answer(
+            &rt,
+            &ctx(),
+            &SkillsRequest {
+                unused: Some(30),
+                ..SkillsRequest::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(unused.count, 0);
+    }
+
+    /// Flow: `skills` with `unused`, `status` and `agent` filters.
+    /// Expectation: the rows Home's filters would show, most used first.
+    #[test]
+    fn skills_filters_by_unused_status_and_agent() {
+        let home = home(true);
+        let rt = runtime(&home);
+        let list = |request: SkillsRequest| {
+            let answer = skills_answer(&rt, &ctx(), &request, None).unwrap();
+            answer
+                .skills
+                .iter()
+                .map(|row| row.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            list(SkillsRequest {
+                unused: Some(30),
+                ..SkillsRequest::default()
+            }),
+            ["drift", "idle", "needs-idle"]
+        );
+        assert!(list(SkillsRequest {
+            unused: Some(30),
+            agent: Some(skill_studio_core::identity::AgentId::parse("codex").unwrap()),
+            ..SkillsRequest::default()
+        })
+        .is_empty());
+        assert_eq!(
+            list(SkillsRequest {
+                status: Some(SkillStatus::Duplicate),
+                ..SkillsRequest::default()
+            }),
+            ["used", "drift"]
+        );
+        assert_eq!(
+            list(SkillsRequest {
+                agent: Some(skill_studio_core::identity::AgentId::parse("claude-code").unwrap()),
+                sort: Some(skill_studio_core::agent::skills_list::SkillsSort::Uses),
+                ..SkillsRequest::default()
+            })[0],
+            "used"
+        );
+        // A shared symlink can be the only installation after removing per-agent copies.
+        let shared = home.home.join(".agents/skills/used");
+        let source = home.home.join("used-source");
+        fs::rename(&shared, &source).unwrap();
+        link(&source, &shared);
+        fs::remove_file(home.home.join(".claude/skills/used")).unwrap();
+        fs::remove_dir_all(home.home.join(".codex/skills/used")).unwrap();
+        let used = skills_answer(
+            &rt,
+            &ctx(),
+            &SkillsRequest {
+                query: Some("used".to_owned()),
+                ..SkillsRequest::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(used.skills[0].uses, 1);
+    }
+
+    /// Flow: `skill` by name and by a copy's ref, on a skill installed in
+    /// two projects that share a folder name and one that does not.
+    /// Expectation: each copy's `where` is readable on its own, and a ref
+    /// reads the same skill as its name.
+    #[test]
+    fn skill_reads_by_name_or_ref_with_unambiguous_places() {
+        let home = home(true);
+        let rt = runtime(&home);
+        let drift = skill_answer(&rt, &ctx(), "drift", AnswerDetail::Default, None).unwrap();
+        let cursor_modes: BTreeMap<_, _> = drift
+            .copies
+            .iter()
+            .map(|copy| {
+                (
+                    copy.r#where.as_str(),
+                    copy.agents.get("cursor").cloned().flatten(),
+                )
+            })
+            .collect();
+        assert_eq!(cursor_modes["global"], Some(Auto));
+        assert_eq!(cursor_modes["global/claude-code"], Some(Manual));
+
+        let local = skill_answer(&rt, &ctx(), "local", AnswerDetail::Default, None).unwrap();
+        let mut places: Vec<&str> = local.copies.iter().map(|c| c.r#where.as_str()).collect();
+        places.sort_unstable();
+        let work = format!("project:{}", home.projects[0].display());
+        let other = format!("project:{}", home.projects[1].display());
+        let mut expected = vec![work.as_str(), other.as_str(), "project:solo"];
+        expected.sort_unstable();
+        assert_eq!(places, expected);
+
+        let idle = skill_answer(&rt, &ctx(), "idle", AnswerDetail::Default, None).unwrap();
+        assert_eq!(idle.mentioned_by, ["needs-idle"]);
+        let by_ref = skill_answer(
+            &rt,
+            &ctx(),
+            &idle.copies[0].r#ref,
+            AnswerDetail::Default,
+            None,
+        )
+        .unwrap();
+        assert_eq!(by_ref.name, "idle");
+    }
+
+    /// Flow: a ref or name that matches nothing, and a ref two copies share.
+    /// Expectation: an error whose `fix` is a call that works.
+    #[test]
+    fn unknown_or_ambiguous_names_and_refs_say_how_to_fix_the_call() {
+        let home = home(true);
+        let rt = runtime(&home);
+        let error = skill_answer(&rt, &ctx(), "pdff", AnswerDetail::Default, None).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        let fix = error.fix.unwrap();
+        assert_eq!(
+            (fix.tool.as_str(), &fix.args["query"]),
+            ("skills", &serde_json::json!("pdff"))
+        );
+        let error = skill_answer(&rt, &ctx(), "0badc0de", AnswerDetail::Default, None).unwrap_err();
+        assert_eq!(error.fix.unwrap().tool, "skills");
+
+        // Two copies with one id do not happen on disk; a copy of the scan
+        // with one id repeated stands in for two refs that collide.
+        let mut inventory = skill_studio_core::ops::scan_for_usage(&rt, &ctx()).unwrap();
+        let idle = inventory
+            .skills
+            .iter()
+            .position(|s| s.name.0 == "idle")
+            .unwrap();
+        let copy = inventory.skills[idle].deployments[0].clone();
+        inventory.skills[idle].deployments.push(copy.clone());
+        let error = resolve_copy(&inventory, &copy_ref(&copy.id)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::AmbiguousTarget);
+        let fix = error.fix.unwrap();
+        assert_eq!(fix.matches.unwrap(), [copy.id.clone(), copy.id]);
+        assert_eq!(fix.args["name"], "idle");
+    }
+}

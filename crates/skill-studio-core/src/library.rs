@@ -166,6 +166,35 @@ pub fn library(
     request: &LibraryRequest,
     partial: bool,
 ) -> Result<LibraryReport, CoreError> {
+    build_library(rt, ctx, inventory, usage, request, partial, false)
+}
+
+/// Joins read-tool facts for every installed skill, including skills installed
+/// only as links in the shared folder. The legacy library lists real folders there.
+pub fn agent_read_library(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    usage: &[LibraryUses],
+    days: u32,
+) -> Result<LibraryReport, CoreError> {
+    let request = LibraryRequest {
+        all: true,
+        days: Some(days),
+        ..LibraryRequest::default()
+    };
+    build_library(rt, ctx, inventory, usage, &request, false, true)
+}
+
+fn build_library(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    usage: &[LibraryUses],
+    request: &LibraryRequest,
+    partial: bool,
+    include_shared_links: bool,
+) -> Result<LibraryReport, CoreError> {
     let root = rt.scope.home.lexical.join(".agents/skills");
     let mut partial = partial;
     let lock = crate::lock_file::read_lock_file(
@@ -187,7 +216,8 @@ pub fn library(
                 && d.path.parent() == Some(root.as_path())
                 && !d.is_symlink
         });
-        if folder.is_none()
+        if !include_shared_links
+            && folder.is_none()
             && (!request.all
                 || skill
                     .deployments

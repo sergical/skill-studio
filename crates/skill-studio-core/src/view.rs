@@ -33,6 +33,11 @@ impl<'a> ViewList<'a> {
             key_fields,
         }
     }
+
+    /// The JSON pointer that locates the list.
+    pub const fn pointer(&self) -> &'a str {
+        self.pointer
+    }
 }
 
 /// What part of a result's lists to return.
@@ -126,7 +131,7 @@ pub fn render_document<T: Outcome>(
     let mut query = serde_json::to_value((&json["operation"], &json["scope"], request))?;
     query.sort_all_objects();
     let query = Sha256::new_with_prefix(query.to_string());
-    if let Err(message) = fit_answer(&mut json, T::LISTS, T::NESTED_LIST, view, &query)? {
+    if let Err(message) = fit_answer(&mut json, T::LISTS, T::NESTED_LIST, view, &query, None)? {
         if let Value::Object(doc) = &mut json {
             let error = ErrorEntry {
                 code: ErrorCode::InvalidRequest,
@@ -144,15 +149,45 @@ pub fn render_document<T: Outcome>(
     Ok(Rendered { json, exit_status })
 }
 
+/// Cuts the lists of a schema 2 answer payload (an object whose lists sit
+/// at the `lists` pointers) so the payload and its page fit in `budget`
+/// bytes of compact JSON, and returns the page (a [`Page`] as JSON) when a
+/// list lost rows or the caller set a view. The same paging, cursor and field rules as
+/// [`render`], with the budget as a parameter: 4 KB by default for an
+/// agent answer, 32 KB with `detail: "full"`. `query_seed` is the tool and
+/// its parsed input, so a cursor only continues the same question.
+pub fn fit_agent_payload(
+    payload: &mut Value,
+    lists: &[ViewList<'_>],
+    view: &ViewRequest,
+    query_seed: &impl Serialize,
+    budget: usize,
+) -> Result<Option<Value>, String> {
+    let mut seed = serde_json::to_value(query_seed).map_err(|error| error.to_string())?;
+    seed.sort_all_objects();
+    let query = Sha256::new_with_prefix(seed.to_string());
+    let mut doc = serde_json::json!({ "data": std::mem::take(payload) });
+    let fitted = fit_answer(&mut doc, lists, None, view, &query, Some(budget))
+        .map_err(|error| error.to_string())?;
+    let Value::Object(mut doc) = doc else {
+        return Ok(None);
+    };
+    *payload = doc.remove("data").unwrap_or(Value::Null);
+    fitted?;
+    Ok(doc.remove("page"))
+}
+
 /// Applies `view` to the lists of the envelope `json` and adds its `page`.
-/// Rows go until the whole document, `page` included, is `ANSWER_BYTES`.
+/// Rows go until the whole document, `page` included, is `budget` bytes.
 fn fit_answer(
     json: &mut Value,
     lists: &[ViewList<'_>],
     nested_list: Option<ViewList<'static>>,
     view: &ViewRequest,
     query: &Sha256,
+    strict_budget: Option<usize>,
 ) -> serde_json::Result<Result<(), String>> {
+    let budget_bytes = strict_budget.unwrap_or(ANSWER_BYTES);
     let rest = bytes_without_lists(json, lists);
     let Value::Object(doc) = json else {
         return Ok(Ok(()));
@@ -160,10 +195,20 @@ fn fit_answer(
     let Some(data) = doc.get("data").filter(|data| !data.is_null()).cloned() else {
         return Ok(Ok(()));
     };
-    let mut budget = ANSWER_BYTES.saturating_sub(rest);
+    let mut budget = budget_bytes.saturating_sub(rest);
     loop {
         let mut viewed = data.clone();
-        let page = match apply(&mut viewed, lists, nested_list, view, budget, query) {
+        let page = match apply(
+            &mut viewed,
+            lists,
+            nested_list,
+            view,
+            RowBudget {
+                remaining: budget,
+                bound_explicit_limits: strict_budget.is_some(),
+            },
+            query,
+        ) {
             Ok(page) => page,
             Err(message) => return Ok(Err(message)),
         };
@@ -174,7 +219,7 @@ fn fit_answer(
         };
         let over = serde_json::to_string(&*doc)?
             .len()
-            .saturating_sub(ANSWER_BYTES);
+            .saturating_sub(budget_bytes);
         if over == 0 {
             return Ok(Ok(()));
         }
@@ -208,12 +253,19 @@ fn bytes_without_lists(json: &mut Value, lists: &[ViewList<'_>]) -> usize {
     bytes
 }
 
+/// Schema 1 historically lets a caller's explicit limit exceed the byte budget.
+#[derive(Clone, Copy)]
+struct RowBudget {
+    remaining: usize,
+    bound_explicit_limits: bool,
+}
+
 fn apply(
     data: &mut Value,
     lists: &[ViewList<'_>],
     nested_list: Option<ViewList<'static>>,
     view: &ViewRequest,
-    mut budget: usize,
+    mut budget: RowBudget,
     query: &Sha256,
 ) -> Result<Option<Page>, String> {
     let Some(&main) = lists.first() else {
@@ -235,7 +287,7 @@ fn apply(
                     .is_some_and(|row| {
                         let mut row = row.clone();
                         project_row(&mut row, &view.fields);
-                        row.to_string().len() + 1 > budget
+                        row.to_string().len() + 1 > budget.remaining
                     });
             if oversized {
                 let nested = NestedListPage {
@@ -316,7 +368,7 @@ impl NestedListPage<'_> {
         &self,
         data: &mut Value,
         view: &ViewRequest,
-        mut budget: usize,
+        mut budget: RowBudget,
         query: &Sha256,
         continuation: Option<usize>,
     ) -> Result<Page, String> {
@@ -354,7 +406,7 @@ impl NestedListPage<'_> {
                 .ok_or(missing_list)?,
             Value::Array(Vec::new()),
         );
-        budget = budget.saturating_sub(row.to_string().len() + 1);
+        budget.remaining = budget.remaining.saturating_sub(row.to_string().len() + 1);
 
         let target = format!("{}/{}{}", self.parent.pointer, self.row, self.field.pointer);
         let default_view = ViewRequest::default();
@@ -452,7 +504,7 @@ fn cut(
     list: ViewList<'_>,
     offset: usize,
     view: &ViewRequest,
-    budget: &mut usize,
+    budget: &mut RowBudget,
     min_rows: usize,
     query: &Sha256,
 ) -> Result<Option<Page>, String> {
@@ -494,8 +546,8 @@ fn cut(
         kept.truncate(limit);
     }
     // A zero minimum lets the caller split an oversized primary row.
-    let returned = if view.limit.is_none() || min_rows == 0 {
-        fit(&kept, budget, min_rows)
+    let returned = if view.limit.is_none() || min_rows == 0 || budget.bound_explicit_limits {
+        fit(&kept, &mut budget.remaining, min_rows)
     } else {
         kept.len()
     };
@@ -599,7 +651,17 @@ mod tests {
         view: &ViewRequest,
         budget: usize,
     ) -> Result<Option<Page>, String> {
-        super::apply(data, lists, None, view, budget, &Sha256::new())
+        super::apply(
+            data,
+            lists,
+            None,
+            view,
+            super::RowBudget {
+                remaining: budget,
+                bound_explicit_limits: false,
+            },
+            &Sha256::new(),
+        )
     }
 
     fn fit_answer(
@@ -607,7 +669,7 @@ mod tests {
         lists: &[ViewList<'_>],
         view: &ViewRequest,
     ) -> serde_json::Result<Result<(), String>> {
-        super::fit_answer(json, lists, None, view, &Sha256::new())
+        super::fit_answer(json, lists, None, view, &Sha256::new(), None)
     }
 
     fn rows(n: usize) -> Value {
