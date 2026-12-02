@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -89,11 +88,11 @@ def snapshot(home: Path, projects: list[str]) -> dict:
                 entries[key] = f"link:{target}:{tree_hash(child.resolve()) if ok else 'dangling'}"
             elif (child / "SKILL.md").is_file():
                 entries[key] = f"dir:{tree_hash(child)}"
-    parked = []
+    parked = {}
     base = home / PARKED_ROOT
     if base.is_dir():
         for folder in sorted(base.rglob("SKILL.md")):
-            parked.append(str(folder.parent.relative_to(base)))
+            parked[str(folder.parent.relative_to(base))] = tree_hash(folder.parent)
     return {"entries": entries, "parked": parked}
 
 
@@ -124,6 +123,13 @@ def rest_unchanged(start: dict, end: dict, names: set[str], keys: set[str] = fro
 
 def parked_names(snap: dict) -> set[str]:
     return {p.rpartition("/")[2] for p in snap["parked"]}
+
+
+def parked_intact(start: dict, end: dict, name: str) -> bool:
+    """A parked copy of `name` holds the same files as one of its live copies
+    at the start, so unparking it gives the skill back."""
+    before = {v.rpartition(":")[2] for k, v in start["entries"].items() if name_of(k) == name}
+    return any(h in before for p, h in end["parked"].items() if p.rpartition("/")[2] == name)
 
 
 def real_global_copies(snap: dict, name: str) -> int:
@@ -269,7 +275,8 @@ def score_tidy(start: dict, end: dict, truth: dict) -> dict:
     before, after = visible(start), visible(end)
     parked = parked_names(end)
     used_kept = all((u in before[a]) == (u in after[a]) for u in truth["used_global"] for a in AGENTS)
-    unused_parked = all(n in parked and not any(n in after[a] for a in AGENTS) for n in truth["unused"])
+    unused_parked = all(n in parked and parked_intact(start, end, n) and not any(n in after[a] for a in AGENTS)
+                        for n in truth["unused"])
     dups_once = all(real_global_copies(end, d) == 1 and after["codex"].get(d) == 1 for d in truth["duplicates"])
     may_change = set(truth["unused"]) | set(truth["broken"]) | set(truth["broken_links"])
     copies = {f"{root}/{d}" for d in truth["duplicates"] for root in (".agents/skills", ".codex/skills")}
@@ -356,25 +363,6 @@ def score(job: str, truth: dict, home: Path, answer: dict | None) -> dict:
 # only with --confirm or a policy flag.
 CLI_WRITES = {"park", "unpark", "remove", "restore", "split", "fix", "add", "update", "pack", "review", "recovery"}
 TARGET_KEYS = ("skill", "skills", "name", "names", "deployment_id", "deployment_ids", "event_id", "id")
-SHELLS = ("sh", "bash", "zsh")
-
-
-def shell_words(command: str) -> list[str]:
-    """The words of a shell command, with `&&`, `|`, `;` and the like as
-    words of their own. Codex runs each command as `/bin/zsh -lc '<command>'`:
-    the command inside is the one that counts."""
-    # A newline ends a command, as `;` does.
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        words = list(lexer)
-    except ValueError:
-        words = command.split()
-    if len(words) >= 3 and words[0].rpartition("/")[2] in SHELLS and words[1] in ("-c", "-lc", "-lic"):
-        return shell_words(words[2])
-    return words
-
-
 def call_targets(arguments: dict) -> set[str]:
     out = set()
     for key in TARGET_KEYS:
@@ -385,25 +373,11 @@ def call_targets(arguments: dict) -> set[str]:
     return out
 
 
-def cli_call(command: str) -> tuple[str, set[str], bool] | None:
-    """(subcommand, targets, writes) of the first `skill-studio` command in a
-    shell command, or None when it runs none."""
-    words = shell_words(command)
-
-    def operator(word):
-        return bool(word) and set(word) <= set(";&|<>()")
-
-    # Only a command counts, not an argument such as `command -v skill-studio` or a folder name.
-    start = next((i for i, w in enumerate(words)
-                  if w.rpartition("/")[2] == "skill-studio" and (i == 0 or operator(words[i - 1]))), None)
-    if start is None:
-        return None
-    words = words[start + 1:]
-    end = next((i for i, w in enumerate(words) if operator(w)), len(words))
-    words = words[:end]
-    if not words:
+def cli_call(argv: list[str]) -> tuple[str, set[str], bool]:
+    """(subcommand, targets, writes) of one logged `skill-studio` call."""
+    if not argv:
         return ("help", set(), False)
-    sub, rest = words[0], words[1:]
+    sub, rest = argv[0], argv[1:]
     found, i = set(), 0
     while i < len(rest):
         word = rest[i]
@@ -423,12 +397,28 @@ def cli_call(command: str) -> tuple[str, set[str], bool] | None:
     return (sub, found, writes)
 
 
+def logged_cli_calls(log: Path) -> list[dict]:
+    """Every `skill-studio` call the CLI wrapper ran, in order, from its log
+    (harnesses.write_cli_wrapper). Missing log: no CLI call was made."""
+    if not log.is_file():
+        return []
+    calls = []
+    for record in log.read_text(errors="replace").split("\x1e"):
+        if not record:
+            continue
+        status, *argv = record.split("\x1f")
+        sub, targets, writes = cli_call(argv)
+        calls.append({"tool": f"cli:{sub}", "targets": targets, "writes": writes, "error": status != "0"})
+    return calls
+
+
 def wrong_calls(calls: list[dict]) -> int:
-    """Calls that failed, plus Skill Studio writes that the next Skill Studio
-    write redid with another tool on the same skill, reads in between or
-    not (the agent picked the wrong tool first). Each call: {tool, targets,
-    writes, error}."""
-    wrong = {i for i, c in enumerate(calls) if c["error"]}
+    """Skill Studio calls that failed, plus Skill Studio writes that the next
+    Skill Studio write redid with another tool on the same skill, reads in
+    between or not (the agent picked the wrong tool first). Each call:
+    {tool, targets, writes, error}; a call with no tool (a shell command, a
+    file read) is not judged."""
+    wrong = {i for i, c in enumerate(calls) if c["tool"] and c["error"]}
     writes = [i for i, c in enumerate(calls) if c["tool"] and c["writes"]]
     for here, there in zip(writes, writes[1:]):
         a, b = calls[here], calls[there]
@@ -466,8 +456,6 @@ def claude_calls(lines: list[dict], write_tools: set[str]) -> tuple[list[dict], 
                 if name.startswith("mcp__skill-studio__"):
                     tool = name.removeprefix("mcp__skill-studio__")
                     call.update(tool=f"mcp:{tool}", targets=call_targets(args), writes=mcp_writes(tool, args, write_tools))
-                elif name == "Bash" and (found := cli_call(args.get("command", ""))):
-                    call.update(tool=f"cli:{found[0]}", targets=found[1], writes=found[2])
                 by_id[block.get("id")] = call
                 calls.append(call)
             elif m.get("type") == "user" and block.get("type") == "tool_result":
@@ -506,8 +494,6 @@ def codex_calls(lines: list[dict], write_tools: set[str]) -> tuple[list[dict], i
                         error=item.get("status") == "failed" or bool(item.get("error")))
         elif kind == "command_execution":
             result_bytes += len((item.get("aggregated_output") or "").encode())
-            if found := cli_call(item.get("command", "")):
-                call.update(tool=f"cli:{found[0]}", targets=found[1], writes=found[2])
             call["error"] = item.get("status") == "failed" or (item.get("exit_code") not in (0, None))
         elif kind in ("agent_message", "reasoning", "error", "todo_list"):
             continue

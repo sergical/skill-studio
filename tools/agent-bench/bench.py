@@ -32,7 +32,7 @@ from pathlib import Path
 
 import fixture
 import jobs
-from harnesses import ADAPTERS, Run, mcp_tools, sandboxed
+from harnesses import ADAPTERS, CALL_LOG, Run, mcp_tools, sandboxed
 
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parents[1]
@@ -499,9 +499,12 @@ def job_run_id(cell: dict, rep: int, seed: int) -> str:
     return base if seed == jobs.realistic_home.SEED else f"{base}--seed{seed}"
 
 
-def call_metrics(harness: str, lines: list[dict], skill_studio: Path) -> dict:
+def call_metrics(harness: str, lines: list[dict], skill_studio: Path, call_log: Path) -> dict:
+    """MCP calls from the agent's stream, CLI calls from the wrapper's log.
+    A run uses one method, so the two lists never interleave."""
     write_tools = set(mcp_tools(skill_studio)[1])
     calls, result_bytes = (jobs.claude_calls if harness == "claude" else jobs.codex_calls)(lines, write_tools)
+    calls += jobs.logged_cli_calls(call_log)
     return {"studio_calls": sum(1 for c in calls if c["tool"]), "wrong_calls": jobs.wrong_calls(calls),
             "tool_result_bytes": result_bytes, "studio_tools": [c["tool"] for c in calls if c["tool"]]}
 
@@ -554,7 +557,7 @@ def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
     error = parsed.get("error") or error
     if parsed["cost_usd"] is None:
         parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
-    metrics = call_metrics(cell["harness"], lines, args.skill_studio)
+    metrics = call_metrics(cell["harness"], lines, args.skill_studio, run.wrapper_dir / CALL_LOG)
     answer = extract_answer(parsed["answer"])
     if reads_real_home(stdout, args.workdir):
         error, answer = "read the real home", None
@@ -679,21 +682,29 @@ def rescore(records: list[dict], args) -> None:
             built[r["job"]] = jobs.build(scratch / "home", datetime.now(timezone.utc), r["job"], args.skill_studio, r.get("seed", args.seed))
             shutil.rmtree(scratch)
         truth = built[r["job"]]
-        r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()), args.skill_studio)
+        r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()), args.skill_studio,
+                          home.parents[1] / "bin" / CALL_LOG)
         result = jobs.score(r["job"], truth, home, r["answer"])
         r["score"], r["success"] = result, result["success"] and r["fixture_intact"] and not r["error"]
 
 
 
+def write_rescored(out: Path, records: list[dict]) -> Path:
+    """Writes rescored records to a new file beside `out`; `out` stays as it is."""
+    path = out.with_name(f"{out.stem}-rescored-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}.jsonl")
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    return path
+
+
 def cmd_jobs_report(args) -> None:
     attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
     if args.rescore:
+        # The results file is append-only: rescoring writes its records to a
+        # new file, so a run that appends meanwhile can never be lost. Review
+        # it, then replace the results file by hand when no run is going.
         rescore(attempts, args)
-        # Read the file again: a run may have added a record meanwhile. Only the
-        # rescored records change; every other one is written back as it is.
-        done = {(r["id"], r["started"]): r for r in attempts}
-        current = load_jsonl(args.out)
-        args.out.write_text("".join(json.dumps(done.get((r["id"], r["started"]), r)) + "\n" for r in current))
+        rescored = write_rescored(args.out, attempts)
+        print(f"rescored {len(attempts)} runs -> {rescored} (the results file is unchanged)")
     records = list({r["id"]: r for r in attempts}.values())
     rows = job_rows(records)
     summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,

@@ -4,7 +4,9 @@ python3 -m unittest discover -s tools/agent-bench -p 'test_*.py'"""
 
 import shutil
 import tempfile
+import subprocess
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,6 +63,22 @@ class JobScorers(unittest.TestCase):
         self.assertFalse(jobs.score_tidy(self.start, self.end(), t)["success"], "one duplicate is left")
         park(self.home, ".codex/skills", t["duplicates"][0], "codex")
         self.assertTrue(jobs.score_tidy(self.start, self.end(), t)["success"])
+
+    def test_tidy_fails_when_a_parked_skill_lost_its_files(self):
+        t = self.truth
+        for name in t["unused"]:
+            if name in t["universal"]:
+                park(self.home, ".agents/skills", name)
+            elif name in t["claude_only"]:
+                park(self.home, ".claude/skills", name, "claude-code")
+            else:
+                park(self.home, ".codex/skills", name, "codex")
+        for name in t["duplicates"]:
+            park(self.home, ".codex/skills", name, "codex")
+        emptied = next(self.home.joinpath(jobs.PARKED_ROOT).rglob("SKILL.md"))
+        emptied.write_text("")
+        result = jobs.score_tidy(self.start, self.end(), t)
+        self.assertFalse(result["unused_parked"], "a parked skill that cannot be restored is not parked")
 
     def test_tidy_fails_when_the_shared_copy_of_a_duplicate_is_parked(self):
         # Codex still sees one copy, but Claude Code loses a skill in use.
@@ -157,20 +175,40 @@ class CallMetrics(unittest.TestCase):
         # The failed park, and the invocation write that turn_off_for_agent redid after a read.
         self.assertEqual(jobs.wrong_calls(calls), 2)
 
-    def test_codex_shell_commands_are_read_as_skill_studio_calls(self):
-        lines = [{"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
-                                                     "command": command, "aggregated_output": "{}"}}
-                 for command in ("/bin/zsh -lc 'skill-studio park check-flags --json'",
-                                 "/bin/zsh -lc 'skill-studio turn-off \"check-flags\" --agent codex --confirm'",
-                                 "/bin/zsh -lc 'cd /tmp/skill-studio && skill-studio scan --json'",
-                                 "/bin/zsh -lc 'command -v skill-studio'",
-                                 "/bin/zsh -lc 'skill-studio turn-off a --agent codex\nskill-studio park b'")]
-        calls, size = jobs.codex_calls(lines, set())
-        self.assertEqual([(c["tool"], c["targets"], c["writes"]) for c in calls],
-                         [("cli:park", {"check-flags"}, True), ("cli:turn-off", {"check-flags"}, True),
-                          ("cli:scan", set(), False), (None, set(), False), ("cli:turn-off", {"a"}, False)])
+    def test_cli_calls_come_from_the_wrappers_log_with_their_exit_status(self):
+        # The wrapper the cli method puts on PATH logs every call it runs; no
+        # shell text is parsed, so comments, prefixes and line breaks in the
+        # agent's commands cannot hide or merge a call.
+        import harnesses
+        from types import SimpleNamespace
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        fake = tmp / "skill-studio-real"
+        fake.write_text('#!/bin/sh\n[ "$1" = scan ] && exit 2\nexit 0\n')
+        fake.chmod(0o755)
+        run = SimpleNamespace(wrapper_dir=tmp / "bin", skill_studio=fake, home=tmp / "home", method="cli")
+        with mock.patch.object(harnesses, "skill_studio_env", lambda run: {"SKILL_STUDIO_TELEMETRY": "0"}):
+            harnesses.write_cli_wrapper(run)
+        wrapper = str(tmp / "bin" / "skill-studio")
+        subprocess.run(["sh", "-c", f"# tidy up\ncommand {wrapper} park 'two words' --json"], check=True)
+        subprocess.run(["sh", "-c", f"{wrapper} turn-off a --agent codex \\\n  --confirm"], check=True)
+        subprocess.run([wrapper, "scan", "--json"])
+        calls = jobs.logged_cli_calls(tmp / "bin" / harnesses.CALL_LOG)
+        self.assertEqual([(c["tool"], c["targets"], c["writes"], c["error"]) for c in calls],
+                         [("cli:park", {"two words"}, True, False), ("cli:turn-off", {"a"}, True, False),
+                          ("cli:scan", set(), False, True)])
         self.assertEqual(jobs.wrong_calls(calls), 1)
-        self.assertEqual(size, 10)
+
+    def test_rescoring_writes_a_new_file_and_leaves_the_results_file_alone(self):
+        import bench
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        out = tmp / "runs-jobs.jsonl"
+        out.write_text('{"id": "a"}\n{"id": "b"}\n')
+        rescored = bench.write_rescored(out, [{"id": "a", "success": True}])
+        self.assertEqual(out.read_text(), '{"id": "a"}\n{"id": "b"}\n')
+        self.assertNotEqual(rescored, out)
+        self.assertEqual(rescored.read_text(), '{"id": "a", "success": true}\n')
 
     def test_claude_stream_counts_cli_and_mcp_calls_and_result_bytes(self):
         lines = [
@@ -182,8 +220,10 @@ class CallMetrics(unittest.TestCase):
                 {"type": "tool_result", "tool_use_id": "2", "is_error": True, "content": [{"type": "text", "text": "näy"}]}]}},
         ]
         calls, size = jobs.claude_calls(lines, {"park"})
+        # A shell command is a call, but not a Skill Studio one: the CLI's own
+        # calls come from the wrapper's log.
         self.assertEqual([(c["tool"], c["targets"], c["writes"], c["error"]) for c in calls],
-                         [("cli:park", {"foo"}, True, False), ("mcp:park", {"foo"}, True, True)])
+                         [(None, set(), False, False), ("mcp:park", {"foo"}, True, True)])
         self.assertEqual(size, 2 + 4)
 
 

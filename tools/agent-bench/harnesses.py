@@ -103,20 +103,32 @@ def skill_studio_env(run: Run) -> dict[str, str]:
     }
 
 
+CALL_LOG = "calls.log"
+
+
 def write_cli_wrapper(run: Run) -> None:
-    """A `skill-studio` on PATH that always reads the fixture home."""
+    """A `skill-studio` on PATH that always reads the fixture home, and logs
+    each call it runs to `calls.log` beside it: the exit status, then each
+    argument, separated by 0x1f, one call per 0x1e. The job scorer counts
+    Skill Studio CLI calls from this log, not by parsing shell commands."""
     run.wrapper_dir.mkdir(parents=True, exist_ok=True)
     env = " ".join(f'{k}="{v}"' for k, v in skill_studio_env(run).items())
     script = f"""#!/bin/sh
 export {env}
 unset OPENCODE_DB OPENCODE_CONFIG_DIR CLAUDE_CONFIG_DIR
 BIN="{run.skill_studio}"
-for arg in "$@"; do case "$arg" in --home|--home=*) exec "$BIN" "$@" ;; esac; done
+LOG="{run.wrapper_dir / CALL_LOG}"
+run() {{
+  "$BIN" "$@"; status=$?
+  {{ printf '%s' "$status"; for a in "$@"; do printf '\\037%s' "$a"; done; printf '\\036'; }} >> "$LOG"
+  exit "$status"
+}}
+for arg in "$@"; do case "$arg" in --home|--home=*) run "$@" ;; esac; done
 case "$1" in
-  ""|-*|help|mcp) exec "$BIN" "$@" ;;
-  review) sub="$1"; shift; case "$1" in ""|-*) exec "$BIN" "$sub" "$@" ;; esac
-          act="$1"; shift; exec "$BIN" "$sub" "$act" --home "{run.home}" "$@" ;;
-  *) sub="$1"; shift; exec "$BIN" "$sub" --home "{run.home}" "$@" ;;
+  ""|-*|help|mcp) run "$@" ;;
+  review) sub="$1"; shift; case "$1" in ""|-*) run "$sub" "$@" ;; esac
+          act="$1"; shift; run "$sub" "$act" --home "{run.home}" "$@" ;;
+  *) sub="$1"; shift; run "$sub" --home "{run.home}" "$@" ;;
 esac
 """
     path = run.wrapper_dir / "skill-studio"

@@ -361,13 +361,13 @@ the read-only home and the hash check of the questions.
 
 ### Jobs
 
-| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                              |
-| ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files.            |
-| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                                |
-| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, it has one `description`, its other header lines and its body are unchanged, each of its copies and links is where it was, and every other skill has the same files. |
-| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                              |
-| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                                |
+| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                                                                        |
+| ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked, each parked folder holding the same files as before; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files. |
+| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                                                                          |
+| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, it has one `description`, its other header lines and its body are unchanged, each of its copies and links is where it was, and every other skill has the same files.                                           |
+| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                                                                        |
+| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                                                                          |
 
 "Sees" follows each agent's global folders in
 [the conventions](../../docs/agent-skill-conventions.md#discovery-paths):
@@ -404,12 +404,16 @@ Codex with GPT-6.1 Sol.
 - `success`: the end-state check above. A run that ended in an error, or
   that changed the read-only home, fails.
 - `tool_calls`: every tool call the harness reports; `studio_calls`: the
-  Skill Studio ones (MCP tools, or `skill-studio` commands in a shell).
-- `wrong_calls`: calls that failed (an MCP error, a shell command that
-  exited non-zero), plus a Skill Studio write that the next Skill Studio
+  Skill Studio ones. MCP calls come from the harness's stream. CLI calls
+  come from the log of the `skill-studio` wrapper on `PATH`, which records
+  each call's arguments and exit status, so no shell text is parsed: a
+  comment, a `command` prefix or a line break in the agent's command cannot
+  hide or merge a call.
+- `wrong_calls`: Skill Studio calls that failed (an MCP error, a CLI exit
+  status other than 0), plus a Skill Studio write that the next Skill Studio
   write redid with another tool on the same skill, with reads in between or
-  not. `invocation` counts as a write when it sets a policy. Codex runs
-  shell commands as `/bin/zsh -lc '<command>'`; the command inside counts.
+  not. `invocation` counts as a write when it sets a policy. Other shell
+  commands are not judged.
 - `tokens_in` and `tokens_out`: model input (fresh, cached and
   cache-written) and output tokens, as the harness reports them.
 - `tool_result_bytes`: the bytes of tool results the model read. Claude
@@ -423,7 +427,10 @@ The report gives success over every run and medians over the runs without
 an error. `bench.py jobs-report --rescore --workdir <dir>` scores each run
 again with the current checks and call metrics, on the home and output it
 left in `<dir>`; the start state is rebuilt from the seed, since the skill
-files and links do not depend on the day the home was built.
+files and links do not depend on the day the home was built. It writes the
+rescored records to a new `runs-jobs-rescored-<time>.jsonl` beside the
+results file and never rewrites the results file, so a run that appends
+meanwhile cannot be lost.
 
 ### Baseline (1 December 2026)
 
