@@ -361,6 +361,7 @@ export function PileFrame({
 }) {
   return (
     <div {...stylex.props(styles.frame)}>
+      <span {...stylex.props(styles.exampleCaption)}>Example skill folders</span>
       <div ref={stageRef} {...stylex.props(styles.stage, !ready && styles.stageHidden)}>
         {children}
       </div>
@@ -445,6 +446,7 @@ const dotStyles = stylex.create({
 });
 
 const styles = stylex.create({
+  exampleCaption: { color: siteTokens.muted, fontSize: siteType.caption },
   visuallyHidden: {
     clip: "rect(0 0 0 0)",
     clipPath: "inset(50%)",

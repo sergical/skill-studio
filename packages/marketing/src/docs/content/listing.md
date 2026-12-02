@@ -22,16 +22,12 @@ Open **Agents** and stay on **What it sees**. Pick an agent and scope. For Claud
 npx -y skill-studio@latest listing
 ```
 
-One fixture row read:
-
-```text
-claude-code global: budget 8000 characters, full listing 33 characters. Described 1, truncated 0, name only 0, omitted 0, hidden 0.
-```
+The global Claude Code row shows the budget and full listing length in characters, then the counts for each listing state.
 
 ## MCP
 
 Call `listing` and read the per-agent totals and states in `data.listings`. The fixture call returned each agent's `budget`, `budget_unit` and `entries` there. To see what a past session recorded, call `skill_sessions` and check for Claude Code or Codex listing evidence in that session.
 
-On a Mac with 438 skills, Claude Code fit all 152 listed descriptions in 70,845 of its 75,000 characters. Codex needed about 20,734 tokens against a 10,000-token budget and shortened 124 of 165 descriptions.
+Compare the estimated full listing with the budget for the agent and scope you selected. Claude Code reports characters. Codex reports estimated tokens.
 
 The report changes no settings. When a current estimate and a past session differ, check their scope, settings and available history. Use the **Show N hidden skills** button if you're looking for an intentionally hidden entry.

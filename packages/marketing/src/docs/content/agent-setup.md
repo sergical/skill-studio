@@ -24,6 +24,6 @@ For any other MCP client, add a stdio server named `skill-studio` with command `
 
 ## Verify the connection
 
-Restart the client and look for Skill Studio in its MCP server list. Ask it to call `diagnose` and show the issues it found. In the fixture run the MCP server identified itself as `skill-studio` version `0.4.1`. The tool response had `operation: "diagnose"` and `status: "ok"`. Read `data.issues` even when the tool call succeeds.
+Restart the client and look for Skill Studio in its MCP server list. Ask it to call `diagnose` and show the issues it found. The MCP handshake reports the installed version. Read `data.issues` even when the tool call succeeds.
 
 If the client shows the entry but the call fails, see [Troubleshooting](/docs/troubleshooting/). To undo setup, remove the `skill-studio` entry from the same client or config file and restart. Your skills stay in place.

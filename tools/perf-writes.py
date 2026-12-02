@@ -187,6 +187,9 @@ def warm_cache(home, template, env):
         subprocess.run(["npx", "-y", SKILLS_CLI, "--version"], env=cli_npm_env(template, env),
                        check=True, capture_output=True)
     shutil.copytree(template / ".npm", home / ".npm", symlinks=True)
+    # Only the setup may use npm's registry. Timed commands use the warmed,
+    # pinned package and the loopback Git source even if the registry is slow.
+    (home / ".npmrc").write_text("offline=true\n")
 
 
 def write_lock_rows(home, names, source, hashes):

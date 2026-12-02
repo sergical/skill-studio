@@ -24,17 +24,17 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "Which agents record the skill list?",
     answer:
-      "Claude Code and Codex record the skill list of each session. The other agents record only the skills they used. For them, Activity shows the skills they used, and Sessions shows the current listing prediction.",
+      "Claude Code and Codex sessions can include a recorded list. Coverage depends on the agent and its log format. Open a session to see the evidence Skill Studio found.",
   },
   {
     question: "Does it change my agent settings?",
     answer:
-      "No. Skill Studio reads agent settings and does not write them. When a setting must change, such as the listing budget, it gives you the line and the file to put it in.",
+      "A scan reads your settings. You can preview a different listing budget and choose to save a supported Claude Code or Codex setting.",
   },
   {
     question: "How accurate is the listing?",
     answer:
-      "In five Claude Code sessions, 418 of 420 predicted skill states matched the list that the session recorded (99.5%). In 15 Codex sessions, 99.8% of the description lengths matched. Model listing is a prediction. Sessions shows what each session recorded. A possible miss in Sessions is a guess, and the app marks it as one.",
+      "The listing predicts which descriptions fit using the skills and settings on your Mac. Compare that prediction with the recorded list when a session includes one. Sessions labels possible misses as guesses.",
   },
   {
     question: "Does parking delete a skill?",
@@ -42,8 +42,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   },
   {
     question: "Can I undo a change?",
-    answer:
-      "Yes. Changes go into a history you can undo. Skill Studio keeps a backup of each skill it removes. To undo a park, unpark the skill.",
+    answer: "Yes. Activity shows which changes you can restore. To undo a park, unpark the skill.",
   },
   {
     question: "Why not just use npx skills?",
@@ -64,7 +63,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "Does it send my data anywhere?",
     answer:
-      "No account is needed and it runs on your Mac. It goes online only to browse and install skills, check for updates and send crash reports. Crash reports are anonymous and you can turn them off. They never include skill names, files or paths.",
+      "The app runs on your Mac without an account. Browsing, installing and checking for updates use the network. You can turn off crash reports and performance telemetry in Settings. If you connect an MCP client, its model provider can receive the tool results.",
   },
   {
     question: "Is it free?",

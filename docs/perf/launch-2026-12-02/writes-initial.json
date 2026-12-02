@@ -1,0 +1,118 @@
+{
+  "skills": 5,
+  "runs": 5,
+  "skills_cli": "skills@1.8.1",
+  "cli": "target/release/skill-studio",
+  "label": "850f9b272fa02ac42be53d99f62308eff22f30f5",
+  "machine": "Darwin 25.6.0 arm64",
+  "jobs": {
+    "pack_add": {
+      "median_ms": 48841.5,
+      "max_ms": 75595.0,
+      "npx_calls": [1],
+      "samples": [
+        {
+          "ms": 75595.0,
+          "npx_calls": 1
+        },
+        {
+          "ms": 41353.5,
+          "npx_calls": 1
+        },
+        {
+          "ms": 40543.2,
+          "npx_calls": 1
+        },
+        {
+          "ms": 59870.8,
+          "npx_calls": 1
+        },
+        {
+          "ms": 48841.5,
+          "npx_calls": 1
+        }
+      ]
+    },
+    "pack_update": {
+      "median_ms": 11483.0,
+      "max_ms": 21245.2,
+      "npx_calls": [1],
+      "samples": [
+        {
+          "ms": 21245.2,
+          "npx_calls": 1
+        },
+        {
+          "ms": 8560.5,
+          "npx_calls": 1
+        },
+        {
+          "ms": 10845.5,
+          "npx_calls": 1
+        },
+        {
+          "ms": 11483.0,
+          "npx_calls": 1
+        },
+        {
+          "ms": 11749.7,
+          "npx_calls": 1
+        }
+      ]
+    },
+    "park": {
+      "median_ms": 1773.2,
+      "max_ms": 4486.7,
+      "npx_calls": [0],
+      "samples": [
+        {
+          "ms": 4486.7,
+          "npx_calls": 0
+        },
+        {
+          "ms": 1006.9,
+          "npx_calls": 0
+        },
+        {
+          "ms": 1075.6,
+          "npx_calls": 0
+        },
+        {
+          "ms": 3244.9,
+          "npx_calls": 0
+        },
+        {
+          "ms": 1773.2,
+          "npx_calls": 0
+        }
+      ]
+    },
+    "unpark": {
+      "median_ms": 276.2,
+      "max_ms": 366.2,
+      "npx_calls": [0],
+      "samples": [
+        {
+          "ms": 276.2,
+          "npx_calls": 0
+        },
+        {
+          "ms": 356.0,
+          "npx_calls": 0
+        },
+        {
+          "ms": 250.7,
+          "npx_calls": 0
+        },
+        {
+          "ms": 366.2,
+          "npx_calls": 0
+        },
+        {
+          "ms": 207.4,
+          "npx_calls": 0
+        }
+      ]
+    }
+  }
+}

@@ -129,7 +129,7 @@ async function shot(page, name, { keepMouse = false } = {}) {
 // launch video's opening. Each row has the month the skill was added, and flags:
 // never used, used in the last 30 days, and from the pack one npx run installed.
 const NPX_PACK = "skillhub/cloud";
-function writeEstate(snapshot, claudeListing) {
+function writeEstate(snapshot) {
   const everUsed = new Set(snapshot.invocations.map((item) => item.skill));
   const used = new Set(
     snapshot.invocations.filter((item) => item.last_30_days > 0).map((item) => item.skill),
@@ -158,8 +158,6 @@ function writeEstate(snapshot, claudeListing) {
     copies: list.reduce((sum, folder) => sum + folder.rows.length, 0),
     npxPack: NPX_PACK,
     npxPackSkills: snapshot.skills.filter((skill) => skill.source === NPX_PACK).length,
-    // Claude Code's row of the listing the Agents page shows: what `skill-studio listing` prints.
-    claudeListing,
     folders: list,
   };
   writeFileSync(`${output}estate.json`, `${JSON.stringify(estate, null, 2)}\n`);
@@ -179,24 +177,7 @@ const flows = {
   async launch() {
     const page = await open("scene=home&fixture=launch");
     await shot(page, "launch-home");
-    writeEstate(
-      await page.evaluate(() => window.__capture.snapshot()),
-      await page.evaluate(async () => {
-        const report = await window.__capture.listing();
-        const row = report.listings.find((listing) => listing.harness === "claude-code");
-        const count = (state) => row.entries.filter((entry) => entry.state === state).length;
-        return {
-          budget: row.budget,
-          unit: row.budget_unit,
-          fullSize: row.full_size,
-          described: count("described"),
-          truncated: count("truncated"),
-          nameOnly: count("name_only"),
-          omitted: count("omitted"),
-          hidden: count("hidden"),
-        };
-      }),
-    );
+    writeEstate(await page.evaluate(() => window.__capture.snapshot()));
     await nav(page, "Agents");
     await shot(page, "launch-listing");
 
@@ -223,7 +204,26 @@ const flows = {
     await pack.hover();
     await page.waitForTimeout(300);
     await shot(page, "launch-packs", { keepMouse: true });
-    await pack.getByRole("button", { name: "Remove", exact: true }).click();
+    const remove = pack.getByRole("button", { name: "Remove", exact: true });
+    // Measure the visible text within this row. The grid cells also contain empty space.
+    for (const [label, locator] of [
+      ["pack-name", pack.getByText(NPX_PACK, { exact: true })],
+      ["pack-count", pack.getByText(/^\d+ skills?$/)],
+      ["pack-remove", remove],
+    ]) {
+      rects["launch-packs"][label] = await locator.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const rect = range.getBoundingClientRect();
+        return {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+        };
+      });
+    }
+    await remove.click();
     await page.getByRole("alertdialog").waitFor();
     await page.waitForTimeout(900);
     await shot(page, "launch-pack-remove-plan");
