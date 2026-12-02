@@ -1772,16 +1772,31 @@ export interface ForkRecord {
    * legacy record, which callers must resolve by its exact local path.
    */
   deployment_id?: string;
+  /**
+   * The global shared folder that contains local edits.
+   */
   skill_dir?: string;
+  /**
+   * RFC 3339 creation time.
+   */
   forked_at: string;
-  origin_tool: OriginTool;
+  /**
+   * Which CLI a forked skill was originally managed by.
+   */
+  origin_tool: "dotagents" | "skills-sh";
   /**
    * The exact source string the owning CLI would reinstall from -
    * `agents.lock`'s `source` for dotagents, the lock file's `source` for
    * skills.sh.
    */
   origin_source: string;
+  /**
+   * Git source, or a GitHub slug for desktop-created records.
+   */
   repo: string;
+  /**
+   * Skill folder relative to the Git repository root.
+   */
   path: string;
   /**
    * The `ref` dotagents had declared for this skill, if any. `None` for
@@ -1834,6 +1849,10 @@ export interface FrontmatterRepairPreview {
  * section - see `event_store::EventRow` and `event_commands::list_skill_events`.
  */
 export interface SkillEventDto {
+  /**
+   * Undo pinned this skill to the saved revision after its upstream folder changed.
+   */
+  pinned_commit?: string | null;
   id: string;
   ts: string;
   kind: string;

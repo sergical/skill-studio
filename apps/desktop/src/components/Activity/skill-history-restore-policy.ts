@@ -25,6 +25,8 @@ export function shouldOfferForceRestore(event: SkillEvent, cause: unknown): bool
  * plain split row has no agent, "Turn off for one agent" writes the agent on it.
  */
 export function eventLabel(event: SkillEvent, agentLabel: string | null): string {
+  if (event.kind === "restore" && event.pinned_commit)
+    return `Restored and pinned to ${event.pinned_commit.slice(0, 8)}`;
   if (event.kind === "split" && agentLabel) return `Turned off for ${agentLabel}`;
   return kindLabel(event.kind);
 }

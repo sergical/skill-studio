@@ -94,30 +94,30 @@ states than a chart can show.
 Run the check. A `CHANGED` line names each covered function your change
 touched. The covered functions, and the model actions that mirror each:
 
-| File                                                  | Function                                                                | Model actions                                                                    |
-| ----------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `crates/skill-studio-core/src/ops.rs`                 | `restore_event_body`                                                    | every `Core…` action: checks, record, claim, write, finish                       |
-| `crates/skill-studio-core/src/ops.rs`                 | `apply_backup_content`, `restore_write_dir`                             | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreClosesPlan`                        |
-| `crates/skill-studio-core/src/fsops.rs`               | `swap`                                                                  | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreWriteFails`                        |
-| `crates/skill-studio-core/src/ops_remove.rs`          | `remove_tree_best_effort`                                               | `CoreStartsWrite`, `CoreEndsWrite`                                               |
-| `crates/skill-studio-core/src/events.rs`              | `recover_interrupted`, `release_restore_claim`                          | `RecoveryReleasesClaim`, `RecoveryMarksRowInterrupted`                           |
-| `crates/skill-studio-core/src/events.rs`              | `settle`                                                                | every action that sets a row's status                                            |
-| `crates/skill-studio-core/src/ports.rs`               | `begin_for`                                                             | recovery runs first, in this order: rows, then the journal                       |
-| `crates/skill-studio-core/src/ports.rs`               | `take`, `acquire_exclusive`                                             | one writer at a time (the home lease)                                            |
-| `crates/skill-studio-core/src/journal.rs`             | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                 | the three `Recovery…` actions that put a swapped folder back and close the plan  |
-| `crates/skill-studio-host/src/history.rs`             | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                   |
-| `crates/skill-studio-host/src/history.rs`             | `held_restore_claims`, `pending`, `finish`                              | which claims recovery releases, which rows it marks                              |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `restore_with_skill_md_transaction_observer`                            | `DesktopChecksClaim`, `DesktopReleasesOnError`                                   |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `apply_restore`, `apply_restore_distribute`                             | drift check, record, claim, and what follows a failed or finished write          |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `backup_for_restore`, `record_with_bound_paths`                         | `DesktopRecordsRestoreRow`                                                       |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `claim_recorded_restore`, `claim_event_restore`                         | `DesktopClaims`                                                                  |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `fail_claimed_restore`, `unclaim_event_restore`                         | `DesktopReleasesAfterFailure`, `DesktopFinishesFailed`, `DesktopReleasesOnError` |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `finish`, `patch_inverse_post_fingerprint`                              | `DesktopFinishesFailed`, `DesktopFinishesDone`                                   |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `apply_inverse_op`                                                      | `DesktopWritesAtOnce`, `DesktopWriteFails`                                       |
-| `apps/desktop/src-tauri/src/skills/undo_files.rs`     | `restore_from`, `symlink`                                               | `DesktopRemovesLiveFiles`, `DesktopPutsOldFilesIn`                               |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `reconcile_at_startup`                                                  | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                           |
-| `apps/desktop/src-tauri/src/skills/event_commands.rs` | `restore_desktop_event`, `restore_event_with_state`                     | which code undoes a change, and that it holds the lease                          |
-| `apps/desktop/src-tauri/src/lib.rs`                   | `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs                                |
+| File                                                  | Function                                                                | Model actions                                                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `crates/skill-studio-core/src/ops.rs`                 | `restore_event_body`                                                    | every `Core…` action: checks, record, claim, run the original installer for a fork, write, restore its agent links, finish |
+| `crates/skill-studio-core/src/ops.rs`                 | `apply_backup_content`, `restore_write_dir`                             | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreClosesPlan`                                                                  |
+| `crates/skill-studio-core/src/fsops.rs`               | `swap`                                                                  | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreWriteFails`                                                                  |
+| `crates/skill-studio-core/src/ops_remove.rs`          | `remove_tree_best_effort`                                               | `CoreStartsWrite`, `CoreEndsWrite`                                                                                         |
+| `crates/skill-studio-core/src/events.rs`              | `recover_interrupted`, `release_restore_claim`                          | `RecoveryReleasesClaim`, `RecoveryMarksRowInterrupted`                                                                     |
+| `crates/skill-studio-core/src/events.rs`              | `settle`                                                                | every action that sets a row's status                                                                                      |
+| `crates/skill-studio-core/src/ports.rs`               | `begin_for`                                                             | recovery runs first, in this order: rows, then the journal                                                                 |
+| `crates/skill-studio-core/src/ports.rs`               | `take`, `acquire_exclusive`                                             | one writer at a time (the home lease)                                                                                      |
+| `crates/skill-studio-core/src/journal.rs`             | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                 | the three `Recovery…` actions that put a swapped folder back and close the plan                                            |
+| `crates/skill-studio-host/src/history.rs`             | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
+| `crates/skill-studio-host/src/history.rs`             | `held_restore_claims`, `pending`, `finish`                              | which claims recovery releases, which rows it marks                                                                        |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `restore_with_skill_md_transaction_observer`                            | `DesktopChecksClaim`, `DesktopReleasesOnError`                                                                             |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `apply_restore`, `apply_restore_distribute`                             | drift check, record, claim, and what follows a failed or finished write                                                    |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `backup_for_restore`, `record_with_bound_paths`                         | `DesktopRecordsRestoreRow`                                                                                                 |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `claim_recorded_restore`, `claim_event_restore`                         | `DesktopClaims`                                                                                                            |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `fail_claimed_restore`, `unclaim_event_restore`                         | `DesktopReleasesAfterFailure`, `DesktopFinishesFailed`, `DesktopReleasesOnError`                                           |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `finish`, `patch_inverse_post_fingerprint`                              | `DesktopFinishesFailed`, `DesktopFinishesDone`                                                                             |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `apply_inverse_op`                                                      | `DesktopWritesAtOnce`, `DesktopWriteFails`                                                                                 |
+| `apps/desktop/src-tauri/src/skills/undo_files.rs`     | `restore_from`, `symlink`                                               | `DesktopRemovesLiveFiles`, `DesktopPutsOldFilesIn`                                                                         |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`    | `reconcile_at_startup`                                                  | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                                                                     |
+| `apps/desktop/src-tauri/src/skills/event_commands.rs` | `restore_desktop_event`, `restore_event_with_state`                     | which code undoes a change, and that it holds the lease                                                                    |
+| `apps/desktop/src-tauri/src/lib.rs`                   | `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs                                                                          |
 
 One piece of covered code has no hash: the recovery closure in `run`
 (`apps/desktop/src-tauri/src/lib.rs`), which calls
@@ -189,7 +189,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 ## Bounds and assumptions
 
 - One change, 3 Undo requests, 2 crashes, and each way of writing the files
-  below. 12,330 states for the core and 6,833 for the desktop, and all of
+  below. 22,013 states for the core and 6,833 for the desktop, and all of
   them are checked. A pass covers these bounds, not every history.
 - Every run starts clean: the change is not marked undone, no undo of it was
   ever recorded, and its files are as it left them. A mark that an older
@@ -216,6 +216,9 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   more than the code does, never less: a rule that holds in the model holds
   for that code. `partial` stands for every half-written state; the model
   does not tell them apart.
+- Undoing a local fork runs the original installer, restores the archived
+  folder, and recreates agent links. The check allows the installer to stop
+  with the folder or the links only partly restored.
 - The core's folder swap runs under a journal plan (`WriteShapes`). Recovery,
   and desktop startup, put back what an unfinished swap replaced, which can
   also be caught half way, and close the plan in a second write.

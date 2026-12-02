@@ -705,6 +705,9 @@ pub struct RestoreRequest {
 /// Result of `restore_event`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RestoreOutcome {
+    /// Undo pinned the restored skill because its upstream folder changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_commit: Option<String>,
     /// The new `restore` event.
     pub restore_event_id: EventId,
     /// The event that was reverted.

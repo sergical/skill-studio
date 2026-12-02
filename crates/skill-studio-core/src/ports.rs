@@ -1508,6 +1508,8 @@ impl OpContext {
 /// A normalized scope bound to its ports.
 #[derive(Clone)]
 pub struct Runtime {
+    /// Git transport for local forks, including Activity Undo.
+    pub fork_remote: Option<Arc<dyn crate::ops_fork::ForkRemote>>,
     /// The scope every operation uses.
     pub scope: NormalizedScope,
     /// The ports every operation uses.
@@ -1524,7 +1526,11 @@ impl Runtime {
             ports.fs.as_ref(),
             ports.discovery.as_deref(),
         )?;
-        Ok(Runtime { scope, ports })
+        Ok(Runtime {
+            scope,
+            ports,
+            fork_remote: None,
+        })
     }
 
     /// Runs one operation body and records it. Elapsed time comes from
