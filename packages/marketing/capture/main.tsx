@@ -18,6 +18,7 @@ import { buildLaunchSnapshot } from "./launch-fixture.ts";
 import {
   buildTeamSnapshot,
   EDITED_TEAM_SKILL,
+  NEW_UPSTREAM_SKILL,
   TEAM_PACK,
   TEAM_SKILLS,
   teamUpstreamOnly,
@@ -72,7 +73,11 @@ const params = new URLSearchParams(location.search);
 const fixture = params.get("fixture");
 const launchFixture = fixture === "launch";
 const teamLater = fixture === "team-later";
+const githubSkills = new Map<string, ReadonlyMap<string, string>>();
 if (fixture === "team-first" || teamLater) {
+  const skills = new Map(TEAM_SKILLS);
+  if (teamLater) skills.set(NEW_UPSTREAM_SKILL, "Draft a customer story from interview notes.");
+  githubSkills.set(TEAM_PACK, skills);
   setMockPackCatalog({
     upstreamOnly: teamUpstreamOnly(teamLater),
     edited: teamLater ? [EDITED_TEAM_SKILL] : [],
@@ -84,9 +89,7 @@ const control = installMockTauri(
     : fixture === "launch"
       ? buildLaunchSnapshot()
       : buildHarnessSnapshot(),
-  fixture === "team-first" || teamLater
-    ? { githubSkills: new Map([[TEAM_PACK, new Map(TEAM_SKILLS)]]) }
-    : {},
+  { githubSkills },
 );
 
 // The dev fixture names its sessions "Session 1". A video shows prompts a person would type.

@@ -294,7 +294,6 @@ const flows = {
     const install = sheet.getByRole("button", { name: "Install 8 skills" });
     await install.waitFor();
     await shot(page, "team-packs-typed");
-    await sheet.getByText("skills.sh", { exact: true }).click();
     await sheet
       .getByLabel("Install method")
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
@@ -337,9 +336,8 @@ const flows = {
     await page.waitForTimeout(1500);
     await shot(page, "later-update-done");
     await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForTimeout(1000);
-    await page.getByRole("button", { name: "Check upstream" }).click();
-    await page.waitForTimeout(1500);
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    await teamRow.getByRole("button", { name: "Add 1 new" }).waitFor();
     await teamRow.hover();
     await shot(page, "later-packs-new", { keepMouse: true });
     await page.getByRole("button", { name: "Add 1 new" }).click();

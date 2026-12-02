@@ -27,7 +27,7 @@ The edit moves from the empty Source field to the pasted repository. The eight c
 | --------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0:00–0:08 | Coworkers asking for a skill, a folder, an update, and help protecting an edit | Shortened the zip-file caption and gave it an extra half second.                                                                                                             |
 | 0:08–0:12 | The pack author’s four steps                                                   | The title lands on the existing music drop.                                                                                                                                  |
-| 0:12–0:18 | One repository, a directory per skill, private access                          | The GitHub sign-in line appears three seconds earlier.                                                                                                                       |
+| 0:12–0:18 | One repository, a directory per skill, private access                          | The new lines distinguish GitHub CLI sign-in for listing from Git credentials for cloning.                                                                                   |
 | 0:18–0:22 | Sharing the repository with a coworker                                         | The message contains the repository name.                                                                                                                                    |
 | 0:22–0:36 | First install                                                                  | The coworker opens the sheet, pastes the repository, reviews eight checked rows, chooses destinations, trusts the publisher and sees the result.                             |
 | 0:36–0:40 | The author pushes an update and a new skill                                    | The illustrated Git commands establish both changes.                                                                                                                         |
@@ -36,7 +36,7 @@ The edit moves from the empty Source field to the pasted repository. The eight c
 | 0:54–0:59 | Each coworker’s prerequisites                                                  | Shorter lines name the Mac app, Node.js with npx, and GitHub access.                                                                                                         |
 | 0:59–1:04 | Where to start                                                                 | The end card names the current Packs button.                                                                                                                                 |
 
-The private sign-in instruction now holds for 4.4 s (previously 1.4 s). The update result stays visible for 2.3 s (previously 1.5 s), and the separate install result for customer-story stays for 2.1 s (previously 1.4 s). The last two durations measure the actual app result through the next screen or scene exit.
+The GitHub CLI instruction holds for 4.9 s. The Git clone line joins it for the final 4.4 s. The previous general sign-in instruction held for 1.4 s. The update result stays visible for 2.3 s (previously 1.5 s), and the separate install result for customer-story stays for 2.1 s (previously 1.4 s). The last two durations measure the actual app result through the next screen or scene exit.
 
 ## Coworker
 
@@ -48,7 +48,7 @@ The private sign-in instruction now holds for 4.4 s (previously 1.4 s). The upda
 | 0:16–0:30   | First install                          | The empty field, all eight selected skills, destination controls, trust decision and success appear in order.       |
 | 0:30–0:34   | Asking for brand-voice                 | One request and reply get the full scene. The earlier cut added a second instruction before the chat could be read. |
 | 0:34–0:42   | Updating while keeping a local edit    | The plan highlights brand-voice. After “Update 7 skills”, the result holds for 2.8 s with “7 updated. 1 skipped.”   |
-| 0:42–0:47   | What to ask the pack owner for         | The checklist names tooling and private-repository access.                                                          |
-| 0:47–0:53.3 | Where to enter the repository          | The end card points to “Add from a repo”.                                                                           |
+| 0:42–0:48   | What to ask the pack owner for         | An extra second leaves time to read the three checks for Node and npx, GitHub CLI sign-in, and Git clone access.    |
+| 0:48–0:53.3 | Where to enter the repository          | The end card points to “Add from a repo”.                                                                           |
 
 The author picture runs 3,840 frames (64 s). The coworker picture runs 3,200 frames (53.33 s). The MP4 durations including audio are 64.0 and 53.4 s. Both use the previous music and end on its original beat.

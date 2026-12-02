@@ -170,13 +170,13 @@ function RepoScene() {
       >
         <Kinetic line="That repo *is* the pack." at={b(1)} size={58} />
         <Kinetic
-          line="Private is fine."
+          line="Private repo? Sign in to GitHub CLI."
           at={b(2)}
           size={38}
           style={{ fontWeight: 500, color: color.muted }}
         />
         <Kinetic
-          line="Use your own GitHub sign-in."
+          line="Git must be able to clone it."
           at={b(3)}
           size={38}
           style={{ fontWeight: 500, color: color.muted }}
@@ -404,11 +404,11 @@ export function PackAuthorVideo() {
       <Scene id="checklist" from={B(23)} to={END_START + HALF}>
         <Checklist
           title="Before you send the link"
-          at={[c(1), c(2.5), c(4)]}
+          at={[c(0), c(1), c(2)]}
           items={[
             "Skill Studio on macOS 13+.",
             "Node.js 18+ and npx.",
-            "GitHub access to the repo.",
+            "GitHub CLI sign-in and Git clone access.",
           ]}
         />
       </Scene>

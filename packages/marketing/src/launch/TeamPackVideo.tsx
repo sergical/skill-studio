@@ -9,8 +9,8 @@
 //   bars 2-9    install and trust the team repository
 //   bars 9-11   ask your assistant to use one
 //   bars 11-15  updates arrive; your own edits stay
-//   bars 15-17  what to ask for the first time
-//   bars 17-    end card, final hit on bar 20
+//   bars 15-18  what to ask for the first time
+//   bars 18-    end card, final hit on bar 20
 // ============================================================================
 
 import { Calculator, Code2, Handshake, LifeBuoy, Megaphone, PenTool } from "lucide-react";
@@ -267,7 +267,7 @@ function UpdatesScene() {
         end={dur - HALF}
         cues={[
           { at: 10, line: "Click *Update.*" },
-          { at: b(4), line: "Your edit is skipped." },
+          { at: b(4), line: "Your local edit +stays.+" },
           { at: b(10) + 5, line: "+7+ updated. +1+ skipped." },
         ]}
       />
@@ -276,7 +276,7 @@ function UpdatesScene() {
 }
 
 const CHECK_START = B(15) - HALF;
-const END_FROM = beatAt(G, 17.5 * 4);
+const END_FROM = B(18);
 
 export function TeamPackVideo({ owner, pack }: TeamPackProps) {
   const c = local(15, CHECK_START);
@@ -344,9 +344,9 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
       </Scene>
       <Scene id="checklist" from={B(15)} to={END_FROM}>
         <Checklist
-          title="First time? Ask for two things"
-          at={[c(1), c(2.5)]}
-          items={["Node.js and npx on your Mac.", `GitHub repo access from ${owner}.`]}
+          title={`Ask ${owner} to check`}
+          at={[c(0), c(1), c(2)]}
+          items={["Node.js and npx.", "GitHub CLI signed in.", "Git can clone the repo."]}
         />
       </Scene>
       <Scene id="end" from={END_FROM} to={TEAM_PACK_FRAMES} outEdge="none">
