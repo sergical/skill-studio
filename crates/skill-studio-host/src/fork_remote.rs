@@ -66,24 +66,20 @@ impl ForkRemote for GitPackRemote {
                 .map_err(|e| CoreError::new(ErrorCode::ExecutionFailed, e.text(url)))
         };
         git(&["init", "--quiet"])?;
-        let mut args = vec!["fetch", "--quiet", "--no-tags"];
+        git(&["remote", "add", "origin", url])?;
+        git(&["config", "remote.origin.promisor", "true"])?;
+        git(&["config", "remote.origin.partialclonefilter", "blob:none"])?;
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--filter=blob:none"];
         if !matches!(revision, ForkRevision::Installed { .. }) {
             args.extend(["--depth", "1"]);
         }
-        args.extend(["--", url, reference]);
+        args.extend(["origin", reference]);
         git(&args)?;
 
         let mut commit = git(&["rev-parse", "FETCH_HEAD^{commit}"])?
             .trim()
             .to_owned();
-        let skill = checkout.0.join(path);
-        let fs = RealFs::new();
-        if let ForkRevision::Installed {
-            updated_at,
-            folder_hash,
-            ..
-        } = revision
-        {
+        if let ForkRevision::Installed { updated_at, .. } = revision {
             if !updated_at.is_empty() {
                 let until = format!("--before={updated_at}");
                 let at_install = git(&["rev-list", "-1", &until, &commit])?;
@@ -91,20 +87,31 @@ impl ForkRemote for GitPackRemote {
                     at_install.trim().clone_into(&mut commit);
                 }
             }
-            git(&["checkout", "--quiet", "--detach", &commit])?;
-            let object = format!("{commit}:{path}");
-            if git(&["cat-file", "-t", &object])?.trim() != "tree" {
-                return Err(invalid("The installed skill path is not a Git directory"));
-            }
-            let tree = git(&["rev-parse", &object])?;
-            if tree.trim() != folder_hash && skills_cli_folder_hash(&fs, &skill)? != folder_hash {
+        }
+        let tree = format!("{commit}:{path}");
+        if git(&["cat-file", "-t", &tree])?.trim() != "tree" {
+            return Err(invalid("The installed skill path is not a Git directory"));
+        }
+        let selected = if path.is_empty() { "." } else { path };
+        git(&[
+            "--literal-pathspecs",
+            "restore",
+            "--source",
+            &commit,
+            "--worktree",
+            "--",
+            selected,
+        ])?;
+        let skill = checkout.0.join(path);
+        let fs = RealFs::new();
+        if let ForkRevision::Installed { folder_hash, .. } = revision {
+            let tree_id = git(&["rev-parse", &tree])?;
+            if tree_id.trim() != folder_hash && skills_cli_folder_hash(&fs, &skill)? != folder_hash
+            {
                 return Err(CoreError::new(ErrorCode::DriftConflict,
                     "The upstream tree does not match the recorded install. Your local edits are still in place."));
             }
-        } else {
-            git(&["checkout", "--quiet", "--detach", &commit])?;
         }
-        let tree = format!("{commit}:{path}");
         let listing = git(&["ls-tree", "-r", "-z", &tree])?;
         let mut files = Vec::new();
         for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {

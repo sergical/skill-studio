@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::InstallFile;
+use crate::dto::{InstallFile, Inventory, ScanRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventStatus};
 use crate::fsops::StageFile;
@@ -13,7 +13,10 @@ use crate::identity::{
 };
 use crate::ops::Operation;
 use crate::ports::CancelToken;
-use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime};
+use crate::ports::{
+    ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
+    Runtime,
+};
 use crate::{dotagents_ledger, lock_file, ops, ops_install, ops_remove};
 
 fn path_is_empty(path: &Path) -> bool {
@@ -253,18 +256,69 @@ pub fn fork(
     req: &ForkRequest,
     remote: &dyn ForkRemote,
 ) -> Result<ForkOutcome, CoreError> {
-    rt.run(Operation::Fork, ctx, || fork_body(rt, ctx, req, remote))
+    rt.run(Operation::Fork, ctx, || {
+        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
+        let outcome = fork_selected(
+            rt,
+            ctx,
+            req,
+            remote,
+            &session.guard,
+            session.store.as_mut(),
+            &session.fresh,
+        )?;
+        session.finish(rt, ctx);
+        Ok(outcome)
+    })
 }
 
-fn fork_body(
+/// A repair already holds the home lease and has a pending journal event.
+/// Reuse that lease without recovering the repair while it is in progress.
+pub fn fork_under_lease(
     rt: &Runtime,
     ctx: &OpContext,
     req: &ForkRequest,
     remote: &dyn ForkRemote,
+    guard: &ExclusiveGuard,
 ) -> Result<ForkOutcome, CoreError> {
-    let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
-    let skill = session
-        .fresh
+    rt.run(Operation::Fork, ctx, || {
+        if !guard
+            .keys()
+            .iter()
+            .any(|key| key.canonical_root == rt.scope.home.canonical)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidScope,
+                "Fork needs the write lease for this home",
+            ));
+        }
+        let fresh = ops::scan_inner(
+            rt,
+            ctx,
+            &ScanRequest {
+                skills: vec![req.skill.clone()],
+                ..Default::default()
+            },
+        )?;
+        let mut store = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadWrite)?
+            .ok_or_else(|| unsupported("Fork needs a writable Activity history"))?;
+        fork_selected(rt, ctx, req, remote, guard, store.as_mut(), &fresh)
+    })
+}
+
+fn fork_selected(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ForkRequest,
+    remote: &dyn ForkRemote,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    inventory: &Inventory,
+) -> Result<ForkOutcome, CoreError> {
+    let skill = inventory
         .skills
         .iter()
         .find(|s| s.name == req.skill)
@@ -346,9 +400,7 @@ fn fork_body(
     .join("base");
     ops_install::confine_planned(rt, fs, &base)?;
     let id = rt.ports.ids.next_event_id();
-    let backups = session
-        .store
-        .backup_paths(&session.guard, &id, &[live.clone(), base.clone()])?;
+    let backups = store.backup_paths(guard, &id, &[live.clone(), base.clone()])?;
     let saved = backups
         .entries
         .iter()
@@ -360,9 +412,7 @@ fn fork_body(
             "The skill changed while fetching upstream. Retry Fork.",
         ));
     }
-    let live_files = session
-        .store
-        .read_backup_files(&backups.backup_dir, &saved.relative)?;
+    let live_files = store.read_backup_files(&backups.backup_dir, &saved.relative)?;
     let mut document = ops_install::read_registry_document(fs, home)?;
     let forks = document
         .entry("forks")
@@ -388,8 +438,8 @@ fn fork_body(
     )]);
     inverse["fork_owner"] =
         serde_json::json!({"restore_managed":true,"record":record,"links":links});
-    session.store.record(
-        &session.guard,
+    store.record(
+        guard,
         &id,
         &EventDraft {
             kind: EventKind::Fork,
@@ -415,8 +465,8 @@ fn fork_body(
         let parent = base
             .parent()
             .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
-        ops::ensure_dir_all(rt, &session, fs, parent)?;
-        ops::restore_write_dir(rt, &session.guard, &base, &files)?;
+        ops::ensure_dir_all_locked(rt, guard, fs, parent)?;
+        ops::restore_write_dir(rt, guard, &base, &files)?;
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
             return Err(CoreError::new(
                 ErrorCode::DriftConflict,
@@ -424,14 +474,14 @@ fn fork_body(
             ));
         }
         // The provenance must exist before a successful owner removal can be observed.
-        // Restore a failed removal to its previous registry state when its owner still claims it.
-        ops_install::write_registry_document(&session.guard, fs, home, document)?;
+        // A failed detach keeps the recovery backup of the local files.
+        ops_install::write_registry_document(guard, fs, home, document)?;
         let detached = record.set_owner(rt, ctx, name, false);
         // An owner can delete the folder and then fail. Always put its local files back.
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
-            ops::restore_write_dir(rt, &session.guard, live, &live_files)?;
+            ops::restore_write_dir(rt, guard, live, &live_files)?;
         }
-        restore_links(rt, &session.guard, &links)?;
+        restore_links(rt, guard, &links)?;
         if let Err(error) = detached {
             let mut current = ops_install::read_registry_document(fs, home)?;
             if let Some(forks) = current
@@ -442,21 +492,19 @@ fn fork_body(
                     forks.remove(name);
                 }
             }
-            ops_install::write_registry_document(&session.guard, fs, home, current)?;
+            ops_install::write_registry_document(guard, fs, home, current)?;
             return Err(error);
         }
         let base_post = crate::events::fingerprint_path(fs, &base);
-        session.store.patch_inverse(
-            &session.guard,
+        store.patch_inverse(
+            guard,
             &id,
             crate::events::with_secondary_post(serde_json::json!({}), &[(base.clone(), base_post)]),
         )?;
         Ok(())
     })();
     if let Err(e) = result {
-        let _ = session
-            .store
-            .finish(&session.guard, &id, EventStatus::Failed, None);
+        let _ = store.finish(guard, &id, EventStatus::Failed, None);
         let details = format!(
             "{} The original files are in backup {}.",
             e.text(),
@@ -464,10 +512,7 @@ fn fork_body(
         );
         return Err(e.with_detail(details));
     }
-    session
-        .store
-        .finish(&session.guard, &id, EventStatus::Done, None)?;
-    session.finish(rt, ctx);
+    store.finish(guard, &id, EventStatus::Done, None)?;
     Ok(ForkOutcome {
         event_id: id,
         fork: record,
@@ -697,8 +742,50 @@ impl ForkOwnerUndo {
         ctx: &OpContext,
         skill: &SkillName,
     ) -> Result<(), CoreError> {
-        self.record
-            .set_owner(rt, ctx, &skill.0, self.restore_managed)
+        if !self.restore_managed {
+            return self.record.set_owner(rt, ctx, &skill.0, false);
+        }
+        let mut record = self.record.clone();
+        let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
+        if reference != record.base_commit {
+            // Keep the original tag or moving branch when it still names the saved base.
+            // If it has advanced, ask the owner to install the exact recorded commit.
+            let spawner = rt
+                .ports
+                .spawner
+                .as_ref()
+                .ok_or_else(|| unsupported("Undo Fork needs Git"))?;
+            let url = scope_git(&record.repo)?;
+            let mut env = crate::skills_cli_agents::cli_environment(&rt.scope);
+            env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+            let listed = spawner.run(
+                &ProcessSpec {
+                    program: "git".into(),
+                    args: vec![
+                        "ls-remote".into(),
+                        "--".into(),
+                        url,
+                        reference.into(),
+                        format!("{reference}^{{}}"),
+                    ],
+                    cwd: Some(rt.scope.home.lexical.clone()),
+                    env,
+                    timeout_ms: 30_000,
+                },
+                ctx.cancel.as_ref(),
+            )?;
+            if listed.status != Some(0) || listed.timed_out {
+                return Err(crate::ops_update::cli_failure("git ls-remote", &listed));
+            }
+            if !listed
+                .stdout
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(record.base_commit.as_str()))
+            {
+                record.declared_ref = Some(record.base_commit.clone());
+            }
+        }
+        record.set_owner(rt, ctx, &skill.0, true)
     }
     pub(crate) fn restore_links(
         &self,

@@ -7580,6 +7580,15 @@ pub(crate) fn ensure_dir_all_tracked(
     fs: &dyn ScopeFs,
     dir: &Path,
 ) -> Result<Vec<PathBuf>, CoreError> {
+    ensure_dir_all_locked(rt, &session.guard, fs, dir)
+}
+
+pub(crate) fn ensure_dir_all_locked(
+    rt: &Runtime,
+    guard: &crate::ports::ExclusiveGuard,
+    fs: &dyn ScopeFs,
+    dir: &Path,
+) -> Result<Vec<PathBuf>, CoreError> {
     let mut missing = Vec::new();
     let mut current = dir.to_path_buf();
     while fs.symlink_metadata(&current).is_err() {
@@ -7592,7 +7601,7 @@ pub(crate) fn ensure_dir_all_tracked(
     missing.reverse();
     for path in &missing {
         let scoped = crate::ports::confine(&rt.scope, fs, path)?;
-        fs.create_dir_all(&session.guard, &scoped)
+        fs.create_dir_all(guard, &scoped)
             .map_err(|e| CoreError::io(path, e))?;
     }
     Ok(missing)
