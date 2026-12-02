@@ -161,12 +161,16 @@ class CallMetrics(unittest.TestCase):
         lines = [{"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0,
                                                      "command": command, "aggregated_output": "{}"}}
                  for command in ("/bin/zsh -lc 'skill-studio park check-flags --json'",
-                                 "/bin/zsh -lc 'skill-studio turn-off \"check-flags\" --agent codex --confirm'")]
+                                 "/bin/zsh -lc 'skill-studio turn-off \"check-flags\" --agent codex --confirm'",
+                                 "/bin/zsh -lc 'cd /tmp/skill-studio && skill-studio scan --json'",
+                                 "/bin/zsh -lc 'command -v skill-studio'",
+                                 "/bin/zsh -lc 'skill-studio turn-off a --agent codex\nskill-studio park b'")]
         calls, size = jobs.codex_calls(lines, set())
         self.assertEqual([(c["tool"], c["targets"], c["writes"]) for c in calls],
-                         [("cli:park", {"check-flags"}, True), ("cli:turn-off", {"check-flags"}, True)])
+                         [("cli:park", {"check-flags"}, True), ("cli:turn-off", {"check-flags"}, True),
+                          ("cli:scan", set(), False), (None, set(), False), ("cli:turn-off", {"a"}, False)])
         self.assertEqual(jobs.wrong_calls(calls), 1)
-        self.assertEqual(size, 4)
+        self.assertEqual(size, 10)
 
     def test_claude_stream_counts_cli_and_mcp_calls_and_result_bytes(self):
         lines = [

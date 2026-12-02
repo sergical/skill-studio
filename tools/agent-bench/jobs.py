@@ -363,7 +363,8 @@ def shell_words(command: str) -> list[str]:
     """The words of a shell command, with `&&`, `|`, `;` and the like as
     words of their own. Codex runs each command as `/bin/zsh -lc '<command>'`:
     the command inside is the one that counts."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    # A newline ends a command, as `;` does.
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         words = list(lexer)
@@ -388,11 +389,17 @@ def cli_call(command: str) -> tuple[str, set[str], bool] | None:
     """(subcommand, targets, writes) of the first `skill-studio` command in a
     shell command, or None when it runs none."""
     words = shell_words(command)
-    start = next((i for i, w in enumerate(words) if w.rpartition("/")[2] == "skill-studio"), None)
+
+    def operator(word):
+        return bool(word) and set(word) <= set(";&|<>()")
+
+    # Only a command counts, not an argument such as `command -v skill-studio` or a folder name.
+    start = next((i for i, w in enumerate(words)
+                  if w.rpartition("/")[2] == "skill-studio" and (i == 0 or operator(words[i - 1]))), None)
     if start is None:
         return None
     words = words[start + 1:]
-    end = next((i for i, w in enumerate(words) if w and set(w) <= set(";&|<>()")), len(words))
+    end = next((i for i, w in enumerate(words) if operator(w)), len(words))
     words = words[:end]
     if not words:
         return ("help", set(), False)

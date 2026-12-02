@@ -686,12 +686,14 @@ def rescore(records: list[dict], args) -> None:
 
 
 def cmd_jobs_report(args) -> None:
-    everything = load_jsonl(args.out)
-    attempts = [r for r in everything if r.get("seed", jobs.realistic_home.SEED) == args.seed]
+    attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
     if args.rescore:
-        # Records of other seeds are written back untouched.
         rescore(attempts, args)
-        args.out.write_text("".join(json.dumps(r) + "\n" for r in everything))
+        # Read the file again: a run may have added a record meanwhile. Only the
+        # rescored records change; every other one is written back as it is.
+        done = {(r["id"], r["started"]): r for r in attempts}
+        current = load_jsonl(args.out)
+        args.out.write_text("".join(json.dumps(done.get((r["id"], r["started"]), r)) + "\n" for r in current))
     records = list({r["id"]: r for r in attempts}.values())
     rows = job_rows(records)
     summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,
