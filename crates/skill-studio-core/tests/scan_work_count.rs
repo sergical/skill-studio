@@ -673,3 +673,53 @@ fn a_scan_memo_waits_two_seconds_before_it_keeps_and_reads_again_after_ten_minut
 
     std::fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn a_watched_edit_lists_only_its_root_and_a_full_check_recovers_a_missed_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let claude = home.join(".claude/skills");
+    let codex = home.join(".codex/skills");
+    let write = |root: &Path, name: &str, description: &str| {
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("SKILL.md");
+        std::fs::write(
+            &file,
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+        file
+    };
+    write(&claude, "alpha", "first");
+    write(&codex, "beta", "second");
+    let fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
+    let rt = memo_runtime(&home, &[], fs.clone());
+    let mut watched = skill_studio_core::ops::WatchedRoots::default();
+    watched.scan(&rt, &ctx(), None).unwrap();
+    let change = write(&claude, "alpha", "new description");
+    fs.read_dir_calls.lock().unwrap().clear();
+    let updated = watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([change])))
+        .unwrap();
+    let directories = fs.read_dir_calls.lock().unwrap().clone();
+    assert!(directories.contains(&claude));
+    assert!(
+        !directories.iter().any(|p| p.starts_with(&codex)),
+        "{directories:?}"
+    );
+    assert_eq!(
+        updated.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
+    write(&codex, "missed", "added without a watch event");
+    let recovered = watched.scan(&rt, &ctx(), None).unwrap();
+    assert!(recovered
+        .skills
+        .iter()
+        .any(|skill| skill.name.0 == "missed"));
+    assert_eq!(
+        recovered.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
+}

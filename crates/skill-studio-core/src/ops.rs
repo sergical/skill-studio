@@ -4,6 +4,9 @@
 //! [`OpContext`]. Adapters wrap the result in a [`ResultEnvelope`] with
 //! [`ResultEnvelope::from_result`]; the exit status is derived, never chosen.
 
+mod watched_roots;
+pub use watched_roots::WatchedRoots;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -545,7 +548,7 @@ impl<T: Outcome> ResultEnvelope<T> {
 /// also reads, and walking it again under this harness would double-report
 /// the same directory.
 pub fn scan(rt: &Runtime, ctx: &OpContext, req: &ScanRequest) -> Result<Inventory, CoreError> {
-    rt.run(Operation::Scan, ctx, || scan_body(rt, ctx, req))
+    rt.run(Operation::Scan, ctx, || scan_body(rt, ctx, req, None))
 }
 
 /// Reads every installed-skill root for a CLI or MCP usage report.
@@ -553,17 +556,22 @@ pub fn scan_for_usage(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreEr
     rt.run(Operation::SkillUsage, ctx, || scan_for_report(rt, ctx))
 }
 
-fn scan_body(rt: &Runtime, ctx: &OpContext, req: &ScanRequest) -> Result<Inventory, CoreError> {
+fn scan_body(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ScanRequest,
+    cache: Option<&mut WatchedRoots>,
+) -> Result<Inventory, CoreError> {
     ctx.checkpoint()?;
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
     let _guard = acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
-    scan_inner(rt, ctx, req)
+    scan_inventory(rt, ctx, req, ScanMode::Full, cache)
 }
 
 /// Reads report data with a shared lease on each root only while scanning it.
 pub(crate) fn scan_for_report(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-    scan_inventory(rt, ctx, &ScanRequest::default(), ScanMode::Report)
+    scan_inventory(rt, ctx, &ScanRequest::default(), ScanMode::Report, None)
 }
 
 /// Reads listing metadata for the home and only the requested project.
@@ -577,7 +585,13 @@ pub(crate) fn scan_for_listing(
         .scope
         .projects
         .retain(|p| scopes.contains(&RootScope::Project(ProjectRef(p.lexical.clone()))));
-    scan_inventory(&selected, ctx, &ScanRequest::default(), ScanMode::Listing)
+    scan_inventory(
+        &selected,
+        ctx,
+        &ScanRequest::default(),
+        ScanMode::Listing,
+        None,
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -640,7 +654,7 @@ pub(crate) fn scan_inner(
     ctx: &OpContext,
     req: &ScanRequest,
 ) -> Result<Inventory, CoreError> {
-    scan_inventory(rt, ctx, req, ScanMode::Full)
+    scan_inventory(rt, ctx, req, ScanMode::Full, None)
 }
 
 fn scan_inventory(
@@ -648,6 +662,7 @@ fn scan_inventory(
     ctx: &OpContext,
     req: &ScanRequest,
     mode: ScanMode,
+    mut cache: Option<&mut WatchedRoots>,
 ) -> Result<Inventory, CoreError> {
     ctx.checkpoint()?;
     let budget = rt.scope.raw.scan_budget();
@@ -709,18 +724,7 @@ fn scan_inventory(
         timings: &timings,
         skill_read: mode.skill_read(rt),
     };
-    let mut accum = ScanAccum {
-        skills: BTreeMap::new(),
-        observations: Vec::new(),
-        unread_roots: Vec::new(),
-        completeness: Completeness::Complete,
-        // Deployment id -> canonical directory, filled in by
-        // `process_entries` and consumed by
-        // `propagate_verified_linked_owners` once every root has been
-        // walked.
-        resolved_paths: HashMap::new(),
-        content_cache: HashMap::new(),
-    };
+    let mut accum = ScanAccum::empty();
 
     // Global roots (and their plugin caches) go first so a scan that runs
     // out of read budget on a home with many projects still reaches every
@@ -737,18 +741,50 @@ fn scan_inventory(
     // the module doc promises.
     let step_start = clock.monotonic();
     for target in &global_targets {
-        scan_one_target(&sc, target, &mut accum)?;
+        WatchedRoots::collect(
+            cache.as_deref_mut(),
+            fs,
+            &target.scope,
+            &target.kind,
+            &target.path,
+            &mut accum,
+            |rows| scan_one_target(&sc, target, rows),
+        )?;
     }
     for target in &global_plugin_targets {
-        scan_one_plugin_target(&sc, target, &mut accum)?;
+        WatchedRoots::collect(
+            cache.as_deref_mut(),
+            fs,
+            &target.scope,
+            &RootKind::PluginCache(target.harness.clone()),
+            &target.path,
+            &mut accum,
+            |rows| scan_one_plugin_target(&sc, target, rows),
+        )?;
     }
     drop(home_lease);
     if mode == ScanMode::Full {
         for target in &project_targets {
-            scan_one_target(&sc, target, &mut accum)?;
+            WatchedRoots::collect(
+                cache.as_deref_mut(),
+                fs,
+                &target.scope,
+                &target.kind,
+                &target.path,
+                &mut accum,
+                |rows| scan_one_target(&sc, target, rows),
+            )?;
         }
         for target in &project_plugin_targets {
-            scan_one_plugin_target(&sc, target, &mut accum)?;
+            WatchedRoots::collect(
+                cache.as_deref_mut(),
+                fs,
+                &target.scope,
+                &RootKind::PluginCache(target.harness.clone()),
+                &target.path,
+                &mut accum,
+                |rows| scan_one_plugin_target(&sc, target, rows),
+            )?;
         }
     } else {
         // One project lease at a time. A writer can never be waiting
@@ -1159,6 +1195,23 @@ struct ScanAccum {
     /// and both listings resolve to the same canonical directory. Without
     /// this, the second listing would read the same `SKILL.md` again.
     content_cache: HashMap<PathBuf, CachedSkillRead>,
+}
+
+impl ScanAccum {
+    fn empty() -> Self {
+        Self {
+            skills: BTreeMap::new(),
+            observations: Vec::new(),
+            unread_roots: Vec::new(),
+            completeness: Completeness::Complete,
+            // Deployment id -> canonical directory, filled in by
+            // `process_entries` and consumed by
+            // `propagate_verified_linked_owners` once every root has been
+            // walked.
+            resolved_paths: HashMap::new(),
+            content_cache: HashMap::new(),
+        }
+    }
 }
 
 /// One canonical skill directory's already-computed `SKILL.md` read,

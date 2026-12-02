@@ -14,12 +14,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use skill_studio_core::ops::WatchedRoots;
 use skill_studio_core::yaml;
 
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
-use notify_debouncer_mini::new_debouncer;
-use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::Debouncer;
+use notify_debouncer_mini::notify::{self, RecommendedWatcher, RecursiveMode, Watcher};
+use notify_debouncer_mini::{new_debouncer_opt, Config as DebounceConfig, Debouncer};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
@@ -51,6 +51,7 @@ const DEBOUNCE: Duration = Duration::from_millis(750);
 /// than blocking indefinitely on filesystem events, so `request_skill_rescan`
 /// (which only sets a flag from another thread) is picked up promptly.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
+const FULL_CHECK_INTERVAL: Duration = Duration::from_mins(30);
 
 /// Minimum spacing between invocations-only rebuilds, so a burst of
 /// transcript writes doesn't reparse and re-emit on every debounce tick.
@@ -129,7 +130,9 @@ pub struct SkillRefreshState {
     pub snapshot: Arc<RwLock<Option<SkillSnapshot>>>,
     /// Serializes skill-folder reads and snapshot publication. Invocation
     /// indexing runs outside this mutex.
-    rebuild_lock: Arc<Mutex<()>>,
+    rebuild_lock: Arc<Mutex<WatchedRoots>>,
+    full_check_requested: Arc<AtomicBool>,
+    check_on_focus_after_sleep: Arc<AtomicBool>,
     /// Something that can affect the skills list, project list, or plugin
     /// caches changed; the next rebuild should be a full one.
     skills_dirty: Arc<AtomicBool>,
@@ -151,6 +154,15 @@ pub struct SkillRefreshState {
 }
 
 impl SkillRefreshState {
+    pub(crate) fn window_focused(&self) {
+        if self
+            .check_on_focus_after_sleep
+            .swap(false, Ordering::SeqCst)
+        {
+            self.full_check_requested.store(true, Ordering::SeqCst);
+        }
+    }
+
     pub(crate) fn update_check_projects(&self, home: &Path) -> Result<Vec<PathBuf>, String> {
         self.snapshot
             .read()
@@ -205,7 +217,9 @@ impl SkillRefreshState {
     pub(crate) fn fixture(snapshot: SkillSnapshot) -> Self {
         Self {
             snapshot: Arc::new(RwLock::new(Some(snapshot))),
-            rebuild_lock: Arc::new(Mutex::new(())),
+            rebuild_lock: Arc::default(),
+            full_check_requested: Arc::default(),
+            check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
             invocations_dirty: Arc::new(AtomicBool::new(false)),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
@@ -234,7 +248,9 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
 
     let state = SkillRefreshState {
         snapshot: Arc::new(RwLock::new(None)),
-        rebuild_lock: Arc::new(Mutex::new(())),
+        rebuild_lock: Arc::default(),
+        full_check_requested: Arc::default(),
+        check_on_focus_after_sleep: Arc::default(),
         skills_dirty: Arc::new(AtomicBool::new(false)),
         invocations_dirty: Arc::new(AtomicBool::new(false)),
         invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
@@ -673,9 +689,10 @@ fn acquire_rebuild_lease(
     lease: &super::write_lease::WriteLease,
     state: &SkillRefreshState,
     home: &Path,
+    projects: &[PathBuf],
 ) -> Result<super::write_lease::ScanLeaseGuard, CommandError> {
     lease
-        .acquire_scan_lease(home, &effective_project_paths(home)?)
+        .acquire_scan_lease(home, projects)
         .inspect_err(|_| state.mark_skills_dirty())
 }
 
@@ -685,7 +702,7 @@ fn try_rebuild_lock(
 ) -> Result<
     Option<(
         super::write_lease::ScanLeaseGuard,
-        std::sync::MutexGuard<'_, ()>,
+        std::sync::MutexGuard<'_, WatchedRoots>,
     )>,
     String,
 > {
@@ -763,11 +780,29 @@ pub(crate) fn rebuild_snapshot_at(
     state: &SkillRefreshState,
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<SkillSnapshot, CommandError> {
-    let (scan_lease, _guard) = loop {
-        let scan_lease =
-            acquire_rebuild_lease(&super::write_lease::WriteLease::default(), state, home)?;
-        if let Some(guards) = try_rebuild_lock(state, scan_lease)? {
-            break guards;
+    rebuild_watched_snapshot_at(home, state, None, publish)
+}
+
+fn rebuild_watched_snapshot_at(
+    home: &Path,
+    state: &SkillRefreshState,
+    changed: Option<&BTreeSet<PathBuf>>,
+    publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
+) -> Result<SkillSnapshot, CommandError> {
+    let (scan_lease, mut roots, projects) = loop {
+        let projects = if changed.is_some() {
+            state.update_check_projects(home)?
+        } else {
+            effective_project_paths(home)?
+        };
+        let scan_lease = acquire_rebuild_lease(
+            &super::write_lease::WriteLease::default(),
+            state,
+            home,
+            &projects,
+        )?;
+        if let Some((lease, guard)) = try_rebuild_lock(state, scan_lease)? {
+            break (lease, guard, projects);
         }
     };
 
@@ -788,6 +823,11 @@ pub(crate) fn rebuild_snapshot_at(
                 },
                 now,
                 Some(scan_lease),
+                Some(ManagedScan {
+                    projects,
+                    roots: &mut roots,
+                    changed,
+                }),
                 || {},
             )?;
             Ok(built)
@@ -975,45 +1015,17 @@ pub fn reconcile_skill_names_and_emit(
     names: impl IntoIterator<Item = String>,
     affected_projects: &[PathBuf],
 ) -> Result<(), String> {
-    reconcile_skill_names(app, state, names, affected_projects, true)
-}
-
-/// [`reconcile_skill_names_and_emit`] for the watcher: the disk change that
-/// triggered it is already what this reads, so a success queues no full
-/// rebuild. A failure still marks skills dirty, so the full rebuild covers it.
-fn reconcile_watched_skill_names_and_emit(
-    app: &AppHandle,
-    state: &SkillRefreshState,
-    names: impl IntoIterator<Item = String>,
-) -> Result<(), String> {
-    reconcile_skill_names(app, state, names, &[], false)
-}
-
-fn reconcile_skill_names(
-    app: &AppHandle,
-    state: &SkillRefreshState,
-    names: impl IntoIterator<Item = String>,
-    affected_projects: &[PathBuf],
-    queue_full_rebuild: bool,
-) -> Result<(), String> {
     let home = dirs::home_dir().ok_or_else(|| {
         state.mark_skills_dirty();
         "Could not find home directory".to_string()
     })?;
-    reconcile_skill_names_at(
-        &home,
-        state,
-        names,
-        affected_projects,
-        queue_full_rebuild,
-        |built| {
-            app.emit(SNAPSHOT_EVENT, built)
-                .map_err(|e| format!("failed to emit {SNAPSHOT_EVENT}: {e}"))
-        },
-    )
+    reconcile_skill_names_at(&home, state, names, affected_projects, |built| {
+        app.emit(SNAPSHOT_EVENT, built)
+            .map_err(|e| format!("failed to emit {SNAPSHOT_EVENT}: {e}"))
+    })
 }
 
-/// The body of `reconcile_skill_names`, split out so a test can drive it with
+/// The body of `reconcile_skill_names_and_emit`, split out so a test can drive it with
 /// a temp `home` and no `AppHandle`. `publish` receives the stored snapshot
 /// while the rebuild lock is still held.
 ///
@@ -1028,7 +1040,6 @@ fn reconcile_skill_names_at(
     state: &SkillRefreshState,
     names: impl IntoIterator<Item = String>,
     affected_projects: &[PathBuf],
-    queue_full_rebuild: bool,
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<(), String> {
     let names: BTreeSet<String> = names.into_iter().collect();
@@ -1148,9 +1159,7 @@ fn reconcile_skill_names_at(
     let mut built = current;
     replace_snapshot_deployments(&mut built.skills, &targeted_paths, replacements);
     built.scanned_at = Utc::now().to_rfc3339();
-    if queue_full_rebuild {
-        state.mark_skills_dirty();
-    }
+    state.mark_skills_dirty();
     let built = store_skill_snapshot(state, built)?;
     publish(&built)?;
     eprintln!(
@@ -1365,7 +1374,8 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let claude_projects_dir = skill_studio_host::agent_path(&home, ".claude/projects");
 
     let (tx, rx) = mpsc::channel();
-    let mut debouncer = match new_debouncer(DEBOUNCE, tx) {
+    let config = DebounceConfig::default().with_timeout(DEBOUNCE);
+    let mut debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
         Ok(d) => d,
         Err(e) => {
             super::background_work::record_failure(
@@ -1428,6 +1438,8 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
 
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
+    let mut last_full_check = Instant::now();
+    let mut last_tick = (Instant::now(), Utc::now());
 
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
@@ -1458,34 +1470,62 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     if watched_rebuild.queue() {
                         eprintln!("skill refresh: full rebuild queued by {}", path.display());
                     }
-                } else if !plan.targeted_skills.is_empty() && !state.is_skills_dirty() {
-                    // Files changed inside existing skill folders: re-read
-                    // just those skills instead of rescanning every root.
-                    let names = plan.targeted_skills;
-                    if let Err(e) = in_background_span("snapshot_refresh.targeted", || {
-                        reconcile_watched_skill_names_and_emit(&app, &state, names)
-                    }) {
-                        eprintln!("skill refresh: targeted refresh failed: {e}");
+                } else if !plan.changed_paths.is_empty() && !state.is_skills_dirty() {
+                    let result = in_background_span("snapshot_refresh.targeted", || {
+                        rebuild_watched_snapshot_at(
+                            &home,
+                            &state,
+                            Some(&plan.changed_paths),
+                            |snapshot| {
+                                app.emit(SNAPSHOT_EVENT, snapshot)
+                                    .map_err(|error| error.to_string())
+                            },
+                        )
+                    });
+                    if let Err(error) = result {
+                        eprintln!("skill refresh: watched root refresh failed: {error}");
                         state.mark_skills_dirty();
                     }
                 }
             }
-            Ok(Err(err)) => eprintln!("skill refresh: watch error: {err}"),
+            Ok(Err(err)) => {
+                eprintln!("skill refresh: watcher lost events: {err}");
+                state.full_check_requested.store(true, Ordering::SeqCst);
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
         let now = Instant::now();
+        let wall = Utc::now();
+        // On macOS the uptime clock stops during sleep. Time spent on a
+        // long scan advances both clocks and does not request another scan.
+        if (wall - last_tick.1).to_std().is_ok_and(|elapsed| {
+            elapsed.saturating_sub(now.duration_since(last_tick.0)) >= Duration::from_secs(2)
+        }) {
+            state
+                .check_on_focus_after_sleep
+                .store(true, Ordering::SeqCst);
+            if app
+                .get_webview_window("main")
+                .is_some_and(|window| window.is_focused().unwrap_or(false))
+            {
+                state.window_focused();
+            }
+        }
+        last_tick = (now, wall);
+        let full_check = state.full_check_requested.load(Ordering::SeqCst)
+            || now.duration_since(last_full_check) >= FULL_CHECK_INTERVAL;
         let has_snapshot = state.snapshot.read().is_ok_and(|guard| guard.is_some());
         let skills_dirty = state.skills_dirty.load(Ordering::SeqCst);
         let invocations_dirty = state.invocations_dirty.load(Ordering::SeqCst);
         let step = next_refresh_step(RefreshTick {
             has_snapshot,
-            skills_dirty,
+            skills_dirty: skills_dirty || full_check,
             invocations_dirty,
             invocations_due: now.duration_since(last_invocations_rebuild)
                 > INVOCATIONS_REBUILD_INTERVAL,
-            hour_stale: state.is_hour_stale(Utc::now()),
+            hour_stale: state.is_hour_stale(wall),
             retry_due: retry_not_before.is_none_or(|at| now >= at),
             watched_change_due: watched_rebuild.is_due(now),
         });
@@ -1497,13 +1537,31 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                 // mid-rebuild sets them again rather than being lost.
                 state.skills_dirty.store(false, Ordering::SeqCst);
                 state.invocations_dirty.store(false, Ordering::SeqCst);
+                let requested = state.full_check_requested.swap(false, Ordering::SeqCst);
+                let prior = (full_check || requested)
+                    .then(|| {
+                        state.snapshot.read().ok().and_then(|guard| {
+                            guard
+                                .as_ref()
+                                .and_then(|s| serde_json::to_vec(&(&s.skills, &s.projects)).ok())
+                        })
+                    })
+                    .flatten();
                 let watched_change = watched_rebuild.start();
                 let result = in_background_span("snapshot_refresh.full", || {
                     rebuild_snapshot_now(&app, &state)
                 });
                 watched_rebuild.finish(now, Instant::now());
                 match result {
-                    Ok(_) => {
+                    Ok(snapshot) => {
+                        last_full_check = Instant::now();
+                        if let Some(previous) = prior {
+                            if serde_json::to_vec(&(&snapshot.skills, &snapshot.projects))
+                                .is_ok_and(|current| current != previous)
+                            {
+                                eprintln!("skill refresh: full check found changes missing from the published snapshot");
+                            }
+                        }
                         reconcile_watchers_from_snapshot(
                             &home,
                             &state,
@@ -1514,6 +1572,9 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     }
                     Err(e) => {
                         eprintln!("skill refresh: full rebuild failed: {e}");
+                        if full_check || requested {
+                            state.full_check_requested.store(true, Ordering::SeqCst);
+                        }
                         if watched_change {
                             watched_rebuild.queue();
                         }
@@ -1791,13 +1852,48 @@ fn run_startup_doctor_pass_with(
     on_result(result, start.elapsed());
 }
 
+/// The debouncer keeps only paths. Forward a dropped-events flag before its
+/// paths are coalesced, including when the OS supplies no paths at all.
+struct SkillWatcher(RecommendedWatcher);
+
+impl Watcher for SkillWatcher {
+    fn new<F: notify::EventHandler>(
+        mut handler: F,
+        config: notify::Config,
+    ) -> notify::Result<Self> {
+        RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| {
+                if event.as_ref().is_ok_and(notify::Event::need_rescan) {
+                    handler.handle_event(Err(notify::Error::generic("File events were dropped")));
+                } else {
+                    handler.handle_event(event);
+                }
+            },
+            config,
+        )
+        .map(Self)
+    }
+
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        self.0.watch(path, mode)
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.0.unwatch(path)
+    }
+
+    fn kind() -> notify::WatcherKind {
+        RecommendedWatcher::kind()
+    }
+}
+
 /// Reconcile the watch set against the paths implied by the current
 /// snapshot's projects (falling back to a fresh discovery pass if there's no
 /// snapshot yet, which only happens before the very first rebuild).
 fn reconcile_watchers_from_snapshot(
     home: &Path,
     state: &SkillRefreshState,
-    debouncer: &mut Debouncer<RecommendedWatcher>,
+    debouncer: &mut Debouncer<SkillWatcher>,
     watched: &mut BTreeSet<PathBuf>,
 ) {
     let projects: Vec<PathBuf> = match state
@@ -1821,7 +1917,7 @@ fn reconcile_watchers_from_snapshot(
 /// errors are logged, never propagated: a watch failure on one path
 /// shouldn't stop the others from being (un)watched.
 fn reconcile_watchers(
-    debouncer: &mut Debouncer<RecommendedWatcher>,
+    debouncer: &mut Debouncer<SkillWatcher>,
     watched: &mut BTreeSet<PathBuf>,
     desired: &[WatchPath],
 ) {
@@ -2396,6 +2492,16 @@ pub(crate) fn core_scan_installed_skills(
     update_check_path: &Path,
     names: &[String],
 ) -> CoreScanResult {
+    core_scan_with_watcher(home, project_paths, update_check_path, names, None)
+}
+
+fn core_scan_with_watcher(
+    home: &Path,
+    project_paths: &[PathBuf],
+    update_check_path: &Path,
+    names: &[String],
+    watched: Option<(&mut WatchedRoots, Option<&BTreeSet<PathBuf>>)>,
+) -> CoreScanResult {
     let data_dir = update_check_path
         .parent()
         .map_or_else(|| home.to_path_buf(), Path::to_path_buf);
@@ -2452,7 +2558,10 @@ pub(crate) fn core_scan_installed_skills(
         let ctx = skill_studio_core::ports::OpContext::uncancellable(
             skill_studio_core::identity::CorrelationId("desktop-scan".into()),
         );
-        skill_studio_core::ops::scan(&rt, &ctx, &request)
+        match watched {
+            Some((roots, changed)) => roots.scan(&rt, &ctx, changed),
+            None => skill_studio_core::ops::scan(&rt, &ctx, &request),
+        }
     })();
 
     match result {
@@ -2574,7 +2683,13 @@ pub fn build_snapshot(
     paths: BuildPaths,
     now: DateTime<Utc>,
 ) -> Result<(SkillSnapshot, SkillUseRefreshReport), String> {
-    build_snapshot_releasing(home, Some(invocation_index), paths, now, None, || {})
+    build_snapshot_releasing(home, Some(invocation_index), paths, now, None, None, || {})
+}
+
+struct ManagedScan<'a> {
+    projects: Vec<PathBuf>,
+    roots: &'a mut WatchedRoots,
+    changed: Option<&'a BTreeSet<PathBuf>>,
 }
 
 /// Drops `scan_lease` once the skill folders are read. An absent index leaves
@@ -2589,6 +2704,7 @@ fn build_snapshot_releasing(
     paths: BuildPaths,
     now: DateTime<Utc>,
     scan_lease: Option<super::write_lease::ScanLeaseGuard>,
+    managed: Option<ManagedScan<'_>>,
     after_scan_reads: impl FnOnce(),
 ) -> Result<(SkillSnapshot, SkillUseRefreshReport), String> {
     let total_start = Instant::now();
@@ -2597,11 +2713,14 @@ fn build_snapshot_releasing(
         update_check_path,
     } = paths;
     let projects_start = Instant::now();
-    let project_paths = effective_project_paths(home)?;
+    let (project_paths, watched) = match managed {
+        Some(scan) => (scan.projects, Some((scan.roots, scan.changed))),
+        None => (effective_project_paths(home)?, None),
+    };
     let projects_ms = projects_start.elapsed().as_millis();
 
     let scan_start = Instant::now();
-    let core_result = core_scan_installed_skills(home, &project_paths, update_check_path, &[]);
+    let core_result = core_scan_with_watcher(home, &project_paths, update_check_path, &[], watched);
     if let Some(error) = core_result.error {
         return Err(error);
     }
@@ -2847,11 +2966,10 @@ impl KnownSkills {
 /// What one debounced batch of watch events asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct WatchBatchPlan {
-    /// The first path that needs a full rebuild. When set, `targeted_skills`
-    /// is empty: the full rebuild covers those skills too.
+    /// The first change outside a known root that needs a full rebuild.
     full_rebuild_by: Option<PathBuf>,
-    /// Skills that only had files changed inside their existing folder.
-    targeted_skills: BTreeSet<String>,
+    /// Paths within cached roots, including newly created or deleted skills.
+    changed_paths: BTreeSet<PathBuf>,
     invocations: bool,
 }
 
@@ -2867,29 +2985,32 @@ fn plan_watch_batch<'a>(
         // The scan hashes dotfiles inside a skill folder, so an edit there
         // changes that skill's row even though `classify_watch_event` treats
         // a bare dotfile as noise.
-        if let Some(name) = known
-            .and_then(|known| known.skill_containing(path))
-            .filter(|_| is_skill_content_dotfile(path))
+        if is_skill_content_dotfile(path) && known.and_then(|k| k.skill_containing(path)).is_some()
         {
-            plan.targeted_skills.insert(name);
+            plan.changed_paths.insert(path.to_owned());
             continue;
         }
         match classify_watch_event(path, home, claude_projects_dir, opencode_databases) {
-            WatchEventKind::Skills => match known.and_then(|known| known.skill_containing(path)) {
-                Some(name) => {
-                    plan.targeted_skills.insert(name);
+            WatchEventKind::Skills => {
+                let within_root = known.is_some_and(|known| {
+                    known
+                        .roots
+                        .iter()
+                        .any(|root| path != root && path.starts_with(root))
+                        || plugin_cache_containing(path, home).is_some_and(|root| path != root)
+                });
+                if within_root {
+                    plan.changed_paths.insert(path.to_owned());
+                } else {
+                    plan.full_rebuild_by.get_or_insert_with(|| path.to_owned());
                 }
-                None => {
-                    plan.full_rebuild_by
-                        .get_or_insert_with(|| path.to_path_buf());
-                }
-            },
+            }
             WatchEventKind::Invocations => plan.invocations = true,
             WatchEventKind::Ignored => {}
         }
     }
     if plan.full_rebuild_by.is_some() {
-        plan.targeted_skills.clear();
+        plan.changed_paths.clear();
     }
     plan
 }
@@ -3370,7 +3491,13 @@ mod tests {
             plan.full_rebuild_by, None,
             "an edit inside a skill must not rescan every root"
         );
-        assert_eq!(plan.targeted_skills, BTreeSet::from(["docx".to_string()]));
+        assert_eq!(
+            plan.changed_paths,
+            BTreeSet::from([
+                fixture.root().join("docx/SKILL.md"),
+                fixture.root().join("docx/scripts/run.sh")
+            ])
+        );
     }
 
     #[test]
@@ -3383,47 +3510,18 @@ mod tests {
         fs::create_dir_all(&aside).unwrap();
         let plan = fixture.plan(&[aside.join("SKILL.md")]);
         assert_eq!(plan.full_rebuild_by, None);
-        assert_eq!(plan.targeted_skills, BTreeSet::from(["docx".to_string()]));
+        assert_eq!(plan.changed_paths, BTreeSet::from([aside.join("SKILL.md")]));
     }
 
     #[test]
-    fn watch_batch_new_skill_folder_at_a_root_queues_a_full_rebuild() {
+    fn watch_batch_creation_and_removal_refresh_the_changed_paths() {
         let fixture = WatchFixture::new();
-        let created = fixture.root().join("pdf");
-        fs::create_dir_all(&created).unwrap();
-        let plan = fixture.plan(std::slice::from_ref(&created));
-        assert_eq!(
-            plan.full_rebuild_by,
-            Some(created),
-            "a new folder changes the skill list"
-        );
-        assert!(plan.targeted_skills.is_empty());
-    }
-
-    #[test]
-    fn watch_batch_file_in_a_folder_that_is_not_a_known_skill_queues_a_full_rebuild() {
-        let fixture = WatchFixture::new();
-        let file = fixture.root().join("pdf/SKILL.md");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let plan = fixture.plan(std::slice::from_ref(&file));
-        assert_eq!(
-            plan.full_rebuild_by,
-            Some(file),
-            "a SKILL.md that just appeared makes a new skill"
-        );
-    }
-
-    #[test]
-    fn watch_batch_file_event_after_the_skill_folder_was_removed_queues_a_full_rebuild() {
-        let fixture = WatchFixture::new();
-        let file = fixture.root().join("docx/SKILL.md");
-        fs::remove_dir_all(fixture.root().join("docx")).unwrap();
-        let plan = fixture.plan(std::slice::from_ref(&file));
-        assert_eq!(
-            plan.full_rebuild_by,
-            Some(file),
-            "a removed skill must leave the list"
-        );
+        let added = fixture.root().join("pdf");
+        let removed = fixture.root().join("docx");
+        fs::rename(&removed, &added).unwrap();
+        let plan = fixture.plan(&[removed.clone(), added.clone()]);
+        assert_eq!(plan.full_rebuild_by, None);
+        assert_eq!(plan.changed_paths, BTreeSet::from([removed, added]));
     }
 
     /// Flow: a user edits `.gitignore` and adds `.env.example` inside the
@@ -3448,8 +3546,11 @@ mod tests {
             "a dotfile edit inside a skill must not rescan every root"
         );
         assert_eq!(
-            plan.targeted_skills,
-            BTreeSet::from(["docx".to_string()]),
+            plan.changed_paths,
+            BTreeSet::from([
+                fixture.root().join("docx/.gitignore"),
+                fixture.root().join("docx/.env.example")
+            ]),
             "a dotfile the scan hashes must refresh its skill"
         );
 
@@ -3480,16 +3581,12 @@ mod tests {
     }
 
     #[test]
-    fn watch_batch_mixing_a_skill_edit_with_a_new_folder_yields_one_full_rebuild_only() {
+    fn a_ledger_change_in_the_same_batch_as_a_skill_edit_queues_one_full_rebuild() {
         let fixture = WatchFixture::new();
-        let created = fixture.root().join("pdf");
-        fs::create_dir_all(&created).unwrap();
-        let plan = fixture.plan(&[fixture.root().join("docx/SKILL.md"), created.clone()]);
-        assert_eq!(plan.full_rebuild_by, Some(created));
-        assert!(
-            plan.targeted_skills.is_empty(),
-            "the full rebuild already covers docx"
-        );
+        let ledger = fixture.home.path().join(".agents/.skill-lock.json");
+        let plan = fixture.plan(&[fixture.root().join("docx/SKILL.md"), ledger.clone()]);
+        assert_eq!(plan.full_rebuild_by, Some(ledger));
+        assert!(plan.changed_paths.is_empty());
     }
 
     #[test]
@@ -4756,7 +4853,9 @@ mod tests {
     fn fixture_state() -> SkillRefreshState {
         SkillRefreshState {
             snapshot: Arc::new(RwLock::new(None)),
-            rebuild_lock: Arc::new(Mutex::new(())),
+            rebuild_lock: Arc::default(),
+            full_check_requested: Arc::default(),
+            check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
             invocations_dirty: Arc::new(AtomicBool::new(false)),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
@@ -6054,7 +6153,7 @@ resolved_commit = "old"
             return;
         }
         let result =
-            reconcile_skill_names_at(&home, &state, ["alpha".to_string()], &[], false, |_| Ok(()));
+            reconcile_skill_names_at(&home, &state, ["alpha".to_string()], &[], |_| Ok(()));
         fs::set_permissions(&alpha_md, fs::Permissions::from_mode(0o644)).unwrap();
         result.unwrap();
 
@@ -6158,9 +6257,7 @@ resolved_commit = "old"
 
         std::thread::scope(|scope| {
             let reconcile = scope.spawn(|| {
-                reconcile_skill_names_at(&home, &state, ["mover".to_string()], &[], false, |_| {
-                    Ok(())
-                })
+                reconcile_skill_names_at(&home, &state, ["mover".to_string()], &[], |_| Ok(()))
             });
             let reached_lease_wait = rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
             let rebuild_lock_free = state.rebuild_lock.try_lock().is_ok();
@@ -6212,7 +6309,13 @@ resolved_commit = "old"
 
             // The loop clears the flag before it rebuilds.
             state.skills_dirty.store(false, Ordering::SeqCst);
-            let timed_out = acquire_rebuild_lease(&rebuild_lease, &state, home).is_err();
+            let timed_out = acquire_rebuild_lease(
+                &rebuild_lease,
+                &state,
+                home,
+                &effective_project_paths(home).unwrap(),
+            )
+            .is_err();
             let dirty = state.is_skills_dirty();
 
             release_tx.send(()).unwrap();
@@ -6222,7 +6325,13 @@ resolved_commit = "old"
                 dirty,
                 "a timed-out rebuild must leave skills dirty so the next tick retries"
             );
-            assert!(acquire_rebuild_lease(&rebuild_lease, &state, home).is_ok());
+            assert!(acquire_rebuild_lease(
+                &rebuild_lease,
+                &state,
+                home,
+                &effective_project_paths(home).unwrap()
+            )
+            .is_ok());
         });
     }
 
@@ -6254,7 +6363,13 @@ resolved_commit = "old"
             let cache_path = tmp.path().join("cache.json");
             let update_check_path = tmp.path().join("update-check.json");
             let rebuild = scope.spawn(move || {
-                let scan_lease = acquire_rebuild_lease(rebuild_lease, state, home).unwrap();
+                let scan_lease = acquire_rebuild_lease(
+                    rebuild_lease,
+                    state,
+                    home,
+                    &effective_project_paths(home).unwrap(),
+                )
+                .unwrap();
                 let mut index = SkillInvocationIndex::default();
                 build_snapshot_releasing(
                     home,
@@ -6265,6 +6380,7 @@ resolved_commit = "old"
                     },
                     Utc::now(),
                     Some(scan_lease),
+                    None,
                     || {
                         paused_tx.send(()).unwrap();
                         resume_rx.recv().unwrap();
@@ -6305,7 +6421,13 @@ resolved_commit = "old"
             let state = &state;
             let home = &home;
             let queued = scope.spawn(move || {
-                let scan = acquire_rebuild_lease(lease, state, home).unwrap();
+                let scan = acquire_rebuild_lease(
+                    lease,
+                    state,
+                    home,
+                    &effective_project_paths(home).unwrap(),
+                )
+                .unwrap();
                 queued_tx.send(()).unwrap();
                 try_rebuild_rx.recv().unwrap();
                 try_rebuild_lock(state, scan).unwrap().is_none()
@@ -6902,6 +7024,7 @@ resolved_commit = "old"
                 },
                 Utc::now(),
                 None,
+                None,
                 || {},
             )
             .map(|(snapshot, _)| snapshot)
@@ -6969,6 +7092,7 @@ resolved_commit = "old"
                         update_check_path: &state.update_check_path,
                     },
                     Utc::now(),
+                    None,
                     None,
                     || {},
                 )
