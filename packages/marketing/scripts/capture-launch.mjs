@@ -287,7 +287,10 @@ const flows = {
     await shot(page, "team-packs-before");
     await page.getByRole("button", { name: "Add from a repo" }).click();
     const sheet = page.getByRole("dialog", { name: "Add skill" });
-    await sheet.getByLabel("Source", { exact: true }).fill("acme/team-skills");
+    const source = sheet.getByLabel("Source", { exact: true });
+    await source.focus();
+    await shot(page, "team-source-empty");
+    await source.fill("acme/team-skills");
     const install = sheet.getByRole("button", { name: "Install 8 skills" });
     await install.waitFor();
     await shot(page, "team-packs-typed");
@@ -337,6 +340,8 @@ const flows = {
     await page.waitForTimeout(1000);
     await page.getByRole("button", { name: "Check upstream" }).click();
     await page.waitForTimeout(1500);
+    await teamRow.hover();
+    await shot(page, "later-packs-new", { keepMouse: true });
     await page.getByRole("button", { name: "Add 1 new" }).click();
     await page.getByRole("alertdialog").waitFor();
     await page.waitForTimeout(900);

@@ -1,5 +1,5 @@
 // ============================================================================
-// Skill Studio - "Get the team's AI skills" (for coworkers in any role, 55 s)
+// Skill Studio - "Get the team's AI skills" (for coworkers in any role, 53 s)
 //
 // Plain words, no code. Locked to audio/team-music.mp3 (Eleven Music, warm
 // electronic pop, 120 BPM), trimmed 4.038 s so the groove starts on frame 720;
@@ -35,7 +35,15 @@ import {
 import type { Cue, Grid, Lift } from "./launch-engine";
 import { color, sans } from "./launch-theme";
 import { TEAM_INSTALL_CLICKS, TeamInstallScene } from "./TeamInstallScene";
-import { ChatThread, Checklist, Drift, EndCard, RoleCard, TitleCard } from "./team-pieces";
+import {
+  ChatThread,
+  Checklist,
+  Drift,
+  EndCard,
+  RoleCard,
+  TitleCard,
+  updateSummary,
+} from "./team-pieces";
 
 export const TEAM_PACK_FRAMES = 3200;
 
@@ -196,7 +204,7 @@ const UPDATE_ROW: Lift = {
   shot: "later-packs-checked",
   rect: rectOf("later-packs-checked", "acme/team-skills"),
   at: local(11, UPDATES_START)(1),
-  out: local(11, UPDATES_START)(5) + 4,
+  out: local(11, UPDATES_START)(3) + 3,
   scale: 1.3,
   to: { x: 960, y: 560 },
   tone: color.accent,
@@ -207,6 +215,7 @@ function UpdatesScene() {
   const frame = useCurrentFrame();
   const b = local(11, UPDATES_START);
   const update = center(rectOf("later-packs-checked", "Update"));
+  const confirm = center(rectOf("later-update-plan", "Update 7 skills"));
   const dur = B(15) + HALF - UPDATES_START;
   return (
     <AbsoluteFill>
@@ -215,35 +224,40 @@ function UpdatesScene() {
         enter={-240}
         stills={[
           { at: 0, shot: "later-packs-checked" },
-          { at: b(5) + 4, shot: "later-update-plan" },
+          { at: b(3) + 3, shot: "later-update-plan" },
+          { at: b(10) + 3, shot: "later-update-done" },
         ]}
         cams={[
           { at: 0, x: 833, y: 183, zoom: 1.2 },
-          { at: b(5) + 4, x: 720, y: 400, zoom: 1.55 },
+          { at: b(3) + 3, x: 720, y: 440, zoom: 1.6 },
         ]}
         lifts={[
           UPDATE_ROW,
           {
             shot: "later-update-plan",
             rect: rectOf("later-update-plan", "skipped-step"),
-            at: b(8),
+            at: b(4),
+            out: b(9),
             scale: 1.7,
             to: { x: 960, y: 620 },
             tone: color.good,
             pad: 4,
           },
+          { ...updateSummary, at: b(10) + 8 },
         ]}
         overlay={(toScreen, camScale) => {
           const lifted = liftedPoint(frame, UPDATE_ROW, toScreen, camScale, update.x, update.y);
           return (
             <Cursor
               toScreen={toScreen}
-              show={b(2)}
-              hide={b(5) + 8}
-              clicks={[b(5)]}
+              show={b(0) + 10}
+              hide={b(10) + 8}
+              clicks={[b(3), b(10)]}
               stops={[
-                { at: b(2), x: 900, y: 320 },
-                { at: b(5), x: lifted.x, y: lifted.y, screen: true },
+                { at: b(0) + 10, x: 900, y: 320 },
+                { at: b(3), ...lifted, screen: true },
+                { at: b(6), x: 880, y: 600 },
+                { at: b(10), ...confirm },
               ]}
             />
           );
@@ -252,8 +266,9 @@ function UpdatesScene() {
       <Headline
         end={dur - HALF}
         cues={[
-          { at: 10, line: "The team improves a skill? *Click* *Update.*" },
-          { at: b(8), line: "Changed one yourself? +Yours+ _stays._" },
+          { at: 10, line: "Click *Update.*" },
+          { at: b(4), line: "Your edit is skipped." },
+          { at: b(10) + 5, line: "+7+ updated. +1+ skipped." },
         ]}
       />
     </AbsoluteFill>
@@ -282,14 +297,22 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
       sfx: "click" as const,
       volume: 0.7,
     })),
-    { at: STEPS_START + local(2, STEPS_START)(20) + 5, sfx: "chime", volume: 0.45 },
+    {
+      at: STEPS_START + local(2, STEPS_START)(TEAM_INSTALL_CLICKS.trust) + 5,
+      sfx: "chime",
+      volume: 0.45,
+    },
     ...[1, 3].map((n) => ({
       at: USE_START + local(9, USE_START)(n),
       sfx: "pop" as const,
       volume: 0.3,
     })),
-    { at: UPDATES_START + local(11, UPDATES_START)(5), sfx: "click", volume: 0.7 },
-    { at: UPDATES_START + local(11, UPDATES_START)(8), sfx: "chime", volume: 0.4 },
+    ...[3, 10].map((n) => ({
+      at: UPDATES_START + local(11, UPDATES_START)(n),
+      sfx: "click" as const,
+      volume: 0.7,
+    })),
+    { at: UPDATES_START + local(11, UPDATES_START)(10) + 5, sfx: "chime", volume: 0.4 },
     { at: B(20), sfx: "impact", volume: 0.4 },
   ];
   return (

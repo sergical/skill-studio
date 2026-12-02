@@ -1,5 +1,5 @@
 // ============================================================================
-// Skill Studio - "Ship your skill pack to the team" (for the pack author, 65 s)
+// Skill Studio - "Ship your skill pack to the team" (for the pack author, 64 s)
 //
 // Locked to audio/author-music.mp3 (Eleven Music, nu-disco, 120 BPM), trimmed
 // 8.534 s so the groove kicks in on frame 480; one beat = 30 frames, one bar
@@ -8,10 +8,9 @@
 //   bars 0-2    title on the groove
 //   bars 2-5    1. the repo is the pack
 //   bars 5-7    2. send one line
-//   bars 7-13   3. a coworker adds the pack in Skill Studio
-//   bars 13-15  4. the author pushes a change
-//   bars 15-21  the coworker checks upstream and updates; edits are skipped
-//   bars 21-23  every question gets its answer
+//   bars 7-14   3. a coworker adds the pack in Skill Studio
+//   bars 14-16  4. the author pushes a change
+//   bars 16-23  the coworker checks upstream and updates, then adds the new skill
 //   bars 23-28  what each coworker needs, then the end card (final hit bar 28)
 // ============================================================================
 
@@ -45,6 +44,7 @@ import {
   FileTree,
   Terminal,
   TitleCard,
+  updateSummary,
 } from "./team-pieces";
 
 export const PACK_AUTHOR_FRAMES = 3840;
@@ -61,28 +61,24 @@ const QUESTIONS: ChatMessage[] = [
     who: "Maya",
     role: "Marketing",
     text: "can you send me brand-voice again? 🙏",
-    answer: "Packs → Add from a repo",
   },
   {
     at: beatAt(G, -13),
     who: "Sam",
     role: "Sales",
     text: "which folder does the skill go in??",
-    answer: "Skill Studio installs it",
   },
   {
     at: beatAt(G, -11),
     who: "Leo",
     role: "Finance",
     text: "is mine the latest version?",
-    answer: "Check upstream",
   },
   {
     at: beatAt(G, -9),
     who: "Jo",
     role: "Design",
     text: "I edited mine. will yours overwrite it?",
-    answer: "Edited skills are skipped",
   },
 ];
 
@@ -219,9 +215,9 @@ function SendScene() {
 }
 
 const ADD_START = B(7) - HALF;
-const PUSH_START = B(13) - HALF;
+const PUSH_START = B(14) - HALF;
 function PushScene() {
-  const b = local(13, PUSH_START);
+  const b = local(14, PUSH_START);
   return (
     <AbsoluteFill>
       <Terminal
@@ -237,12 +233,13 @@ function PushScene() {
   );
 }
 
-const UPDATE_START = B(15) - HALF;
+const UPDATE_START = B(16) - HALF;
+const UPDATE_CLICKS = [1.5, 6, 11.5, 16, 19, 23.5];
 const UPDATE_ROW: Lift = {
   shot: "later-packs-checked",
   rect: rectOf("later-packs-checked", "acme/team-skills"),
-  at: local(15, UPDATE_START)(4),
-  out: local(15, UPDATE_START)(8) + 4,
+  at: local(16, UPDATE_START)(2),
+  out: local(16, UPDATE_START)(6) + 3,
   scale: 1.3,
   to: { x: 960, y: 560 },
   tone: color.warn,
@@ -251,11 +248,14 @@ const UPDATE_ROW: Lift = {
 
 function UpdateScene() {
   const frame = useCurrentFrame();
-  const b = local(15, UPDATE_START);
+  const b = local(16, UPDATE_START);
   const check = center(rectOf("later-packs", "Check upstream"));
   const update = center(rectOf("later-packs-checked", "Update"));
   const confirm = center(rectOf("later-update-plan", "Update 7 skills"));
-  const dur = B(21) + HALF - UPDATE_START;
+  const close = center(rectOf("later-update-done", "Close"));
+  const addNew = center(rectOf("later-packs-new", "Add 1 new"));
+  const addSkill = center(rectOf("later-add-new-plan", "Add 1 skill"));
+  const dur = B(23) + HALF - UPDATE_START;
   return (
     <AbsoluteFill>
       <AppStage
@@ -263,28 +263,31 @@ function UpdateScene() {
         enter={-240}
         stills={[
           { at: 0, shot: "later-packs" },
-          { at: b(2) + 4, shot: "later-packs-checked" },
-          { at: b(8) + 4, shot: "later-update-plan" },
-          { at: b(15) + 3, shot: "later-update-done" },
-          { at: b(18), shot: "later-add-new-plan" },
-          { at: b(21), shot: "later-add-new-done" },
+          { at: b(1.5) + 3, shot: "later-packs-checked" },
+          { at: b(6) + 3, shot: "later-update-plan" },
+          { at: b(11.5) + 3, shot: "later-update-done" },
+          { at: b(16) + 3, shot: "later-packs-new" },
+          { at: b(19) + 3, shot: "later-add-new-plan" },
+          { at: b(23.5) + 3, shot: "later-add-new-done" },
         ]}
         cams={[
           { at: 0, x: 833, y: 183, zoom: 1.2 },
-          { at: b(8) + 4, x: 720, y: 400, zoom: 1.55 },
-          { at: b(18) - 6, x: 720, y: 466, zoom: 2.3 },
+          { at: b(6) + 3, x: 720, y: 440, zoom: 1.6 },
+          { at: b(16) + 3, x: 1165, y: 180, zoom: 2.1 },
+          { at: b(19) + 3, x: 720, y: 466, zoom: 2.3 },
         ]}
         lifts={[
           UPDATE_ROW,
           {
             shot: "later-update-plan",
             rect: rectOf("later-update-plan", "skipped-step"),
-            at: b(9),
-            out: b(14),
+            at: b(6.5),
+            out: b(10.5),
             scale: 1.7,
             to: { x: 960, y: 600 },
             tone: color.good,
           },
+          { ...updateSummary, at: b(11.5) + 8, out: b(15.5) },
         ]}
         overlay={(toScreen, camScale) => {
           const lifted = liftedPoint(frame, UPDATE_ROW, toScreen, camScale, update.x, update.y);
@@ -292,14 +295,19 @@ function UpdateScene() {
             <Cursor
               toScreen={toScreen}
               show={b(0) + 10}
-              hide={b(16)}
-              clicks={[b(2), b(8), b(15)]}
+              hide={b(23.5) + 6}
+              clicks={UPDATE_CLICKS.map(b)}
               stops={[
                 { at: b(0) + 10, x: 1000, y: 320 },
-                { at: b(2), x: check.x, y: check.y },
-                { at: b(8), x: lifted.x, y: lifted.y, screen: true },
-                { at: b(9) + 6, x: 880, y: 600 },
-                { at: b(15), x: confirm.x, y: confirm.y },
+                { at: b(1.5), ...check },
+                { at: b(6), ...lifted, screen: true },
+                { at: b(8), x: 880, y: 600 },
+                { at: b(11.5), ...confirm },
+                { at: b(16), ...close },
+                { at: b(17.5), x: 1070, y: 160 },
+                { at: b(19), ...addNew },
+                { at: b(21), x: 790, y: 466 },
+                { at: b(23.5), ...addSkill },
               ]}
             />
           );
@@ -309,28 +317,13 @@ function UpdateScene() {
         end={dur - HALF}
         cues={[
           { at: 10, line: "*Check* *upstream.*" },
-          { at: b(4.5), line: "*2* behind. *1* new." },
-          { at: b(10), line: "Edited skills are +skipped.+" },
-          { at: b(18), line: "Add the new skill." },
+          { at: b(3), line: "*2* behind. *1* new." },
+          { at: b(7), line: "Keep the local edit." },
+          { at: b(11.5) + 5, line: "+7+ updated. +1+ skipped." },
+          { at: b(16), line: "Add the new skill." },
+          { at: b(23.5) + 5, line: "+customer-story+ installed." },
         ]}
       />
-    </AbsoluteFill>
-  );
-}
-
-const CALLBACK_START = B(21) - HALF;
-function Callback() {
-  const b = local(21, CALLBACK_START);
-  return (
-    <AbsoluteFill>
-      <Drift dur={b(8)}>
-        <ChatThread
-          messages={QUESTIONS.map((m) => ({ ...m, at: 0 }))}
-          answerAt={[0, 1, 2, 3].map((i) => b(1) + i * 8)}
-          top={230}
-        />
-      </Drift>
-      <Headline end={b(8) + HALF} cues={[{ at: 10, line: "Every question, *answered.*" }]} />
     </AbsoluteFill>
   );
 }
@@ -344,7 +337,7 @@ export function PackAuthorVideo() {
     ...QUESTIONS.map((m) => ({ at: m.at, sfx: "pop" as const, volume: 0.3 })),
     { at: beatAt(G, -7), sfx: "thud", volume: 0.5 },
     { at: G.drop, sfx: "impact", volume: 0.45 },
-    ...[B(2), B(5), B(7), B(13), B(15), B(21), B(23), END_START + HALF].map((at) => ({
+    ...[B(2), B(5), B(7), B(14), B(16), B(23), END_START + HALF].map((at) => ({
       at: at - 12,
       sfx: "whoosh" as const,
       volume: 0.4,
@@ -356,19 +349,22 @@ export function PackAuthorVideo() {
       sfx: "click" as const,
       volume: 0.75,
     })),
-    { at: ADD_START + local(7, ADD_START)(20) + 5, sfx: "chime", volume: 0.45 },
+    {
+      at: ADD_START + local(7, ADD_START)(TEAM_INSTALL_CLICKS.trust) + 5,
+      sfx: "chime",
+      volume: 0.45,
+    },
     ...[1, 3, 5].map((n) => ({
-      at: PUSH_START + local(13, PUSH_START)(n),
+      at: PUSH_START + local(14, PUSH_START)(n),
       sfx: "tick" as const,
       volume: 0.35,
     })),
-    ...[2, 8, 15].map((n) => ({
-      at: UPDATE_START + local(15, UPDATE_START)(n),
+    ...UPDATE_CLICKS.map((n) => ({
+      at: UPDATE_START + local(16, UPDATE_START)(n),
       sfx: "click" as const,
       volume: 0.75,
     })),
-    { at: UPDATE_START + local(15, UPDATE_START)(9), sfx: "chime", volume: 0.4 },
-    { at: CALLBACK_START + local(21, CALLBACK_START)(1), sfx: "chime", volume: 0.4 },
+    { at: UPDATE_START + local(16, UPDATE_START)(11.5) + 5, sfx: "chime", volume: 0.4 },
     { at: END_START + 120, sfx: "pop", volume: 0.4 },
   ];
   return (
@@ -392,17 +388,18 @@ export function PackAuthorVideo() {
       <Scene id="send" from={B(5)} to={B(7)}>
         <SendScene />
       </Scene>
-      <Scene id="add" from={B(7)} to={B(13)}>
-        <TeamInstallScene beat={local(7, ADD_START)} duration={B(13) + HALF - ADD_START} />
+      <Scene id="add" from={B(7)} to={B(14)}>
+        <TeamInstallScene
+          opening="*3.* They open *Packs.*"
+          beat={local(7, ADD_START)}
+          duration={B(14) + HALF - ADD_START}
+        />
       </Scene>
-      <Scene id="push" from={B(13)} to={B(15)}>
+      <Scene id="push" from={B(14)} to={B(16)}>
         <PushScene />
       </Scene>
-      <Scene id="update" from={B(15)} to={B(21)}>
+      <Scene id="update" from={B(16)} to={B(23)}>
         <UpdateScene />
-      </Scene>
-      <Scene id="callback" from={B(21)} to={B(23)}>
-        <Callback />
       </Scene>
       <Scene id="checklist" from={B(23)} to={END_START + HALF}>
         <Checklist
