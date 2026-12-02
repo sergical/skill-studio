@@ -34,6 +34,7 @@ function after(event: PackPlanEvent) {
 }
 
 const VERB = {
+  move: "Move",
   update: "Update",
   remove: "Remove",
   add: "Add",
@@ -41,6 +42,7 @@ const VERB = {
 
 function title(intent: PackIntent): string {
   if (intent.kind === "update" && intent.source === null) return "Update every pack?";
+  if (intent.kind === "move") return `Move ${intent.source} to ${intent.to}?`;
   if (intent.kind === "add") return `Add skills from ${intent.source}?`;
   return `${VERB[intent.kind]} ${intent.source}?`;
 }

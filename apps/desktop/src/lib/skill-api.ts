@@ -41,6 +41,7 @@ import type {
   PackExportReport,
   PackExportRequest,
   PackRemoveRequest,
+  PackSwitchSourceRequest,
   PackReport,
   PackUpdateRequest,
   ParkCheck,
@@ -673,6 +674,16 @@ export async function packUpdate(request: PackUpdateRequest): Promise<PackAction
  */
 export async function packRemove(request: PackRemoveRequest): Promise<PackActionReport> {
   return callCommand("pack_remove", { request });
+}
+
+/**
+ * Plan (`dry_run`) or run the move of one skills.sh pack to another git
+ * source, usually the user's fork. The old source becomes the pack's original.
+ */
+export async function packSwitchSource(
+  request: PackSwitchSourceRequest,
+): Promise<PackActionReport> {
+  return callCommand("pack_switch_source", { request });
 }
 
 /**

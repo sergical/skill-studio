@@ -229,6 +229,7 @@ export function installMockTauri(
   setup: { agents?: string[]; claudeFraction?: number } = {},
 ): HarnessControl {
   let currentSnapshot = initial;
+  const originalPackSources = new Map<string, string>();
   let configuredTokens: string | null = null;
   // Mirrors the event store: newest first, as `list_skill_events` returns it. An event Activity
   // can undo keeps its own inverse, as the core's journal does: the copies it wrote, the copies
@@ -1259,7 +1260,19 @@ export function installMockTauri(
           return mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {
           const { remote } = z.object({ remote: z.boolean() }).parse(payload.request);
-          return mockPackReport(currentSnapshot, remote);
+          const report = mockPackReport(currentSnapshot, remote);
+          for (const pack of report.packs) {
+            const original = originalPackSources.get(pack.source);
+            if (original) {
+              pack.original = {
+                source: original,
+                remote: pack.remote,
+                differs: remote && original === "vitest-dev/vitest" ? ["test-flake-hunt"] : [],
+                not_in_source: remote && original === "vitest-dev/vitest" ? ["upstream-only"] : [],
+              };
+            }
+          }
+          return report;
         }
         case "pack_add": {
           const request = z
@@ -1278,6 +1291,28 @@ export function installMockTauri(
             request.dry_run,
           );
           if (!request.dry_run) await publish(next);
+          return report;
+        }
+        case "pack_switch_source": {
+          const { source, to, dry_run } = z
+            .object({
+              source: z.string(),
+              to: z.string().min(1),
+              dry_run: z.boolean(),
+            })
+            .parse(payload.request);
+          const { report, next } = mockPackChange(
+            currentSnapshot,
+            { action: "switch_source", to },
+            source,
+            dry_run,
+          );
+          if (report.steps.some((step) => step.state.state === "done")) {
+            const original = originalPackSources.get(source) ?? source;
+            originalPackSources.delete(source);
+            if (to !== original) originalPackSources.set(to, original);
+            await publish(next);
+          }
           return report;
         }
         case "pack_export": {
@@ -1331,7 +1366,7 @@ export function installMockTauri(
             .parse(payload.request);
           const { report, next } = mockPackChange(
             currentSnapshot,
-            command === "pack_update" ? "update" : "remove",
+            { action: command === "pack_update" ? "update" : "remove" },
             request.source ?? null,
             request.dry_run,
           );
