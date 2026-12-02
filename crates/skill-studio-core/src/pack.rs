@@ -117,6 +117,10 @@ pub struct Pack {
     /// Branch, tag, commit, or plugin version the install is pinned to.
     #[schemars(extend("x-untrusted" = true))]
     pub ref_pin: Option<String>,
+    /// A shell command a teammate can use to install this pack. Included in pack details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub install_command: Option<String>,
     /// Commands the owning agent runs to update this pack. Skill Studio does not run them.
     pub update_commands: Vec<String>,
     /// Scopes with at least one skill of this pack.
@@ -154,6 +158,146 @@ pub struct PackReport {
     pub packs: Vec<Pack>,
     /// One line for a person or agent.
     pub summary: String,
+}
+
+fn install_command(
+    fs: &dyn ScopeFs,
+    key: &PackKey,
+    url: Option<&str>,
+    entries: &[Entry],
+) -> Option<String> {
+    use crate::pack_export::{install_line, shell_word};
+    let source = &key.source;
+    let reference = key.ref_pin.as_deref();
+    if reference.is_some_and(|r| r.starts_with('-')) {
+        return None;
+    }
+    let names: BTreeSet<&str> = entries
+        .iter()
+        .map(|e| e.plugin_name.as_deref().unwrap_or(&e.name))
+        .collect();
+    if names
+        .iter()
+        .any(|name| name.is_empty() || name.starts_with('-'))
+    {
+        return None;
+    }
+    match key.kind {
+        PackKind::SkillsSh => {
+            let url = url?;
+            let source = if git_url(source).as_deref() == Some(url)
+                && !source.contains("://")
+                && !source.starts_with("git@")
+            {
+                share_git_url(source)?
+            } else {
+                share_git_url(url)?
+            };
+            let pinned = reference.map_or_else(|| source.clone(), |r| format!("{source}#{r}"));
+            Some(install_line(
+                &pinned,
+                &names.into_iter().map(String::from).collect::<Vec<_>>(),
+            ))
+        }
+        PackKind::Dotagents => {
+            use std::fmt::Write as _;
+            let mut command = format!(
+                "npx @sentry/dotagents --project add {}",
+                shell_word(&share_git_url(source)?)
+            );
+            for name in names {
+                let _ = write!(command, " {}", shell_word(name));
+            }
+            if let Some(reference) = reference {
+                let _ = write!(command, " --ref {}", shell_word(reference));
+            }
+            Some(command)
+        }
+        PackKind::Npm => {
+            let valid_part = |part: &str| {
+                !part.is_empty()
+                    && !part.starts_with(['.', '-'])
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            };
+            let valid = source.strip_prefix('@').map_or_else(
+                || valid_part(source),
+                |scoped| {
+                    scoped
+                        .split_once('/')
+                        .is_some_and(|(scope, name)| valid_part(scope) && valid_part(name))
+                },
+            );
+            if !valid {
+                return None;
+            }
+            let projects: BTreeSet<_> = entries
+                .iter()
+                .filter_map(|entry| match &entry.scope {
+                    RootScope::Project(project) => Some(&project.0),
+                    RootScope::Global => None,
+                })
+                .collect();
+            let versions: BTreeSet<_> = projects
+                .into_iter()
+                .filter_map(|project| {
+                    let manifest = project
+                        .join("node_modules")
+                        .join(source)
+                        .join("package.json");
+                    let bytes = fs.read_capped(&manifest, 1024 * 1024).ok()?;
+                    let package: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                    let version = package.get("version")?.as_str()?;
+                    (version.starts_with(|c: char| c.is_ascii_digit())
+                        && version
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(&byte)))
+                    .then(|| version.to_owned())
+                })
+                .collect();
+            let package = match versions.len() {
+                0 => source.clone(),
+                1 => format!("{source}@{}", versions.first()?),
+                _ => return None,
+            };
+            Some(format!(
+                "npm install {} && npx skills sync",
+                shell_word(&package)
+            ))
+        }
+        PackKind::Plugin => None,
+    }
+}
+
+/// An install line can leave this machine. Keep credentials, signed query strings,
+/// local filesystem paths and private transport arguments out of the pasted text.
+fn share_git_url(raw: &str) -> Option<String> {
+    let (prefix, source) = raw
+        .strip_prefix("git:")
+        .filter(|value| !value.starts_with("//"))
+        .map_or(("", raw), |source| ("git:", source));
+    let source = source.split(['#', '?']).next()?;
+    if source.starts_with('-') || source.chars().any(char::is_control) {
+        return None;
+    }
+    if source.starts_with("https://") || source.starts_with("http://") {
+        let (scheme, rest) = source.split_once("://")?;
+        let (authority, path) = rest.split_once('/')?;
+        let host = authority.rsplit('@').next()?;
+        if host.is_empty() || path.is_empty() {
+            return None;
+        }
+        return Some(format!("{prefix}{scheme}://{host}/{path}"));
+    }
+    if source.starts_with("git@")
+        || source.starts_with("ssh://git@")
+        || (git_url(source).is_some() && !source.contains("://"))
+    {
+        Some(format!("{prefix}{source}"))
+    } else {
+        None
+    }
 }
 
 impl Outcome for PackReport {
@@ -266,14 +410,25 @@ pub fn pack_list(
     req: &PackListRequest,
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackReport, CoreError> {
+    pack_list_with_commands(rt, ctx, req, remote, false)
+}
+
+/// Lists packs with install lines when a surface offers a Share action on every row.
+pub fn pack_list_with_commands(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &PackListRequest,
+    remote: Option<&dyn PackRemote>,
+    include_commands: bool,
+) -> Result<PackReport, CoreError> {
     rt.run(Operation::PackList, ctx, || {
         build(
             rt,
             ctx,
             req.project_path.as_deref(),
             None,
-            req.remote,
-            remote,
+            requested_remote(req.remote, remote)?,
+            include_commands,
         )
         .map(|(report, _)| report)
     })
@@ -292,8 +447,8 @@ pub fn pack_show(
             ctx,
             req.project_path.as_deref(),
             Some(&req.source),
-            req.remote,
-            remote,
+            requested_remote(req.remote, remote)?,
+            true,
         )?;
         if report.packs.is_empty() {
             return Err(no_pack(&req.source));
@@ -321,6 +476,7 @@ struct Entry {
     git_url: Option<String>,
     scope: RootScope,
     name: String,
+    plugin_name: Option<String>,
     upstream_dir: Option<String>,
     recorded_hash: Option<String>,
     path: Option<PathBuf>,
@@ -329,25 +485,29 @@ struct Entry {
     edited: Option<bool>,
 }
 
+fn requested_remote(
+    wanted: bool,
+    remote: Option<&dyn PackRemote>,
+) -> Result<Option<&dyn PackRemote>, CoreError> {
+    match (wanted, remote) {
+        (false, _) => Ok(None),
+        (true, Some(remote)) => Ok(Some(remote)),
+        (true, None) => Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "this surface has no git access for a remote check",
+        )),
+    }
+}
+
 /// The packs and the scan they came from.
 pub(crate) fn build(
     rt: &Runtime,
     ctx: &OpContext,
     project_path: Option<&Path>,
     source: Option<&str>,
-    want_remote: bool,
     remote: Option<&dyn PackRemote>,
+    include_commands: bool,
 ) -> Result<(PackReport, Inventory), CoreError> {
-    let remote = match (want_remote, remote) {
-        (false, _) => None,
-        (true, Some(remote)) => Some(remote),
-        (true, None) => {
-            return Err(CoreError::new(
-                ErrorCode::Unsupported,
-                "this surface has no git access for a remote check",
-            ))
-        }
-    };
     let inventory = scan(rt, ctx)?;
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
@@ -382,16 +542,27 @@ pub(crate) fn build(
     let mut packs = Vec::new();
     for (key, entries) in grouped.into_values() {
         ctx.checkpoint()?;
+        let install_command = if include_commands {
+            install_command(
+                &fs,
+                &key,
+                entries.iter().find_map(|e| e.git_url.as_deref()),
+                &entries,
+            )
+        } else {
+            None
+        };
         packs.push(pack(
             &fs,
             key,
             entries,
+            install_command,
             &records,
             remote,
             ctx.cancel.as_ref(),
         ));
     }
-    let summary = report_summary(&packs, want_remote);
+    let summary = report_summary(&packs, remote.is_some());
     Ok((PackReport { packs, summary }, inventory))
 }
 
@@ -618,6 +789,7 @@ fn ledger_entries(
             git_url,
             scope: scope.clone(),
             name,
+            plugin_name: None,
             upstream_dir: row.skill_path.as_deref().map(skill_dir),
             recorded_hash: row.computed_hash,
             path: None,
@@ -678,6 +850,7 @@ fn ledger_entries(
                 row.git_ref.clone(),
                 locked,
             );
+            entry.plugin_name = Some(row.name.clone());
             entry.upstream_dir = None;
             entry.path = Some(skills_dir.join(&skill));
             entry.agents.clone_from(&row.targets);
@@ -774,6 +947,7 @@ fn dotagents_entry(
         git_url,
         scope: scope.clone(),
         name,
+        plugin_name: None,
         upstream_dir: locked
             .and_then(|row| row.resolved_path.as_deref())
             .map(skill_dir),
@@ -840,6 +1014,7 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 git_url: None,
                 scope: scope.clone(),
                 name: skill.name.0.clone(),
+                plugin_name: None,
                 upstream_dir: None,
                 recorded_hash: None,
                 path: Some(deployment.path.clone()),
@@ -875,6 +1050,7 @@ fn pack(
     fs: &dyn ScopeFs,
     key: PackKey,
     entries: Vec<Entry>,
+    install_command: Option<String>,
     records: &crate::pack_original::Records,
     remote: Option<&dyn PackRemote>,
     cancel: &dyn CancelToken,
@@ -997,6 +1173,7 @@ fn pack(
         kind: key.kind,
         git_url,
         ref_pin: key.ref_pin,
+        install_command,
         update_commands: update_commands.into_iter().collect(),
         scopes: scopes.into_iter().collect(),
         skills,
