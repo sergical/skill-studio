@@ -219,10 +219,15 @@ fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
         ".claude/cache/model-catalog/catalog.json",
         r#"{"catalog":{"config":{"provider_alias_targets":{"opus":{"default":"claude-opus-5-5"}},"models":[{"id":"claude-opus-5-5","runtime":{"max_input_tokens":1000000}}]}}}"#,
     );
-    let synced = "anthropic-skills:docs";
+    let mut names = vec!["review".to_string()];
+    let mut lines = vec!["- review: Review code".to_string()];
+    for i in 0..12 {
+        let name = format!("anthropic-skills:docs-{i:02}");
+        lines.push(format!("- {name}: {}", "x".repeat(750)));
+        names.push(name);
+    }
     let recorded = serde_json::json!({"type":"attachment","attachment":{
-        "type":"skill_listing","isInitial":true,"names":["review", synced],
-        "content":format!("- review: Review code\n- {synced}: {}", "x".repeat(7000))
+        "type":"skill_listing","isInitial":true,"names":names, "content":lines.join("\n")
     }});
     write(
         home,
@@ -238,12 +243,14 @@ fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
         .as_str()
         .unwrap()
         .contains("claude-opus-5-5"));
-    assert_eq!(claude["listed_skills"], 2);
-    assert_eq!(claude["top_skills"][0]["name"], synced);
-    assert!(claude["warning"].is_null());
+    assert_eq!(claude["listed_skills"], 13);
+    assert_eq!(claude["top_skills"][0]["name"], "anthropic-skills:docs-00");
+    assert!(claude["estimated_tokens_chars_div_4"].as_u64().unwrap() < 3000);
+    assert!(claude["estimated_model_tokens"].as_u64().unwrap() > 3000);
+    assert_eq!(claude["warning"], "over_limit");
     assert_eq!(
         data["checked"], 1,
-        "the synced skill entered the managed inventory"
+        "only the locally installed skill belongs in the managed inventory"
     );
 }
 

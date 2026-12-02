@@ -6,6 +6,7 @@ mod pi_listing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -303,7 +304,7 @@ pub struct ListingRequest {
 /// One scan shared by the listing estimates and the session report.
 pub(crate) struct ListingInputs {
     pub(crate) inventory: crate::dto::Inventory,
-    claude_history: BTreeMap<RootScope, Vec<RecordedListing>>,
+    claude_history: BTreeMap<RootScope, Vec<Arc<RecordedListing>>>,
 }
 
 impl ListingInputs {
@@ -322,8 +323,9 @@ impl ListingInputs {
             .iter()
             .any(|facts| facts.id.as_str() == AgentId::CLAUDE_CODE)
         {
+            let mut recordings = ClaudeRecordings::default();
             for scope in scopes {
-                let history = read_claude_history(rt, scope, req)?;
+                let history = read_claude_history(rt, scope, req, &mut recordings)?;
                 // A global estimate borrows bundled entries from a saved session.
                 // Scan its known project too so local skills in that record can be excluded.
                 if let Some(project) = history.first().and_then(|r| r.project_scope(rt)) {
@@ -716,12 +718,22 @@ fn newest_transcripts(rt: &Runtime, scope: &RootScope) -> Vec<PathBuf> {
     files.into_iter().take(20).map(|(_, p)| p).collect()
 }
 
-/// The newest recorded listings for `scope`, newest first.
-fn recorded_listings(rt: &Runtime, scope: &RootScope) -> Vec<RecordedListing> {
-    newest_transcripts(rt, scope)
-        .into_iter()
-        .filter_map(|path| read_recorded_listing(rt, &path))
-        .collect()
+/// A Doctor or Listing call can use the same recording for global and project rows.
+#[derive(Default)]
+pub(crate) struct ClaudeRecordings(BTreeMap<PathBuf, Option<Arc<RecordedListing>>>);
+
+impl ClaudeRecordings {
+    fn newest(&mut self, rt: &Runtime, scope: &RootScope) -> Vec<Arc<RecordedListing>> {
+        newest_transcripts(rt, scope)
+            .into_iter()
+            .filter_map(|path| {
+                self.0
+                    .entry(path)
+                    .or_insert_with_key(|path| read_recorded_listing(rt, path).map(Arc::new))
+                    .clone()
+            })
+            .collect()
+    }
 }
 
 fn read_recorded_listing(rt: &Runtime, path: &Path) -> Option<RecordedListing> {
@@ -842,8 +854,9 @@ fn read_claude_history(
     rt: &Runtime,
     scope: &RootScope,
     req: &ListingRequest,
-) -> Result<Vec<RecordedListing>, CoreError> {
-    let mut history = recorded_listings(rt, scope);
+    recordings: &mut ClaudeRecordings,
+) -> Result<Vec<Arc<RecordedListing>>, CoreError> {
+    let mut history = recordings.newest(rt, scope);
     if let Some(path) = &req.claude_transcript {
         let projects = rt.scope.global_root_path(Path::new(".claude/projects"));
         let inside = match (
@@ -867,7 +880,7 @@ fn read_claude_history(
             )
             .at(path)
         })?;
-        history.insert(0, chosen);
+        history.insert(0, Arc::new(chosen));
     }
     Ok(history)
 }
@@ -885,10 +898,10 @@ fn claude_entries(
     facts: &crate::harness::HarnessFacts,
     scope: &RootScope,
     settings: &ClaudeListingSettings,
-    history: &[RecordedListing],
+    history: &[Arc<RecordedListing>],
+    scores: &BTreeMap<String, f64>,
 ) -> Result<ClaudeEntries, CoreError> {
     let recorded = history.first();
-    let scores = claude_scores(rt);
     let skills = listed_skills(rt, inventory, facts, scope, Some(settings))?;
     let mut hidden = Vec::new();
     // Claude Code lists one entry per name (`fi(..., "name")`): the first wins.
@@ -1032,13 +1045,18 @@ fn claude_entries(
             });
         } else if let Some(facts) = unscanned.get(name) {
             let name_width = claude_width(&format!("- {name}"));
-            let full_width = facts.full_width.unwrap_or(name_width);
+            let name_only = settings.overrides.get(name).map(String::as_str) == Some("name-only");
+            let full_width = if name_only {
+                name_width
+            } else {
+                facts.full_width.unwrap_or(name_width)
+            };
             lines.push(ClaudeLine {
                 name_width,
                 full_width,
                 // Never seen without a description: bundled, always whole.
                 // Never seen with one: its length is unknown, so it stays a name.
-                fixed: !(facts.seen_name_only && facts.full_width.is_some()),
+                fixed: name_only || !(facts.seen_name_only && facts.full_width.is_some()),
                 score,
             });
             let description = full_width.saturating_sub(name_width + 2);
@@ -1070,6 +1088,7 @@ fn claude_entries(
 pub(crate) struct ClaudeListingCost {
     pub budget: ClaudeBudget,
     pub entries: Vec<(String, u64)>,
+    pub coverage_note: Option<String>,
 }
 
 /// Use the same visible names and pre-budget line widths as the listing preview.
@@ -1079,19 +1098,43 @@ pub(crate) fn claude_listing_cost(
     inventory: &crate::dto::Inventory,
     facts: &crate::harness::HarnessFacts,
     scope: &RootScope,
+    recordings: &mut ClaudeRecordings,
 ) -> Result<ClaudeListingCost, CoreError> {
-    let history = recorded_listings(rt, scope);
+    let history = recordings.newest(rt, scope);
     let settings = claude_settings(rt, scope)?;
     let observed_model = history.first().and_then(|r| r.session.model.as_deref());
     let budget = claude_budget(rt, &settings, observed_model, None, None);
-    let plan = claude_entries(rt, inventory, facts, scope, &settings, &history)?;
+    let plan = claude_entries(
+        rt,
+        inventory,
+        facts,
+        scope,
+        &settings,
+        &history,
+        &BTreeMap::new(),
+    )?;
+    let coverage_note = if history.is_empty() {
+        Some("No recorded Claude Code listing was found. This count omits synced and bundled entries.".into())
+    } else if plan.listed.iter().zip(&plan.lines).any(|(entry, line)| {
+        !entry.scanned
+            && line.name_width == line.full_width
+            && settings.overrides.get(&entry.name).map(String::as_str) != Some("name-only")
+    }) {
+        Some("Some recorded entries were seen only by name. Their descriptions could use additional budget.".into())
+    } else {
+        None
+    };
     let entries = plan
         .listed
         .into_iter()
         .zip(plan.lines)
         .map(|(entry, line)| (entry.name, line.full_width))
         .collect();
-    Ok(ClaudeListingCost { budget, entries })
+    Ok(ClaudeListingCost {
+        budget,
+        entries,
+        coverage_note,
+    })
 }
 
 fn claude_listing(
@@ -1100,7 +1143,7 @@ fn claude_listing(
     facts: &crate::harness::HarnessFacts,
     scope: &RootScope,
     req: &ListingRequest,
-    history: &[RecordedListing],
+    history: &[Arc<RecordedListing>],
 ) -> Result<HarnessListing, CoreError> {
     let settings = claude_settings(rt, scope)?;
     let recorded = history.first();
@@ -1116,7 +1159,15 @@ fn claude_listing(
         listed: mut entries,
         mut hidden,
         unscanned_count,
-    } = claude_entries(rt, inventory, facts, scope, &settings, history)?;
+    } = claude_entries(
+        rt,
+        inventory,
+        facts,
+        scope,
+        &settings,
+        history,
+        &claude_scores(rt),
+    )?;
     let kept = claude_allocate(&lines, budget.chars);
     for ((entry, kept), line) in entries.iter_mut().zip(&kept).zip(&lines) {
         if !kept || line.full_width == line.name_width {
