@@ -1,0 +1,50 @@
+[WebServer] (node:17667) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 10 tests using 1 worker
+
+(node:18104) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:54:57 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 664960080. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 12:54:57 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 664960080. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Un-fork current 50
+[WebServer] 12:54:57 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 664960080. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓   1 [chromium] › e2e/measure-unfork-activity.e2e.ts:3:1 › Un-fork in the skill page and restore the editable fork from Activity (1.7s)
+  ✓   2 [chromium] › e2e/measure-unfork-activity.e2e.ts:21:1 › Existing installed event (1.2s)
+(node:18231) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:55:00 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 4066419045. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 12:55:00 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 4066419045. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Un-fork current 66
+[WebServer] 12:55:01 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 4066419045. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓   3 [chromium] › e2e/measure-unfork-activity.e2e.ts:3:1 › Un-fork in the skill page and restore the editable fork from Activity (1.7s)
+  ✓   4 [chromium] › e2e/measure-unfork-activity.e2e.ts:21:1 › Existing installed event (1.2s)
+(node:18473) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:55:03 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 635948779. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 12:55:04 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 635948779. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Un-fork current 68
+[WebServer] 12:55:04 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 635948779. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓   5 [chromium] › e2e/measure-unfork-activity.e2e.ts:3:1 › Un-fork in the skill page and restore the editable fork from Activity (1.8s)
+  ✓   6 [chromium] › e2e/measure-unfork-activity.e2e.ts:21:1 › Existing installed event (1.2s)
+(node:18551) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:55:07 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2468611126. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 12:55:07 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2468611126. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Un-fork current 65
+[WebServer] 12:55:07 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2468611126. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓   7 [chromium] › e2e/measure-unfork-activity.e2e.ts:3:1 › Un-fork in the skill page and restore the editable fork from Activity (1.7s)
+  ✓   8 [chromium] › e2e/measure-unfork-activity.e2e.ts:21:1 › Existing installed event (1.2s)
+(node:18786) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:55:10 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3580940229. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 12:55:10 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3580940229. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Un-fork current 67
+[WebServer] 12:55:11 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3580940229. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓   9 [chromium] › e2e/measure-unfork-activity.e2e.ts:3:1 › Un-fork in the skill page and restore the editable fork from Activity (1.8s)
+  ✓  10 [chromium] › e2e/measure-unfork-activity.e2e.ts:21:1 › Existing installed event (1.2s)
+
+  10 passed (22.6s)

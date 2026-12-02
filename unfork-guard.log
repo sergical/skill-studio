@@ -1,0 +1,12 @@
+cli Un-fork used skills ref moving
+cli Undo refused with the independent agent copy intact
+cli Undo restored editable fork record at f0235af2
+cli 1 unfork skills original f0235af2 new upstream a6977584 edits preserved
+mcp Un-fork used skills ref moving
+mcp Undo refused with the independent agent copy intact
+mcp Undo restored editable fork record at f0235af2
+mcp 1 unfork skills original f0235af2 new upstream a6977584 edits preserved
+cli unfork median [ms, npx calls, journal events, bytes] [1071, 1, 1, 657]
+cli restore_event median [ms, npx calls, journal events, bytes] [1341, 1, 1, 848]
+mcp unfork median [ms, npx calls, journal events, bytes] [958, 1, 1, 1682]
+mcp restore_event median [ms, npx calls, journal events, bytes] [968, 1, 1, 2082]

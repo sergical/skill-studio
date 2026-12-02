@@ -1,0 +1,34 @@
+cli Un-fork used dotagents ref v1
+cli Undo restored editable fork record at 875bd415
+cli 1 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+cli Un-fork used dotagents ref v1
+cli Undo restored editable fork record at 875bd415
+cli 2 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+cli Un-fork used dotagents ref v1
+cli Undo restored editable fork record at 875bd415
+cli 3 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+cli Un-fork used dotagents ref v1
+cli Undo restored editable fork record at 875bd415
+cli 4 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+cli Un-fork used dotagents ref v1
+cli Undo restored editable fork record at 875bd415
+cli 5 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+mcp Un-fork used dotagents ref v1
+mcp Undo restored editable fork record at 875bd415
+mcp 1 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+mcp Un-fork used dotagents ref v1
+mcp Undo restored editable fork record at 875bd415
+mcp 2 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+mcp Un-fork used dotagents ref v1
+mcp Undo restored editable fork record at 875bd415
+mcp 3 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+mcp Un-fork used dotagents ref v1
+mcp Undo restored editable fork record at 875bd415
+mcp 4 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+mcp Un-fork used dotagents ref v1
+mcp Undo restored editable fork record at 875bd415
+mcp 5 unfork dotagents original 875bd415 new upstream 005044d7 edits preserved
+cli unfork median [ms, npx calls, journal events, bytes] [1197, 1, 1, 648]
+cli restore_event median [ms, npx calls, journal events, bytes] [939, 1, 1, 839]
+mcp unfork median [ms, npx calls, journal events, bytes] [1108, 1, 1, 1664]
+mcp restore_event median [ms, npx calls, journal events, bytes] [878, 1, 1, 2064]
