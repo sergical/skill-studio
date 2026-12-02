@@ -129,7 +129,7 @@ if (!binaryPath) {
         "  npm install -g skill-studio --include=optional\n",
     );
   }
-  process.exit(1);
+  process.exit(69);
 }
 
 // Async spawn, not spawnSync: `skill-studio mcp` is a long-lived stdio server,
