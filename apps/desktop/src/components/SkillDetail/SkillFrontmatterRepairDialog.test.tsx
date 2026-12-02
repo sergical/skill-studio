@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it } from "vitest";
 import type { FrontmatterRepairPreview } from "@skill-studio/lib";
+import { setupMarkdownDiffTests } from "./markdown-diff-test-setup";
 import { SkillFrontmatterRepairDialog } from "./SkillFrontmatterRepairDialog";
 
 const original =
@@ -42,6 +43,8 @@ function Repair() {
     </>
   );
 }
+
+setupMarkdownDiffTests();
 
 afterEach(() => {
   cleanup();
