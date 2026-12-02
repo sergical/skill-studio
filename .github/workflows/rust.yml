@@ -198,6 +198,27 @@ jobs:
           path: mutants.out
           if-no-files-found: ignore
 
+  # One CLI call and one MCP call per agent-bench question at 40 and 400
+  # skills (tools/agent-bench/README.md, "Answer contracts"). No model or
+  # network. Fails when a contract listed in contracts/baseline.json turns red.
+  answer-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-09
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-test
+          save-if: false
+      # The runner reads only these two binaries, and neither links the
+      # desktop crate, so the job needs no GTK packages or frontend folder.
+      - run: cargo build -p skill-studio-cli -p skill-studio-mcp --bins
+      - run: python3 tools/agent-bench/bench.py contract --size 40 --size 400 --check
+
   # Model-checks Undo in every order of its steps, with a crash between any
   # two (`.agents/skills/verify-undo/SKILL.md`). It fails when a rule breaks
   # or when a watched function changed and the model was not read against it

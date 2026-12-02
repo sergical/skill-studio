@@ -137,7 +137,9 @@ def run(args, score, questions, repo: Path) -> int:
     print("task   question size  call result bytes reason")
     for size in args.size or [40, 400]:
         for task, keys in questions.items():
-            with tempfile.TemporaryDirectory(prefix="answer-contract-") as temp:
+            # The answers repeat the home path, so a fixed root keeps byte counts
+            # the same on every machine ($TMPDIR differs between macOS and Linux).
+            with tempfile.TemporaryDirectory(prefix="answer-contract-", dir="/tmp") as temp:
                 now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
                 truth = fixture.build(Path(temp) / "fixture", now, task, size, args.seed)
                 home = Path(temp) / "fixture/home"
