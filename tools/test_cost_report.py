@@ -1,5 +1,6 @@
-"""The weekly pick for the two ordinary weeks: a first run, and a week where
-one timing rose a little while everything else stayed flat."""
+"""The weekly pick for the ordinary weeks: a first run, a week where one
+timing rose a little while everything else stayed flat, and the pick of what
+the model reads (model bytes, connect bytes) over the whole response."""
 
 import importlib.util
 import unittest
@@ -13,6 +14,7 @@ spec.loader.exec_module(cost_report)
 
 def flows(fix_ms=100.0):
     return {
+        "fixture_version": "v2",
         "machine": "Linux x86_64",
         "deterministic": {"cli.fix.answer_bytes": 600, "mcp.fix.answer_bytes": 1900,
                           "cli.fix.npx_calls": 0},
@@ -52,11 +54,45 @@ class WeeklyPick(unittest.TestCase):
         previous["machine"], current["machine"] = "Linux 6.1 x86_64", "Linux 6.2 x86_64"
         self.assertIn("100 → 200 ms", cost_report.report(current, previous, None, None))
 
+    def test_a_fixture_change_cannot_be_picked_as_a_regression(self):
+        current = flows()
+        current["deterministic"]["mcp.fix.answer_bytes"] = 16131
+        for previous_version in (None, "v1"):
+            before = dict(flows(), fixture_version=previous_version)
+            report = cost_report.report(current, before, None, None)
+            self.assertIn("fixture versions", report)
+            self.assertNotIn("+749%", report)
+            self.assertNotIn("Bring back down", report)
+
     def test_a_bigger_answer_is_the_pick(self):
         bigger = flows()
         bigger["deterministic"]["cli.fix.answer_bytes"] = 660
         text = cost_report.report(bigger, flows(), None, None)
         self.assertIn("Bring back down: `cli.fix.answer_bytes` 600 → 660 (+10%).", text)
+
+    def test_the_pick_is_the_answer_the_model_reads_most_of_not_the_biggest_response(self):
+        now = flows()
+        now["deterministic"] |= {"mcp.fix.model_bytes": 900, "mcp.library.answer_bytes": 1800,
+                                 "mcp.library.model_bytes": 1000}
+        text = cost_report.report(now, None, None, None)
+        self.assertIn("Make `mcp.library` cheaper: the model reads 1,000 bytes", text)
+
+    def test_a_rise_in_the_whole_response_alone_is_listed_but_not_the_pick(self):
+        before = flows()
+        before["deterministic"] |= {"mcp.fix.model_bytes": 900}
+        now = flows()
+        now["deterministic"] |= {"mcp.fix.model_bytes": 900, "mcp.fix.answer_bytes": 2100}
+        text = cost_report.report(now, before, None, None)
+        self.assertIn("`mcp.fix.answer_bytes` 1,900 → 2,100", text)
+        self.assertNotIn("Bring back down", text)
+
+    def test_tool_definitions_bigger_than_every_answer_are_the_pick(self):
+        now = flows()
+        now["deterministic"] |= {"mcp.connect.tools": 39, "mcp.connect.tools_list_bytes": 65000,
+                                 "mcp.connect.instructions_bytes": 800}
+        text = cost_report.report(now, None, None, None)
+        self.assertIn("Make connecting cheaper: the 39 tool definitions and the instructions are "
+                      "65,800 bytes", text)
 
 
 if __name__ == "__main__":

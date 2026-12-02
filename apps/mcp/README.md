@@ -33,19 +33,30 @@ The text block carries the same JSON, as the MCP spec recommends for
 clients that read only `content`. Each client gives its model a different
 part of the result. Measured on 2026-11-16 with a probe server whose two
 channels held different words, and for Gemini CLI read from its source
-(`packages/core/src/tools/mcp-tool.ts`):
+(`packages/core/src/tools/mcp-tool.ts`). The two Codex 0.172 rows were added
+on 2026-12-01: direct calls from Codex's source
+(`codex-rs/protocol/src/models.rs`, `as_function_call_output_payload`), code
+mode from a probe server on 2026-12-01 whose two channels held different
+words: both words reached the model.
 
-| Client              | Success: the model sees         | Error: the model sees |
-| ------------------- | ------------------------------- | --------------------- |
-| Claude Code 2.1.326 | `structured_content` only       | text block only       |
-| Codex 0.169.0       | the whole result, both channels | the whole result      |
-| OpenCode 2.3.0      | `structured_content` only       | not measured          |
-| Gemini CLI (main)   | text block only                 | the whole result      |
+| Client                             | Success: the model sees                               | Error: the model sees |
+| ---------------------------------- | ----------------------------------------------------- | --------------------- |
+| Claude Code 2.1.326                | `structured_content` only                             | text block only       |
+| Codex 0.169.0                      | the whole result, both channels                       | the whole result      |
+| Codex 0.172, direct tool call      | `structured_content` only                             | not measured          |
+| Codex 0.172, code mode (JS `exec`) | what the script prints; the script gets both channels | not measured          |
+| OpenCode 2.3.0                     | `structured_content` only                             | not measured          |
+| Gemini CLI (main)                  | text block only                                       | the whole result      |
 
-So Codex reads each answer twice, and Gemini CLI loses the data if the text
-block does not hold the JSON. Keep both copies. To make Codex read less,
-make the envelope smaller; do not shorten the text block or branch on the
-client name.
+In code mode, Codex calls tools from a JavaScript `exec` script. The script
+gets the whole result, and when it prints the result, the model reads both
+copies. A direct call gives the model `structured_content` only. So Codex in
+code mode, like ChatGPT Apps, can read each answer twice, and Gemini CLI loses
+the data if the text block does not hold the JSON. Keep both copies. To make
+an agent read less, make the envelope smaller; do not shorten the text block
+or branch on the client name. The Cost check measures both: `model_bytes`
+(`structured_content` only) and `answer_bytes` (the whole response), see
+[docs/perf/README.md](../../docs/perf/README.md#cleanup-flows).
 
 The server gives write calls, `list_events` and `outdated` access to
 SQLite history. The schema 2 `skill` read also opens existing history for its three latest changes. Core operations use the same lease rules as the CLI and
