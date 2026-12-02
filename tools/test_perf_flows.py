@@ -33,10 +33,12 @@ class CheckTest(unittest.TestCase):
                     "cli.remove.answer_bytes": 800}
             self.assertEqual(check(same).returncode, 0)
             # The worst run counts: one of the two runs wrote 2 journal events.
-            worse = check({**same, "cli.remove.journal_events": 1, "mcp.fix.npx_calls": 0})
+            worse = check({**same, "cli.remove.journal_events": 1})
             self.assertEqual(worse.returncode, 1)
             self.assertIn("cli.remove.journal_events: 1 -> 2", worse.stdout)
-            self.assertIn("mcp.fix.npx_calls: 0 -> not measured", worse.stdout)
+            unmeasured = check({**same, "mcp.fix.npx_calls": 0})
+            self.assertEqual(unmeasured.returncode, 1)
+            self.assertIn("mcp.fix.npx_calls: 0 -> not measured", unmeasured.stdout)
 
 
 if __name__ == "__main__":
