@@ -175,12 +175,17 @@ pub fn invocation(
                         )
                     }
                     .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&path))?;
-                    writes.push((path, stamp, updated));
+                    if updated != text {
+                        writes.push((path, stamp, updated));
+                    }
                 }
                 edits.push((dir, owner.clone(), writes));
             }
             let mut ids = Vec::new();
             for (dir, d, writes) in edits {
+                if writes.is_empty() {
+                    continue;
+                }
                 let id = rt.ports.ids.next_event_id();
                 let manifest =
                     session
@@ -226,9 +231,15 @@ pub fn invocation(
                     dir.clone(),
                     Vec::new(),
                 )?;
-                let agents = crate::ports::confine(&rt.scope, fs, &dir.join("agents"))?;
-                fs.create_dir_all(&session.guard, &agents)
-                    .map_err(|e| CoreError::io(dir.join("agents"), e))?;
+                let agents_dir = dir.join("agents");
+                if writes
+                    .iter()
+                    .any(|(path, _, _)| path.parent() == Some(&agents_dir))
+                {
+                    let agents = crate::ports::confine(&rt.scope, fs, &agents_dir)?;
+                    fs.create_dir_all(&session.guard, &agents)
+                        .map_err(|e| CoreError::io(&agents_dir, e))?;
+                }
                 for (path, stamp, text) in writes {
                     crate::fsops::write_file(
                         &root,

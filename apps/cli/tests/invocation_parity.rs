@@ -77,6 +77,9 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
         assert!(yaml.contains("  other: true # keep\n"));
         assert!(yaml.contains("  display_name: 'Gamma' # keep\n"));
     }
+    let repeated = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(repeated["status"], "ok", "{repeated}");
+    assert_eq!(repeated["data"]["event_ids"], json!([]));
     for id in result["data"]["event_ids"].as_array().unwrap() {
         let undo = headless::cli(
             home.path(),
@@ -127,6 +130,10 @@ fn invocation_manual_creates_codex_policy_and_auto_clears_it_without_claiming_un
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), MD).unwrap();
     }
+    let initial = headless::cli(home.path(), &["invocation", "gamma", "--auto"]);
+    assert_eq!(initial["status"], "ok", "{initial}");
+    assert_eq!(initial["data"]["event_ids"], json!([]));
+    assert!(!home.path().join(".agents/skills/gamma/agents").exists());
     for flag in ["--manual", "--auto"] {
         let result = headless::cli(home.path(), &["invocation", "gamma", flag]);
         assert_eq!(result["status"], "ok", "{result}");

@@ -128,6 +128,10 @@ fn patch_block(content: &str, keys: &[&str], flag: bool) -> Result<String, Strin
 
 fn patch_flag(content: &str, keys: &[&str], flag: bool) -> Result<String, String> {
     let mut intended = parse_yaml(content)?;
+    let value = keys.iter().try_fold(&intended, |node, key| node.get(*key));
+    if value.and_then(Value::as_bool) == Some(flag) {
+        return Ok(content.to_owned());
+    }
     set_value(&mut intended, keys, flag)?;
     let out = patch_block(content, keys, flag)?;
     if parse_yaml(&out)? != intended {
@@ -200,5 +204,18 @@ pub fn rewrite_invocation_frontmatter(
 
 /// Update only the Codex policy value, refusing layouts without a safe span.
 pub fn rewrite_codex_yaml(content: &str, manual: bool) -> Result<String, String> {
+    if !manual {
+        let yaml = parse_yaml(content)?;
+        if yaml.as_object().is_some_and(|root| {
+            root.get("policy").is_none_or(|policy| {
+                policy
+                    .as_object()
+                    .is_some_and(|p| !p.contains_key("allow_implicit_invocation"))
+            })
+        }) {
+            // Codex already permits implicit invocation when the setting is absent.
+            return Ok(content.to_owned());
+        }
+    }
     patch_flag(content, &["policy", "allow_implicit_invocation"], !manual)
 }
