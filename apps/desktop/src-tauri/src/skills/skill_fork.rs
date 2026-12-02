@@ -47,7 +47,7 @@ use skill_studio_core::lock_file;
 /// builders) - `ops::update`'s own dotagents argv now lives in
 /// `ops_update::update_cli_args_and_cwd` instead.
 pub trait LedgerTool {
-    fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String>;
+    fn remove(&self, tool: OriginTool, name: &str, agents_dir: &Path) -> Result<(), String>;
     fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String>;
 }
 
@@ -206,7 +206,7 @@ fn run_npx_with_spawner(
 }
 
 impl LedgerTool for RealLedgerTool {
-    fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String> {
+    fn remove(&self, tool: OriginTool, name: &str, _agents_dir: &Path) -> Result<(), String> {
         let args = match tool {
             OriginTool::Dotagents => dotagents_remove_args(name, InstallScope::Global),
             // Fork only ever applies to a global-scope skill (see
@@ -610,9 +610,9 @@ fn resolve_fork_origin(
     let dotagents_skills =
         dotagents_ledger::read_dotagents_ledger(&fs, agents_dir).map_err(|e| e.to_string())?;
     if let Some(entry) = dotagents_skills.into_iter().find(|s| s.name == name) {
-        if !entry.has_manifest_row {
+        if !entry.can_detach {
             return Err(format!(
-                "`{name}` comes from the wildcard source `{}`; dotagents install would overwrite a fork. Add it by name first.",
+                "`{name}` cannot be detached from `{}`. Check which entries in agents.toml supply this name. Fork needs one named entry or one wildcard that dotagents remove can exclude it from.",
                 entry.source
             ));
         }
@@ -1124,7 +1124,28 @@ fn fork_skill_with_storage(
         quarantine_dir: None,
         ..rollback_paths
     };
-    if let Err(error) = ledger.remove(origin.tool, name) {
+    let detached = ledger
+        .remove(origin.tool, name, &agents_dir)
+        .and_then(|()| {
+            if matches!(origin.tool, OriginTool::Dotagents) {
+                dotagents_ledger::verify_detached(
+                    &skill_studio_host::RealFs::new(),
+                    &agents_dir,
+                    name,
+                    &record.origin_source,
+                    &record.path,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+    if let Err(mut error) = detached {
+        if !skill_dir.exists() {
+            if let Err(restore) = copy_dir_all(&recovery_dir, &skill_dir) {
+                use std::fmt::Write as _;
+                let _ = write!(error, " Could not restore the live folder: {restore}.");
+            }
+        }
         return Err(rollback_fork_before_detach(
             storage,
             guard,
@@ -1175,13 +1196,8 @@ pub async fn fork_skill(
             cache_dir: app_data.join("skill-studio").join("cache"),
         };
 
-        let resolved = super::skill_lifecycle::resolve_fresh_lifecycle_target(
-            &app,
-            &refresh_state,
-            &target,
-            "Fork",
-        )?;
-        let snapshot = resolved.snapshot;
+        let snapshot =
+            super::skill_lifecycle::rebuild_fresh_lifecycle_snapshot(&app, &refresh_state)?;
         let id = target
             .deployment_id
             .as_deref()
@@ -1193,7 +1209,10 @@ pub async fn fork_skill(
         }
         let (skill, deployment) = super::skill_lifecycle::find_deployment(&snapshot, id)?;
         super::skill_lifecycle::revalidate_deployment(deployment, id)?;
-        super::skill_lifecycle::require_direct_deployment_mutable(deployment, "Fork")?;
+        if deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::WildcardDotagents {
+            super::skill_lifecycle::require_direct_deployment_mutable(deployment, "Fork")?;
+        }
+        super::skill_lifecycle::revalidate_deployment_fingerprint(deployment, "Fork")?;
         super::skill_lifecycle::require_global_universal_park_target(deployment)
             .map_err(|_| "Fork is only available for the Global Universal folder.".to_string())?;
 
@@ -1753,12 +1772,28 @@ mod tests {
     }
 
     impl LedgerTool for FakeLedger {
-        fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String> {
+        fn remove(&self, tool: OriginTool, name: &str, agents_dir: &Path) -> Result<(), String> {
             self.remove_calls
                 .lock()
                 .unwrap()
                 .push((tool, name.to_string()));
-            self.remove_result.lock().unwrap().take().unwrap_or(Ok(()))
+            self.remove_result
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or(Ok(()))?;
+            if matches!(tool, OriginTool::Dotagents) {
+                fs::write(agents_dir.join("agents.lock"), "").unwrap();
+                let path = agents_dir.join("agents.toml");
+                let text = fs::read_to_string(&path).unwrap();
+                if text.contains("name = \"*\"") {
+                    fs::write(path, format!("{text}exclude = [\"{name}\"]\n")).unwrap();
+                } else {
+                    fs::write(path, "").unwrap();
+                }
+                fs::remove_dir_all(agents_dir.join("skills").join(name)).unwrap();
+            }
+            Ok(())
         }
         fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String> {
             self.reinstall_calls
@@ -1955,7 +1990,7 @@ mod tests {
         .unwrap();
     }
 
-    fn seed_wildcard_dotagents_ledger(home: &Path, name: &str, source: &str) {
+    fn seed_dotagents_lock_without_manifest(home: &Path, name: &str, source: &str) {
         let agents = home.join(".agents");
         fs::create_dir_all(&agents).unwrap();
         fs::write(
@@ -1966,7 +2001,6 @@ mod tests {
             ),
         )
         .unwrap();
-        // No agents.toml row for this name - the wildcard case.
     }
 
     #[test]
@@ -2387,7 +2421,7 @@ mod tests {
         write_file(&copy.join("SKILL.md"), "independent Codex edit");
         struct RemovingBoth(Vec<PathBuf>);
         impl LedgerTool for RemovingBoth {
-            fn remove(&self, _: OriginTool, _: &str) -> Result<(), String> {
+            fn remove(&self, _: OriginTool, _: &str, _: &Path) -> Result<(), String> {
                 for path in &self.0 {
                     fs::remove_dir_all(path).unwrap();
                 }
@@ -2426,28 +2460,29 @@ mod tests {
     }
 
     #[test]
-    fn fork_restores_the_folder_when_removal_deleted_it() {
+    fn fork_keeps_edits_and_withdraws_the_record_if_dotagents_leaves_a_wildcard_active() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("data");
-        seed_dotagents_ledger(
-            &home,
-            "find-bugs",
-            "getsentry/find-bugs",
-            "skills/find-bugs",
-            &"a".repeat(40),
-        );
+        seed_dotagents_lock_without_manifest(&home, "find-bugs", "getsentry/find-bugs");
+        write_file(&home.join(".agents/agents.toml"),
+            "[[skills]]\nname = \"*\"\nsource = \"getsentry/find-bugs\"\nexclude = [\n  \"other\",\n]\n");
         let skill_md = home.join(".agents/skills/find-bugs/SKILL.md");
         write_file(&skill_md, "original body");
 
-        // A ledger tool whose `remove` actually deletes the directory, like
-        // a real `dotagents remove` / `npx skills remove` would.
+        // dotagents can remove the lock row and folder while leaving a multiline exclusion unchanged.
         struct DeletingLedger {
             skill_dir: PathBuf,
         }
         impl LedgerTool for DeletingLedger {
-            fn remove(&self, _tool: OriginTool, _name: &str) -> Result<(), String> {
+            fn remove(
+                &self,
+                _tool: OriginTool,
+                _name: &str,
+                agents_dir: &Path,
+            ) -> Result<(), String> {
                 fs::remove_dir_all(&self.skill_dir).unwrap();
+                fs::write(agents_dir.join("agents.lock"), "").unwrap();
                 Ok(())
             }
             fn reinstall(&self, _rec: &ForkRecord, _name: &str) -> Result<(), String> {
@@ -2461,7 +2496,7 @@ mod tests {
         let fetch = FakeFetch {
             files: vec![("SKILL.md", "upstream body")],
         };
-        fork_skill_with(
+        let error = fork_skill_with(
             &test_guard(&home),
             &home,
             &app_data,
@@ -2471,17 +2506,18 @@ mod tests {
             &fetch,
             &NeverCalledLookup,
         )
-        .unwrap();
-        // Restored from the live-tree recovery copy, not the upstream base.
+        .unwrap_err();
+        assert!(error.contains("dotagents still manages find-bugs"));
+        assert!(read_fork_registry(&home).unwrap().forks.is_empty());
         assert_eq!(fs::read_to_string(&skill_md).unwrap(), "original body");
     }
 
     #[test]
-    fn fork_is_refused_for_a_wildcard_dotagents_entry() {
+    fn fork_refuses_a_lock_entry_without_a_matching_dotagents_declaration() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("data");
-        seed_wildcard_dotagents_ledger(&home, "find-bugs", "getsentry/some-repo");
+        seed_dotagents_lock_without_manifest(&home, "find-bugs", "getsentry/some-repo");
         write_file(&home.join(".agents/skills/find-bugs/SKILL.md"), "body");
 
         let ledger = FakeLedger::default();
@@ -2496,8 +2532,53 @@ mod tests {
             &NeverCalledLookup,
         )
         .unwrap_err();
-        assert!(err.contains("wildcard source"));
+        assert!(err.contains("cannot be detached"));
         assert_eq!(ledger.remove_calls.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn fork_wildcard_keeps_the_local_folder_and_records_the_pack_pin_for_unfork() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let app_data = tmp.path().join("data");
+        let name = "find-bugs";
+        let source = "getsentry/some-repo";
+        seed_dotagents_lock_without_manifest(&home, name, source);
+        write_file(
+            &home.join(".agents/agents.toml"),
+            &format!(
+            "[[skills]]\nname = \"*\"\nsource = \"{source}\"\npath = \"skills\"\nref = \"v1\"\n"
+        ),
+        );
+        let skill = home.join(".agents/skills").join(name);
+        write_file(&skill.join("SKILL.md"), "my edits");
+        let ledger = FakeLedger::default();
+        let fetch = FakeFetch {
+            files: vec![("SKILL.md", "upstream")],
+        };
+        let record = fork_skill_with(
+            &test_guard(&home),
+            &home,
+            &app_data,
+            name,
+            &skill,
+            &ledger,
+            &fetch,
+            &NeverCalledLookup,
+        )
+        .unwrap();
+        assert_eq!(record.origin_source, source);
+        assert_eq!(record.declared_ref.as_deref(), Some("v1"));
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            "my edits"
+        );
+        unfork_skill_with(&test_guard(&home), &home, &app_data, name, &ledger).unwrap();
+        assert_eq!(
+            *ledger.reinstall_calls.lock().unwrap(),
+            [(record, name.to_string())]
+        );
+        assert!(!read_fork_registry(&home).unwrap().forks.contains_key(name));
     }
 
     #[test]

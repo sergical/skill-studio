@@ -46,14 +46,14 @@ pub(crate) fn dotagents_add_args(source: &str, name: &str, r#ref: Option<&str>) 
     args
 }
 
-/// The `npx -y @sentry/dotagents remove <name>` argv, reused by
+/// The `npx -y @sentry/dotagents remove <name> -y` argv, reused by
 /// `skill_fork::fork_skill` to detach a dotagents-managed skill.
 pub(crate) fn dotagents_remove_args(name: &str, scope: InstallScope) -> Vec<String> {
     let mut args = vec!["-y".to_string(), "@sentry/dotagents".to_string()];
     if scope == InstallScope::Project {
         args.push("--project".to_string());
     }
-    args.extend(["remove".to_string(), name.to_string()]);
+    args.extend(["remove".to_string(), name.to_string(), "-y".to_string()]);
     args
 }
 
