@@ -1874,6 +1874,10 @@ export interface FrontmatterRepairPreview {
  */
 export interface SkillEventDto {
   /**
+   * The install method when it changes the action shown in Activity.
+   */
+  method?: string | null;
+  /**
    * Undo pinned this skill to the saved revision after its upstream folder changed.
    */
   pinned_commit?: string | null;

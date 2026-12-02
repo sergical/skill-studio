@@ -1164,6 +1164,7 @@ const READ_TOOLS: &[&str] = &[
     "recovery_list",
 ];
 const WRITE_TOOLS: &[&str] = &[
+    "unfork",
     "pull_upstream",
     "fork",
     "invocation",
@@ -1262,7 +1263,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             );
             assert_eq!(
                 annotations.destructive_hint,
-                Some(matches!(name, "remove" | "pack_remove" | "recovery_drop")),
+                Some(matches!(
+                    name,
+                    "remove" | "pack_remove" | "recovery_drop" | "unfork"
+                )),
                 "{name}'s destructive hint"
             );
         }

@@ -403,6 +403,44 @@ esac
         );
         return;
     }
+    if flow == "Un-fork" {
+        let reinstalled = f.raw_with_env(
+            &["fork", "undo", "editable"],
+            "unfork",
+            "unfork",
+            &json!({"skill":"editable"}),
+            &env,
+        );
+        assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            original
+        );
+        assert!(std::fs::read_to_string(agents.join("agents.lock"))
+            .unwrap()
+            .contains("skills.editable"));
+        let event = reinstalled["event_id"].as_str().unwrap();
+        let restored = f.raw_with_env(
+            &["restore", "--event-id", event],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":event}),
+            &env,
+        );
+        assert_eq!(restored["status"], "ok", "{restored}");
+        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert!(!std::fs::read_to_string(agents.join("agents.lock"))
+            .unwrap()
+            .contains("skills.editable"));
+        let restored_registry: Value =
+            serde_json::from_slice(&std::fs::read(agents.join("skill-studio.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            restored_registry["forks"]["editable"]["base_commit"],
+            fork["data"]["fork"]["base_commit"]
+        );
+        return;
+    }
     let event = fork["event_id"].as_str().unwrap();
     let restored = f.raw_with_env(
         &["restore", "--event-id", event],
@@ -450,7 +488,7 @@ fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
     if matches!(
         flow,
-        "Fork" | "Fork a wildcard skill" | "Pull fork upstream"
+        "Fork" | "Fork a wildcard skill" | "Pull fork upstream" | "Un-fork"
     ) {
         return fork_and_restore(&f, flow);
     }
@@ -890,6 +928,7 @@ macro_rules! executable_coverage {
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
     "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
+    "Un-fork" => (cli_unfork_reinstalls_and_undo_recovers_the_fork, mcp_unfork_reinstalls_and_undo_recovers_the_fork),
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
