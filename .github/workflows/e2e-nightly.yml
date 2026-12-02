@@ -1,0 +1,47 @@
+name: Nightly Mac end to end
+
+on:
+  schedule:
+    - cron: "37 8 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/e2e-nightly.yml"
+      - "scripts/nightly/**"
+
+permissions:
+  contents: read
+
+jobs:
+  real-machine:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: skills-cli-contract
+          save-if: "false"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter skill-studio run build
+      - id: build
+        run: cargo build --locked --workspace --all-features --bins
+      - name: Install, update, park and remove through the real CLI
+        env:
+          SKILL_STUDIO_VERIFY_CLI: ${{ github.workspace }}/target/debug/skill-studio
+        run: bash scripts/nightly/cli.sh
+      - name: Launch the native app without the GitHub CLI
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          if brew list --formula gh >/dev/null 2>&1; then brew unlink gh; fi
+          python3 scripts/nightly/first_run.py
