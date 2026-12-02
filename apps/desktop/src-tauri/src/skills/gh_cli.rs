@@ -63,6 +63,7 @@ pub(crate) fn run_gh(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
+    let mut timing = skill_studio_host::telemetry::ProcessTiming::start(Path::new("gh"), &[]);
     let mut child = cmd
         .spawn()
         .map_err(|e| GhError::Failed(format!("Failed to run gh: {e}")))?;
@@ -77,7 +78,8 @@ pub(crate) fn run_gh(
         .wait_with_output()
         .map_err(|e| GhError::Failed(format!("Failed to run gh: {e}")))?;
 
-    if output.status.success() {
+    timing.succeeded = output.status.success();
+    if timing.succeeded {
         return Ok(output.stdout);
     }
 

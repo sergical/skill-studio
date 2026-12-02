@@ -263,6 +263,7 @@ fn run_controlled_command_with_search_dirs(
         command.process_group(0);
     }
 
+    let mut timing = skill_studio_host::telemetry::ProcessTiming::start(Path::new(program), args);
     let mut child = skill_studio_host::spawn_retrying_busy(&mut command).map_err(|error| {
         ControlledProcessError::Failed(format!("Failed to execute {program}: {error}"))
     })?;
@@ -312,6 +313,7 @@ fn run_controlled_command_with_search_dirs(
         join_finished_reader(handle);
     }
     let status = outcome?;
+    timing.succeeded = status.success();
     if status.success() {
         return Ok(());
     }
@@ -411,6 +413,7 @@ fn run_controlled_command_io(
         command.process_group(0);
     }
 
+    let mut timing = skill_studio_host::telemetry::ProcessTiming::start(Path::new(program), args);
     let mut child = skill_studio_host::spawn_retrying_busy(&mut command).map_err(|error| {
         ControlledProcessError::Failed(format!("Failed to execute {}: {error}", program.display()))
     })?;
@@ -452,6 +455,7 @@ fn run_controlled_command_io(
         join_finished_reader(handle);
     }
     let status = outcome?;
+    timing.succeeded = status.success();
     let stdout = stdout_buf
         .lock()
         .map(|bytes| bytes.clone())

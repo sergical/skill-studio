@@ -82,6 +82,7 @@ sentry = { version = "0.49", default-features = false, features = [
   "debug-images",
   "logs",
   "metrics",
+  "release-health",
   "transport",
 ], optional = true }
 # Bounds the desktop crash-report client's HTTP timeout to SHUTDOWN_FLUSH
