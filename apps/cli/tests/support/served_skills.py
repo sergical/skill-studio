@@ -42,8 +42,9 @@ with tempfile.TemporaryDirectory() as home, server() as fixture:
     assert run("/empty")["catalog"] == {"status": "listed", "skills": []}
     assert run("/unsupported")["catalog"] == {"status": "unsupported"}
     assert fixture.calls == [("server/discover", None)]
-    assert run("/legacy")["catalog"] == {"status": "unsupported"}
-    assert fixture.calls == [("server/discover", None)]
+    for path in ("/legacy", "/legacy-session"):
+        assert run(path)["catalog"] == {"status": "unsupported"}
+        assert fixture.calls == [("server/discover", None)]
     assert len(run("/stream")["catalog"]["skills"]) == 1
     assert run("/many", False)["error"]["code"] == "incomplete"
     assert len(fixture.calls) == 11

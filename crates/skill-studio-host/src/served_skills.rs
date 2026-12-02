@@ -8,8 +8,8 @@ use std::time::Duration;
 use futures_util::{stream::BoxStream, StreamExt, TryStreamExt};
 use reqwest::header::{HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE};
 use rmcp::model::{
-    ClientConfig, ClientJsonRpcMessage, ClientRequest, Implementation, PaginatedRequestParams,
-    ProtocolVersion, ServerJsonRpcMessage,
+    ClientConfig, ClientJsonRpcMessage, ClientRequest, ErrorCode as McpErrorCode, Implementation,
+    NumberOrString, PaginatedRequestParams, ProtocolVersion, ServerJsonRpcMessage,
 };
 use rmcp::service::{ClientInitializeError, ServiceError};
 use rmcp::transport::streamable_http_client::{
@@ -264,9 +264,20 @@ async fn catalog(url: url::Url) -> Result<Catalog, CoreError> {
         Err(ClientInitializeError::NoCompatibleProtocolVersion { .. }) => {
             return Ok(Catalog::Unsupported)
         }
+        // Discover mode returns the rejection when the SDK classifies a peer as legacy.
         Err(ClientInitializeError::JsonRpcError(e))
-            if e.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+            if !matches!(
+                e.code,
+                McpErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY | McpErrorCode::HEADER_MISMATCH
+            ) =>
         {
+            return Ok(Catalog::Unsupported);
+        }
+        // Python's session-based transport rejects discovery with its fixed error id.
+        Err(ClientInitializeError::UncorrelatedErrorResponse {
+            received: NumberOrString::String(id),
+            ..
+        }) if id.as_ref() == "server-error" => {
             return Ok(Catalog::Unsupported);
         }
         Err(ClientInitializeError::TransportError { error, .. }) => {

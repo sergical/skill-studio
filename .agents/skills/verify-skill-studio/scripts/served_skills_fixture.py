@@ -22,12 +22,15 @@ class CatalogHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/slow":
             time.sleep(2)
-        if self.path == "/legacy":
+        if self.path in ("/legacy", "/legacy-session"):
+            # Older TypeScript and Python servers require a legacy initialize/session.
+            error_id, code, message = ((None, -32000, "Bad Request: Server not initialized")
+                if self.path == "/legacy" else ("server-error", -32600, "Bad Request: Missing session ID"))
             self.send_response(400)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": request["id"],
-                "error": {"code": -32601, "message": "Method not found"}}).encode())
+            self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": error_id,
+                "error": {"code": code, "message": message}}).encode())
             return
         if self.path == "/redirect":
             self.send_response(307)
