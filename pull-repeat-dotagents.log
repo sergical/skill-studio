@@ -1,0 +1,8 @@
+cli Pull after Undo restored the merge base and reproduced the conflict and guide
+cli 1 pull dotagents original 875bd415 new upstream 6b62e1e5 edits preserved
+mcp Pull after Undo restored the merge base and reproduced the conflict and guide
+mcp 1 pull dotagents original 875bd415 new upstream 6b62e1e5 edits preserved
+cli pull_upstream median [ms, npx calls, journal events, bytes] [1186, 0, 1, 831]
+cli restore_event median [ms, npx calls, journal events, bytes] [288, 0, 1, 839]
+mcp pull_upstream median [ms, npx calls, journal events, bytes] [1019, 0, 1, 2144]
+mcp restore_event median [ms, npx calls, journal events, bytes] [313, 0, 1, 2064]

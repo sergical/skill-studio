@@ -1,0 +1,8 @@
+cli Pull after Undo restored the merge base and reproduced the conflict and guide
+cli 1 pull skills original f0235af2 new upstream 79a35b92 edits preserved
+mcp Pull after Undo restored the merge base and reproduced the conflict and guide
+mcp 1 pull skills original f0235af2 new upstream 79a35b92 edits preserved
+cli pull_upstream median [ms, npx calls, journal events, bytes] [1017, 0, 1, 831]
+cli restore_event median [ms, npx calls, journal events, bytes] [785, 0, 1, 848]
+mcp pull_upstream median [ms, npx calls, journal events, bytes] [1311, 0, 1, 2144]
+mcp restore_event median [ms, npx calls, journal events, bytes] [292, 0, 1, 2082]
