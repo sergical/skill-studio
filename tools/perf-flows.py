@@ -53,6 +53,11 @@ FIX_SKILLS = ("broken-yaml-cli", "broken-yaml-mcp")
 STAND_IN_HOME = "/Users/someone"
 STAND_IN_PACK = "http://127.0.0.1:65535/pack"
 STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
+# Read answers fill a byte budget per page with the real paths, before the
+# runner normalises them, so a shorter temporary path fits more rows on the
+# first page. Each home sits at a path of this many characters on every
+# machine (macOS and Linux temporary folders differ in length).
+HOME_PATH_CHARS = 64
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -179,7 +184,7 @@ class Run:
 
     def __init__(self, cli, root, index, names, source, env, log, now):
         self.binary, self.env, self.log, self.names = cli, env, log, names
-        self.home = root / f"home-{index}"
+        self.home = root / f"home-{index:02d}"
         self.home.mkdir()
         self.skills = make_home(self.home, now) + len(names)
         pw.warm_cache(self.home, root / "warm-template", env)
@@ -197,7 +202,7 @@ class Run:
             sys.exit(f"{' '.join(args)} printed no JSON:\n{done.stdout!r}\n{done.stderr!r}")
         if envelope.get("status") != "ok":
             sys.exit(f"{' '.join(args)} ended with status {envelope.get('status')}: "
-                     f"{json.dumps(envelope)[:800]}")
+                     f"{json.dumps(envelope.get('errors'))[:800]} {json.dumps(envelope.get('data'))[:800]}")
         return envelope, done.stdout
 
     def deployment(self, skill):
@@ -380,8 +385,15 @@ def compare_timings(earlier, result):
 
 
 def measure(cli, runs):
-    with tempfile.TemporaryDirectory(prefix="skill-studio-flows-") as tmp:
-        root = Path(tmp)
+    # Under /tmp, not $TMPDIR: macOS's is 50 characters long, and a long home
+    # path breaks `npx` (Unix socket paths are limited to about 100 bytes).
+    with tempfile.TemporaryDirectory(prefix="skill-studio-flows-", dir="/tmp") as tmp:
+        real = Path(tmp).resolve()
+        padding = HOME_PATH_CHARS - len(f"{real}/") - len("/home-00")
+        if padding < 1:
+            sys.exit(f"the temporary folder {real} is too long for a {HOME_PATH_CHARS}-character home path")
+        root = real / ("p" * padding)
+        root.mkdir()
         names = pw.make_pack(root, PACK_SKILLS)
         server, base = pw.serve_git(root / "srv")
         source = f"{base}/pack.git"

@@ -121,11 +121,15 @@ Each run uses a new temporary home shaped like a real one
 projects and 189 skills on 2026-12-01): 90 projects that Skill Studio finds
 through Claude Code transcripts naming them as `cwd`, 140 global skills and
 40 project skills, 30 days of uses, 3 duplicates, 3 broken headers, 3
-broken links, and 30 skills with spec warnings. Then 2 skills with broken
+broken links, and 25 skills with spec warnings. Then 2 skills with broken
 YAML for Fix and 8 pack skills added with `pack add` and tracked: 190 skills
 in all. Until 2026-12-01 the home had 388 filler skills and no projects, so
 no answer carried the project list that every answer carries on a real
 machine. The CLI steps use 4 pack skills and the MCP steps the other 4.
+Each home sits at a 64-character path under `/tmp` on every machine: the
+read answers fill a byte budget per page with the real paths, before the
+runner normalises them, so a shorter temporary path would fit more rows on
+the first page and the numbers would differ between macOS and Linux.
 
 For each step it records:
 
