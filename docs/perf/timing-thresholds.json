@@ -1,0 +1,20 @@
+{
+  "cli_mcp": {
+    "ratio": 2.5,
+    "floor_ms": 350
+  },
+  "desktop": {
+    "ratio": 2.25,
+    "floor_ms": 100
+  },
+  "tuned": {
+    "date": "2026-12-02",
+    "runs": 27,
+    "from": "the last 27 completed Cost runs (19 pull request, 7 push to main, 1 manual), each compared with the median of the up to 5 pushes to main before it",
+    "worst_seen": {
+      "cli_mcp": "14.52x, +869 ms",
+      "desktop": "1.81x, +235 ms"
+    },
+    "command": "F=\"$(mktemp -d)/runs\" && tools/cost-timing-check.py fetch \"$F\" && tools/cost-timing-check.py tune --from \"$F\""
+  }
+}
