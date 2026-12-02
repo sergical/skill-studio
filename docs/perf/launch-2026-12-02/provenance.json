@@ -1,0 +1,27 @@
+{
+  "product_commit": "850f9b272fa02ac42be53d99f62308eff22f30f5",
+  "release_stamp": "850f9b272fa02ac42be53d99f62308eff22f30f5:launch",
+  "inventory_at": "2026-12-02T04:38:27+00:00",
+  "release_sha256": {
+    "skill-studio": "466477e9c93bb263c59d1ed6a3baf18a0c27871e46f771a7e875ef45bb2edc21",
+    "skill-studio-mcp": "3d8927cbaa4ab0e310d635c733af3dced58ef3b9159c72e164d31cecbd2a6817",
+    "examples/perf_baseline": "dcf6e854fedc1c20ac991cb86c58fedf0b35bdac8ef20d4f861854055400a379",
+    "examples/perf_snapshot": "20b4000bebffdc99e81eaf963fa8efab2565c77ae397f793c336e6f2c8ef4f6d"
+  },
+  "harness_versions": {
+    "claude": "2.1.332 (Claude Code)",
+    "codex": "codex-cli 0.172.0",
+    "opencode": "opencode v2.4.3",
+    "pi": "1.7.0"
+  },
+  "protocol_inputs_sha256": {
+    "tools/agent-bench/matrix-boxed.json": "5a737c79ccbaf3fbe55663354b01d7387879454d4fb6c88993ebbdc53a9b84ce",
+    "tools/agent-bench/prompts/method_cli.md": "6c485a57962a4535f32b7940791baa1b70844d5d9b087d2595a2cd6c6a75d121",
+    "tools/agent-bench/prompts/method_mcp.md": "838455c842cde29b8a6e958aaa50968e49feaec42591da1fee1f10d8448691f2",
+    "tools/agent-bench/prompts/method_raw.md": "1d5c2bc63797bdb08cf09c0f4de9ae31de27ff54a755b2dbaf37f4d5b2179640",
+    "tools/agent-bench/prompts/task.md": "256f594bb12425daae65fbf176621d5358236f2c0b70885989669f479711a6cc",
+    "tools/agent-bench/prompts/task_share.md": "cccae69a1a202478f9503728ad05e2aa0ca10cc8343d0db3ad10dba175a71090",
+    "tools/agent-bench/prompts/task_update.md": "0b5d440779ed8354dd3520b8db81704b160d9c2a60e9e844556e9b8cc47c7b50",
+    "tools/agent-bench/results/prices.json": "c9c77a1596b1afc9239019671a5777e2b45c3045b80324ce7e47de94347f07f9"
+  }
+}

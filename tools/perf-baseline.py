@@ -168,13 +168,14 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("docs/perf/baseline.json"))
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--built-id", help="reuse the release binaries stamped with this checkout’s SHA and build ID")
     args = parser.parse_args()
     if args.check:
         self_check()
         return
     if args.runs < 10:
         parser.error("at least 10 samples are required")
-    target = Path(os.environ["CARGO_TARGET_DIR"]) / "release"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release"
     with tempfile.TemporaryDirectory(prefix="skill-perf-binaries-") as temp:
         binaries = Path(temp)
         (binaries / "examples").mkdir()
@@ -184,14 +185,16 @@ def main():
 def build_and_run(args, target, binaries):
     source_sha = command(["git", "rev-parse", "HEAD"])
     source_dirty = bool(command(["git", "status", "--porcelain"]))
-    build_id = f"{source_sha}:{uuid.uuid4().hex}"
-    build_env = {**os.environ, "SKILL_STUDIO_PERF_BUILD": build_id}
+    build_id = args.built_id or f"{source_sha}:{uuid.uuid4().hex}"
+    if not build_id.startswith(source_sha + ":"):
+        raise ValueError("The binaries must be built from the current commit.")
+    if not args.built_id:
+        subprocess.run(["cargo", "build", "--workspace", "--all-features", "--release", "--bin", "skill-studio",
+                        "--example", "perf_baseline", "--example", "perf_snapshot"],
+                       env={**os.environ, "SKILL_STUDIO_PERF_BUILD": build_id}, check=True)
     identities = {}
-    subprocess.run(["cargo", "build", "--release", "--all-features", "-p", "skill-studio-core", "--example", "perf_baseline", "-p", "skill-studio-cli", "--bin", "skill-studio"], env=build_env, check=True)
-    for executable in ["skill-studio", "examples/perf_baseline"]:
+    for executable in ("skill-studio", "examples/perf_baseline", "examples/perf_snapshot"):
         identities[executable] = copy_verified(target / executable, binaries / executable, build_id)
-    subprocess.run(["cargo", "build", "--release", "--all-features", "-p", "skill-studio", "--example", "perf_snapshot"], env=build_env, check=True)
-    identities["examples/perf_snapshot"] = copy_verified(target / "examples/perf_snapshot", binaries / "examples/perf_snapshot", build_id)
     target = binaries
     wait_for_cargo_idle()
     mac = platform.system() == "Darwin"

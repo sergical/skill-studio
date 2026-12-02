@@ -1,6 +1,8 @@
 // Listing budget estimate for the homepage calculator. Equal-length example skills, no model
 // names, a context window only.
 
+import examples from "../../data/homepage-examples.json";
+
 export const CONTEXT_WINDOWS = [
   { tokens: 128_000, label: "128K" },
   { tokens: 200_000, label: "200K" },
@@ -9,17 +11,18 @@ export const CONTEXT_WINDOWS = [
 ] as const;
 
 export const DEFAULT_WINDOW = 3;
-export const DEFAULT_SKILLS = 215;
+export const DEFAULT_SKILLS = examples.budget.skills;
 export const DEFAULT_PROJECT_SKILLS = 30;
 export const MIN_SKILLS = 10;
 export const MAX_SKILLS = 400;
 export const MAX_PROJECT_SKILLS = 100;
 
 const CHARS_PER_TOKEN = 4;
-const NAME = 20;
-const DESCRIPTION = 240;
+const NAME = examples.budget.name_chars;
+const DESCRIPTION = examples.budget.description_chars;
 // `- name: (file: r0/name/SKILL.md)` plus its newline, with Codex's short root alias.
-const CODEX_LINE = 66;
+const exampleName = "x".repeat(NAME);
+const CODEX_LINE = `- ${exampleName}:  (file: r0/${exampleName}/SKILL.md)\n`.length;
 
 /** `skillListingBudgetFraction`: Claude Code's default, and the stops the calculator offers. */
 const CLAUDE_DEFAULT_FRACTION = 0.01;
@@ -32,7 +35,7 @@ export const CLAUDE_DEFAULT_FRACTION_INDEX = CLAUDE_FRACTIONS.indexOf(CLAUDE_DEF
 // Codex sizes its list at 2% of the window. Only an explicit `skills.max_context_tokens`
 // replaces that, and Codex caps that setting, not the 2% default, at 10,000 tokens.
 const CODEX_SHARE = 0.02;
-export const CODEX_MAX_CONTEXT_TOKENS = 10_000;
+export const CODEX_MAX_CONTEXT_TOKENS = examples.budget.codex.thresholds.cap;
 
 export interface ClaudeEstimate {
   agent: "claude";
@@ -71,9 +74,10 @@ export function estimateClaude(
   const base = { agent: "claude" as const, total, fraction, budgetTokens, budget };
   const nameWidth = NAME + 2;
   const fullWidth = NAME + 4 + DESCRIPTION;
-  const needed = total * fullWidth;
+  const joins = Math.max(0, total - 1);
+  const needed = total * fullWidth + joins;
   if (needed <= budget) return { ...base, needed, described: total, nameOnly: 0 };
-  const left = budget - total * nameWidth;
+  const left = budget - total * nameWidth - joins;
   const described = Math.max(0, Math.min(total, Math.floor(left / (fullWidth - nameWidth))));
   return { ...base, needed, described, nameOnly: total - described };
 }
@@ -90,15 +94,26 @@ export function estimateCodex(
   override: number | null = null,
 ): CodexEstimate {
   const budget = codexBudget(contextTokens, override);
-  const room = budget * CHARS_PER_TOKEN;
-  const needed = Math.ceil((total * (CODEX_LINE + DESCRIPTION + 1)) / CHARS_PER_TOKEN);
+  const thresholds = examples.budget.codex.thresholds;
+  const rootCost = thresholds.roots_table_cost;
+  const available = Math.max(0, budget - rootCost);
+  const fullLine = (thresholds.full_cost - rootCost) / examples.budget.skills;
+  const nameLine = (thresholds.names_only_cost - rootCost) / examples.budget.skills;
+  const needed = rootCost + total * fullLine;
   const base = { agent: "codex" as const, total, override, budget, needed };
   if (needed <= budget)
     return { ...base, full: total, shortened: 0, leftOut: 0, kept: DESCRIPTION };
-  const share = Math.floor((room - total * CODEX_LINE) / total) - 1;
-  if (share >= 1) return { ...base, full: 0, shortened: total, leftOut: 0, kept: share };
-  const listed = Math.min(total, Math.floor(room / CODEX_LINE));
-  return { ...base, full: 0, shortened: 0, leftOut: total - listed, kept: 0 };
+  if (total * nameLine > available) {
+    const listed = Math.floor(available / nameLine);
+    return { ...base, full: 0, shortened: 0, leftOut: total - listed, kept: 0 };
+  }
+  // The release rounds each rendered line to tokens. Equal-width lines take
+  // turns spending the remaining tokens, so their allocations differ by at most one.
+  const perLine = Math.floor(available / total);
+  const extra = available % total;
+  const full = perLine + 1 === fullLine ? extra : 0;
+  const kept = Math.max(0, Math.round((available / total) * CHARS_PER_TOKEN) - CODEX_LINE);
+  return { ...base, full, shortened: total - full, leftOut: 0, kept };
 }
 
 const NUMBER = new Intl.NumberFormat("en-US");
@@ -111,7 +126,7 @@ export function claudeSentence(result: ClaudeEstimate) {
 }
 
 export function claudeFollowUp(result: ClaudeEstimate) {
-  if (result.nameOnly === 0) return "The model can pick any of them from what you ask.";
+  if (result.nameOnly === 0) return "The estimated list includes each description.";
   if (result.described === 0) return "The model has to guess which to run from the name alone.";
   return `The model has to guess when to run ${result.nameOnly === 1 ? "it" : "them"} from the name alone.`;
 }
@@ -119,14 +134,14 @@ export function claudeFollowUp(result: ClaudeEstimate) {
 export function codexSentence(result: CodexEstimate) {
   if (result.full === result.total) return `All ${format(result.total)} descriptions fit.`;
   if (result.shortened > 0)
-    return `Every description is cut to about ${format(result.kept)} characters.`;
+    return `${format(result.shortened)} descriptions are shortened to about ${format(result.kept)} characters.`;
   return `${format(result.leftOut)} of ${format(result.total)} skills are left out of the list.`;
 }
 
 export function codexFollowUp(result: CodexEstimate) {
   if (result.full === result.total) return "Codex lists each skill in full.";
   if (result.shortened > 0)
-    return `Codex trims all ${format(result.total)} by the same amount, from ${format(DESCRIPTION)}.`;
+    return `Starting length in this example: ${format(DESCRIPTION)} characters.`;
   return "Codex runs out of room for names and paths, so the rest are not listed at all.";
 }
 
@@ -143,4 +158,4 @@ export function codexBudgetLine(result: CodexEstimate, windowLabel: string) {
   return `${format(result.budget)} tokens at any context window. Codex caps this setting at ${format(CODEX_MAX_CONTEXT_TOKENS)}.`;
 }
 
-export const ESTIMATE_NOTE = `Estimated with a short name and a ${format(DESCRIPTION)}-character description per skill.`;
+export const ESTIMATE_NOTE = `Example with ${format(NAME)}-character names and ${format(DESCRIPTION)}-character descriptions. Codex uses one short root alias for this example, including added project skills.`;

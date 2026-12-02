@@ -9,10 +9,11 @@ import * as stylex from "@stylexjs/stylex";
 import { Check, FolderOpen, History } from "lucide-react";
 
 import { AgentIcon, type AgentId } from "../AgentIcon";
+import examples from "../data/homepage-examples.json";
 import { DOCS_URL } from "../site-links";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
-import { PILE_COUNTS, STATE_COLOR } from "./skill-pile-data";
+import { STATE_COLOR } from "./skill-pile-data";
 
 // Row states and wording match apps/desktop FirstRunScreen.
 const AGENT_ROWS = [
@@ -33,16 +34,21 @@ const FOLDER_ROWS = [
   { path: "~/work/design-system", source: "history" },
 ] as const;
 
-// The same made-up library as the hero pile, so the page shows one set of numbers.
+// Counts from the release listing for the calculator’s 1% example.
+const listingStates: Readonly<Record<string, number>> = examples.budget.samples["1"].states;
 const SCAN_ROWS = [
-  { label: "skills found", value: PILE_COUNTS.total, color: siteTokens.text },
+  { label: "skills found", value: examples.budget.skills, color: siteTokens.text },
   {
     label: "listed with a description",
-    value: PILE_COUNTS.described,
+    value: listingStates.described ?? 0,
     color: STATE_COLOR.described,
   },
-  { label: "listed by name only", value: PILE_COUNTS.nameOnly, color: STATE_COLOR["name-only"] },
-  { label: "hidden from the model", value: PILE_COUNTS.hidden, color: STATE_COLOR.hidden },
+  {
+    label: "listed by name only",
+    value: listingStates.name_only ?? 0,
+    color: STATE_COLOR["name-only"],
+  },
+  { label: "hidden from the model", value: listingStates.hidden ?? 0, color: STATE_COLOR.hidden },
 ];
 
 function Step({
@@ -148,14 +154,14 @@ export function FirstScanSteps() {
         <div>
           <h2 {...stylex.props(homeSectionStyles.title)}>How it works.</h2>
           <p {...stylex.props(homeSectionStyles.intro)}>
-            Skill Studio looks only where agents keep skills. You choose those places on first
-            launch.
+            Skill Studio looks only where agents keep skills. These examples show the agent and
+            folder choices on first launch.
           </p>
         </div>
         <ul {...stylex.props(styles.promises)}>
           <li>It does not search the rest of your disk.</li>
-          <li>It reads agent settings and session files. It does not write them.</li>
-          <li>Park moves a skill away from every agent. Undo puts it back.</li>
+          <li>Scanning reads agent settings and session files.</li>
+          <li>Park moves a skill away from every agent. Unpark puts it back.</li>
           <li>It runs on your Mac. Free and open source.</li>
         </ul>
         <div {...stylex.props(styles.introLinks)}>
@@ -181,8 +187,8 @@ export function FirstScanSteps() {
         </Step>
         <Step
           number={3}
-          title="It shows what the model sees."
-          copy="Each skill shows as described, name only or hidden, for each agent. Park the skills you do not use, and fix the broken ones."
+          title="Preview the model listing."
+          copy="This example shows Claude Code’s 1% listing budget in a 1M-token window. You can also check Codex."
         >
           <ScanRows />
         </Step>
