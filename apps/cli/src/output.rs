@@ -1391,7 +1391,7 @@ pub fn print_review(envelope: &ResultEnvelope<skill_studio_core::review::ReviewO
 pub fn print_pack_action(
     envelope: &ResultEnvelope<skill_studio_core::pack_action::PackActionReport>,
 ) {
-    use skill_studio_core::pack_action::PackStepState;
+    use skill_studio_core::pack_action::{PackStepAction, PackStepState};
     print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
@@ -1402,12 +1402,18 @@ pub fn print_pack_action(
             skill_studio_core::identity::RootScope::Project(p) => p.0.display().to_string(),
         };
         let state = match &step.state {
+            PackStepState::Planned if step.action == PackStepAction::PullUpstream => {
+                "pull upstream into local fork".to_string()
+            }
             PackStepState::Planned => "planned".to_string(),
             PackStepState::Done { event_id } => format!("done  (undo: {})", event_id.0),
             PackStepState::Skipped { reason } => format!("skipped: {reason}"),
             PackStepState::Failed { reason, .. } => format!("failed: {reason}"),
         };
         println!("{}  {}  {scope}  {state}", step.source, step.skill);
+        for path in &step.conflicts {
+            println!("  resolve: {path}");
+        }
     }
     println!("{}", report.summary);
 }

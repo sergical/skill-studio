@@ -2108,8 +2108,24 @@ fn update_all_runs_one_dotagents_install_per_scope_and_shares_its_event_or_names
     std::fs::create_dir_all(&home).unwrap();
     seed_installed_skill(&home, "delta", "v1");
     seed_installed_skill(&home, "other", "v1");
-    seed_dotagents_files(&home, DECLARED_TOML);
-    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    seed_dotagents_files(
+        &home,
+        r#"[[skills]]
+name = "*"
+source = "o/r"
+exclude = ["other"]
+[[skills]]
+name = "other"
+source = "o/r"
+"#,
+    );
+    std::fs::write(
+        home.join(".agents/agents.lock"),
+        "[skills.delta]\nsource = \"o/r\"\n",
+    )
+    .unwrap();
+    let spawner =
+        Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["delta"]));
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
 
     let requests = vec![

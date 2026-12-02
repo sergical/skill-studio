@@ -253,3 +253,29 @@ test("restore a teammate's packs to the selected project", async ({ page }) => {
   await page.getByRole("button", { name: "Restore project packs" }).click();
   await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Already installed");
 });
+
+test("Pack update lists conflicts for a forked member", async ({ page }) => {
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("test-flake-hunt", (skill) => ({
+      ...skill,
+      source_kind: "fork",
+      fork: {
+        origin_source: skill.source,
+        origin_tool: "skills-sh",
+        repo: skill.source,
+        base_commit: "fixture",
+        forked_at: "2026-11-14T12:00:00Z",
+      },
+    })),
+  );
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /^Skills/ })
+    .click();
+  await page.getByRole("navigation").getByRole("button", { name: "Packs" }).click();
+  const row = packRow(page, "vitest-dev/vitest");
+  await row.getByRole("button", { name: "Update", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Update 1 skill", exact: true }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Resolve SKILL.md");
+});

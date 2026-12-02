@@ -51,6 +51,7 @@ type StepAction = PackStep["action"];
 
 function packSource(item: InstalledSkill): string {
   const plugin = item.deployments.find((d) => d.plugin)?.plugin;
+  if (item.source_kind === "fork" && item.fork) return item.fork.origin_source;
   return plugin ? `${plugin.name}@${plugin.marketplace}` : item.source;
 }
 
@@ -67,6 +68,7 @@ function packSkills(item: InstalledSkill): PackSkill[] {
         : { scope: "global" };
     const row = byScope.get(scopeKey(scope)) ?? {
       name: item.name,
+      forked: item.source_kind === "fork" && scope.scope === "global",
       scope,
       path: d.path,
       agents: [],
@@ -83,7 +85,12 @@ function packSkills(item: InstalledSkill): PackSkill[] {
 export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackReport {
   const packs = new Map<string, Pack>();
   for (const item of snapshot.skills) {
-    const kind = KIND_BY_SOURCE.get(item.source_kind);
+    const kind =
+      item.source_kind === "fork"
+        ? item.fork?.origin_tool === "dotagents"
+          ? "dotagents"
+          : "skills_sh"
+        : KIND_BY_SOURCE.get(item.source_kind);
     // `pack_list` leaves out skills copied from a local folder. The scan says
     // "manual" for a dotagents `path:` folder, and also for a dotagents source
     // on a git host other than GitHub, which the fixture does not have.
@@ -147,6 +154,7 @@ function plural(count: number, one: string): string {
 }
 
 function skipReason(pack: Pack, row: PackSkill, action: StepAction, snapshot: SkillSnapshot) {
+  if (row.forked) return action === "update" ? null : "Un-fork the skill first.";
   if (pack.kind === "plugin") {
     return action === "remove"
       ? "a plugin; remove it in the agent"
@@ -165,12 +173,17 @@ function skipReason(pack: Pack, row: PackSkill, action: StepAction, snapshot: Sk
 function report(dryRun: boolean, action: StepAction, steps: PackStep[]): PackActionReport {
   const count = (state: PackStep["state"]["state"]) =>
     steps.filter((s) => s.state.state === state).length;
-  const verb = { install: "install", update: "update", remove: "remove", switch_source: "switch" }[
-    action
-  ];
+  const verb = {
+    install: "install",
+    update: "update",
+    pull_upstream: "pull",
+    remove: "remove",
+    switch_source: "switch",
+  }[action];
   const past = {
     install: "Installed",
     update: "Updated",
+    pull_upstream: "Pulled",
     remove: "Removed",
     switch_source: "Switched",
   }[action];
@@ -192,7 +205,15 @@ function packStep(
     : dryRun
       ? { state: "planned" }
       : { state: "done", event_id: `evt:v1/mock/${action}/${row.name}` };
-  return { source: pack.source, skill: row.name, scope: row.scope, action, state };
+  const method: StepAction = row.forked && action === "update" ? "pull_upstream" : action;
+  return {
+    source: pack.source,
+    skill: row.name,
+    scope: row.scope,
+    action: method,
+    state,
+    conflicts: row.forked && state.state === "done" && action === "update" ? ["SKILL.md"] : [],
+  };
 }
 
 /** Apply a pack action to the fixture, keeping a dry run read-only. */
