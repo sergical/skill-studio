@@ -339,9 +339,14 @@ impl TranscriptScanLimits {
 /// the per-line cap abandons the whole file rather than draining and
 /// continuing, so a single pathological line can't be used to keep reading
 /// past the file's budget one bounded chunk at a time.
-fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option<PathBuf> {
-    let mut budget = limits.begin_transcript_attempt()?;
-    let file = fs::File::open(path).ok()?;
+fn cwd_from_transcript(
+    path: &Path,
+    limits: &mut TranscriptScanLimits,
+) -> std::io::Result<Option<PathBuf>> {
+    let Some(mut budget) = limits.begin_transcript_attempt() else {
+        return Ok(None);
+    };
+    let file = fs::File::open(path)?;
     let mut reader = BufReader::new(file);
     // Reused across iterations and cleared each time, so memory use is
     // bounded by one line's worth of bytes rather than growing with the
@@ -358,9 +363,9 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
         // the file's remaining byte budget.
         let line_cap = (MAX_TRANSCRIPT_LINE_BYTES as u64 + 1).min(budget);
         let read = reader.by_ref().take(line_cap).read_until(b'\n', &mut buf);
-        match read {
-            Ok(0) | Err(_) => break, // EOF, or a read error treated the same way
-            Ok(n) => {
+        match read? {
+            0 => break,
+            n => {
                 budget = budget.saturating_sub(n as u64);
                 limits.consume_bytes(n as u64);
             }
@@ -371,7 +376,7 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
             // No newline within the limit: abandon this file entirely rather
             // than draining the rest of the offending line, so a
             // pathological line can't be used to keep reading past budget.
-            return None;
+            return Ok(None);
         }
         let Ok(trimmed) = std::str::from_utf8(&buf) else {
             continue;
@@ -388,10 +393,10 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
             continue;
         };
         if path.is_absolute() {
-            return Some(path);
+            return Ok(Some(path));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The distinct `cwd` values recorded in the transcripts under `root`, which
@@ -432,26 +437,26 @@ struct TranscriptHeader {
     len: u64,
     modified: Option<SystemTime>,
     bytes_read: u64,
-    cwd: PathBuf,
+    cwd: Option<PathBuf>,
 }
 
 impl TranscriptHeader {
     fn matches(&self, metadata: &fs::Metadata) -> bool {
         self.device == metadata.dev()
             && self.inode == metadata.ino()
-            && (metadata.len() > self.len
+            && ((self.cwd.is_some() && metadata.len() > self.len)
                 || (metadata.len() == self.len && metadata.modified().ok() == self.modified))
     }
 }
 
-/// Headers are immutable in an appended session. An empty or incomplete
-/// session is retried, and a replaced or deleted file loses its cached cwd.
+/// An appended session keeps its recorded cwd, but an append to a session
+/// without one can supply its first cwd. A failed read is always retried.
 /// Reuse consumes the same byte and attempt budget as the original read.
 fn transcript_cwds_within(
     root: &Path,
     mut limits: TranscriptScanLimits,
     headers: &mut TranscriptHeaders,
-    mut read_cwd: impl FnMut(&Path, &mut TranscriptScanLimits) -> Option<PathBuf>,
+    mut read_cwd: impl FnMut(&Path, &mut TranscriptScanLimits) -> std::io::Result<Option<PathBuf>>,
 ) -> Vec<PathBuf> {
     let mut out = BTreeSet::new();
     let mut previous = std::mem::take(headers);
@@ -504,9 +509,18 @@ fn transcript_cwds_within(
                 prior
             } else {
                 let before = limits.remaining_bytes;
-                let Some(cwd) = read_cwd(&path, &mut limits) else {
+                let Ok(cwd) = read_cwd(&path, &mut limits) else {
                     continue;
                 };
+                // A later pass may have enough budget to find a cwd beyond
+                // the prefix this pass was able to read.
+                if cwd.is_none()
+                    && limits.remaining_bytes == 0
+                    && before < MAX_TRANSCRIPT_FILE_BYTES
+                    && before < meta.len()
+                {
+                    continue;
+                }
                 TranscriptHeader {
                     device: meta.dev(),
                     inode: meta.ino(),
@@ -516,7 +530,7 @@ fn transcript_cwds_within(
                     cwd,
                 }
             };
-            out.insert(header.cwd.clone());
+            out.extend(header.cwd.iter().cloned());
             headers.insert(path, header);
         }
     }
@@ -942,8 +956,24 @@ mod tests {
         assert_eq!(opened.take(), vec![next]);
 
         fs::remove_file(first).unwrap();
+        let summary = sessions.join("summary.jsonl");
+        fs::write(&summary, "{}\n").unwrap();
+        assert_eq!(discover(), vec![PathBuf::from("/next")]);
+        assert_eq!(opened.take(), vec![summary.clone()]);
         assert_eq!(discover(), vec![PathBuf::from("/next")]);
         assert!(opened.take().is_empty());
+
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&summary)
+            .unwrap()
+            .write_all(b"{\"cwd\":\"/new\"}\n")
+            .unwrap();
+        assert_eq!(
+            discover(),
+            vec![PathBuf::from("/new"), PathBuf::from("/next")]
+        );
+        assert_eq!(opened.take(), vec![summary]);
     }
 
     #[test]
