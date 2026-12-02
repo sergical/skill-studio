@@ -118,6 +118,124 @@ impl Fixture {
     }
 }
 
+/// A teammate has installed a skill-bearing npm dependency, but has no project lock yet.
+fn restore_npm_pack(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = f.home.path();
+    let project = home.join("teammate");
+    let bundled = project.join("node_modules/team-pack/skills/bundled");
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bundled).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(
+        project.join("node_modules/team-pack/package.json"),
+        r#"{"name":"team-pack","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let contents = Fixture::md("bundled", "Shipped with the package");
+    std::fs::write(bundled.join("SKILL.md"), &contents).unwrap();
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"dependencies":{"team-pack":"1.0.0"}}"#,
+    )
+    .unwrap();
+    let hash = skill_studio_core::pack::skills_cli_folder_hash(
+        &skill_studio_host::RealFs::new(),
+        &bundled,
+    )
+    .unwrap();
+    let row = json!({"source":"team-pack","sourceType":"node_modules","version":"1.0.0","skillPath":"skills/bundled/SKILL.md","computedHash":hash});
+    std::fs::write(
+        home.join("owner-lock"),
+        json!({"version":2,"skills":{"bundled":row}}).to_string(),
+    )
+    .unwrap();
+    let sync = r#"#!/bin/sh
+set -eu
+case " $* " in *" sync "*) ;; *) exit 3 ;; esac
+test -f node_modules/team-pack/skills/bundled/SKILL.md
+mkdir -p .agents/skills
+ln -s ../../node_modules/team-pack/skills/bundled .agents/skills/bundled
+cp "$HOME/owner-lock" skills-lock.json
+"#;
+    for (name, script) in [("npx", sync), ("node", "#!/bin/sh\nexit 0\n")] {
+        let file = bin.join(name);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = [
+        "pack",
+        "restore",
+        "--project-path",
+        project.to_str().unwrap(),
+    ];
+    let mut preview_args = args.to_vec();
+    preview_args.push("--dry-run");
+    let preview = f.raw_with_env(
+        &preview_args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project,"dry_run":true}),
+        &env,
+    );
+    assert_eq!(preview["data"]["steps"][0]["skill"], "bundled", "{preview}");
+    let lock = project.join("skills-lock.json");
+    let installed = project.join(".agents/skills/bundled");
+    assert!(!lock.exists() && !installed.is_symlink());
+    let result = f.raw_with_env(
+        &args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project}),
+        &env,
+    );
+    assert_eq!(
+        std::fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        contents
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(&lock).unwrap()).unwrap()["skills"]
+            ["bundled"],
+        row
+    );
+    // A fully restored dependency can be checked again even when npx is unavailable.
+    std::fs::write(bin.join("npx"), "#!/bin/sh\nexit 1\n").unwrap();
+    let repeat = f.raw_with_env(
+        &args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project}),
+        &env,
+    );
+    assert_eq!(
+        repeat["data"]["steps"][0]["state"]["state"], "skipped",
+        "{repeat}"
+    );
+    let event = result["data"]["steps"][0]["state"]["event_id"]
+        .as_str()
+        .unwrap();
+    let undo = f.raw_with_env(
+        &[
+            "restore",
+            "--event-id",
+            event,
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event,"project_path":project}),
+        &env,
+    );
+    assert_eq!(undo["status"], "ok", "{undo}");
+    assert!(!installed.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
+        contents
+    );
+}
+
 fn restore_project_packs(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let home = f.home.path();
@@ -494,6 +612,9 @@ fn exercise(flow: &str, surface: Surface) {
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
+    }
+    if flow == "Restore npm pack skills" {
+        return restore_npm_pack(&f);
     }
     if flow == "Restore project packs" {
         return restore_project_packs(&f);
@@ -932,6 +1053,7 @@ executable_coverage! {
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
+    "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
     "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),

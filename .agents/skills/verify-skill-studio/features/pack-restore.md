@@ -5,7 +5,7 @@ A teammate chooses a project with a checked-in skills lock, previews its skills 
 ## Sub-features
 
 - Preview the missing folders and links for the selected agents.
-- Restore the project with one call to the skills CLI and one Undo event per skill.
+- Restore a checked-in lock with one call to the skills CLI. Each restored skill gets its own Undo event.
 - Keep installed skills on a subsequent restore and refuse to overwrite edits.
 
 ## How to get to it (user POV)
@@ -19,3 +19,5 @@ Install two tagged Git skills in a seed project using the real CLI. Copy its loc
 ## Gotchas
 
 The restore uses the selected project folder even on its first checkout. An install that already matches the lock produces no event.
+
+For an npm-backed project, install the dependency in the fixture and start with a project manifest and no skill lock. Preview and confirm. Check that the bundled skill points into the dependency, a declared Git skill has the requested pin, and Undo leaves the package contents intact.

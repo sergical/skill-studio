@@ -17,7 +17,7 @@
       "default": []
     },
     "dry_run": {
-      "description": "Preview without calling an installer or recording an event.",
+      "description": "Preview without writing to the selected project or recording an event.",
       "type": "boolean",
       "default": false
     }

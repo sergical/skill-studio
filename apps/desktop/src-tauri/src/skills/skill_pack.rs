@@ -123,7 +123,7 @@ pub async fn pack_restore(
     pack_action(app, trace, "pack_restore", move || {
         let rt = super::core_runtime::build_runtime_write_in_project(&request.project_path)?;
         run_pack_op_on(&rt, Operation::PackRestore, false, |rt, ctx, _| {
-            skill_studio_core::pack_restore::pack_restore(rt, ctx, &request)
+            skill_studio_host::pack_restore(rt, ctx, &request)
         })
     })
     .await
