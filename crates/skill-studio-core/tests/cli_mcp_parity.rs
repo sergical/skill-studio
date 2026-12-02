@@ -225,7 +225,7 @@ fn workspace_root() -> PathBuf {
     }
 }
 
-/// Every `pub fn`, `pub async fn`, and `pub use` name declared at the top
+/// Every public function declared or re-exported at the top
 /// level of `ops.rs` (column 0 - nothing nested in an `impl` block, which
 /// this file never puts at column 0). `pub use` lines may name more than
 /// one item in a brace list.
@@ -237,7 +237,11 @@ fn ops_rs_public_names(ops_rs: &str) -> Vec<String> {
         } else if let Some(rest) = line.strip_prefix("pub async fn ") {
             names.push(fn_name(rest));
         } else if let Some(rest) = line.strip_prefix("pub use ") {
-            names.extend(use_names(rest));
+            names.extend(
+                use_names(rest)
+                    .into_iter()
+                    .filter(|name| name.starts_with(|first: char| first.is_ascii_lowercase())),
+            );
         }
     }
     names

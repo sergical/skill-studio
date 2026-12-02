@@ -1,0 +1,1 @@
+Tools: the Skill Studio MCP server is connected as `skill-studio`. It already reads and changes the user's home folder. Use its tools to look and to make changes; make changes through it, not by editing files by hand. You may also run read-only shell commands. Do not run any skill-studio binary from the shell.
