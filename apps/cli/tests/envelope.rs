@@ -1390,6 +1390,39 @@ fn cli_fixture_scan_refuses_newer_history_without_tree_changes_or_creates_read_l
 }
 
 #[test]
+fn cli_lists_an_old_desktop_event_without_migrating_its_database() {
+    let home = tempfile::tempdir().unwrap();
+    let history = home.path().join(".skill-studio/history");
+    std::fs::create_dir_all(&history).unwrap();
+    let path = history.join("events.sqlite3");
+    let legacy = rusqlite::Connection::open(&path).unwrap();
+    legacy
+        .execute_batch(
+            "CREATE TABLE events (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL,
+            skill TEXT NOT NULL, harness TEXT, scope TEXT, project_path TEXT, payload TEXT NOT NULL,
+            inverse TEXT, status TEXT NOT NULL, reverted_by TEXT REFERENCES events(id));
+         INSERT INTO events (id, ts, kind, skill, payload, status)
+         VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done');",
+        )
+        .unwrap();
+    drop(legacy);
+    let before = std::fs::read(&path).unwrap();
+    let result = run_with_env(
+        &["events", "--home", home.path().to_str().unwrap(), "--json"],
+        &[
+            ("HOME", home.path().to_str().unwrap()),
+            ("SKILL_STUDIO_TELEMETRY", "off"),
+        ],
+    );
+    assert_eq!(result.status, 0, "{:?}", result.json);
+    let rows = result.json["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "legacy");
+    assert_eq!(rows[0]["skill"], "old");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
 fn cli_events_refuse_newer_history_without_sqlite_or_return_empty_success() {
     let home = tempfile::tempdir().unwrap();
     let history = home.path().join(".skill-studio/history");
