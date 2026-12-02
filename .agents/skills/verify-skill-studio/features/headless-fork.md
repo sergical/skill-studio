@@ -18,3 +18,11 @@ Install one skill from the Git fixture and edit its shared copy. Fork it. Check 
 ## Gotchas
 
 Fork requires a global shared skill installed from Git. Keep the returned event ID to undo it through the same surface.
+
+## Pull upstream
+
+After forking, change the same text file locally and upstream and add a guide
+upstream. Use **Pull latest**, `skill-studio fork pull NAME`, or MCP
+`pull_upstream`. Check the conflict paths, both edits in the text file, and
+the new guide. Undo the returned event and confirm the local edit and previous
+base are back. Run with both skills.sh and dotagents.

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PullResult",
+  "description": "What changed when the saved fork, local edits and upstream were compared.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "description": "Undo event. A pull at the current base writes no event.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "from_commit": {
+      "description": "Previous upstream revision.",
+      "type": "string"
+    },
+    "to_commit": {
+      "description": "Newly checked upstream revision.",
+      "type": "string"
+    },
+    "merged": {
+      "description": "Files that received an upstream edit.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-untrusted": true
+    },
+    "conflicts": {
+      "description": "Relative files that need a person's attention.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-untrusted": true
+    },
+    "added": {
+      "description": "Files introduced upstream.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-untrusted": true
+    },
+    "removed": {
+      "description": "Unedited files removed upstream.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-untrusted": true
+    },
+    "unchanged": {
+      "description": "Count of files whose local and upstream contents agree.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "message": {
+      "description": "An already-current result or desktop editor error.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "from_commit",
+    "to_commit",
+    "merged",
+    "conflicts",
+    "added",
+    "removed",
+    "unchanged"
+  ],
+  "$defs": {
+    "EventId": {
+      "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
+      "type": "string"
+    }
+  }
+}

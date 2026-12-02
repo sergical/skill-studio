@@ -1,29 +1,13 @@
-// ============================================================================
-// Skills Module - skill_fork
-// Fork / Pull upstream / Un-fork for a dotagents- or skills.sh-managed skill:
-// "Fork" detaches it from its owning ledger (so `sync`/`update` can't
-// overwrite local edits) while keeping a snapshot of the last-synced copy;
-// "Pull upstream" compares that snapshot against the skill's current on-disk
-// copy and a freshly fetched upstream copy, never merging automatically: a
-// file that differs on all three sides gets conflict markers written into it
-// and is opened in the user's editor; "Un-fork" discards local edits and
-// reinstalls from the recorded origin. The CLI-shelling and GitHub-fetching
-// bits are behind small traits so the conflict-marker/refusal logic is
-// testable with fakes.
-// ============================================================================
+//! Desktop skill fork actions and the GitHub importer’s archive reader.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 use super::commands::dotagents_add_args;
 use super::skill_fork_registry::{
-    fork_snapshot_dir, read_fork_registry, write_fork_registry_locked, ForkRecord, ForkRegistry,
-    OriginTool,
+    fork_snapshot_dir, read_fork_registry, write_fork_registry_locked, ForkRecord, OriginTool,
 };
 use super::skill_fs::copy_dir_all;
 use super::skill_process::{
@@ -31,7 +15,8 @@ use super::skill_process::{
     MAX_PROCESS_OUTPUT_BYTES,
 };
 use super::skill_refresh::{self, SkillRefreshState};
-use super::skill_update_check::{self, CommitLookup, GhCommitLookup};
+use skill_studio_core::ops_fork::ForkRequest;
+pub use skill_studio_core::ops_fork::PullResult;
 
 // ============================================================================
 // Traits - real implementations shell out / hit the network; tests use fakes.
@@ -205,33 +190,6 @@ impl LedgerTool for RealLedgerTool {
             OriginTool::SkillsSh => skills_sh_unfork_add_args(rec, name),
         };
         run_npx(&args, None)
-    }
-}
-
-/// A `CommitLookup` that always fails with `message` - used when `gh` isn't
-/// resolvable, so a lookup attempt surfaces exactly "Run Check for updates first"
-/// instead of a confusing "failed to run gh" further down the call chain.
-struct UnavailableLookup(String);
-
-impl CommitLookup for UnavailableLookup {
-    fn latest_commit(
-        &self,
-        _repo: &str,
-        _path: &str,
-        _until: Option<&str>,
-    ) -> Result<Option<(String, String)>, String> {
-        Err(self.0.clone())
-    }
-}
-
-/// Real `CommitLookup`: `gh` if resolvable, otherwise a lookup that always
-/// fails with "Run Check for updates first" - so a fork/pull that doesn't actually
-/// need a fresh lookup (a cached baseline in the update-check store) never
-/// requires `gh` at all.
-fn resolve_lookup() -> Box<dyn CommitLookup> {
-    match skill_update_check::resolve_gh_binary() {
-        Some(gh_bin) => Box::new(GhCommitLookup { gh_bin }),
-        None => Box::new(UnavailableLookup("Run Check for updates first".to_string())),
     }
 }
 
@@ -507,33 +465,6 @@ fn skill_dir_matches(dir: &Path, name: &str) -> bool {
             .is_some_and(|declared| declared == name)
 }
 
-/// Every relative file path (`/`-separated) under `dir`, skipping `.git` and
-/// symlinks. Empty when `dir` doesn't exist.
-fn collect_relative_files(dir: &Path, out: &mut BTreeSet<String>) {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.filter_map(std::result::Result::ok) {
-            if entry.file_name() == ".git" {
-                continue;
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                walk(root, &entry.path(), out);
-            } else if let Ok(rel) = entry.path().strip_prefix(root) {
-                out.insert(rel.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-    walk(dir, dir, out);
-}
-
 // ============================================================================
 // Fork
 // ============================================================================
@@ -572,6 +503,28 @@ pub(super) fn fork_for_repair(
     .map_err(|e| e.text())
 }
 
+fn fork_context() -> skill_studio_core::ports::OpContext {
+    skill_studio_core::ports::OpContext::uncancellable(skill_studio_core::identity::CorrelationId(
+        ulid::Ulid::generate().to_string(),
+    ))
+}
+
+fn fork_target(target: &super::skill_dto::LifecycleTarget) -> Result<ForkRequest, String> {
+    let raw_id = target
+        .deployment_id
+        .as_deref()
+        .filter(|_| target.owner_id.is_none())
+        .ok_or("Select one global shared skill folder")?;
+    let id = skill_studio_core::identity::DeploymentId::parse(raw_id).map_err(|e| e.text())?;
+    let skill = id
+        .skill_name()
+        .ok_or("The selected copy has no skill name")?;
+    Ok(ForkRequest {
+        skill,
+        deployment_id: Some(id),
+    })
+}
+
 #[tauri::command]
 pub async fn fork_skill(
     trace: crate::timing_log::IpcTrace,
@@ -580,33 +533,15 @@ pub async fn fork_skill(
 ) -> Result<ForkRecord, String> {
     let state = app.clone();
     crate::timing_log::time_command_blocking(&app, trace, "fork_skill", move || {
-        use skill_studio_core::identity::{CorrelationId, DeploymentId};
         use skill_studio_core::ops::Operation;
-        use skill_studio_core::ops_fork::ForkRequest;
-        use skill_studio_core::ports::OpContext;
-        let raw_id = target
-            .deployment_id
-            .as_deref()
-            .filter(|_| target.owner_id.is_none())
-            .ok_or("Select one global shared folder to fork")?;
-        let id = DeploymentId::parse(raw_id).map_err(|e| e.text())?;
-        let skill = id
-            .skill_name()
-            .ok_or("The selected copy has no skill name")?;
+        let request = fork_target(&target)?;
         let rt = super::core_runtime::build_runtime_write()?;
-        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        let result = skill_studio_host::fork(
-            &rt,
-            &ctx,
-            &ForkRequest {
-                skill: skill.clone(),
-                deployment_id: Some(id),
-            },
-        );
+        let ctx = fork_context();
+        let result = skill_studio_host::fork(&rt, &ctx, &request);
         let record = super::core_runtime::finish_core_command(Operation::Fork, &rt, &ctx, result)
             .map_err(|e| e.to_string())?
             .fork;
-        super::skill_park::emit_snapshot_for_names(&state, "fork_skill", vec![skill.0]);
+        super::skill_park::emit_snapshot_for_names(&state, "fork_skill", vec![request.skill.0]);
         Ok(record)
     })
     .await
@@ -616,363 +551,6 @@ pub async fn fork_skill(
 // Pull upstream
 // ============================================================================
 
-/// What one `pull_fork_upstream` call did.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub struct PullResult {
-    pub from_commit: String,
-    pub to_commit: String,
-    pub merged: Vec<String>,
-    pub conflicts: Vec<String>,
-    pub added: Vec<String>,
-    pub removed: Vec<String>,
-    pub unchanged: usize,
-    /// Set to "Already up to date" when `to_commit == from_commit`; `None`
-    /// otherwise.
-    pub message: Option<String>,
-}
-
-/// True when `bytes` contains a NUL byte - a binary file never gets
-/// git-style text markers written into it.
-fn is_binary(bytes: &[u8]) -> bool {
-    bytes.contains(&0)
-}
-
-/// Opens one or more paths in the user's editor. Real callers hand the user
-/// something to look at; tests hand a recorder so a conflict's editor-open
-/// can be asserted without actually launching an application.
-pub trait EditorOpener {
-    fn open_paths(&self, paths: &[PathBuf]) -> Result<(), String>;
-}
-
-/// The real opener: `pull_fork_upstream`'s only caller in production,
-/// delegating to `skill_editor`'s "Open in editor" choice.
-pub struct RealEditorOpener;
-
-impl EditorOpener for RealEditorOpener {
-    fn open_paths(&self, paths: &[PathBuf]) -> Result<(), String> {
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        super::skill_editor::open_paths_in_editor(&home, paths)
-    }
-}
-
-/// Writes `mine` and `theirs` side by side in one file with git-style
-/// conflict markers, the way `git merge-file` would report a conflicted
-/// hunk - but built in-process rather than shelled out to `git`, since a
-/// pull never merges automatically: any three-way divergence this deep
-/// (base, mine, and theirs all differ) always needs the user, so there is
-/// no "clean" case left to detect once we get here.
-fn write_conflict_markers(mine: &[u8], theirs: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(mine.len() + theirs.len() + 32);
-    out.extend_from_slice(b"<<<<<<< mine\n");
-    out.extend_from_slice(mine);
-    if !mine.is_empty() && !mine.ends_with(b"\n") {
-        out.push(b'\n');
-    }
-    out.extend_from_slice(b"=======\n");
-    out.extend_from_slice(theirs);
-    if !theirs.is_empty() && !theirs.ends_with(b"\n") {
-        out.push(b'\n');
-    }
-    out.extend_from_slice(b">>>>>>> theirs\n");
-    out
-}
-
-/// Writes `bytes` at `root/rel`, creating parent directories as needed - the
-/// staging-tree equivalent of what used to be an in-place write to the live
-/// tree.
-fn write_staged(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
-    let dest = root.join(rel);
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-    }
-    fs::write(&dest, bytes).map_err(|e| format!("Failed to write {}: {e}", dest.display()))
-}
-
-/// Renames `src` to `dst`, falling back to copy-then-remove when the rename
-/// fails (e.g. across filesystems).
-fn rename_or_copy(src: &Path, dst: &Path) -> Result<(), String> {
-    if fs::rename(src, dst).is_ok() {
-        return Ok(());
-    }
-    copy_dir_all(src, dst)?;
-    fs::remove_dir_all(src).map_err(|e| format!("Failed to remove {}: {e}", src.display()))
-}
-
-/// Atomically swaps the staged merge result into place: `mine_dir` becomes
-/// `staging_live`, `base_dir` becomes `staging_base`, and the registry's
-/// `base_commit` advances to `to_commit` - in that order, backing up the two
-/// live directories first so any failure before the registry write can be
-/// rolled back and reported without touching the on-disk live tree or base
-/// beyond what's undone here.
-#[allow(clippy::too_many_arguments)]
-fn swap_in_pull_result(
-    guard: &super::write_lease::WriteLeaseGuard,
-    home: &Path,
-    app_data: &Path,
-    name: &str,
-    mine_dir: &Path,
-    base_dir: &Path,
-    staging_live: &Path,
-    staging_base: &Path,
-    to_commit: &str,
-    registry: &mut ForkRegistry,
-) -> Result<(), String> {
-    let scratch = app_data.join("skill-studio").join("forks").join(name);
-    let live_backup = scratch.join("live-backup");
-    let old_base_backup = scratch.join("old-base-backup");
-    for backup in [&live_backup, &old_base_backup] {
-        if backup.exists() {
-            fs::remove_dir_all(backup)
-                .map_err(|e| format!("Failed to clear {}: {e}", backup.display()))?;
-        }
-    }
-
-    fs::rename(mine_dir, &live_backup)
-        .map_err(|e| format!("Failed to back up the live tree of {name}: {e}"))?;
-
-    if let Err(e) = rename_or_copy(staging_live, mine_dir) {
-        let _ = rename_or_copy(&live_backup, mine_dir);
-        let _ = fs::remove_dir_all(&live_backup);
-        return Err(format!(
-            "Failed to install the merged tree for {name}, rolled back the live tree: {e}"
-        ));
-    }
-
-    if let Err(e) = fs::rename(base_dir, &old_base_backup) {
-        let _ = fs::remove_dir_all(mine_dir);
-        let _ = rename_or_copy(&live_backup, mine_dir);
-        let _ = fs::remove_dir_all(&live_backup);
-        return Err(format!(
-            "Failed to back up {name}'s old base snapshot, rolled back the live tree: {e}"
-        ));
-    }
-
-    if let Err(e) = rename_or_copy(staging_base, base_dir) {
-        let _ = rename_or_copy(&old_base_backup, base_dir);
-        let _ = fs::remove_dir_all(mine_dir);
-        let _ = rename_or_copy(&live_backup, mine_dir);
-        let _ = fs::remove_dir_all(&live_backup);
-        return Err(format!(
-            "Failed to install {name}'s new base snapshot, rolled back the live tree and base: {e}"
-        ));
-    }
-
-    if let Some(rec) = registry.forks.get_mut(name) {
-        rec.base_commit = to_commit.to_string();
-    }
-    if let Err(e) = write_fork_registry_locked(guard, home, registry) {
-        let _ = fs::remove_dir_all(base_dir);
-        let _ = rename_or_copy(&old_base_backup, base_dir);
-        let _ = fs::remove_dir_all(mine_dir);
-        let _ = rename_or_copy(&live_backup, mine_dir);
-        let _ = fs::remove_dir_all(&live_backup);
-        return Err(format!(
-            "Failed to record {name}'s pull, rolled back the live tree and base: {e}"
-        ));
-    }
-
-    let _ = fs::remove_dir_all(&live_backup);
-    let _ = fs::remove_dir_all(&old_base_backup);
-    Ok(())
-}
-
-/// `pull_fork_upstream`'s logic, taking `home`/`app_data` directly and the
-/// two traits as fakeable dependencies.
-///
-/// The merged tree and the new base snapshot are built in scratch staging
-/// directories, never touching `mine_dir`/`base_dir` directly, so any
-/// failure while fetching, diffing, or merging leaves the live tree and the
-/// old base exactly as they were - `swap_in_pull_result` is the only place
-/// that mutates them, and it does so as close to atomically as the
-/// filesystem allows.
-pub fn pull_fork_upstream_with(
-    guard: &super::write_lease::WriteLeaseGuard,
-    home: &Path,
-    app_data: &Path,
-    name: &str,
-    fetch: &dyn UpstreamFetch,
-    lookup: &dyn CommitLookup,
-    editor: &dyn EditorOpener,
-) -> Result<PullResult, String> {
-    let mut registry = read_fork_registry(home)?;
-    let record = registry
-        .forks
-        .get(name)
-        .cloned()
-        .ok_or_else(|| format!("`{name}` is not forked"))?;
-
-    let store = skill_update_check::read_update_check_store(app_data);
-    let owner_id = format!("owner:v1/global/{name}");
-    let to_commit = match store
-        .owners
-        .get(&owner_id)
-        .and_then(|state| state.latest_commit.clone())
-    {
-        Some(commit) => commit,
-        None => match lookup.latest_commit(&record.repo, &record.path, None)? {
-            Some((sha, _)) => sha,
-            None => {
-                return Err(format!(
-                    "Could not determine {name}'s latest upstream commit"
-                ))
-            }
-        },
-    };
-
-    if to_commit == record.base_commit {
-        return Ok(PullResult {
-            from_commit: record.base_commit,
-            to_commit,
-            message: Some("Already up to date".to_string()),
-            ..Default::default()
-        });
-    }
-
-    let mine_dir = if record.skill_dir.as_os_str().is_empty() {
-        home.join(".agents").join("skills").join(name)
-    } else {
-        record.skill_dir.clone()
-    };
-    let base_dir = fork_snapshot_dir(app_data, name);
-    let scratch = app_data.join("skill-studio").join("forks").join(name);
-    let staging_live = scratch.join("staging-live");
-    let staging_base = scratch.join("staging-base");
-    for staging in [&staging_live, &staging_base] {
-        if staging.exists() {
-            fs::remove_dir_all(staging).map_err(|e| format!("Failed to clear scratch dir: {e}"))?;
-        }
-    }
-    // The freshly fetched upstream tree doubles as both the "theirs" side of
-    // the merge and (verbatim) the new base snapshot once the pull commits.
-    fetch.fetch_skill_dir(&record.repo, &record.path, &to_commit, &staging_base)?;
-    fs::create_dir_all(&staging_live)
-        .map_err(|e| format!("Failed to create {}: {e}", staging_live.display()))?;
-    let cleanup_staging = TempCleanup {
-        paths: vec![staging_live.clone(), staging_base.clone()],
-    };
-
-    let mut all_paths: BTreeSet<String> = BTreeSet::new();
-    collect_relative_files(&base_dir, &mut all_paths);
-    collect_relative_files(&mine_dir, &mut all_paths);
-    collect_relative_files(&staging_base, &mut all_paths);
-
-    let mut result = PullResult {
-        from_commit: record.base_commit.clone(),
-        to_commit: to_commit.clone(),
-        ..Default::default()
-    };
-
-    for rel in &all_paths {
-        let base_bytes = fs::read(base_dir.join(rel)).ok();
-        let mine_bytes = fs::read(mine_dir.join(rel)).ok();
-        let theirs_bytes = fs::read(staging_base.join(rel)).ok();
-
-        match (base_bytes, mine_bytes, theirs_bytes) {
-            (None, None, Some(theirs)) => {
-                write_staged(&staging_live, rel, &theirs)?;
-                result.added.push(rel.clone());
-            }
-            (None, Some(mine), None) => {
-                // Mine-only - added locally with no base or upstream copy -
-                // carried forward untouched, and not counted as "unchanged"
-                // since it was never compared to anything.
-                write_staged(&staging_live, rel, &mine)?;
-            }
-            (Some(base), None, Some(theirs)) => {
-                if base == theirs {
-                    // Upstream never actually changed it - the local
-                    // deletion wins, nothing to restore.
-                } else {
-                    // Upstream changed a file we deleted locally: restore it
-                    // so the change isn't silently lost, but flag it.
-                    write_staged(&staging_live, rel, &theirs)?;
-                    result.conflicts.push(rel.clone());
-                }
-            }
-            (Some(base), Some(mine), None) => {
-                if base == mine {
-                    result.removed.push(rel.clone());
-                } else {
-                    // Deleted upstream, but changed locally: keep mine and
-                    // flag it.
-                    write_staged(&staging_live, rel, &mine)?;
-                    result.conflicts.push(rel.clone());
-                }
-            }
-            (base, Some(mine), Some(theirs)) => {
-                let base_eq_theirs = base.as_ref().is_some_and(|b| *b == theirs);
-                let base_eq_mine = base.as_ref().is_some_and(|b| *b == mine);
-                if mine == theirs {
-                    write_staged(&staging_live, rel, &mine)?;
-                    result.unchanged += 1;
-                } else if base_eq_theirs {
-                    // Mine changed, theirs didn't: keep mine as-is.
-                    write_staged(&staging_live, rel, &mine)?;
-                } else if base_eq_mine {
-                    write_staged(&staging_live, rel, &theirs)?;
-                    result.merged.push(rel.clone());
-                } else {
-                    let base_bytes = base.as_deref().unwrap_or(&[]);
-                    if is_binary(&mine) || is_binary(base_bytes) || is_binary(&theirs) {
-                        // Binary and all three differ: keep mine, flag it,
-                        // never try to write text markers into it.
-                        write_staged(&staging_live, rel, &mine)?;
-                        result.conflicts.push(rel.clone());
-                    } else {
-                        // Text, and base, mine, and theirs all differ from
-                        // each other: never merges - write git-style
-                        // conflict markers and let the caller open the
-                        // editor on it once it's swapped into place.
-                        write_staged(&staging_live, rel, &write_conflict_markers(&mine, &theirs))?;
-                        result.conflicts.push(rel.clone());
-                    }
-                }
-            }
-            // Deleted on both sides, or nothing anywhere: nothing to carry
-            // into the merged tree.
-            (Some(_) | None, None, None) => {}
-        }
-    }
-
-    swap_in_pull_result(
-        guard,
-        home,
-        app_data,
-        name,
-        &mine_dir,
-        &base_dir,
-        &staging_live,
-        &staging_base,
-        &to_commit,
-        &mut registry,
-    )?;
-    drop(cleanup_staging);
-
-    if !result.conflicts.is_empty() {
-        // The markers are already on disk under `mine_dir`, and
-        // `swap_in_pull_result` above already committed the registry and
-        // swapped the marker file in - the pull itself is done. A failed
-        // editor launch must not turn a completed pull into an `Err` (that
-        // would discard `result.conflicts`, the only place the caller
-        // learns markers are in SKILL.md); it's reported as a message on
-        // the still-`Ok` result instead.
-        let conflict_paths: Vec<PathBuf> = result
-            .conflicts
-            .iter()
-            .map(|rel| mine_dir.join(rel))
-            .collect();
-        if let Err(e) = editor.open_paths(&conflict_paths) {
-            let rel = &result.conflicts[0];
-            result.message = Some(format!(
-                "Conflict markers written to {rel}; could not open editor: {e}"
-            ));
-        }
-    }
-
-    Ok(result)
-}
-
 #[tauri::command]
 pub async fn pull_fork_upstream(
     trace: crate::timing_log::IpcTrace,
@@ -981,39 +559,35 @@ pub async fn pull_fork_upstream(
 ) -> Result<PullResult, String> {
     let timing_app = app.clone();
     crate::timing_log::time_command_blocking(&timing_app, trace, "pull_fork_upstream", move || {
-        let refresh_state = app.state::<SkillRefreshState>();
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let write_lease = super::write_lease::WriteLease::default();
-        let guard = write_lease.try_acquire(&home)?;
-        let app_data = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
-        let lookup = resolve_lookup();
-        let fetch = RealUpstreamFetch {
-            gh_bin: skill_update_check::resolve_gh_binary()
-                .ok_or_else(|| "Run Check for updates first".to_string())?,
-            cache_dir: app_data.join("skill-studio").join("cache"),
-        };
-
-        let resolved = super::skill_lifecycle::resolve_fresh_lifecycle_target(
+        use skill_studio_core::ops::Operation;
+        let request = fork_target(&target)?;
+        let rt = super::core_runtime::build_runtime_write()?;
+        let ctx = fork_context();
+        let result = skill_studio_core::ops_fork::pull_upstream(&rt, &ctx, &request);
+        let mut report =
+            super::core_runtime::finish_core_command(Operation::PullUpstream, &rt, &ctx, result)
+                .map_err(|e| e.to_string())?;
+        if !report.conflicts.is_empty() {
+            let home = &rt.scope.home.lexical;
+            let folder = home.join(".agents/skills").join(&request.skill.0);
+            let files: Vec<_> = report
+                .conflicts
+                .iter()
+                .map(|name| folder.join(name))
+                .collect();
+            if let Err(error) = super::skill_editor::open_paths_in_editor(home, &files) {
+                report.message = Some(format!(
+                    "Conflict in {}. Could not open editor: {error}",
+                    report.conflicts.join(", ")
+                ));
+            }
+        }
+        super::skill_park::emit_snapshot_for_names(
             &app,
-            &refresh_state,
-            &target,
-            "Pull upstream",
-        )?;
-        let (name, _) = resolve_recorded_fork_target(&resolved.snapshot, &target, &home)?;
-        let result = pull_fork_upstream_with(
-            &guard,
-            &home,
-            &app_data,
-            &name,
-            &fetch,
-            lookup.as_ref(),
-            &RealEditorOpener,
+            "pull_fork_upstream",
+            vec![request.skill.0],
         );
-        skill_refresh::request_snapshot_rebuild(&app);
-        result
+        Ok(report)
     })
     .await
 }
@@ -1150,539 +724,9 @@ mod tests {
         }
     }
 
-    /// A `CommitLookup` that never expects to be called - fork/pull tests
-    /// that already have a cached baseline in the update-check store must
-    /// not need it.
-    struct NeverCalledLookup;
-    impl CommitLookup for NeverCalledLookup {
-        fn latest_commit(
-            &self,
-            _: &str,
-            _: &str,
-            _: Option<&str>,
-        ) -> Result<Option<(String, String)>, String> {
-            panic!("lookup should not have been called");
-        }
-    }
-
-    /// An `EditorOpener` for tests that don't exercise a conflict: asserts
-    /// it is never asked to open anything, the same guarantee
-    /// `NeverCalledLookup` gives the commit lookup port.
-    struct NoopEditorOpener;
-    impl EditorOpener for NoopEditorOpener {
-        fn open_paths(&self, paths: &[PathBuf]) -> Result<(), String> {
-            assert!(paths.is_empty(), "unexpected editor open: {paths:?}");
-            Ok(())
-        }
-    }
-
-    /// Records every call so a conflict test can assert the editor opened
-    /// on exactly the merged file's live path.
-    #[derive(Default)]
-    struct RecordingEditorOpener {
-        opened: std::sync::Mutex<Vec<Vec<PathBuf>>>,
-    }
-    impl EditorOpener for RecordingEditorOpener {
-        fn open_paths(&self, paths: &[PathBuf]) -> Result<(), String> {
-            self.opened.lock().unwrap().push(paths.to_vec());
-            Ok(())
-        }
-    }
-
-    /// An `EditorOpener` that always fails, for the F2 regression: a
-    /// failed editor launch must not turn a completed pull into an `Err`.
-    struct FailingEditorOpener;
-    impl EditorOpener for FailingEditorOpener {
-        fn open_paths(&self, _paths: &[PathBuf]) -> Result<(), String> {
-            Err("no editor configured".to_string())
-        }
-    }
-
-    /// A fake `UpstreamFetch` that writes canned file contents, regardless
-    /// of the requested commit - good enough for tests that only care about
-    /// one commit's tree at a time.
-    struct FakeFetch {
-        files: Vec<(&'static str, &'static str)>,
-    }
-    impl UpstreamFetch for FakeFetch {
-        fn fetch_skill_dir(
-            &self,
-            _repo: &str,
-            _path: &str,
-            _commit: &str,
-            into: &Path,
-        ) -> Result<(), String> {
-            for (name, content) in &self.files {
-                write_file(&into.join(name), content);
-            }
-            Ok(())
-        }
-    }
-
     fn write_file(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
-    }
-
-    /// F2 (unit 3.7b review round 1): `swap_in_pull_result` already
-    /// committed the registry and swapped the marker file in by the time
-    /// the editor is asked to open - a failing opener must keep that
-    /// result and name it in `message`, not discard it as an `Err`.
-    #[test]
-    fn fork_pull_conflict_with_a_failing_editor_keeps_the_markers_and_names_them_or_names_the_lost_result(
-    ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(
-            &home,
-            &app_data,
-            "find-bugs",
-            &"a".repeat(40),
-            "line one\nbase line\n",
-        );
-        write_file(
-            &home.join(".agents/skills/find-bugs/SKILL.md"),
-            "line one\nmine edit\n",
-        );
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-        let fetch_at_pull = FakeFetch {
-            files: vec![("SKILL.md", "line one\ntheirs edit\n")],
-        };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch_at_pull,
-            &NeverCalledLookup,
-            &FailingEditorOpener,
-        )
-        .expect("a failed editor open must not turn a completed pull into an Err");
-
-        assert_eq!(result.conflicts, vec!["SKILL.md".to_string()]);
-        let message = result.message.expect("failed editor open must be named");
-        assert!(message.contains("SKILL.md"), "{message}");
-        assert!(message.contains("no editor configured"), "{message}");
-        // The markers are on disk regardless of whether the editor opened.
-        let on_disk = fs::read_to_string(home.join(".agents/skills/find-bugs/SKILL.md")).unwrap();
-        assert!(on_disk.contains("<<<<<<<"), "{on_disk}");
-    }
-
-    fn seed_registry(
-        home: &Path,
-        app_data: &Path,
-        name: &str,
-        base_commit: &str,
-        mine_content: &str,
-    ) {
-        let mut registry = read_fork_registry(home).unwrap();
-        registry.forks.insert(
-            name.to_string(),
-            ForkRecord {
-                deployment_id: String::new(),
-                skill_dir: PathBuf::new(),
-                forked_at: "2026-01-01T00:00:00Z".to_string(),
-                origin_tool: OriginTool::Dotagents,
-                origin_source: "getsentry/find-bugs".to_string(),
-                repo: "getsentry/find-bugs".to_string(),
-                path: "skills/find-bugs".to_string(),
-                declared_ref: None,
-                base_commit: base_commit.to_string(),
-            },
-        );
-        write_fork_registry(home, &mut registry).unwrap();
-        write_file(
-            &fork_snapshot_dir(app_data, name).join("SKILL.md"),
-            mine_content,
-        );
-        write_file(
-            &home.join(".agents/skills").join(name).join("SKILL.md"),
-            mine_content,
-        );
-    }
-
-    fn seed_update_check_latest(app_data: &Path, name: &str, latest_commit: &str) {
-        use super::super::skill_update_check::{GhStatus, SkillUpdateState, UpdateCheckStore};
-        use std::collections::BTreeMap;
-        fs::create_dir_all(app_data.join("skill-studio")).unwrap();
-        let store = UpdateCheckStore {
-            version: 2,
-            checked_at: Some("2026-01-01T00:00:00Z".to_string()),
-            gh_status: GhStatus::Ok,
-            owners: BTreeMap::from([(
-                format!("owner:v1/global/{name}"),
-                SkillUpdateState {
-                    repo: "getsentry/find-bugs".to_string(),
-                    path: "skills/find-bugs".to_string(),
-                    installed_commit: None,
-                    latest_commit: Some(latest_commit.to_string()),
-                    latest_commit_at: None,
-                    checked_at: "2026-01-01T00:00:00Z".to_string(),
-                    error: None,
-                },
-            )]),
-            upstream_ahead: BTreeMap::new(),
-            legacy_skills: BTreeMap::new(),
-        };
-        fs::write(
-            app_data.join("skill-studio/update-check.json"),
-            serde_json::to_string(&store).unwrap(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn pull_already_up_to_date_when_commits_match() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        let commit = "a".repeat(40);
-        seed_registry(&home, &app_data, "find-bugs", &commit, "same body");
-        seed_update_check_latest(&app_data, "find-bugs", &commit);
-
-        let fetch = FakeFetch { files: vec![] };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap();
-        assert_eq!(result.message.as_deref(), Some("Already up to date"));
-        assert!(result.merged.is_empty() && result.conflicts.is_empty());
-    }
-
-    #[test]
-    fn pull_clean_merge_takes_theirs_when_base_equals_mine() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(
-            &home,
-            &app_data,
-            "find-bugs",
-            &"a".repeat(40),
-            "shared body",
-        );
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "updated upstream body")],
-        };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap();
-
-        assert_eq!(result.merged, vec!["SKILL.md".to_string()]);
-        assert!(result.conflicts.is_empty());
-        let mine = fs::read_to_string(home.join(".agents/skills/find-bugs/SKILL.md")).unwrap();
-        assert_eq!(mine, "updated upstream body");
-        // The snapshot advances to the new base commit.
-        assert_eq!(
-            read_fork_registry(&home).unwrap().forks["find-bugs"].base_commit,
-            "b".repeat(40)
-        );
-    }
-
-    /// A conflicting pull writes git-style markers directly into the file -
-    /// no subprocess, never an automatic merge - and hands the caller's
-    /// editor opener the exact live path the markers landed at; a failure
-    /// here names the file that would have been merged silently under the
-    /// deleted `git merge-file` path instead.
-    #[test]
-    fn fork_pull_conflict_writes_markers_and_opens_the_editor_or_names_the_merged_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(
-            &home,
-            &app_data,
-            "find-bugs",
-            &"a".repeat(40),
-            "line one\nbase line\n",
-        );
-        write_file(
-            &home.join(".agents/skills/find-bugs/SKILL.md"),
-            "line one\nmine line\n",
-        );
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "line one\ntheirs line\n")],
-        };
-        let editor = RecordingEditorOpener::default();
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &editor,
-        )
-        .unwrap();
-
-        assert_eq!(result.conflicts, vec!["SKILL.md".to_string()]);
-        let merged_path = home.join(".agents/skills/find-bugs/SKILL.md");
-        let mine = fs::read_to_string(&merged_path).unwrap();
-        assert!(
-            mine.contains("<<<<<<< mine")
-                && mine.contains("=======")
-                && mine.contains(">>>>>>> theirs"),
-            "expected conflict markers in {}: {mine}",
-            merged_path.display()
-        );
-        let opened = editor.opened.lock().unwrap();
-        assert_eq!(
-            opened.as_slice(),
-            [vec![merged_path.clone()]],
-            "expected the editor to be opened once on {}: opened {opened:?}",
-            merged_path.display()
-        );
-    }
-
-    /// Restores a directory's permissions on drop, so a fault-injection test
-    /// that locks a directory down doesn't leave the tempdir un-removable
-    /// even if an assertion panics first.
-    struct RestorePerms(PathBuf, std::fs::Permissions);
-    impl Drop for RestorePerms {
-        fn drop(&mut self) {
-            let _ = std::fs::set_permissions(&self.0, self.1.clone());
-        }
-    }
-
-    #[test]
-    fn pull_swap_failure_leaves_live_tree_base_and_registry_unchanged() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        // Lock down the parent of `mine_dir` so `swap_in_pull_result`'s first
-        // rename (mine -> live-backup) fails with a permission error.
-        let skills_root = home.join(".agents").join("skills");
-        let original_perms = std::fs::metadata(&skills_root).unwrap().permissions();
-        let restore = RestorePerms(skills_root.clone(), original_perms.clone());
-        let mut locked = original_perms;
-        locked.set_mode(0o555);
-        std::fs::set_permissions(&skills_root, locked).unwrap();
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "upstream changed it")],
-        };
-        let err = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap_err();
-        assert!(err.contains("Failed to back up the live tree"));
-
-        drop(restore); // restore write access before reading back through it
-
-        assert_eq!(
-            fs::read_to_string(skills_root.join("find-bugs/SKILL.md")).unwrap(),
-            "body"
-        );
-        assert_eq!(
-            fs::read_to_string(fork_snapshot_dir(&app_data, "find-bugs").join("SKILL.md")).unwrap(),
-            "body"
-        );
-        assert_eq!(
-            read_fork_registry(&home).unwrap().forks["find-bugs"].base_commit,
-            "a".repeat(40)
-        );
-    }
-
-    #[test]
-    fn pull_added_upstream_only_file_is_added() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "body"), ("NEW.md", "new upstream file")],
-        };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap();
-
-        assert_eq!(result.added, vec!["NEW.md".to_string()]);
-        assert!(home.join(".agents/skills/find-bugs/NEW.md").exists());
-    }
-
-    #[test]
-    fn pull_removed_upstream_file_unchanged_locally_is_deleted() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        write_file(
-            &fork_snapshot_dir(&app_data, "find-bugs").join("OLD.md"),
-            "old file",
-        );
-        write_file(&home.join(".agents/skills/find-bugs/OLD.md"), "old file");
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "body")], // OLD.md gone upstream
-        };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap();
-
-        assert_eq!(result.removed, vec!["OLD.md".to_string()]);
-        assert!(!home.join(".agents/skills/find-bugs/OLD.md").exists());
-    }
-
-    #[test]
-    fn pull_theirs_modified_mine_deleted_restores_theirs_and_conflicts() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        write_file(
-            &fork_snapshot_dir(&app_data, "find-bugs").join("SHARED.md"),
-            "base",
-        );
-        // Deleted locally - no file at all under `mine_dir`.
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "body"), ("SHARED.md", "upstream changed it")],
-        };
-        let editor = RecordingEditorOpener::default();
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &editor,
-        )
-        .unwrap();
-
-        assert_eq!(result.conflicts, vec!["SHARED.md".to_string()]);
-        assert_eq!(
-            fs::read_to_string(home.join(".agents/skills/find-bugs/SHARED.md")).unwrap(),
-            "upstream changed it"
-        );
-        assert!(
-            !editor.opened.lock().unwrap().is_empty(),
-            "expected the conflict to open the editor"
-        );
-    }
-
-    #[test]
-    fn pull_mine_modified_theirs_deleted_keeps_mine_and_conflicts() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        write_file(
-            &fork_snapshot_dir(&app_data, "find-bugs").join("SHARED.md"),
-            "base",
-        );
-        write_file(
-            &home.join(".agents/skills/find-bugs/SHARED.md"),
-            "my local edit",
-        );
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "body")], // SHARED.md removed upstream
-        };
-        let editor = RecordingEditorOpener::default();
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &editor,
-        )
-        .unwrap();
-
-        assert_eq!(result.conflicts, vec!["SHARED.md".to_string()]);
-        assert_eq!(
-            fs::read_to_string(home.join(".agents/skills/find-bugs/SHARED.md")).unwrap(),
-            "my local edit"
-        );
-        assert!(
-            !editor.opened.lock().unwrap().is_empty(),
-            "expected the conflict to open the editor"
-        );
-    }
-
-    #[test]
-    fn pull_leaves_a_local_only_file_untouched() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let app_data = tmp.path().join("data");
-        seed_registry(&home, &app_data, "find-bugs", &"a".repeat(40), "body");
-        write_file(
-            &home.join(".agents/skills/find-bugs/NOTES.md"),
-            "my private notes",
-        );
-        seed_update_check_latest(&app_data, "find-bugs", &"b".repeat(40));
-
-        let fetch = FakeFetch {
-            files: vec![("SKILL.md", "body")],
-        };
-        let result = pull_fork_upstream_with(
-            &test_guard(&home),
-            &home,
-            &app_data,
-            "find-bugs",
-            &fetch,
-            &NeverCalledLookup,
-            &NoopEditorOpener,
-        )
-        .unwrap();
-
-        assert!(!result.added.contains(&"NOTES.md".to_string()));
-        assert!(!result.removed.contains(&"NOTES.md".to_string()));
-        assert!(!result.conflicts.contains(&"NOTES.md".to_string()));
-        assert_eq!(
-            fs::read_to_string(home.join(".agents/skills/find-bugs/NOTES.md")).unwrap(),
-            "my private notes"
-        );
     }
 
     #[test]
