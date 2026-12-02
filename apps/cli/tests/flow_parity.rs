@@ -351,10 +351,37 @@ esac
         .contains("skills.editable"));
 }
 
+fn share_installed_pack(f: &Fixture) {
+    let agents = f.home.path().join(".agents");
+    for name in ["triage", "review"] {
+        let dir = agents.join("plugins/toolkit/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), Fixture::md(name, "Team instructions")).unwrap();
+    }
+    let manifest = agents.join("agents.toml");
+    let config = "[[plugins]]\nname = \"toolkit\"\nsource = \"acme/tools\"\nref = \"team-v1\"\n";
+    std::fs::write(&manifest, config).unwrap();
+    let shown = f.call(
+        &["pack", "show", "acme/tools"],
+        "pack_show",
+        "pack_show",
+        &json!({"source":"acme/tools"}),
+    );
+    assert_eq!(
+        shown["data"]["packs"][0]["install_command"],
+        "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
+        "{shown}"
+    );
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
+}
+
 fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
     if matches!(flow, "Fork" | "Fork a wildcard skill") {
         return fork_and_restore(&f, flow == "Fork a wildcard skill");
+    }
+    if flow == "Share an installed pack" {
+        return share_installed_pack(&f);
     }
     if flow == "Restore project packs" {
         return restore_project_packs(&f);
@@ -790,6 +817,7 @@ macro_rules! executable_coverage {
 executable_coverage! {
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
+    "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),

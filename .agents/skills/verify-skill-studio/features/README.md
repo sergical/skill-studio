@@ -30,6 +30,7 @@ this index, then use the matching feature file as the recipe.
 | File                                                 | Feature                            | Entry points                                                          |
 | ---------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
 | [add-from-repo.md](add-from-repo.md)                 | Add skills from a repo or pack     | `pack add`, `add`, Add Skill sheet, Packs → Add N new                 |
+| [share-pack.md](share-pack.md)                       | Share an installed pack            | Packs → Copy install command, `pack show`, MCP `pack_show`            |
 | [pack-restore.md](pack-restore.md)                   | Restore a project’s locked packs   | Packs, CLI pack restore, MCP pack_restore                             |
 | [pack-update.md](pack-update.md)                     | Update a pack or every pack        | `pack update`, `update`, Packs → Update / Update all, Home Update all |
 | [headless-fork.md](headless-fork.md)                 | Fork a skill and Undo              | Skill page Fork, CLI fork, MCP fork                                   |

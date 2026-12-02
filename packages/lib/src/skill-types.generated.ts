@@ -1937,6 +1937,10 @@ export interface Pack {
    */
   ref_pin: string | null;
   /**
+   * A shell command a teammate can use to install this pack. Included in pack details.
+   */
+  install_command?: string | null;
+  /**
    * Commands the owning agent runs to update this pack. Skill Studio does not run them.
    */
   update_commands: string[];
