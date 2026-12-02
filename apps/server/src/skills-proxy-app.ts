@@ -112,13 +112,8 @@ export async function proxyGet(
       });
       return { status: 502, body: { error: "skills.sh redirected the request" } };
     }
-    let text: string | null;
-    try {
-      text = await readTextUpTo(response, maxBodyBytes);
-    } catch (error) {
-      if (controller.signal.aborted) throw error;
-      text = "";
-    }
+    // A download that breaks part way is a 502 below, never a cacheable 200.
+    const text = await readTextUpTo(response, maxBodyBytes);
     if (text === null) {
       reportServerError?.(
         new Error(`skills.sh answered ${response.status} with a body over ${maxBodyBytes} bytes`),
@@ -472,6 +467,9 @@ export function createSkillsProxyApp({
     });
     const headers = new Headers(c.res.headers);
     headers.delete("content-length");
+    // Hono copies every header of the response it replaces onto the new one,
+    // which would bring back the full answer's length; clearing it first stops that.
+    c.res = undefined;
     c.res = new Response(JSON.stringify({ ...body, files }), { status: 200, headers });
   });
 

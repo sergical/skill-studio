@@ -102,6 +102,36 @@ describe("proxyGet", () => {
     }
   });
 
+  // Flow: the connection to skills.sh drops while a detail answer downloads.
+  // Expectation: a 502 that is not cached, so the next request tries again.
+  // Failure: an error is served as a 200 from the cache for an hour.
+  it("answers a download that breaks part way with an uncached 502", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.write('{"files":[', () => response.destroy());
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    // SAFETY: listening on a TCP host and port always returns AddressInfo.
+    const address = server.address() as AddressInfo;
+    const cache = fakeCache();
+    const app = createSkillsProxyApp({
+      apiKey: "fixture",
+      fetch: (_url, init) => fetch(`http://127.0.0.1:${address.port}`, init),
+      cache,
+    });
+    try {
+      const response = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd");
+      expect(response.status).toBe(502);
+      expect(cache.size).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
   it("a completed upstream request clears its deadline so success leaves no timer", async () => {
     vi.useFakeTimers();
     try {
@@ -212,10 +242,12 @@ describe("GET /api/v1/skills/:owner/:repo/:slug?contents=false", () => {
     const fetchMock = vi.fn().mockImplementation(async () => Response.json(detail));
     const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, cache: fakeCache() });
 
-    const light = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd?contents=false");
     const full = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd");
+    const light = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd?contents=false");
 
     expect(light.status).toBe(200);
+    const lightBytes = (await light.clone().arrayBuffer()).byteLength;
+    expect(light.headers.get("content-length") ?? String(lightBytes)).toBe(String(lightBytes));
     expect(await light.json()).toEqual({
       id: "obra/tdd/tdd",
       installs: 7,
@@ -244,7 +276,7 @@ describe("query value checks", () => {
     ["/api/v1/skills?per_page=0", "per_page must be a whole number from 1 to 100"],
     ["/api/v1/skills?per_page=500", "per_page must be a whole number from 1 to 100"],
     ["/api/v1/skills/search?q=x&limit=abc", "limit must be a whole number from 1 to 100"],
-    ["/api/v1/skills/search?q=x&limit=1e3", "limit must be a whole number from 1 to 100"],
+    ["/api/v1/skills/search?q=x&limit=101", "limit must be a whole number from 1 to 100"],
     ["/api/v1/skills/obra/tdd/tdd?contents=no", "contents must be true or false"],
   ])("refuses %s", async (path, error) => {
     const fetchMock = vi.fn();
@@ -325,7 +357,10 @@ function fakeCache(): ResponseCache & { size: number } {
     async match(request) {
       const cached = store.get(request.url);
       if (!cached) return undefined;
-      return new Response(cached.body, { status: cached.status, headers: cached.headers });
+      // The Workers cache answers with the stored body's length.
+      const headers = new Headers(cached.headers);
+      headers.set("content-length", String(cached.body.byteLength));
+      return new Response(cached.body, { status: cached.status, headers });
     },
     async put(request, response) {
       const body = await response.arrayBuffer();

@@ -7,9 +7,8 @@
 // skills.sh key may be in them.
 // ============================================================================
 
-import { readFileSync } from "node:fs";
-
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_readRawConfig } from "wrangler";
 
 import worker, { RATE_LIMITS } from "./worker";
 
@@ -155,22 +154,27 @@ describe("Worker tracing", () => {
   });
 });
 
+/** One entry under `ratelimits` in `wrangler.jsonc`. */
+interface DeclaredRateLimit {
+  name: string;
+  simple: { limit: number; period: number };
+}
+
 describe("rate limit numbers", () => {
   // Flow: someone changes a limit in wrangler.jsonc and deploys.
   // Expectation: the X-RateLimit-* headers still report the limits the
   // bindings enforce, since the bindings cannot say what they are.
   // Failure: clients pace themselves on a limit the Worker no longer has.
   it("match the ratelimits bindings declared in wrangler.jsonc", () => {
-    const jsonc = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-    const config: {
-      ratelimits: { name: string; simple: { limit: number; period: number } }[];
-    } = JSON.parse(jsonc.replace(/,(\s*[}\]])/g, "$1"));
+    const { rawConfig } = experimental_readRawConfig({
+      config: new URL("../wrangler.jsonc", import.meta.url).pathname,
+    });
 
     const declared = Object.fromEntries(
-      config.ratelimits.map(({ name, simple }) => [
+      rawConfig.ratelimits?.map(({ name, simple }: DeclaredRateLimit) => [
         name,
         { limit: simple.limit, periodSeconds: simple.period },
-      ]),
+      ]) ?? [],
     );
 
     expect(declared).toEqual(RATE_LIMITS);
