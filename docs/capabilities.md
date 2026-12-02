@@ -60,3 +60,11 @@ A Finder-launched app can inherit a soft limit of 256 open files. On the Mac whe
 3. The Finder launch can exhaust open files with an ordinary large collection. The app has no startup check for that limit, and individual watch failures only appear in logs. [Refresh startup](../apps/desktop/src-tauri/src/skills/skill_refresh.rs#L1350), [watch errors](../apps/desktop/src-tauri/src/skills/skill_refresh.rs#L1824).
 4. The npm launcher tells users to reinstall globally if the matching binary is missing. A client configured to use `npx` can still reuse the broken cached entry and show only a failed connection. [Launcher error](../packages/npm/skill-studio/bin/skill-studio.js#L13), [release startup failure](https://github.com/sergical/skill-studio/issues/759).
 5. Empty sessions, missing plugin comparisons, and missing Store counts can look like a feature has nothing to report. The empty views do not always say whether a local file, a supported source, or network access is missing. [Sessions empty view](../apps/desktop/src/components/Sessions/SessionsView.tsx#L321), [plugin cache](../apps/desktop/src-tauri/src/skills/skill_plugin_update.rs#L298), [Store counts](../apps/desktop/src-tauri/src/skills/skill_install_counts.rs#L400).
+
+## Served skills (experimental)
+
+The experimental `served-skills --server <name> --url <address>` command
+reads one running MCP server's catalog. Enter a direct HTTP URL with a
+literal loopback IP, such as `http://127.0.0.1:8000/mcp`. Discovery and
+pagination share a five-second deadline and a 1 MiB response budget.
+A catalog requiring more than ten pages fails as incomplete.

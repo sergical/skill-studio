@@ -504,6 +504,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List skills advertised by one running loopback MCP server, without loading them.
+    ServedSkills {
+        /// Display name for this server.
+        #[arg(long)]
+        server: String,
+        /// Direct HTTP address with a literal loopback IP.
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// List hook events, MCP server names, and instruction file paths. Writes nothing.
     Extras {
         #[command(flatten)]
@@ -1125,6 +1136,7 @@ fn main() -> ExitCode {
         Command::Conflicts { scope, view, json } => {
             run_diagnose_conflict(&scope, &view.into(), json, time)
         }
+        Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
         Command::Extras { scope, view, json } => run_extras(&scope, &view.into(), json, time),
         Command::Links {
             skill,

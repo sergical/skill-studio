@@ -51,6 +51,8 @@ mod opencode_db;
 mod opencode_guidance;
 mod pack_remote;
 mod probe_cache;
+#[cfg(feature = "served-skills")]
+pub mod served_skills;
 mod sink;
 mod skill_uses;
 #[cfg(feature = "telemetry")]

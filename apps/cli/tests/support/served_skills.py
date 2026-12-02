@@ -1,0 +1,56 @@
+"""Drive the CLI against real HTTP, including the request-wide limits."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]
+                       / ".agents/skills/verify-skill-studio/scripts"))
+from served_skills_fixture import server
+
+with tempfile.TemporaryDirectory() as home, server() as fixture:
+    base = f"http://127.0.0.1:{fixture.server_port}"
+    env = {"PATH": os.defpath, "HOME": home, "SKILL_STUDIO_TELEMETRY": "0",
+           "http_proxy": "http://127.0.0.1:1", "no_proxy": ""}
+    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+
+    def run(path, success=True, endpoint=None):
+        fixture.calls.clear()
+        proc = subprocess.run([sys.argv[1], "served-skills", "--server", "My server",
+                               "--url", endpoint or base + path, "--json"], capture_output=True, env=env,
+                              timeout=8, check=False)
+        assert (proc.returncode == 0) == success, (proc.stdout, proc.stderr)
+        data = json.loads(proc.stdout)
+        assert data["server"] == "My server", data
+        return data
+
+    invalid = run("", False, base.replace("http://", "http://user:secret@"))
+    assert invalid["error"]["code"] == "invalid_request" and "secret" not in str(invalid)
+    assert not fixture.calls
+    catalog = run("/mcp")["catalog"]
+    assert [s["name"] for s in catalog["skills"]] == ["served-check", "served-notes"]
+    assert catalog["skills"][0] == {
+        "name": "served-check", "description": "Description of served-check",
+        "uri": "catalog://fixture/served-check/SKILL.md",
+    }
+    assert fixture.calls == [("server/discover", None), ("skills/list", None),
+                             ("skills/list", "next catalog page")]
+    assert run("/empty")["catalog"] == {"status": "listed", "skills": []}
+    assert run("/unsupported")["catalog"] == {"status": "unsupported"}
+    assert fixture.calls == [("server/discover", None)]
+    assert run("/legacy")["catalog"] == {"status": "unsupported"}
+    assert fixture.calls == [("server/discover", None)]
+    assert len(run("/stream")["catalog"]["skills"]) == 1
+    assert run("/many", False)["error"]["code"] == "incomplete"
+    assert len(fixture.calls) == 11
+    assert run("/bytes", False)["error"]["code"] == "incomplete"
+    assert run("/redirect", False)["error"]["code"] == "execution_failed"
+    assert len(fixture.calls) == 1
+    assert run("/slow", False)["error"]["code"] == "incomplete"
+    fixture.shutdown()
+    fixture.server_close()
+    assert run("/mcp", False)["error"]["code"] == "io"
