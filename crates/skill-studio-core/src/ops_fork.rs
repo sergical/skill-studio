@@ -150,7 +150,7 @@ fn unsupported(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::Unsupported, message)
 }
 
-fn scope_git(source: &str) -> Result<String, CoreError> {
+pub(crate) fn scope_git(source: &str) -> Result<String, CoreError> {
     crate::pack::git_url(
         source
             .strip_prefix("git:")

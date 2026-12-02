@@ -24,6 +24,8 @@ Preconditions: baseline, then `pack add` of three pack skills, then `control-ski
 
 - **Move to a fork.** Use a second Git pack with the same skill names. In Packs, open Move to fork on a skills.sh pack, enter the second source, preview, and confirm the move. The new source shows the original. Check upstream and open the differences to see the skill names. The CLI equivalent is `pack switch-source <source> <fork>`, followed by `pack show <fork> --remote`.
 
+- **Update an edited fork.** Fork one installed skill and edit its instructions. Change the same file upstream and add a guide. Preview the pack update and confirm it. Open the reported conflict file to see both edits, then restore the returned event and check the original edit. With a dotagents wildcard, change another managed member too and check that the pack update installs its new version.
+
 ## Gotchas
 
 - Without `track`, `pack update --all` plans no step: no pack is tracked for a loopback URL.

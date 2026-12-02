@@ -141,6 +141,7 @@ fn plan(
             PackStepState::Planned
         };
         let step = PackStep {
+            conflicts: Vec::new(),
             source: entry.source.clone(),
             skill,
             scope: scope.clone(),

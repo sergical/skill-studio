@@ -44,6 +44,8 @@ pub struct DotagentsSkill {
     /// false for a wildcard (`--all`) entry, which `update_skill` re-installs
     /// with `dotagents install` instead of a per-skill `dotagents add`.
     pub has_manifest_row: bool,
+    /// A manifest wildcard includes this locked member at its source and path.
+    pub supplied_by_wildcard: bool,
     /// Removing the named row or excluding the first wildcard detaches this skill from its source.
     pub can_detach: bool,
 }
@@ -360,6 +362,7 @@ pub fn read_dotagents_ledger(
                 installed_commit: locked.resolved_commit,
                 declared_ref,
                 has_manifest_row,
+                supplied_by_wildcard: wildcard.is_some(),
                 can_detach,
             }
         })
