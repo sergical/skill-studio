@@ -877,6 +877,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("fork_request", || {
             schemars::schema_for!(skill_studio_core::ops_fork::ForkRequest)
         }),
+        ("pull_upstream_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::PullResult)
+        }),
         ("fork_outcome", || {
             schemars::schema_for!(skill_studio_core::ops_fork::ForkOutcome)
         }),
@@ -1634,5 +1637,22 @@ pub fn print_fork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::ForkOut
             result.fork.skill_dir.display(),
             result.event_id.0
         );
+    }
+}
+
+/// Merge upstream changes into the fork and return paths to resolve.
+pub fn print_pull_upstream(envelope: &ResultEnvelope<skill_studio_core::ops_fork::PullResult>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!("{} → {}", result.from_commit, result.to_commit);
+        for path in &result.conflicts {
+            println!("Resolve {path}");
+        }
+        if let Some(event) = &result.event_id {
+            println!("Undo with skill-studio restore --event-id {}", event.0);
+        }
+        if let Some(message) = &result.message {
+            println!("{message}");
+        }
     }
 }

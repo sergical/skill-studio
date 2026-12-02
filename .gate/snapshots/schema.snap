@@ -6635,6 +6635,93 @@
     "title": "ParkRequest",
     "type": "object"
   },
+  "crates/skill-studio-core/schema/pull_upstream_outcome.schema.json": {
+    "$defs": {
+      "EventId": {
+        "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What changed when the saved fork, local edits and upstream were compared.",
+    "properties": {
+      "added": {
+        "description": "Files introduced upstream.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "x-untrusted": true
+      },
+      "conflicts": {
+        "description": "Relative files that need a person's attention.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "x-untrusted": true
+      },
+      "event_id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EventId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Undo event. A pull at the current base writes no event."
+      },
+      "from_commit": {
+        "description": "Previous upstream revision.",
+        "type": "string"
+      },
+      "merged": {
+        "description": "Files that received an upstream edit.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "x-untrusted": true
+      },
+      "message": {
+        "description": "An already-current result or desktop editor error.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "removed": {
+        "description": "Unedited files removed upstream.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "x-untrusted": true
+      },
+      "to_commit": {
+        "description": "Newly checked upstream revision.",
+        "type": "string"
+      },
+      "unchanged": {
+        "description": "Count of files whose local and upstream contents agree.",
+        "format": "uint",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "from_commit",
+      "to_commit",
+      "merged",
+      "conflicts",
+      "added",
+      "removed",
+      "unchanged"
+    ],
+    "title": "PullResult",
+    "type": "object"
+  },
   "crates/skill-studio-core/schema/recovery_drop_outcome.schema.json": {
     "$defs": {
       "EventId": {
