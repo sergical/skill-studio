@@ -120,7 +120,11 @@ BIN="{run.skill_studio}"
 LOG="{run.wrapper_dir / CALL_LOG}"
 run() {{
   "$BIN" "$@"; status=$?
-  {{ printf '%s' "$status"; for a in "$@"; do printf '\\037%s' "$a"; done; printf '\\036'; }} >> "$LOG"
+  perl -MFcntl=:flock -e '
+    flock(STDOUT, LOCK_EX) or die "lock call log: $!";
+    print join(chr(31), @ARGV), chr(30) or die "write call log: $!";
+    close(STDOUT) or die "flush call log: $!";
+  ' -- "$status" "$@" >> "$LOG" || exit 1
   exit "$status"
 }}
 for arg in "$@"; do case "$arg" in --home|--home=*) run "$@" ;; esac; done
@@ -134,6 +138,8 @@ esac
     path = run.wrapper_dir / "skill-studio"
     path.write_text(script)
     path.chmod(0o755)
+    # Rescoring distinguishes zero calls from a run recorded before call logging.
+    (run.wrapper_dir / CALL_LOG).touch()
 
 
 def base_env(run: Run) -> dict[str, str]:

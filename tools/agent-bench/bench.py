@@ -682,8 +682,12 @@ def rescore(records: list[dict], args) -> None:
             built[r["job"]] = jobs.build(scratch / "home", datetime.now(timezone.utc), r["job"], args.skill_studio, r.get("seed", args.seed))
             shutil.rmtree(scratch)
         truth = built[r["job"]]
-        r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()), args.skill_studio,
-                          home.parents[1] / "bin" / CALL_LOG)
+        log = home.parents[1] / "bin" / CALL_LOG
+        if r["method"] == "cli" and not log.exists():
+            print(f"{r['id']}: a CLI run from before the call log, its call counts kept as recorded", flush=True)
+        else:
+            r |= call_metrics(r["harness"], parse_stream((home.parents[1] / "stdout.jsonl").read_text()),
+                              args.skill_studio, log)
         result = jobs.score(r["job"], truth, home, r["answer"])
         r["score"], r["success"] = result, result["success"] and r["fixture_intact"] and not r["error"]
 
@@ -699,9 +703,6 @@ def write_rescored(out: Path, records: list[dict]) -> Path:
 def cmd_jobs_report(args) -> None:
     attempts = [r for r in load_jsonl(args.out) if r.get("seed", jobs.realistic_home.SEED) == args.seed]
     if args.rescore:
-        # The results file is append-only: rescoring writes its records to a
-        # new file, so a run that appends meanwhile can never be lost. Review
-        # it, then replace the results file by hand when no run is going.
         rescore(attempts, args)
         rescored = write_rescored(args.out, attempts)
         print(f"rescored {len(attempts)} runs -> {rescored} (the results file is unchanged)")

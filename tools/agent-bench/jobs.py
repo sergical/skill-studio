@@ -399,7 +399,7 @@ def cli_call(argv: list[str]) -> tuple[str, set[str], bool]:
 
 def logged_cli_calls(log: Path) -> list[dict]:
     """Every `skill-studio` call the CLI wrapper ran, in order, from its log
-    (harnesses.write_cli_wrapper). Missing log: no CLI call was made."""
+    (harnesses.write_cli_wrapper)."""
     if not log.is_file():
         return []
     calls = []

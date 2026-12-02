@@ -405,8 +405,9 @@ Codex with GPT-6.1 Sol.
   that changed the read-only home, fails.
 - `tool_calls`: every tool call the harness reports; `studio_calls`: the
   Skill Studio ones. MCP calls come from the harness's stream. CLI calls
-  come from the log of the `skill-studio` wrapper on `PATH`, which records
-  each call's arguments and exit status, so no shell text is parsed: a
+  come from the log of the `skill-studio` wrapper on `PATH`, which appends
+  one record per call (arguments and exit status) under a lock, so parallel
+  calls never mix and no shell text is parsed: a
   comment, a `command` prefix or a line break in the agent's command cannot
   hide or merge a call.
 - `wrong_calls`: Skill Studio calls that failed (an MCP error, a CLI exit
@@ -427,10 +428,11 @@ The report gives success over every run and medians over the runs without
 an error. `bench.py jobs-report --rescore --workdir <dir>` scores each run
 again with the current checks and call metrics, on the home and output it
 left in `<dir>`; the start state is rebuilt from the seed, since the skill
-files and links do not depend on the day the home was built. It writes the
-rescored records to a new `runs-jobs-rescored-<time>.jsonl` beside the
-results file and never rewrites the results file, so a run that appends
-meanwhile cannot be lost.
+files and links do not depend on the day the home was built. It writes this
+seed's rescored records to a new `runs-jobs-rescored-<time>.jsonl` beside
+the results file and never rewrites the results file, so a run that appends
+meanwhile cannot be lost. A CLI run from before the call log keeps its
+recorded call counts.
 
 ### Baseline (1 December 2026)
 

@@ -2,6 +2,7 @@
 the mistakes an agent makes most often fail. Run:
 python3 -m unittest discover -s tools/agent-bench -p 'test_*.py'"""
 
+import json
 import shutil
 import tempfile
 import subprocess
@@ -199,16 +200,54 @@ class CallMetrics(unittest.TestCase):
                           ("cli:scan", set(), False, True)])
         self.assertEqual(jobs.wrong_calls(calls), 1)
 
-    def test_rescoring_writes_a_new_file_and_leaves_the_results_file_alone(self):
+    def test_parallel_cli_calls_each_leave_one_whole_record(self):
+        import harnesses
+        import os
+        from types import SimpleNamespace
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        binary = tmp / "skill-studio-real"
+        binary.write_text("#!/bin/sh\ncat >/dev/null\n")
+        binary.chmod(0o755)
+        run = SimpleNamespace(wrapper_dir=tmp / "bin", skill_studio=binary, home=tmp / "home")
+        harnesses.write_cli_wrapper(run)
+        wrapper = run.wrapper_dir / "skill-studio"
+        batches = [tuple(f"skill-{batch}-{i}" for i in range(32)) for batch in range(16)]
+        # Closing the pipe releases the parallel calls together, as a batch of CLI jobs finishing.
+        reader, writer = os.pipe()
+        with os.fdopen(reader) as start, os.fdopen(writer, "w"):
+            processes = [subprocess.Popen([wrapper, "park", *batch], stdin=start) for batch in batches]
+        for process in processes:
+            self.assertEqual(process.wait(timeout=10), 0)
+        calls = jobs.logged_cli_calls(tmp / "bin" / harnesses.CALL_LOG)
+        self.assertCountEqual([c["targets"] for c in calls], [set(batch) for batch in batches])
+        self.assertTrue(all(c["tool"] == "cli:park" and not c["error"] for c in calls))
+
+    def test_a_report_with_rescore_never_rewrites_the_results_file(self):
         import bench
+        from types import SimpleNamespace
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         out = tmp / "runs-jobs.jsonl"
-        out.write_text('{"id": "a"}\n{"id": "b"}\n')
-        rescored = bench.write_rescored(out, [{"id": "a", "success": True}])
-        self.assertEqual(out.read_text(), '{"id": "a"}\n{"id": "b"}\n')
-        self.assertNotEqual(rescored, out)
-        self.assertEqual(rescored.read_text(), '{"id": "a", "success": true}\n')
+        first = {"id": "a", "started": "2026-12-01T00:00:00Z", "seed": 1, "job": "tidy",
+                 "harness": "codex", "method": "cli",
+                 "model": "example", "label": "example", "cost_usd": 1, "success": False,
+                 "error": None, "fixture_intact": True}
+        second = dict(first, id="b")
+        out.write_text(json.dumps(first) + "\n")
+
+        def rescore_while_a_run_appends(records, args):
+            records[0]["success"] = True
+            with out.open("a") as f:
+                f.write(json.dumps(second) + "\n")
+
+        args = SimpleNamespace(out=out, seed=1, rescore=True)
+        with mock.patch.object(bench, "rescore", rescore_while_a_run_appends), \
+                mock.patch.object(bench, "JOBS_SUMMARY", tmp / "jobs.json"), mock.patch.object(bench, "REPO", tmp):
+            bench.cmd_jobs_report(args)
+        self.assertEqual(bench.load_jsonl(out), [first, second])
+        rescored, = tmp.glob("runs-jobs-rescored-*.jsonl")
+        self.assertEqual(bench.load_jsonl(rescored), [dict(first, success=True)])
 
     def test_claude_stream_counts_cli_and_mcp_calls_and_result_bytes(self):
         lines = [
