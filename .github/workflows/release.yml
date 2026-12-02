@@ -126,6 +126,7 @@ jobs:
           full="${GITHUB_REF_NAME#v}"
           base="${full%%-*}"
           echo "RELEASE_VERSION=$full" >> "$GITHUB_ENV"
+          echo "SKILL_STUDIO_RELEASE_VERSION=$full" >> "$GITHUB_ENV"
           echo "RELEASE_BASE_VERSION=$base" >> "$GITHUB_ENV"
       - name: Check CHANGELOG.md has a section for this tag
         run: |
@@ -143,6 +144,7 @@ jobs:
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SKILL_STUDIO_WEBVIEW_SOURCE_MAPS: "1"
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
@@ -155,7 +157,7 @@ jobs:
           pnpm exec sentry-cli sourcemaps inject apps/desktop/dist/assets
           node scripts/release/stamp-webview-debug-ids.mjs apps/desktop/dist
           SENTRY_AUTH_TOKEN="$sentry_auth_token" pnpm exec sentry-cli sourcemaps upload --org sergtech \
-            --project skill-studio-desktop-react apps/desktop/dist/assets
+            --project skill-studio-desktop-react --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" apps/desktop/dist/assets
           find apps/desktop/dist -type f -name '*.map' -delete
           # Package the exact JS that was just uploaded, including its debug IDs.
           config=apps/desktop/src-tauri/tauri.release.conf.json

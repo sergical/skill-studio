@@ -170,7 +170,7 @@ impl WebviewTelemetry {
     ) -> Self {
         let mut options = ClientOptions::default();
         options.dsn = Some(dsn);
-        options.release = Some(format!("skill-studio@{app_version}").into());
+        options.release = Some(super::release(app_version).into());
         options.environment = Some(super::SentryTelemetry::environment().into());
         options.send_default_pii = false;
         options.max_breadcrumbs = 0;
@@ -224,9 +224,14 @@ impl WebviewTelemetry {
             }
             trace_id = trace_id.or_else(|| item_trace_id(&payload));
             let mut header = serde_json::json!({ "type": item.kind, "length": bytes.len() });
-            if item.kind == "span" && payload.get("version") == Some(&Value::from(2)) {
+            if payload.get("version") == Some(&Value::from(2)) {
                 header["item_count"] = Value::from(payload["items"].as_array().map_or(0, Vec::len));
-                header["content_type"] = "application/vnd.sentry.items.span.v2+json".into();
+                header["content_type"] = match item.kind.as_str() {
+                    "log" => "application/vnd.sentry.items.log+json",
+                    "trace_metric" => "application/vnd.sentry.items.trace-metric+json",
+                    _ => "application/vnd.sentry.items.span.v2+json",
+                }
+                .into();
             }
             body.extend_from_slice(header.to_string().as_bytes());
             body.push(b'\n');
@@ -286,12 +291,40 @@ fn scrub_item(kind: &str, payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
     match kind {
         "event" => scrub_event(payload, stamp),
         "transaction" => scrub_transaction(payload, stamp),
-        "span" => scrub_span_container(payload),
+        "span" => scrub_span_container(payload, stamp),
+        "log" | "trace_metric" => scrub_screen_activity(kind, payload, stamp),
         _ => None,
     }
 }
 
-fn scrub_span_container(payload: &Value) -> Option<Value> {
+// Only the two fixed records emitted by recordScreenOpen can cross IPC.
+// Rebuild the whole item: arbitrary SDK or caller attributes never cross it.
+fn scrub_screen_activity(kind: &str, payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
+    let mut items = Vec::new();
+    for item in payload.get("items")?.as_array()?.iter().take(MAX_SPANS) {
+        let mut out = match kind {
+            "log" if item["body"] == "Screen opened" => {
+                serde_json::json!({"level":"info","body":"Screen opened"})
+            }
+            "trace_metric" if item["name"] == "skill_studio.view.opened" => {
+                serde_json::json!({"name":"skill_studio.view.opened","type":"counter","value":1})
+            }
+            _ => continue,
+        };
+        out["timestamp"] = number(item.get("timestamp"))?;
+        out["trace_id"] = hex_id(item.get("trace_id"), 32)?;
+        out["attributes"] = serde_json::json!({
+            "screen":{"type":"string","value":view_name(item.pointer("/attributes/screen/value"))},
+            "surface":{"type":"string","value":"webview"},
+            "sentry.release":{"type":"string","value":stamp.release?},
+            "sentry.environment":{"type":"string","value":stamp.environment?}
+        });
+        items.push(out);
+    }
+    (!items.is_empty()).then(|| serde_json::json!({"version":2,"ingest_settings":{"infer_ip":"never","infer_user_agent":"never"},"items":items}))
+}
+
+fn scrub_span_container(payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
     if payload.get("version").and_then(Value::as_u64) != Some(2) {
         return scrub_span(payload);
     }
@@ -300,7 +333,7 @@ fn scrub_span_container(payload: &Value) -> Option<Value> {
         .as_array()?
         .iter()
         .take(MAX_SPANS)
-        .filter_map(scrub_streamed_span)
+        .filter_map(|span| scrub_streamed_span(span, stamp))
         .collect();
     if items.is_empty() {
         return None;
@@ -310,7 +343,7 @@ fn scrub_span_container(payload: &Value) -> Option<Value> {
     }, "items": items}))
 }
 
-fn scrub_streamed_span(span: &Value) -> Option<Value> {
+fn scrub_streamed_span(span: &Value, stamp: &Stamp<'_>) -> Option<Value> {
     let mut out = Map::new();
     out.insert("trace_id".into(), hex_id(span.get("trace_id"), 32)?);
     out.insert("span_id".into(), hex_id(span.get("span_id"), 16)?);
@@ -338,7 +371,7 @@ fn scrub_streamed_span(span: &Value) -> Option<Value> {
     };
     put(&mut out, "name", name);
     let data = scrub_span_data(Some(&Value::Object(untyped)));
-    let attributes: Map<String, Value> = data
+    let mut attributes: Map<String, Value> = data
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
         .into_iter()
@@ -355,6 +388,18 @@ fn scrub_streamed_span(span: &Value) -> Option<Value> {
             (k, serde_json::json!({"type": kind, "value": v}))
         })
         .collect();
+    for (key, value) in [
+        ("sentry.release", stamp.release),
+        ("sentry.environment", stamp.environment),
+        ("surface", Some("webview")),
+    ] {
+        if let Some(value) = value {
+            attributes.insert(
+                key.into(),
+                serde_json::json!({"type":"string","value":value}),
+            );
+        }
+    }
     out.insert("attributes".into(), Value::Object(attributes));
     put(
         &mut out,
@@ -589,6 +634,7 @@ fn put(out: &mut Map<String, Value>, key: &str, value: Option<Value>) {
 
 fn stamp_common(out: &mut Map<String, Value>, stamp: &Stamp<'_>) {
     out.insert("platform".into(), "javascript".into());
+    out.insert("dist".into(), std::env::consts::ARCH.into());
     put(out, "release", stamp.release.map(Into::into));
     put(out, "environment", stamp.environment.map(Into::into));
     let mut tags = Map::new();
