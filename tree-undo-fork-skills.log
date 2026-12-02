@@ -1,0 +1,6 @@
+cli skills Undo pinned_commit f0235af28cabb5e02ae253a19d0eb8a201a56e60 installer ref f0235af28cabb5e02ae253a19d0eb8a201a56e60 installed version 23c28de31c6acd092fd3ba134eb5b475fea36471c4da7e7a9d755dccb6bb0675
+cli 1 undo-fork skills original f0235af2 new upstream 374de21b edits preserved
+mcp skills Undo pinned_commit f0235af28cabb5e02ae253a19d0eb8a201a56e60 installer ref f0235af28cabb5e02ae253a19d0eb8a201a56e60 installed version 23c28de31c6acd092fd3ba134eb5b475fea36471c4da7e7a9d755dccb6bb0675
+mcp 1 undo-fork skills original f0235af2 new upstream 374de21b edits preserved
+cli restore_event median [ms, npx calls, journal events, bytes] [1771, 1, 1, 907]
+mcp restore_event median [ms, npx calls, journal events, bytes] [3098, 1, 1, 2204]

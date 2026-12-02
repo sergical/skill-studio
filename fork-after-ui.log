@@ -1,0 +1,36 @@
+$ playwright test measure-launch-fork.e2e.ts --project chromium --workers=1 --repeat-each=5
+[WebServer] (node:92768) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 5 tests using 1 worker
+
+(node:93582) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 11:40:59 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3399411122. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Fork and save milliseconds 62
+  ✓  1 [chromium] › e2e/measure-launch-fork.e2e.ts:5:1 › Claude Code links open the project's Universal copy and fork the global copy in Global scope (2.8s)
+(node:94691) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 11:41:02 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 15512878. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Fork and save milliseconds 45
+  ✓  2 [chromium] › e2e/measure-launch-fork.e2e.ts:5:1 › Claude Code links open the project's Universal copy and fork the global copy in Global scope (2.5s)
+(node:95384) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 11:41:05 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2645337458. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Fork and save milliseconds 61
+  ✓  3 [chromium] › e2e/measure-launch-fork.e2e.ts:5:1 › Claude Code links open the project's Universal copy and fork the global copy in Global scope (2.6s)
+(node:96046) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 11:41:08 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2768273712. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Fork and save milliseconds 45
+  ✓  4 [chromium] › e2e/measure-launch-fork.e2e.ts:5:1 › Claude Code links open the project's Universal copy and fork the global copy in Global scope (2.5s)
+(node:96662) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 11:41:11 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1197134268. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Fork and save milliseconds 53
+  ✓  5 [chromium] › e2e/measure-launch-fork.e2e.ts:5:1 › Claude Code links open the project's Universal copy and fork the global copy in Global scope (2.4s)
+
+  5 passed (21.5s)

@@ -1,0 +1,6 @@
+cli dotagents Undo pinned_commit 875bd41504502391e560e1f74999b724fb648499 installer ref 875bd41504502391e560e1f74999b724fb648499 installed version 875bd41504502391e560e1f74999b724fb648499
+cli 1 undo-fork dotagents original 875bd415 new upstream 848e4ceb edits preserved
+mcp dotagents Undo pinned_commit 875bd41504502391e560e1f74999b724fb648499 installer ref 875bd41504502391e560e1f74999b724fb648499 installed version 875bd41504502391e560e1f74999b724fb648499
+mcp 1 undo-fork dotagents original 875bd415 new upstream 848e4ceb edits preserved
+cli restore_event median [ms, npx calls, journal events, bytes] [2472, 1, 1, 898]
+mcp restore_event median [ms, npx calls, journal events, bytes] [2616, 1, 1, 2186]

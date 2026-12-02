@@ -1,0 +1,6 @@
+cli dotagents Undo pinned_commit None installer ref v1 installed version bc645425f887b40e9d0bda3c59f09c8715bedbed
+cli 1 undo-unrelated dotagents original 875bd415 new upstream bc645425 edits preserved
+mcp dotagents Undo pinned_commit None installer ref v1 installed version bc645425f887b40e9d0bda3c59f09c8715bedbed
+mcp 1 undo-unrelated dotagents original 875bd415 new upstream bc645425 edits preserved
+cli restore_event median [ms, npx calls, journal events, bytes] [1653, 1, 1, 839]
+mcp restore_event median [ms, npx calls, journal events, bytes] [1624, 1, 1, 2064]

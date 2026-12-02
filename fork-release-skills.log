@@ -1,0 +1,21 @@
+cli fork 0 ms 1792
+cli restore_event 0 ms 1193
+cli fork 1 ms 1718
+cli restore_event 1 ms 1164
+cli fork 2 ms 1793
+cli restore_event 2 ms 1352
+cli fork 3 ms 1805
+cli restore_event 3 ms 1286
+cli fork 4 ms 1907
+cli restore_event 4 ms 1218
+mcp fork 0 ms 1888
+mcp restore_event 0 ms 1151
+mcp fork 1 ms 1834
+mcp restore_event 1 ms 1138
+mcp fork 2 ms 1928
+mcp restore_event 2 ms 1168
+mcp fork 3 ms 1764
+mcp restore_event 3 ms 1221
+mcp fork 4 ms 1748
+mcp restore_event 4 ms 1196
+Medians (ms, npx commands, events, bytes) {'cli fork': [1793, 1, 1, 1289], 'cli restore_event': [1218, 1, 1, 827], 'mcp fork': [1834, 1, 1, 3226], 'mcp restore_event': [1168, 1, 1, 2040]}

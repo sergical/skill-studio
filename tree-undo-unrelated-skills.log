@@ -1,0 +1,6 @@
+cli skills Undo pinned_commit None installer ref moving installed version 23c28de31c6acd092fd3ba134eb5b475fea36471c4da7e7a9d755dccb6bb0675
+cli 1 undo-unrelated skills original f0235af2 new upstream 0d1b7e68 edits preserved
+mcp skills Undo pinned_commit None installer ref moving installed version 23c28de31c6acd092fd3ba134eb5b475fea36471c4da7e7a9d755dccb6bb0675
+mcp 1 undo-unrelated skills original f0235af2 new upstream 0d1b7e68 edits preserved
+cli restore_event median [ms, npx calls, journal events, bytes] [3879, 1, 1, 848]
+mcp restore_event median [ms, npx calls, journal events, bytes] [1529, 1, 1, 2082]
