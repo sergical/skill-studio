@@ -16,10 +16,12 @@ test("list one server on request and retry after it comes back online", async ({
 
   await page.evaluate(() => window.__harness?.setCatalogOnline(false));
   await setLatency(page, 350);
-  await list.click();
+  const address = page.getByRole("textbox", { name: "Loopback HTTP URL" });
+  await address.press("Enter");
   await expect(page.getByText("Reading skills from My server…")).toBeVisible();
   await expect(rows).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("Connection refused");
+  await expect(address).toBeFocused();
 
   await page.evaluate(() => window.__harness?.setCatalogOnline(true));
   await page.getByRole("button", { name: "Try again" }).click();

@@ -33,13 +33,17 @@ export function ServedSkillsSection() {
 
   return (
     <PageSection title="Skills served by an MCP server">
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+      <form
+        onChange={() => setRequest(null)}
+        onSubmit={submit}
+        className="flex flex-wrap items-end gap-3"
+      >
         <label className="flex min-w-36 flex-1 flex-col gap-1 text-small">
           Server name
           <Input
             value={server}
             onChange={(e) => setServer(e.target.value)}
-            disabled={pending}
+            readOnly={pending}
             required
           />
         </label>
@@ -48,28 +52,34 @@ export function ServedSkillsSection() {
           <Input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            disabled={pending}
+            readOnly={pending}
             placeholder="http://127.0.0.1:8000/mcp"
             autoCapitalize="none"
             spellCheck={false}
             required
           />
         </label>
-        <Button type="submit" variant="outline" disabled={pending || !server.trim() || !url.trim()}>
+        <Button
+          type="submit"
+          variant="outline"
+          aria-disabled={pending || undefined}
+          disabled={!server.trim() || !url.trim()}
+        >
           {request?.status === "failed" ? "Try again" : "List skills"}
         </Button>
       </form>
-      {request && (
-        <div className="mt-3 flex flex-col gap-2 break-words text-small" aria-live="polite">
-          {request.status === "pending" && <p>Reading skills from {request.server}…</p>}
-          {request.status === "failed" && (
-            <SettingsError message={`${request.server}: ${request.message}`} />
-          )}
-          {request.status === "ready" && (
-            <CatalogResult server={request.server} catalog={request.catalog} />
-          )}
-        </div>
-      )}
+      <div
+        className="mt-3 flex flex-col gap-2 break-words text-small empty:mt-0"
+        aria-live="polite"
+      >
+        {request?.status === "pending" && <p>Reading skills from {request.server}…</p>}
+        {request?.status === "failed" && (
+          <SettingsError message={`${request.server}: ${request.message}`} />
+        )}
+        {request?.status === "ready" && (
+          <CatalogResult server={request.server} catalog={request.catalog} />
+        )}
+      </div>
     </PageSection>
   );
 }
