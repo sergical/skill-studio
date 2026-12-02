@@ -446,13 +446,14 @@ impl TranscriptHeader {
     fn matches(&self, metadata: &fs::Metadata) -> bool {
         self.device == metadata.dev()
             && self.inode == metadata.ino()
-            && ((self.cwd.is_some() && metadata.len() > self.len)
-                || (metadata.len() == self.len && metadata.modified().ok() == self.modified))
+            && metadata.len() == self.len
+            && self.modified.is_some()
+            && metadata.modified().ok() == self.modified
     }
 }
 
-/// An appended session keeps its recorded cwd, but an append to a session
-/// without one can supply its first cwd. A failed read is always retried.
+/// Read the bounded header again when a session changes: growth can be an
+/// append or an in-place rewrite. A failed read is always retried.
 /// Reuse consumes the same byte and attempt budget as the original read.
 fn transcript_cwds_within(
     root: &Path,
@@ -500,14 +501,12 @@ fn transcript_cwds_within(
             if !limits.can_attempt_transcript() {
                 break;
             }
-            let header = if let Some(mut prior) = previous
+            let header = if let Some(prior) = previous
                 .remove(&path)
                 .filter(|h| h.matches(&meta) && h.bytes_read <= limits.remaining_bytes)
             {
                 limits.remaining_attempts -= 1;
                 limits.consume_bytes(prior.bytes_read);
-                prior.len = meta.len();
-                prior.modified = meta.modified().ok();
                 prior
             } else {
                 let before = limits.remaining_bytes;
@@ -918,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn project_discovery_reads_only_new_session_headers_and_forgets_removed_sessions() {
+    fn project_discovery_reuses_unchanged_headers_and_tracks_changed_sessions() {
         use std::cell::RefCell;
         use std::io::Write;
 
@@ -950,12 +949,22 @@ mod tests {
             .unwrap()
             .write_all(b"{}\n")
             .unwrap();
+        assert_eq!(discover(), vec![PathBuf::from("/first")]);
+        assert_eq!(opened.take(), vec![first.clone()]);
+
         fs::write(&next, "{\"cwd\":\"/next\"}\n").unwrap();
         assert_eq!(
             discover(),
             vec![PathBuf::from("/first"), PathBuf::from("/next")]
         );
         assert_eq!(opened.take(), vec![next]);
+
+        fs::write(&first, "{\"cwd\":\"/restored-project\"}\n").unwrap();
+        assert_eq!(
+            discover(),
+            vec![PathBuf::from("/next"), PathBuf::from("/restored-project")]
+        );
+        assert_eq!(opened.take(), vec![first.clone()]);
 
         fs::remove_file(first).unwrap();
         let summary = sessions.join("summary.jsonl");
