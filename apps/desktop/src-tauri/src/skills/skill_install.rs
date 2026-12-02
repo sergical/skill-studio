@@ -713,15 +713,7 @@ mod tests {
     use skill_studio_core::RuntimeScope;
     use std::sync::Arc;
 
-    fn test_runtime(home: &Path) -> Runtime {
-        let lease_root = home.join("leases");
-        let catalog = Arc::new(HarnessCatalog::builtin());
-        let scope = RuntimeScope::fixture(home.to_path_buf());
-        let db_path = scope.history_root.join("events.sqlite3");
-        let ports: Ports =
-            skill_studio_host::default_ports_with_history(lease_root, catalog, db_path);
-        Runtime::new(&scope, ports).unwrap()
-    }
+    use super::super::test_support::fixture_runtime as test_runtime;
 
     struct NeverFetch;
     impl UpstreamFetch for NeverFetch {

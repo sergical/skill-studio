@@ -10,6 +10,18 @@
 
 use std::path::Path;
 
+/// A writable fixture whose skill roots, journal and locks all live under `home`.
+#[cfg(test)]
+pub(super) fn fixture_runtime(home: &Path) -> skill_studio_core::Runtime {
+    let scope = skill_studio_core::RuntimeScope::fixture(home);
+    let ports = skill_studio_host::default_ports_with_history(
+        home.join("leases"),
+        std::sync::Arc::new(skill_studio_core::harness::HarnessCatalog::builtin()),
+        scope.history_root.join("events.sqlite3"),
+    );
+    skill_studio_core::Runtime::new(&scope, ports).unwrap()
+}
+
 // Only `fixture_snapshot_owning` below uses these; gated the same way it is
 // (see the module doc) so a non-test build of this always-`pub` module
 // doesn't warn about them as unused.
