@@ -73,16 +73,22 @@ function withoutCallerTrace(request: Request): Request {
   return new Request(request, { headers });
 }
 
+function workerProxyOptions(env: Env, ctx: ExecutionContext) {
+  return {
+    apiKey: env.SKILLS_SH_API_KEY,
+    paused: env.SKILL_STUDIO_PROXY_PAUSED === "1",
+    limiter: env.RATE_LIMITER,
+    cache: caches.default,
+    waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
+  };
+}
+
 const handler = {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
     nameRequestSpanByRoute(request);
-    const paused = env.SKILL_STUDIO_PROXY_PAUSED === "1";
+    const options = workerProxyOptions(env, ctx);
     const app = createSkillsProxyApp({
-      apiKey: env.SKILLS_SH_API_KEY,
-      paused,
-      limiter: env.RATE_LIMITER,
-      cache: caches.default,
-      waitUntil: (promise) => ctx.waitUntil(promise),
+      ...options,
       reportServerError: (error, { kind }) =>
         Sentry.captureException(error, { tags: { error_kind: kind } }),
       observeProxyRequest: ({ route, status, durationMs }) => {
@@ -90,7 +96,7 @@ const handler = {
           unit: "millisecond",
           attributes: { route, status },
         });
-        if (status >= 500 && !(paused && status === 503)) {
+        if (status >= 500 && !(options.paused && status === 503)) {
           Sentry.logger.error(PROXY_REQUEST_FAILED, { route, status, durationMs });
         }
       },
@@ -135,12 +141,7 @@ const sentryHandler = Sentry.withSentry(sentryOptionsFor, handler);
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     if (request.headers.get("dnt") === "1" || request.headers.get("sec-gpc") === "1") {
-      return createSkillsProxyApp({
-        apiKey: env.SKILLS_SH_API_KEY,
-        limiter: env.RATE_LIMITER,
-        cache: caches.default,
-        waitUntil: (promise) => ctx.waitUntil(promise),
-      }).fetch(request);
+      return createSkillsProxyApp(workerProxyOptions(env, ctx)).fetch(request);
     }
     return sentryHandler.fetch(withoutCallerTrace(request), env, ctx);
   },

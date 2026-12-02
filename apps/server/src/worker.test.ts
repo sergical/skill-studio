@@ -110,6 +110,8 @@ it("pauses catalog requests until the operator resumes the proxy", async () => {
   expect(paused.response.status).toBe(503);
   expect(paused.payload).not.toContain("Skills proxy request failed");
   expect(await paused.response.json()).toEqual({ error: "Skill browsing is temporarily paused" });
+  const optedOut = await callWorker({ env, headers: { dnt: "1" } });
+  expect(optedOut.response.status).toBe(503);
   const health = await callWorker({ env, path: "/health" });
   expect(health.response.status).toBe(200);
   expect(upstreamCalls).toHaveLength(0);
