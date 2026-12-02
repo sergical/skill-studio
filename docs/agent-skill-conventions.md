@@ -287,14 +287,19 @@ lifecycle: dotagents `install` overwrites the folder outright (`sync`
 preserves edits, but `install`/re-adding does not), and a folder `sync`
 finds with neither a `[[skills]]` row nor a lock table gets silently adopted
 as `source = "path:.agents/skills/<name>"` rather than kept as the skill the
-user meant to edit. "Fork" (`src-tauri/src/skills/skill_fork.rs`) detaches a
-skill from its owning ledger so edits stick: it snapshots the current folder,
+user meant to edit. "Fork" in `skill-studio-core::ops_fork` detaches a
+skill from its owner. It saves the installed Git tree and the local edits,
 removes the skill from its ledger (`npx @sentry/dotagents remove` or
 `npx skills remove`), restores the folder if the removal deleted it, and
 records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row,
 dotagents adds the skill to its exclusions. Fork checks the manifest and lock
 before it reports success. Un-fork adds a named declaration with the saved
 source and pin. Later changes to the wildcard's pin affect its other skills.
+Activity Undo asks the owner CLI to reinstall the same revision. If the original
+branch or tag moved, Undo compares the skill's own Git tree. If that tree changed,
+Undo pins the install to the saved commit and reports the pin in Activity and the
+CLI/MCP result. An unrelated upstream change keeps the original branch or tag. It then puts
+back the local edits. The owner needs access to its source to reinstall.
 
 "Pull upstream" never merges automatically: it compares the skill's
 last-synced snapshot (`base`), its current on-disk copy (`mine`), and a

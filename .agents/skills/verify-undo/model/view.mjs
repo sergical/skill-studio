@@ -60,6 +60,8 @@ const labels = {
       : `${who(from)} is done recovering`,
   CoreChecks: (from, to) => (to.pc === "idle" ? refusal(from) : "the checks pass"),
   CoreRecordsRestoreRow: () => "the undo is recorded",
+  CoreOwnerChangesFolder: () => "the original installer updates the skill",
+  CoreRestoresAgentLinks: () => "the original agent links are put back",
   CoreClaims: () => "the change is marked undone",
   CoreOpensSwapPlan: () => "the folder swap is noted in the journal",
   CoreWritesAtOnce: () => "the files are put back",

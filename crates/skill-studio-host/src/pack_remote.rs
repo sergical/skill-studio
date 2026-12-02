@@ -28,7 +28,11 @@ impl GitPackRemote {
         Self { spawner }
     }
 
-    fn git(&self, args: &[&str], cancel: &dyn CancelToken) -> Result<String, RemoteError> {
+    pub(crate) fn git(
+        &self,
+        args: &[&str],
+        cancel: &dyn CancelToken,
+    ) -> Result<String, RemoteError> {
         let spec = ProcessSpec {
             program: "git".into(),
             args: args.iter().map(ToString::to_string).collect(),
