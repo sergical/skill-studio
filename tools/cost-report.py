@@ -31,7 +31,7 @@ def load(path):
     return json.loads(Path(path).read_text()) if path and Path(path).exists() else None
 
 
-def flow_rises(now, before):
+def flow_rises(now, before, compare_time=True):
     """(fixed, pct, line) for each flow metric that rose. fixed is True for a
     metric that does not vary between runs."""
     rises = []
@@ -40,6 +40,8 @@ def flow_rises(now, before):
         if was is not None and value > was:
             pct = (value - was) / was * 100 if was else 100.0
             rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)"))
+    if not compare_time:
+        return rises
     for step, timing in now["timings"].items():
         was = before["timings"].get(step)
         if was and was["median_ms"] and timing["median_ms"] > was["median_ms"]:
@@ -73,10 +75,17 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     answers = sorted(((v, m.rsplit(".", 1)[0]) for m, v in det.items()
                       if m.endswith(".answer_bytes")), reverse=True)
     rises = []
+    skipped = []
     if flows_before:
-        rises += flow_rises(flows, flows_before)
+        same_machine = flows.get("machine") and flows["machine"] == flows_before.get("machine")
+        rises += flow_rises(flows, flows_before, compare_time=same_machine)
+        if not same_machine:
+            skipped.append("CLI/MCP")
     if ui and ui_before:
-        rises += ui_rises(ui, ui_before)
+        if ui.get("machine") and ui["machine"] == ui_before.get("machine"):
+            rises += ui_rises(ui, ui_before)
+        else:
+            skipped.append("desktop")
     rises.sort(key=lambda r: (r[0], r[1]), reverse=True)
     picks = [r for r in rises if r[0] or r[1] > NOISE_PCT]
     first = not (flows_before or ui_before)
@@ -87,7 +96,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
         mcp = [(v, s) for v, s in answers if s.startswith("mcp.")]
         size, step = mcp[0] if mcp else answers[0]
         why = ("This is the first report, so its numbers are the baseline." if first else
-               f"No process call, journal event or answer size rose, and no timing rose past "
+               f"No process call, journal event or answer size rose, and no comparable timing rose past "
                f"+{NOISE_PCT}%.")
         pick = (f"{why} Make `{step}` cheaper: its answer is {size:,} bytes "
                 f"(~{size // 4:,} tokens), the largest an agent receives in these flows.")
@@ -104,11 +113,14 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             lines += [f"CLI and MCP compared with {flows_run}; desktop compared with {ui_run}.", ""]
         elif flows_run or ui_run:
             lines += [f"Compared with {flows_run or ui_run}.", ""]
+        if skipped:
+            lines += [f"Timing comparison omitted for {' and '.join(skipped)} because the machine "
+                      "descriptions differ or are missing. The tables below give the current medians.", ""]
         if rises:
             lines += [f"- {text}{'' if fixed or pct > NOISE_PCT else ' (within timing noise)'}"
                       for fixed, pct, text in rises] + [""]
         else:
-            lines += ["Nothing rose.", ""]
+            lines += ["Nothing rose among the comparable metrics.", ""]
 
     lines += ["## Largest answers (bytes; tokens ≈ bytes / 4)", "",
               "| Step | Bytes | Tokens (estimate) |", "| --- | --: | --: |"]

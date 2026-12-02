@@ -2,10 +2,11 @@
 
 The current baseline is provisional. Cargo was idle before each fixture. `baseline.json` records the check and a load snapshot taken during the large fixture. The final reference window follows wave 1. The CLI was built explicitly for this run.
 
-Run `pnpm run perf:baseline` from the repository root. Set `CARGO_TARGET_DIR`
-to the shared build folder first. The command builds release executables and
+Run `pnpm run perf:baseline` from the repository root. The command builds the release executables in the worktree and
 creates temporary homes with 20, 378, and 5,000 skills. It deletes these homes
-after the run. It never selects the real home.
+after the run. To reuse an existing release built with `SKILL_STUDIO_PERF_BUILD`, pass
+`--built-id "$(target/release/skill-studio --perf-build-id)"` to the Python runner.
+It checks the source commit and the marker in each executable before measuring.
 
 Each home uses `bench_estate::estate` and `FixtureBuilder`, seed 1. Two skills
 are plugins in the Claude Code and Codex caches. Three shared skills have

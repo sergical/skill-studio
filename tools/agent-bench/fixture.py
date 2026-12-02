@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FIXTURE_VERSION = 2
+FIXTURE_VERSION = 3
 SEED = 20261114
 # The published fixture: 36 library skills.
 DEFAULT_SIZE = 36
@@ -326,17 +326,42 @@ def new_version(text: str) -> str:
     return text + "\n## Changes in 2.0\n\n- Check the query plan before you approve an index.\n"
 
 
-def write_lock(home: Path, now: datetime) -> None:
+def git_object(kind: str, data: bytes) -> bytes:
+    return hashlib.sha1(f"{kind} {len(data)}\0".encode() + data).digest()
+
+
+def git_tree(folder: Path) -> bytes:
+    """Git tree ID for the fixture's directories and regular, non-executable files."""
+    entries = []
+    for path in sorted(folder.iterdir(), key=lambda p: p.name + ("/" if p.is_dir() else "")):
+        if path.is_dir():
+            mode, oid = "40000", git_tree(path)
+        else:
+            mode, oid = "100644", git_object("blob", path.read_bytes())
+        entries.append(f"{mode} {path.name}\0".encode() + oid)
+    return git_object("tree", b"".join(entries))
+
+
+def scaled_sources(library):
+    repos = list(PACKS)
+    return {name: (None if i % 4 == 3 else repos[i % 3]) for i, name in enumerate(library[36:])}
+
+
+def write_lock(home: Path, now: datetime, library: list[str]) -> None:
     skills = {}
+    sources = scaled_sources(library)
     for repo, names in PACKS.items():
-        for name in [*names, *([REMOVED_FROM_PACK] if repo == UPDATED_PACK else [])]:
+        scaled = [name for name, source in sources.items() if source == repo]
+        for name in [*names, *scaled, *([REMOVED_FROM_PACK] if repo == UPDATED_PACK else [])]:
+            lib = home / ".agents/skills"
+            folder = lib / ".trash" / name if name == REMOVED_FROM_PACK else lib / name
             updated = now - timedelta(days=1 if repo == UPDATED_PACK else 40)
             skills[name] = {
                 "source": repo,
                 "sourceType": "github",
                 "sourceUrl": f"https://github.com/{repo}.git",
                 "skillPath": f"skills/{name}/SKILL.md",
-                "skillFolderHash": hashlib.sha1(f"{repo}/{name}/{updated.date()}".encode()).hexdigest(),
+                "skillFolderHash": git_tree(folder).hex(),
                 "installedAt": iso(now - timedelta(days=90)),
                 "updatedAt": iso(updated),
             }
@@ -346,7 +371,6 @@ def write_lock(home: Path, now: datetime) -> None:
 
 def write_overlay(home: Path, task: str, now: datetime) -> dict:
     lib = home / ".agents" / "skills"
-    write_lock(home, now)
     for name in PACKS[UPDATED_PACK]:
         old = (lib / name / "SKILL.md").read_text()
         for _agent, folder, skill, current in AGENT_COPIES:
@@ -829,16 +853,11 @@ def scale_plan(size: int, seed: int):
 
 
 def scale_overlay(home: Path, task: str, library: list[str], truth: dict) -> None:
-    lock_path = home / ".agents/.skill-lock.json"
-    lock = json.loads(lock_path.read_text())
-    repos = list(PACKS)
-    for i, name in enumerate(library[36:]):
-        if i % 4 == 3:
+    for name, repo in scaled_sources(library).items():
+        if repo is None:
             if task == "share":
                 truth["s2"].append(name)
             continue
-        repo = repos[i % 3]
-        lock["skills"][name] = {**lock["skills"][PACKS[repo][0]], "skillPath": f"skills/{name}/SKILL.md"}
         if task == "share":
             truth["s1"][repo] += 1
         lib = home / ".agents/skills" / name
@@ -855,7 +874,6 @@ def scale_overlay(home: Path, task: str, library: list[str], truth: dict) -> Non
         else:
             link = home / ".pi/agent/skills" / name
             link.symlink_to(Path("../../../.agents/skills") / name)
-    lock_path.write_text(json.dumps(lock, indent=2) + "\n")
 
 
 def date_agent_copies(home: Path, now: datetime) -> None:
@@ -870,18 +888,19 @@ def date_agent_copies(home: Path, now: datetime) -> None:
             os.utime(copy, (made, made))
 
 
+def remove_fixture(folder: Path) -> None:
+    """Remove a read-only benchmark tree without following its symlinks."""
+    if not folder.exists():
+        return
+    for root, _dirs, _files in os.walk(folder, followlinks=False):
+        os.chmod(root, 0o700)
+    shutil.rmtree(folder)
+
+
 def build(out: Path, now: datetime, task: str = "usage", size: int = 36, seed: int = SEED) -> dict:
     rng = random.Random(seed)
     home = out / "home"
-    if out.exists():
-        for root, dirs, files in os.walk(out):
-            for name in dirs + files:
-                p = Path(root) / name
-                if not p.is_symlink():
-                    p.chmod(p.stat().st_mode | 0o200)
-        import shutil
-
-        shutil.rmtree(out)
+    remove_fixture(out)
     home.mkdir(parents=True)
     clock = Clock(now, rng)
     uses = plan_uses(rng)
@@ -912,6 +931,7 @@ def build(out: Path, now: datetime, task: str = "usage", size: int = 36, seed: i
             link = home / ".pi/agent/skills/commit-message"
             link.unlink()
             link.symlink_to("../../../.agents/skills/commit-message")
+        write_lock(home, now, library)
     (home / SKILL_STUDIO_STATE).mkdir()
     for path, t in mtimes:
         os.utime(path, (t.timestamp(), t.timestamp()))

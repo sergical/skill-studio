@@ -34,7 +34,7 @@ class SpendLimitTest(unittest.TestCase):
             args = argparse.Namespace(
                 matrix=matrix, runs=None, harness=None, method=None, task=None, model=None,
                 out=Path(temp) / "runs.jsonl", size=fixture.DEFAULT_SIZE, seed=fixture.SEED,
-                jobs=1, max_spend=1.0, retry_errors=False, dry_run=False,
+                jobs=1, max_spend=1.0, retry_errors=False, dry_run=False, workdir=Path(temp),
             )
             with patch.object(bench, "run_once", paid_run), patch.object(bench, "load_prices", return_value={}):
                 bench.cmd_run(args)

@@ -14,12 +14,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import shutil
+import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -34,8 +37,11 @@ from harnesses import ADAPTERS, Run, sandboxed
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parents[1]
 RESULTS = BENCH / "results"
-RAW = RESULTS / "runs.jsonl"
+BOXED_MATRIX = BENCH / "matrix-boxed.json"
+BOXED_SIZE = 200
+BOXED_SEED = 20261129
 PRICES = RESULTS / "prices.json"
+PROMPTS = BENCH / "prompts"
 SUMMARY = RESULTS / "results.json"
 MARKETING = REPO / "packages" / "marketing" / "src" / "data" / "agent-benchmark.json"
 # A fresh HOME is not a sandbox: an agent can still read the real home by full path.
@@ -273,6 +279,7 @@ def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
     argv, env = command(run)
     if args.sandbox:
         argv = sandboxed(argv, run)
+    load_before = os.getloadavg()
     t0 = time.monotonic()
     error = None
     try:
@@ -285,11 +292,14 @@ def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
         stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         error = f"timeout {TIMEOUT_S}s"
     duration = time.monotonic() - t0
+    load_after = os.getloadavg()
     (root / "stdout.jsonl").write_text(stdout)
     (root / "stderr.txt").write_text(stderr)
 
     parsed = parse(parse_stream(stdout))
     error = parsed.get("error") or error
+    if not error and not parsed["turns"]:
+        error = "harness reported no completed model turn"
     if parsed["cost_usd"] is None:
         parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
     answer = extract_answer(parsed["answer"])
@@ -299,11 +309,15 @@ def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
     record = {
         "id": run_id, "task": task, "harness": cell["harness"], "model": cell["model"], "label": cell.get("label", cell["model"]),
         "method": cell["method"], "rep": rep, "size": args.size, "seed": args.seed, "started": started.isoformat(timespec="seconds"),
+        "binary_sha256": args.binary_sha256, "build_id": args.build_id, "sandboxed": args.sandbox,
+        "load_before": load_before, "load_after": load_after,
         "duration_s": round(duration, 1), "cost_usd": parsed["cost_usd"], "cost_source": parsed["cost_source"],
         "tokens": parsed["tokens"], "tool_calls": parsed["tool_calls"], "turns": parsed["turns"],
         "fixture_intact": intact, "error": error, "answer": answer, "score": score(task, answer, truth),
         "truth": {k: truth[k] for k in (*QUESTIONS[task], "fixture_version")},
     }
+    if args.prompts.resolve() != PROMPTS.resolve():
+        record["custom_prompts"] = True
     with WRITE_LOCK:
         with args.out.open("a") as f:
             f.write(json.dumps(record) + "\n")
@@ -338,7 +352,12 @@ def cmd_run(args) -> None:
     matrix = json.loads(args.matrix.read_text())
     cells = expand(matrix, args)
     runs = args.runs or matrix.get("runs", 3)
-    done = {r["id"] for r in load_jsonl(args.out) if same_experiment(r, args) and (not r.get("error") or not args.retry_errors)}
+    attempts = [r for r in load_jsonl(args.out) if same_experiment(r, args)]
+    done = {r["id"] for r in attempts if scored(r) or not args.retry_errors}
+    if any(r.get("binary_sha256") != args.binary_sha256 or r.get("sandboxed") != args.sandbox
+           or bool(r.get("custom_prompts")) != (args.prompts.resolve() != PROMPTS.resolve())
+           for r in attempts):
+        raise SystemExit("Output contains a different binary or sandbox or prompt set. Start a fresh results file.")
     prices = load_prices()
     queues: dict[str, list[tuple[dict, int]]] = defaultdict(list)
     for rep in range(1, runs + 1):
@@ -352,9 +371,13 @@ def cmd_run(args) -> None:
             for cell, rep in q:
                 print(f"  {cell['task']} {harness} {cell['model']} {cell['method']} #{rep}")
         return
+    if args.workdir is None:
+        args.workdir = Path(tempfile.mkdtemp(prefix="skill-studio-bench-", dir="/tmp"))
+    args.workdir = args.workdir.resolve()
+    print(f"Run logs: {args.workdir}", flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    args.spent = 0.0
+    args.spent = sum(r["cost_usd"] or 0 for r in attempts)
     slots = threading.Semaphore(args.jobs)
 
     def drain(queue):
@@ -367,6 +390,11 @@ def cmd_run(args) -> None:
                     run_once(cell, rep, args, prices)
                 except Exception as exc:  # one broken run must not stop the matrix
                     print(f"{cell['harness']} {cell['model']} {cell['method']} #{rep}: crashed: {exc}", file=sys.stderr, flush=True)
+                finally:
+                    root = args.workdir / run_id_for(cell, rep, args.size, args.seed)
+                    fixture.remove_fixture(root / "fixture")
+                    for folder in ("cwd", "rt", "bin"):
+                        shutil.rmtree(root / folder, ignore_errors=True)
 
     with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
         list(pool.map(drain, queues.values()))
@@ -443,6 +471,11 @@ def cmd_report(args) -> None:
     matrix = json.loads(args.matrix.read_text())
     no_filter = argparse.Namespace(task=None, harness=None, method=None, model=None)
     expected = {run_id_for(c, rep, args.size, args.seed) for c in expand(matrix, no_filter) for rep in range(1, matrix.get("runs", 3) + 1)}
+    records = [r for r in records if r["id"] in expected]
+    attempts = [r for r in attempts if r["id"] in expected]
+    identities = {(r.get("binary_sha256"), r.get("sandboxed")) for r in attempts}
+    if len(identities) > 1:
+        raise SystemExit("The runs used different binaries or sandboxes.")
     missing = sorted(expected - {r["id"] for r in records if scored(r)})
     if missing and not args.partial:
         raise SystemExit(f"{len(missing)} runs have no scored result, for example {missing[0]}. Run them, or pass --partial.")
@@ -466,7 +499,9 @@ def cmd_report(args) -> None:
             "overall": {method: method_summary(rs) for method, rs in sorted(by_method.items())},
         }
     summary = {
-        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated": max((r["started"] for r in records), default=None),
+        "build_id": records[0].get("build_id") if records else None,
+        "seed": args.seed,
         "fixture_version": records[0]["truth"]["fixture_version"] if records else None,
         "size": args.size,
         "total_runs": len(records),
@@ -474,11 +509,17 @@ def cmd_report(args) -> None:
         "tasks": tasks,
         "cells": rows,
     }
-    SUMMARY.write_text(json.dumps(summary, indent=1) + "\n")
-    public_tasks = {task: {k: v for k, v in t.items() if k != "truth"} for task, t in tasks.items()}
-    MARKETING.parent.mkdir(parents=True, exist_ok=True)
-    MARKETING.write_text(json.dumps({**{k: summary[k] for k in ("generated", "fixture_version", "size", "total_runs", "total_cost_usd")}, "tasks": public_tasks, "cells": rows}, indent=1) + "\n")
-    print(f"{len(records)} runs, ${summary['total_cost_usd']} -> {SUMMARY.relative_to(REPO)} and {MARKETING.relative_to(REPO)}")
+    publish = (not missing and not args.partial and matrix == json.loads(BOXED_MATRIX.read_text())
+               and (args.size, args.seed) == (BOXED_SIZE, BOXED_SEED)
+               and all(r.get("sandboxed") is True and r.get("binary_sha256") and not r.get("custom_prompts") for r in records))
+    summary_path = SUMMARY if publish else args.out.with_suffix(".summary.json")
+    summary_path.write_text(json.dumps(summary, indent=1) + "\n")
+    if publish:
+        public_tasks = {task: {k: v for k, v in t.items() if k != "truth"} for task, t in tasks.items()}
+        public = {**summary, "tasks": public_tasks}
+        MARKETING.write_text(json.dumps(public, indent=1) + "\n")
+    print(f"{len(records)} runs, ${summary['total_cost_usd']} -> {summary_path}"
+          + (f" and {MARKETING.relative_to(REPO)}" if publish else ""))
     for row in rows:
         c, d, k = row["correct"], row["duration_s"], row["cost_usd"]
         print(f"  {row['task']:6} {row['harness']:8} {row['label']:14} {row['method']:4} correct {c and c['median']}/{row['questions']}  {d and d['median']}s  ${k and k['median']}  agree {row['agreement']}")
@@ -488,37 +529,41 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="run the matrix; skips runs already in the results file")
-    run.add_argument("--matrix", type=Path, default=BENCH / "matrix.json")
+    run.add_argument("--matrix", type=Path, default=BOXED_MATRIX)
     run.add_argument("--runs", type=int, help="runs per cell (default: the matrix value)")
     run.add_argument("--harness", action="append")
     run.add_argument("--method", action="append")
     run.add_argument("--task", action="append", choices=fixture.TASKS)
     run.add_argument("--model", action="append")
-    run.add_argument("--workdir", type=Path, default=Path("/tmp/skill-studio-bench"))
-    run.add_argument("--skill-studio", type=Path, default=REPO / "target" / "debug" / "skill-studio")
-    run.add_argument("--prompts", type=Path, default=BENCH / "prompts", help="folder with the task and method prompts")
+    run.add_argument("--workdir", type=Path, help="private run and diagnostics folder (default: a fresh directory under /tmp)")
+    run.add_argument("--skill-studio", type=Path, default=REPO / "target" / "release" / "skill-studio")
+    run.add_argument("--prompts", type=Path, default=PROMPTS, help="folder with the task and method prompts")
     run.add_argument("--retry-errors", action="store_true", help="run again the runs that ended in an error")
     run.add_argument("--dry-run", action="store_true")
-    run.add_argument("--size", type=int, default=fixture.DEFAULT_SIZE, help="skills in the fixture library (default: the published 36)")
-    run.add_argument("--seed", type=int, default=fixture.SEED, help="fixture seed (default: the published one)")
+    run.add_argument("--size", type=int, default=BOXED_SIZE, help="skills in the fixture library")
+    run.add_argument("--seed", type=int, default=BOXED_SEED, help="fixture seed")
     run.add_argument("--jobs", type=int, default=2, help="agents running at once")
-    run.add_argument("--max-spend", type=float, help="stop starting runs once this command has spent this many dollars")
+    run.add_argument("--max-spend", type=float, default=30, help="stop scheduling new trials at this experiment’s total model cost (USD)")
     run.add_argument("--no-sandbox", dest="sandbox", action="store_false", help="run the agents without the macOS sandbox")
     report = sub.add_parser("report", help="aggregate the results file")
     sub.add_parser("prices", help="refresh the cached OpenRouter prices")
-    report.add_argument("--matrix", type=Path, default=BENCH / "matrix.json")
+    report.add_argument("--matrix", type=Path, default=BOXED_MATRIX)
     report.add_argument("--partial", action="store_true", help="write the report even if some runs have no scored result")
-    report.add_argument("--size", type=int, default=fixture.DEFAULT_SIZE, help="report only the runs at this fixture size")
-    report.add_argument("--seed", type=int, default=fixture.SEED, help="report only the runs with this fixture seed")
+    report.add_argument("--size", type=int, default=BOXED_SIZE, help="report only the runs at this fixture size")
+    report.add_argument("--seed", type=int, default=BOXED_SEED, help="report only the runs with this fixture seed")
     for p in (run, report):
-        p.add_argument("--out", type=Path, default=RAW)
+        p.add_argument("--out", type=Path, help="raw JSONL (default: a file for this source revision)")
     contract = sub.add_parser("contract", help="check one-call answers without a model")
     contract.add_argument("--size", type=int, action="append")
+    contract.add_argument("--profile", choices=("debug", "release"), default="debug")
     contract.add_argument("--seed", type=int, default=fixture.SEED)
     contract.add_argument("--check", action="store_true")
     contract.add_argument("--update-baseline", action="store_true")
     contract.add_argument("--json-out", type=Path, default=RESULTS / "contracts.json")
     args = parser.parse_args()
+    if args.cmd in ("run", "report") and args.out is None:
+        revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=REPO, text=True).strip()
+        args.out = RESULTS / f"runs-boxed-{revision}.jsonl"
     if args.cmd == "contract":
         import answer_contracts
 
@@ -526,7 +571,9 @@ def main() -> None:
     if args.cmd == "run":
         args.skill_studio = args.skill_studio.resolve()
         if not args.skill_studio.exists():
-            raise SystemExit(f"{args.skill_studio} missing. Build it: cargo build --workspace --all-features")
+            raise SystemExit(f"{args.skill_studio} missing. Build it: cargo build --workspace --all-features --release --bin skill-studio")
+        args.binary_sha256 = hashlib.sha256(args.skill_studio.read_bytes()).hexdigest()
+        args.build_id = subprocess.check_output([str(args.skill_studio), "--perf-build-id"], text=True).strip()
         cmd_run(args)
     elif args.cmd == "report":
         cmd_report(args)
