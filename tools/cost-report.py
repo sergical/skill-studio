@@ -35,20 +35,25 @@ def load(path):
 
 
 def flow_rises(now, before):
-    """(fixed, pct, line) for each flow metric that rose. fixed is True for a
-    metric that does not vary between runs."""
+    """(fixed, pct, line, pickable) for each flow metric that rose. fixed is
+    True for a metric that does not vary between runs. The whole MCP answer
+    is listed but not picked when its step has model bytes: the pick follows
+    what the model reads."""
     rises = []
-    for metric, value in now["deterministic"].items():
+    det = now["deterministic"]
+    for metric, value in det.items():
         was = before["deterministic"].get(metric)
         if was is not None and value > was:
             pct = (value - was) / was * 100 if was else 100.0
-            rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)"))
+            step = metric.rsplit(".", 1)[0]
+            pickable = not (metric.endswith(".answer_bytes") and f"{step}.model_bytes" in det)
+            rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)", pickable))
     for step, timing in now["timings"].items():
         was = before["timings"].get(step)
         if was and was["median_ms"] and timing["median_ms"] > was["median_ms"]:
             pct = (timing["median_ms"] - was["median_ms"]) / was["median_ms"] * 100
             rises.append((False, pct, f"`{step}` median {was['median_ms']:,.0f} → "
-                                      f"{timing['median_ms']:,.0f} ms ({pct:+.0f}%)"))
+                                      f"{timing['median_ms']:,.0f} ms ({pct:+.0f}%)", True))
     return rises
 
 
@@ -66,7 +71,7 @@ def ui_rises(now, before):
         if old and ms > old:
             pct = (ms - old) / old * 100
             rises.append((False, pct, f"desktop `{name}` ({browser}) median {old:,.0f} → "
-                                      f"{ms:,.0f} ms ({pct:+.0f}%)"))
+                                      f"{ms:,.0f} ms ({pct:+.0f}%)", True))
     return rises
 
 
@@ -100,7 +105,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     if ui and ui_before:
         rises += ui_rises(ui, ui_before)
     rises.sort(key=lambda r: (r[0], r[1]), reverse=True)
-    picks = [r for r in rises if r[0] or r[1] > NOISE_PCT]
+    picks = [r for r in rises if r[3] and (r[0] or r[1] > NOISE_PCT)]
     first = not (flows_before or ui_before)
 
     if picks:
@@ -134,7 +139,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             lines += [f"Compared with {flows_run or ui_run}.", ""]
         if rises:
             lines += [f"- {text}{'' if fixed or pct > NOISE_PCT else ' (within timing noise)'}"
-                      for fixed, pct, text in rises] + [""]
+                      for fixed, pct, text, _ in rises] + [""]
         else:
             lines += ["Nothing rose.", ""]
 

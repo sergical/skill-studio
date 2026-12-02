@@ -51,6 +51,15 @@ class WeeklyPick(unittest.TestCase):
         text = cost_report.report(now, None, None, None)
         self.assertIn("Make `mcp.library` cheaper: the model reads 1,000 bytes", text)
 
+    def test_a_rise_in_the_whole_response_alone_is_listed_but_not_the_pick(self):
+        before = flows()
+        before["deterministic"] |= {"mcp.fix.model_bytes": 900}
+        now = flows()
+        now["deterministic"] |= {"mcp.fix.model_bytes": 900, "mcp.fix.answer_bytes": 2100}
+        text = cost_report.report(now, before, None, None)
+        self.assertIn("`mcp.fix.answer_bytes` 1,900 → 2,100", text)
+        self.assertNotIn("Bring back down", text)
+
     def test_tool_definitions_bigger_than_every_answer_are_the_pick(self):
         now = flows()
         now["deterministic"] |= {"mcp.connect.tools": 39, "mcp.connect.tools_list_bytes": 65000,
