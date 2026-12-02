@@ -37,9 +37,9 @@ Seconds run from the first word appearing until the caption or its scene begins 
 | App, CLI and MCP      | For you and your agents.                          |     2.5 | For you and your agents.                       |     2.7 |      2.5 |
 | Four broken skills    | Home names the 4 broken skills.                   |     2.3 | Home names the 4 broken skills.                |     2.8 |      2.8 |
 | Relink action         | Relink one.                                       |     1.4 | Relink one.                                    |     1.9 |      1.6 |
-| Relink result         | Fixed. The link works again.                      |     1.7 | Fixed. release-notes loads again.              |     2.1 |      2.2 |
+| Relink result         | Fixed. The link works again.                      |     1.7 | Fixed. release-notes loads again.              |     2.2 |      2.2 |
 | Pack source           | 79 came from that one npx command.                |     3.3 | 79 came from that one npx command.             |     3.3 |      3.1 |
-| Removal result        | Remove the pack: 79 skills gone.                  |     2.1 | 79 skills gone.                                |     2.6 |      1.9 |
+| Removal result        | Remove the pack: 79 skills gone.                  |     2.2 | 79 skills gone.                                |     2.6 |      1.9 |
 | Park selection        | 317 more, unused for 30 days. Park them.          |     3.4 | 317 more, unused for 30 days. Park them.       |     3.9 |      3.4 |
 | Park result           | Parked. Undo brings them back.                    |     2.1 | Hidden from agents. Undo any time.             |     2.6 |      2.8 |
 | Listing before        | Before: 165 of 427 described.                     |     1.8 | Claude Code saw 165 of 427 descriptions.       |     3.8 |      3.6 |

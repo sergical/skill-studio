@@ -29,8 +29,9 @@ it, Home shows a fourth warning and the park leaves one name-only skill ("79 of
 80"), neither of which any scene shows.
 
 Pacing: each caption holds about 1 s plus 0.3 s a word, longer for a number.
-v8 is 53.8 s; the music is the v7 track with groove bars 4 to 7 played twice
-(`CREDITS.md`), so the final hit still lands on the URL.
+The v8 picture runs 3,227 frames at 60 fps (53.8 s). The master and share MP4s
+run 53.9 s including the audio tail. The v7 track repeats groove bars 4 to 7
+([audio credits](./CREDITS.md)) so the final hit lands on the URL.
 
 The app scenes are one capture session (`node scripts/capture-launch.mjs`), in
 the order a user would work: fix a broken link, remove the npx pack, park what
