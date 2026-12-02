@@ -740,10 +740,13 @@ fn a_relative_agent_link_follows_its_recreated_shared_skill() {
     let shared = home.join(".agents/skills");
     let folder = shared.join("shared-skill");
     let file = folder.join("SKILL.md");
-    std::fs::create_dir_all(&claude).unwrap();
+    let dotfiles_root = home.join("dotfiles/config/claude-skills");
+    std::fs::create_dir_all(&dotfiles_root).unwrap();
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&dotfiles_root, &claude).unwrap();
     std::fs::create_dir_all(&shared).unwrap();
     std::os::unix::fs::symlink(
-        "../../.agents/skills/shared-skill",
+        "../../../.agents/skills/shared-skill",
         claude.join("shared-skill"),
     )
     .unwrap();

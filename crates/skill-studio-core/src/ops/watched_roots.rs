@@ -45,8 +45,14 @@ pub(super) fn physical_path(fs: &dyn ScopeFs, path: &Path) -> PathBuf {
 pub(super) fn remember_links(fs: &dyn ScopeFs, links: &mut BTreeSet<PathBuf>, path: &Path) {
     let mut current = path.to_owned();
     while let Ok(target) = fs.read_link(&current) {
-        let parent = current.parent().unwrap_or(Path::new(""));
-        let immediate = crate::fsops::join_lexical(parent, &target);
+        // Relative targets start in the directory that physically contains
+        // the link, even when the entire agent root is a dotfiles symlink.
+        let immediate = if target.is_absolute() {
+            target
+        } else {
+            let parent = current.parent().unwrap_or(Path::new(""));
+            crate::fsops::join_lexical(&physical_path(fs, parent), &target)
+        };
         if !links.insert(immediate.clone()) {
             break;
         }
