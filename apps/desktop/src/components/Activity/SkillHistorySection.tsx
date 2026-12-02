@@ -92,6 +92,8 @@ function iconForKind(kind: string, className: string) {
 /** What a restore's confirm dialog names as "what will be put back" - the inverse of the event's own kind. */
 function restoreDescription(event: SkillEvent): string {
   const skillPart = event.skill ? `${event.skill}` : (event.harness ?? "this item");
+  if (event.kind === "install" && event.method === "unfork")
+    return `Restore the editable fork of ${skillPart}`;
   switch (event.kind) {
     case "unlink_harness":
       return `Restore ${skillPart}'s link for ${event.harness ?? "its agent"}`;

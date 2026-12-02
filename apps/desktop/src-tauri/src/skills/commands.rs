@@ -26,26 +26,6 @@ use skill_studio_core::ops::{self, Operation};
 use skill_studio_core::ports::OpContext;
 use tauri::{Emitter, Manager};
 
-/// The `npx -y @sentry/dotagents add <source> --name <name> [--ref <ref>]`
-/// argv - the plain (non-re-pinning) shape of what `dotagents_update_args`
-/// builds for a named entry, reused by `skill_fork::unfork_skill` to
-/// reinstall a fork from its recorded origin.
-pub(crate) fn dotagents_add_args(source: &str, name: &str, r#ref: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "-y".to_string(),
-        "@sentry/dotagents".to_string(),
-        "add".to_string(),
-        source.to_string(),
-        "--name".to_string(),
-        name.to_string(),
-    ];
-    if let Some(r#ref) = r#ref {
-        args.push("--ref".to_string());
-        args.push(r#ref.to_string());
-    }
-    args
-}
-
 /// Search for skills on skills.sh
 #[tauri::command]
 pub async fn search_skills(

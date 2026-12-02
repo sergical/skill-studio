@@ -273,6 +273,9 @@ export function installMockTauri(
 
   /** `item` with `inverse` applied: what the event wrote goes, what it took away comes back. */
   function applyInverse(item: InstalledSkill, inverse: EventInverse): InstalledSkill {
+    if (inverse.skill.source_kind === "fork" && item.source_kind !== "fork") {
+      item = { ...item, source_kind: "fork", fork: inverse.skill.fork };
+    }
     const deployments = [
       ...item.deployments.filter((d) => !inverse.written.has(d.id)),
       ...inverse.takenAway,
@@ -1033,8 +1036,25 @@ export function installMockTauri(
           return undefined;
         case "open_listing_setting":
         case "open_skill_path":
-        case "unfork_skill":
           return undefined;
+        case "unfork_skill": {
+          const target = z
+            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
+            .parse(payload.target);
+          const name = skillNameForTarget(target);
+          const prior = currentSnapshot.skills.find((skill) => skill.name === name);
+          if (!prior) throw new Error("The fork is missing");
+          const next: InstalledSkill = {
+            ...prior,
+            fork: null,
+            source_kind: prior.fork?.origin_tool === "dotagents" ? "dotagents" : "skills-sh",
+          };
+          const event = recordEvent("install", name, true);
+          event.method = "unfork";
+          rememberInverse(event.id, prior, next);
+          await updateSkill(name, () => next);
+          return undefined;
+        }
         case "app_version":
           return {
             version: "0.1.0",

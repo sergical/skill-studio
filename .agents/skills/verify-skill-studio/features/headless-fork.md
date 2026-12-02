@@ -26,3 +26,11 @@ upstream. Use **Pull latest**, `skill-studio fork pull NAME`, or MCP
 `pull_upstream`. Check the conflict paths, both edits in the text file, and
 the new guide. Undo the returned event and confirm the local edit and previous
 base are back. Run with both skills.sh and dotagents.
+
+## Un-fork
+
+Choose **Un-fork** on a forked skill, run `skill-studio fork undo NAME`, or
+call MCP `unfork`. Check the installer manages the skill again at the declared
+source and ref. Undo the returned event. Check the fork is editable again,
+its edits and previous upstream folder are back, and the owner no longer
+selects it.
