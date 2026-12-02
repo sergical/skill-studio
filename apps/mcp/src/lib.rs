@@ -1574,8 +1574,7 @@ impl ServerHandler for SkillStudioServer {
         let name = self
             .tool_router
             .get(&request.name)
-            .map(|tool| tool.name.as_ref())
-            .unwrap_or("unknown");
+            .map_or("unknown", |tool| tool.name.as_ref());
         let call = self
             .tool_router
             .call(rmcp::handler::server::tool::ToolCallContext::new(
