@@ -311,9 +311,9 @@ The saved upstream folder advances to the pulled commit, including when a file
 needs resolution. Activity Undo restores the local edits and the preceding
 upstream folder and commit. An already-current pull writes no event.
 
-"Un-fork" discards local edits and reinstalls the skill from its recorded
-origin (`declared_ref`, if any, for a dotagents fork), then drops the fork
-record and snapshot - the frontend confirms this destructively first.
+Un-fork reinstalls the skill through its original installer at its recorded
+source and ref. Activity Undo restores the editable copy, its saved upstream
+folder and the fork record. The CLI and MCP return the event ID.
 
 ## Lifecycle targets and safety
 
