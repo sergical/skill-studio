@@ -373,7 +373,7 @@ pub async fn get_skill_details(
         .map(urlencoding::decode)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| format!("Invalid skill id: {skill_id}"))?;
-    let parts: Vec<_> = parts.iter().map(|part| part.as_ref()).collect();
+    let parts: Vec<_> = parts.iter().map(AsRef::as_ref).collect();
     let url = skill_details_url(access, &parts)?;
     fetch_skill_details(access, url).await
 }
@@ -429,7 +429,7 @@ fn decoded_path(url: &reqwest::Url) -> Option<Vec<String>> {
         .map(|segment| {
             urlencoding::decode(segment)
                 .ok()
-                .map(|part| part.into_owned())
+                .map(std::borrow::Cow::into_owned)
         })
         .collect()
 }
