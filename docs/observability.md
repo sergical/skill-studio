@@ -23,6 +23,8 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 ## Alerts
 
+The [alert definitions](observability/launch-alerts.json) record the two workflows and five metric monitors read back from Sentry. Each key is the live ID. The four issue monitors attached to the first workflow are the projects’ built-in error monitors.
+
 - [New issue in the latest production release](https://sergtech.sentry.io/monitors/alerts/6439833/) applies to all four projects and emails the owning team.
 - [Production error spikes and slow scans](https://sergtech.sentry.io/monitors/alerts/6439843/) emails the same team. Each project has its own error monitor, initially over 10 errors in five minutes and recovering at five. The native scan monitor alerts when p95 exceeds 2,000 ms in 30 minutes and recovers below 1,500 ms. These are launch thresholds and can be adjusted against production traffic.
 
