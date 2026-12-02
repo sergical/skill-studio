@@ -1781,9 +1781,10 @@ pub fn spawn_update_check_loop(app: AppHandle) {
         std::thread::sleep(INITIAL_DELAY);
         loop {
             let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
-            if let Err(e) = skill_refresh::in_background_span("check_skill_updates_now", || {
-                check_now(&app, &state, &refresh_state)
-            }) {
+            if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
+                "check_skill_updates_now",
+                || check_now(&app, &state, &refresh_state),
+            ) {
                 eprintln!("skill update check: check failed: {e}");
             }
             std::thread::sleep(UPDATE_CHECK_INTERVAL);

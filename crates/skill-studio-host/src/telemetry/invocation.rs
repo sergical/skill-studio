@@ -6,18 +6,35 @@ use std::time::Instant;
 use super::{outcome_tags, send_timing, CommandSpan, Hub, Surface, TraceParent, Trigger, PROCESS};
 use sentry::{metrics, protocol::Unit};
 
+/// A timed CLI command, MCP tool call or child process from an opted-in surface.
 pub struct Invocation {
     started: Instant,
+    /// Enter this span while running synchronous work on behalf of the invocation.
     pub span: CommandSpan,
     surface: Surface,
 }
 
 impl Invocation {
+    /// Start a user action under the current trace if this process has consent.
     pub fn start() -> Option<Self> {
-        Self::with_parent(CommandSpan::current())
+        Self::with_parent(Trigger::User, CommandSpan::current())
     }
 
-    fn with_parent(parent: Option<CommandSpan>) -> Option<Self> {
+    /// Time an automatic check. Missing tools, offline calls and expired sign-ins
+    /// contribute to its failure rate without creating a new issue.
+    pub fn background_check<T, E>(
+        name: &'static str,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let Some(timing) = Self::with_parent(Trigger::Background, None) else {
+            return work();
+        };
+        let result = timing.span.enter(work);
+        timing.finish("background.check", name, result.is_ok());
+        result
+    }
+
+    fn with_parent(trigger: Trigger, parent: Option<CommandSpan>) -> Option<Self> {
         let (surface, consent) = PROCESS.get()?;
         if !consent.enabled() {
             return None;
@@ -29,7 +46,7 @@ impl Invocation {
         });
         Some(Self {
             started: Instant::now(),
-            span: CommandSpan::start(Trigger::User, parent),
+            span: CommandSpan::start(trigger, parent),
             surface: *surface,
         })
     }
@@ -40,6 +57,7 @@ impl Invocation {
         poll_fn(|cx| self.span.enter(|| future.as_mut().poll(cx))).await
     }
 
+    /// Report elapsed time and outcome for a registered operation and name.
     pub fn finish(&self, op: &'static str, name: &str, ok: bool) {
         let Some(client) = Hub::current().client() else {
             return;
@@ -71,6 +89,7 @@ impl Invocation {
         send_timing(&client, name, op, self.span, elapsed, tags, None);
     }
 
+    /// Report the byte count of a complete MCP tool result.
     pub fn answer_bytes(&self, tool: &str, bytes: u64) {
         self.span.enter(|| {
             metrics::distribution("skill_studio.mcp.answer_bytes", bytes as f64)
@@ -85,10 +104,12 @@ impl Invocation {
 /// Dropping on any early return records a failed spawn, wait, timeout or nonzero exit.
 pub struct ProcessTiming {
     timing: Option<(Invocation, &'static str)>,
+    /// Set after a successful exit. Every earlier return counts as a failure.
     pub succeeded: bool,
 }
 
 impl ProcessTiming {
+    /// Time a supported executable, keeping only its fixed tool or package label.
     pub fn start(program: &Path, args: &[String]) -> Self {
         Self::with_parent(program, args, None)
     }
@@ -121,7 +142,7 @@ impl ProcessTiming {
         };
         Self {
             timing: label.and_then(|name| {
-                let mut invocation = Invocation::with_parent(parent)?;
+                let mut invocation = Invocation::with_parent(Trigger::User, parent)?;
                 // Only an enclosing operation can decide to sample a child process.
                 invocation.span.sampled &= parent.is_some();
                 Some((invocation, name))
