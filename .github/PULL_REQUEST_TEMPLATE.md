@@ -8,6 +8,12 @@
      Behavior: the call path or command output before and after, as short
      pseudo-code or a small diagram. Do not list files or checks; GitHub shows them. -->
 
+## Cost
+
+<!-- For a change to a user flow: the before and after numbers that the
+     "Cost" checklist in AGENTS.md (Testing) asks for, and why any of them
+     went up. Delete this section only when no user flow changed. -->
+
 ## Proof
 
 <!-- The command you ran and the part of its real output that shows the change works. -->

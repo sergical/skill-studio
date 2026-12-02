@@ -233,6 +233,26 @@ removed; do not list individual source files here.
   prove a change against the real `npx skills` and real files, use the
   `verify-skill-studio` skill (`.agents/skills/verify-skill-studio/`): a
   disposable home, a local git pack, and saved evidence for each command.
+- Cost: a change to a user flow shows what that flow costs before and after
+  the change. This list is the one checklist; the PR template and the
+  `verify-skill-studio` skill point here.
+  - Measure each entry point the change reaches: CLI, MCP, desktop. A shared
+    core operation is measured through every one of them that calls it.
+  - Run the same script, fixture and starting state on the base build and on
+    the change, at least 5 runs each, and give the median.
+  - CLI and MCP: wall time, `npx` calls, journal events written, and answer
+    bytes, the token proxy (tokens ≈ bytes / 4). CLI answer bytes are the raw
+    stdout of `--json`. MCP answer bytes are the UTF-8 bytes of the whole
+    `tools/call` response line, newline excluded, taken before any parsing
+    (`verify-skill-studio`'s `mcp` command saves it as `.raw`).
+  - Desktop: time from the user's action to the result on the dev harness.
+  - Use the runners in [docs/perf/README.md](docs/perf/README.md). Where no
+    runner covers the flow yet, time it with a script on both builds under
+    the rules above and put the script in the PR. A new flow compares with
+    the way users reached the same result before, or says that its first
+    numbers are the baseline.
+  - A cost that goes up needs a reason in the PR. A cost that can go down
+    without losing what the user sees is a review finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
   between any two. When you change `restore_event_body`,
   `recover_interrupted`, `EventStore::restore` or a write of `reverted_by`,

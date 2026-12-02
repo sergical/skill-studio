@@ -15,14 +15,19 @@ import {
   agentIdFromDeploymentLabel,
   deploymentLabelFromAgentId,
   HARNESS_CATALOG,
+  INSTALL_HARNESSES,
   isProjectPattern,
+  isUnquotedColonYaml,
 } from "@skill-studio/lib";
 import type {
   AddSkillOperationEvent,
   AgentId,
+  AgentOffOutcome,
+  AgentOffRefusal,
   BackgroundStatus,
   Deployment,
   DiscoverySourceSetting,
+  FixSkillOutcome,
   HarnessesChoice,
   InstalledSkill,
   PastedSkillCheck,
@@ -30,6 +35,8 @@ import type {
   RemoveOutcome,
   SkillEvent,
   SkillSnapshot,
+  SplitCopy,
+  SplitOutcome,
   TrackedProjects,
 } from "@skill-studio/lib";
 import type { EditorChoices, EditorOption } from "@skill-studio/lib";
@@ -42,9 +49,11 @@ import {
   skill,
 } from "./skill-fixture";
 import { mockListingReport } from "./mock-listing";
+import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackChange, mockPackReport } from "./mock-packs";
+import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
 
 /** Mirrors the core's `split_target_root` with default `CODEX_HOME` and OpenCode config root. */
 function splitCopyPath(harness: string, skillName: string, projectPath: string | null): string {
@@ -60,6 +69,34 @@ function splitCopyPath(harness: string, skillName: string, projectPath: string |
           : ".pi/skills"
         : `.${harness.replace(/-code$|-build$/, "")}/skills`;
   return `${projectPath ?? HARNESS_HOME}/${root}/${skillName}`;
+}
+
+/** Mirrors `ops_agent_off::join_labels`: "Codex", "Codex and Claude Code", "A, B and C". */
+function joinLabels(labels: string[]): string {
+  if (labels.length < 2) return labels.join("");
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
+/** Mirrors `frontmatter_repair::propose_colon_scalar_repair` for the case the fixture has: the one
+ * top-level `name` or `description` whose plain value holds `: `. A description becomes a block
+ * scalar, a name is quoted. `null` when no single such line exists. */
+function quoteColonScalar(content: string): string | null {
+  const lines = content.split("\n");
+  const end = lines.indexOf("---", 1);
+  if (lines[0] !== "---" || end === -1) return null;
+  const candidates = lines.slice(1, end).flatMap((line, offset) => {
+    const match = /^(name|description): (.*)$/.exec(line);
+    const value = match?.[2] ?? "";
+    const plain = !/^['"|>[{]/.test(value) && !value.endsWith(":") && !value.includes(" #");
+    return match && value.includes(": ") && plain
+      ? [{ index: offset + 1, key: match[1], value }]
+      : [];
+  });
+  if (candidates.length !== 1) return null;
+  const [{ index, key, value }] = candidates;
+  lines[index] =
+    key === "description" ? `description: |-\n  ${value}` : `name: '${value.replace(/'/g, "''")}'`;
+  return lines.join("\n");
 }
 
 /** One native confirm (`ask`) the app showed, and the answer the harness gave it. */
@@ -84,6 +121,8 @@ interface HarnessControl {
   answerNextAsk(answer: boolean): void;
   /** Replaces a SKILL.md on "disk", like an edit made outside the app. */
   writeSkillMd(path: string, content: string): void;
+  /** The SKILL.md on "disk" at `path`, as the app reads it. */
+  readSkillMd(path: string): string;
   /** Holds every later answer `ms` long, like `?latency=<ms>`, without slowing the app's start. */
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
@@ -191,10 +230,60 @@ export function installMockTauri(
 ): HarnessControl {
   let currentSnapshot = initial;
   let configuredTokens: string | null = null;
-  // Mirrors the event store: newest first, as `list_skill_events` returns it. A remove keeps the
-  // skill it took out, so restoring that event puts the same skill back.
+  // Mirrors the event store: newest first, as `list_skill_events` returns it. An event Activity
+  // can undo keeps its own inverse, as the core's journal does: the copies it wrote, the copies
+  // it took away, and each SKILL.md it wrote with the text that was there before. Restoring it
+  // reverses those and leaves later changes to the skill alone.
   const events: SkillEvent[] = [];
-  const removedByEvent = new Map<string, InstalledSkill>();
+  interface EventInverse {
+    /** The skill as it was, put back whole when the event removed it. */
+    skill: InstalledSkill;
+    written: Set<string>;
+    takenAway: Deployment[];
+    /** Each SKILL.md the event wrote or moved, with its text before and right after. */
+    files: Map<string, { before: string | undefined; after: string | undefined }>;
+  }
+  const inverses = new Map<string, EventInverse>();
+
+  /** Records how to undo the event that turned `before` into `after` (`null`: removed). */
+  function rememberInverse(
+    eventId: string,
+    before: InstalledSkill,
+    after: InstalledSkill | null,
+    files = new Map<string, string | undefined>(),
+  ): void {
+    const kept = new Set(after?.deployments);
+    const was = new Set(before.deployments);
+    inverses.set(eventId, {
+      skill: before,
+      written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
+      takenAway: before.deployments.filter((d) => !kept.has(d)),
+      files: new Map(
+        [...files].map(([path, text]) => [
+          path,
+          { before: text, after: harnessSkillContent.get(path) },
+        ]),
+      ),
+    });
+  }
+
+  /** `item` with `inverse` applied: what the event wrote goes, what it took away comes back. */
+  function applyInverse(item: InstalledSkill, inverse: EventInverse): InstalledSkill {
+    const deployments = [
+      ...item.deployments.filter((d) => !inverse.written.has(d.id)),
+      ...inverse.takenAway,
+    ];
+    const allParked = deployments.every((d) => d.scope === "parked");
+    return {
+      ...item,
+      deployments,
+      spec_violations: [...new Set(deployments.flatMap((d) => d.spec_violations))],
+      description: inverse.skill.description,
+      has_spec: inverse.skill.has_spec,
+      parked: allParked,
+      parked_at: allParked ? item.parked_at : null,
+    };
+  }
   // What each parked folder was before it moved, keyed by the parked deployment's id, so unpark
   // puts back the same folder and the links that pointed at it.
   const parkedFrom = new Map<string, Deployment[]>();
@@ -220,9 +309,15 @@ export function installMockTauri(
   const mcpConnections = new Set<string>();
   // Mirrors the `harnesses` key of `~/.agents/skill-studio.json`: the welcome screen saves it,
   // and Settings' agent switches change it.
-  let harnessesChoice: HarnessesChoice | null = null;
   const detectedAgents = (): AgentId[] =>
     HARNESS_CATALOG.flatMap(({ id }) => (discoverySources.get(id) ? [id] : []));
+  // `?returning=1` starts as a returning user who kept every detected agent, so the app opens
+  // on Home without the first-run screen.
+  let harnessesChoice: HarnessesChoice | null = new URLSearchParams(location.search).has(
+    "returning",
+  )
+    ? { kept: detectedAgents(), search_project_folders: true, saved_at: new Date().toISOString() }
+    : null;
   const KNOWN_EDITOR_APPS: EditorOption[] = [
     { app_name: "Cursor", label: "Cursor" },
     { app_name: "Visual Studio Code", label: "Visual Studio Code" },
@@ -351,18 +446,24 @@ export function installMockTauri(
     await emit("skills://snapshot", currentSnapshot);
   }
 
-  function recordEvent(kind: string, skillName: string, restorable: boolean): SkillEvent {
+  function recordEvent(
+    kind: string,
+    skillName: string,
+    restorable: boolean,
+    harness: AgentId | null = null,
+  ): SkillEvent {
     const event: SkillEvent = {
       id: `evt:v1/harness/${events.length + 1}`,
       ts: new Date().toISOString(),
       kind,
       skill: skillName,
-      harness: null,
+      harness,
       scope: "global",
       project_path: null,
       status: "done",
       restorable,
-      force_restorable: false,
+      // As the desktop backend reports it for every kind the harness records.
+      force_restorable: restorable,
       reverted_by: null,
     };
     events.unshift(event);
@@ -392,6 +493,7 @@ export function installMockTauri(
         path: `${HARNESS_HOME}/.agents/skills-parked/${slot}/${item.name}`,
         parked_origin: { kind, scope: entry.scope, project_path: entry.project_path ?? null },
       });
+      moveSkillMd(entry.path, copy.path);
       parkedFrom.set(
         copy.id,
         item.deployments.filter(
@@ -416,17 +518,152 @@ export function installMockTauri(
       const named = targetIds.has(entry.id) || before?.some((each) => targetIds.has(each.id));
       if (!named) return [entry];
       parkedFrom.delete(entry.id);
-      return (
-        before ?? [
-          deployment({
-            agent: "shared",
-            scope: "global",
-            path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
-          }),
-        ]
-      );
+      const back = before ?? [
+        deployment({
+          agent: "shared",
+          scope: "global",
+          path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
+        }),
+      ];
+      const folder = back.find((each) => each.backing.kind !== "linked-to");
+      if (folder) moveSkillMd(entry.path, folder.path);
+      return back;
     });
     return { ...item, deployments, parked: false, parked_at: null };
+  }
+
+  /** Moves the SKILL.md the harness holds for the folder at `from` to the folder at `to`, as a
+   * folder move takes its files with it. */
+  function moveSkillMd(from: string, to: string): void {
+    const content = harnessSkillContent.get(`${from}/SKILL.md`);
+    if (content === undefined) return;
+    harnessSkillContent.delete(`${from}/SKILL.md`);
+    harnessSkillContent.set(`${to}/SKILL.md`, content);
+  }
+
+  function findCopy(deploymentId: string) {
+    for (const item of currentSnapshot.skills) {
+      const copy = item.deployments.find((d) => d.id === deploymentId);
+      if (copy) return { item, copy };
+    }
+    throw new Error(`harness: no deployment ${deploymentId}`);
+  }
+
+  /** Mirrors `ops_agent_off::readers`: in catalog order, each agent that reads the shared folder
+   * or links into it at `shared`'s scope, unless it has a real copy of its own there. */
+  function sharedReaders(item: InstalledSkill, shared: Deployment): AgentId[] {
+    const reachesByLink = (d: Deployment) => d.is_symlink || d.shared_via_whole_dir_link;
+    return INSTALL_HARNESSES.flatMap((row) => {
+      const own = item.deployments.filter(
+        (d) =>
+          d.scope === shared.scope &&
+          (d.project_path ?? null) === (shared.project_path ?? null) &&
+          !d.plugin &&
+          agentIdFromDeploymentLabel(d.agent) === row.id,
+      );
+      if (own.some((d) => !reachesByLink(d))) return [];
+      return row.readsSharedFolder || own.some(reachesByLink) ? [row.id] : [];
+    });
+  }
+
+  /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
+   * manages, an agent that does not read the shared folder, an agent that also reads another
+   * agent's folder the split would leave a copy in, and a parked copy from that agent already
+   * there. */
+  function turnOffRefusal(
+    item: InstalledSkill,
+    shared: Deployment,
+    agent: AgentId,
+  ): AgentOffRefusal | null {
+    const label = deploymentLabelFromAgentId(agent);
+    if (shared.owner_kind === "dotagents") {
+      return {
+        reason: `dotagents manages this skill, and \`dotagents install\` would undo a change for ${label} only. Use "Off everywhere" instead.`,
+        off_everywhere: true,
+      };
+    }
+    const readers = new Set(sharedReaders(item, shared));
+    if (!readers.has(agent)) {
+      return {
+        reason: `${label} does not read the shared folder here, so there is nothing to turn off for it`,
+        off_everywhere: false,
+      };
+    }
+    const realCopyPaths = new Set(item.deployments.flatMap((d) => (d.is_symlink ? [] : [d.path])));
+    const alsoReads = (
+      HARNESS_CATALOG.find((row) => row.id === agent)?.readsFoldersOf ?? []
+    ).filter(
+      (other) =>
+        readers.has(other) ||
+        realCopyPaths.has(splitCopyPath(other, item.name, shared.project_path ?? null)),
+    );
+    if (alsoReads.length > 0) {
+      const folders = alsoReads.map(deploymentLabelFromAgentId);
+      return {
+        reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Use "Off everywhere" instead.`,
+        off_everywhere: true,
+      };
+    }
+    const alreadyParked = item.deployments.some(
+      (d) =>
+        d.parked_origin?.kind === agent &&
+        d.parked_origin.scope === shared.scope &&
+        (d.parked_origin.project_path ?? null) === (shared.project_path ?? null),
+    );
+    if (alreadyParked) {
+      return {
+        reason: `a parked copy of this skill from ${label} already exists; turn it on or delete it first`,
+        off_everywhere: false,
+      };
+    }
+    return null;
+  }
+
+  /** Mirrors the core's `split`: a real copy of the shared folder for each agent in `harnesses`,
+   * in the folder that agent reads, recorded as a Skill Studio copy; the shared folder moves to
+   * quarantine and every link to it goes. A folder already there that is not one of those links
+   * refuses the split. Returns each SKILL.md it wrote with the text that was there before. */
+  function splitShared(item: InstalledSkill, shared: Deployment, harnesses: string[]) {
+    const copies: SplitCopy[] = harnesses.map((harness) => ({
+      harness,
+      path: splitCopyPath(harness, item.name, shared.project_path ?? null),
+    }));
+    const links = item.deployments.filter(
+      (d) => d.backing.kind === "linked-to" && d.backing.deployment_id === shared.id,
+    );
+    const linkIds = new Set(links.map((d) => d.id));
+    const byPath = new Map(item.deployments.map((d) => [d.path, d]));
+    for (const copy of copies) {
+      const there = byPath.get(copy.path);
+      if (there && !linkIds.has(there.id)) {
+        throw new Error(
+          `${copy.path} already exists and is not a link to this Universal skill; move or remove it first`,
+        );
+      }
+    }
+    const kept = item.deployments.filter((d) => d.id !== shared.id && !linkIds.has(d.id));
+    const content = skillMdOnDisk(`${shared.path}/SKILL.md`);
+    const files = new Map<string, string | undefined>();
+    const written = copies.map((copy) => {
+      const path = `${copy.path}/SKILL.md`;
+      files.set(path, harnessSkillContent.get(path));
+      harnessSkillContent.set(path, content);
+      return deployment({
+        agent: deploymentLabelFromAgentId(copy.harness),
+        scope: shared.scope,
+        path: copy.path,
+        project_path: shared.project_path,
+        owner_kind: "copy",
+        content_hash: shared.content_hash,
+      });
+    });
+    return {
+      next: { ...item, deployments: [...kept, ...written] },
+      files,
+      copies,
+      removedLinks: links.map((d) => d.path),
+      quarantinePath: `${shared.path.slice(0, shared.path.lastIndexOf("/"))}/.skill-studio-quarantine/${item.name}-${events.length + 1}`,
+    };
   }
 
   /** The SKILL.md text the app reads at `path`: the harness's copy, else the fixture fallback. */
@@ -441,6 +678,7 @@ export function installMockTauri(
     deployment_id: z.string().nullish(),
     owner_id: z.string().nullish(),
   });
+  const agentIdSchema = z.enum(HARNESS_CATALOG.map((row) => row.id));
   const expectedFolders = z.array(z.object({ path: z.string(), tree_hash: z.string() }));
 
   /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
@@ -749,6 +987,8 @@ export function installMockTauri(
               used: false,
             })),
           };
+        case "check_requirements":
+          return mockRequirements(location.search);
         case "get_harnesses_choice":
           return harnessesChoice;
         case "set_harness_enabled": {
@@ -833,13 +1073,79 @@ export function installMockTauri(
           };
         case "apply_skill_frontmatter_repair":
           return undefined;
-        case "fix_skill":
-          return {
-            skill: z.string().parse(payload.skill ?? ""),
+        case "fix_skill": {
+          // Mirrors `ops::fix_skill`: it quotes an unquoted colon in a copy Skill Studio may
+          // write (a manual copy, a copy or a fork), one Activity event per file, then lists only
+          // what is still wrong: each spec violation left, and each link to a missing target.
+          const name = z.string().parse(payload.skill ?? "");
+          const item = currentSnapshot.skills.find((each) => each.name === name);
+          const outcome: FixSkillOutcome = {
+            skill: name,
             applied: [],
             unrepaired: [],
             conflicts: [],
           };
+          if (!item) return outcome;
+          const repairs: {
+            before: Deployment;
+            after: Deployment;
+            path: string;
+            previous: string | undefined;
+          }[] = [];
+          const deployments = item.deployments.map((copy) => {
+            const writable = ["manual", "copy", "fork"].includes(copy.owner_kind);
+            if (!writable || !copy.spec_violations.some(isUnquotedColonYaml)) return copy;
+            const path = `${copy.path}/SKILL.md`;
+            const repaired = quoteColonScalar(skillMdOnDisk(path));
+            if (repaired === null) return copy;
+            const after = {
+              ...copy,
+              spec_violations: copy.spec_violations.filter((v) => !isUnquotedColonYaml(v)),
+            };
+            repairs.push({ before: copy, after, path, previous: harnessSkillContent.get(path) });
+            harnessSkillContent.set(path, repaired);
+            return after;
+          });
+          if (repairs.length > 0) {
+            // The rescan after the write reads the header the parser could not read before.
+            const left = [...new Set(deployments.flatMap((d) => d.spec_violations))];
+            const next = {
+              ...item,
+              deployments,
+              spec_violations: left,
+              description: item.frontmatter_fields.description ?? item.description,
+              has_spec: left.length === 0,
+            };
+            for (const { before, after, path, previous } of repairs) {
+              const event = recordEvent("repair_skill_frontmatter", name, true);
+              rememberInverse(
+                event.id,
+                { ...item, deployments: [before] },
+                { ...next, deployments: [after] },
+                new Map([[path, previous]]),
+              );
+              outcome.applied.push({
+                kind: "frontmatter_repair",
+                deployment_id: before.id,
+                event_id: event.id,
+              });
+            }
+            await updateSkill(name, () => next);
+          }
+          for (const copy of deployments) {
+            for (const message of copy.spec_violations) {
+              outcome.unrepaired.push({ path: copy.path, message, kind: "frontmatter" });
+            }
+            if (copy.symlink_is_broken) {
+              outcome.unrepaired.push({
+                path: copy.path,
+                message: `${copy.path} links to a missing target`,
+                kind: "link",
+              });
+            }
+          }
+          return outcome;
+        }
         case "open_conflict_paths":
           return undefined;
 
@@ -1094,47 +1400,66 @@ export function installMockTauri(
         case "split_skill": {
           const { deployment_id } = z.object({ deployment_id: z.string() }).parse(payload.target);
           const harnesses = z.array(z.string()).parse(payload.harnesses);
-          const name = skillNameForTarget({ deployment_id });
-          const universal = currentSnapshot.skills
-            .flatMap((item) => item.deployments)
-            .find((d) => d.id === deployment_id);
-          if (!universal) throw new Error(`harness: no deployment ${deployment_id}`);
-          const copies = harnesses.map((harness) => ({
-            harness,
-            path: splitCopyPath(harness, name, universal.project_path ?? null),
-          }));
-          await updateSkill(name, (item) => {
-            const kept = item.deployments.filter(
-              (d) =>
-                d.id !== deployment_id &&
-                !(d.backing.kind === "linked-to" && d.backing.deployment_id === deployment_id),
-            );
-            const written = copies.map((copy) =>
-              deployment({
-                agent: deploymentLabelFromAgentId(copy.harness),
-                scope: universal.scope,
-                path: copy.path,
-                project_path: universal.project_path,
-              }),
-            );
-            return { ...item, deployments: [...kept, ...written] };
-          });
+          const { item, copy: shared } = findCopy(deployment_id);
+          const split = splitShared(item, shared, harnesses);
+          await updateSkill(item.name, () => split.next);
+          const event = recordEvent("split", item.name, true);
+          rememberInverse(event.id, item, split.next, split.files);
           return {
-            event_id: `harness-split-${name}`,
+            event_id: event.id,
             deployment_id,
-            skill: name,
-            copies,
-            removed_links: [],
-            quarantine_path: `${HARNESS_HOME}/.agents/skills/.skill-studio-quarantine/${name}`,
-            update_note:
-              "npx skills update only updates the Universal copy, so these copies no longer get its updates.",
-          };
+            skill: item.name,
+            copies: split.copies,
+            removed_links: split.removedLinks,
+            quarantine_path: split.quarantinePath,
+            update_note: SPLIT_UPDATE_NOTE,
+          } satisfies SplitOutcome;
         }
 
-        case "turn_off_check":
-          return { refusal: null, git_tracked: false, project: null };
-        case "turn_off_for_agent":
-          throw new Error("harness: turn_off_for_agent is not simulated");
+        case "turn_off_check": {
+          const { deployment_id } = lifecycleTarget.parse(payload.target);
+          const agent = agentIdSchema.parse(payload.agent);
+          const { item, copy: shared } = findCopy(deployment_id ?? "");
+          return {
+            refusal: turnOffRefusal(item, shared, agent),
+            git_tracked: false,
+            project: shared.project_path ?? null,
+          };
+        }
+        case "turn_off_for_agent": {
+          // Mirrors `ops_agent_off::turn_off_for_agent`: split the shared folder into one copy
+          // per agent that read it, then park `agent`'s copy. The split's row is the one Activity
+          // shows and undoes; the park adds a row of its own.
+          const { deployment_id } = lifecycleTarget.parse(payload.target);
+          const agent = agentIdSchema.parse(payload.agent);
+          const { item, copy: shared } = findCopy(deployment_id ?? "");
+          const refused = turnOffRefusal(item, shared, agent);
+          if (refused) throw new Error(refused.reason);
+          const split = splitShared(item, shared, sharedReaders(item, shared));
+          const agentCopy = split.next.deployments.find(
+            (d) => d.path === splitCopyPath(agent, item.name, shared.project_path ?? null),
+          );
+          if (!agentCopy) throw new Error(`harness: the split wrote no ${agent} copy`);
+          const next = parkCopies(split.next, new Set([agentCopy.id]));
+          const beforePark = new Set(split.next.deployments);
+          const parked = next.deployments.find((d) => !beforePark.has(d));
+          if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
+          await updateSkill(item.name, () => next);
+          // The core refuses when a parked copy is already there, so undo removes this one.
+          split.files.set(`${parked.path}/SKILL.md`, undefined);
+          const event = recordEvent("split", item.name, true, agent);
+          rememberInverse(event.id, item, next, split.files);
+          recordEvent("park", item.name, false, agent);
+          return {
+            event_id: event.id,
+            deployment_id: shared.id,
+            skill: item.name,
+            agent,
+            copies: split.copies,
+            parked_path: parked.path,
+            update_note: SPLIT_UPDATE_NOTE,
+          } satisfies AgentOffOutcome;
+        }
 
         case "restore_moved_deployment": {
           const { deployment_id, owner_id } = z
@@ -1226,7 +1551,7 @@ export function installMockTauri(
             skills: currentSnapshot.skills.filter((s) => s.name !== name),
           });
           const event = recordEvent("remove", name, true);
-          if (removed) removedByEvent.set(event.id, removed);
+          if (removed) rememberInverse(event.id, removed, null);
           return {
             event_id: event.id,
             deployment_id: deploymentId,
@@ -1563,14 +1888,36 @@ export function installMockTauri(
           const eventId = z.string().parse(payload.eventId);
           const event = events.find((each) => each.id === eventId);
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
-          const removed = removedByEvent.get(eventId);
-          await publish(
-            removed
-              ? { ...currentSnapshot, skills: [...currentSnapshot.skills, removed] }
-              : currentSnapshot,
-          );
+          const force = z.boolean().nullish().parse(payload.force) ?? false;
+          const inverse = inverses.get(eventId);
+          // As the core's restore: a file edited since the event is not overwritten without force.
+          for (const [path, { after }] of inverse?.files ?? []) {
+            if (!force && harnessSkillContent.get(path) !== after) {
+              throw new Error(
+                `${path}: the file changed since this event; pass force to restore anyway`,
+              );
+            }
+          }
+          for (const [path, { before }] of inverse?.files ?? []) {
+            if (before === undefined) harnessSkillContent.delete(path);
+            else harnessSkillContent.set(path, before);
+          }
+          if (inverse) {
+            const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
+            await publish({
+              ...currentSnapshot,
+              skills: isThere
+                ? currentSnapshot.skills.map((each) =>
+                    each.name === event.skill ? applyInverse(each, inverse) : each,
+                  )
+                : [...currentSnapshot.skills, inverse.skill],
+            });
+          } else {
+            await publish(currentSnapshot);
+          }
           const restore = recordEvent("restore", event.skill, false);
           event.restorable = false;
+          event.force_restorable = false;
           event.reverted_by = restore.id;
           return undefined;
         }
@@ -1638,6 +1985,7 @@ export function installMockTauri(
     answerNextAsk: (answer) => {
       askAnswers.push(answer);
     },
+    readSkillMd: (path) => skillMdOnDisk(path),
     writeSkillMd: (path, content) => {
       harnessSkillContent.set(path, content);
       editedOutsideApp.add(path);

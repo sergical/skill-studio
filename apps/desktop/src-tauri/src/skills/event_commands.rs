@@ -1204,6 +1204,75 @@ mod tests {
         }
     }
 
+    /// A desktop build from before the fix for issue 787 that died mid-Undo,
+    /// or a core Undo whose release failed, leaves the change marked undone
+    /// by an undo that was never recorded or that failed. The next core
+    /// write frees the mark, so the user can undo the change again.
+    #[test]
+    fn a_change_marked_undone_by_a_missing_or_failed_undo_can_be_undone_after_the_next_core_write()
+    {
+        for holder in ["missing", "failed"] {
+            let directory = tempfile::tempdir().unwrap();
+            let home = directory.path();
+            let (data_root, app_data) = (home.join("data"), home.join("app-data"));
+            let links = home.join(".codex/skills");
+            fs::create_dir_all(&links).unwrap();
+            let removed_link = links.join("broken-link");
+            symlink(home.join("missing"), &removed_link).unwrap();
+            let store = crate::open_event_store_at(&app_data, &data_root).unwrap();
+            skill_materialize::repair_remove_link(&store, &removed_link, "fixture", "codex")
+                .unwrap();
+            let event_id = store.list(1, None).unwrap()[0].id.clone();
+            let stranded = allocate_id();
+            if holder == "failed" {
+                store
+                    .record(
+                        &stranded,
+                        &EventDraft {
+                            kind: "restore".to_string(),
+                            skill: "fixture".to_string(),
+                            harness: Some("codex".to_string()),
+                            scope: Some("global".to_string()),
+                            project_path: None,
+                            payload: serde_json::json!({ "target_event": event_id }),
+                            inverse: None,
+                            backup_dir: None,
+                            restorable: false,
+                        },
+                    )
+                    .unwrap();
+                store.finish(&stranded, EventStatus::Failed).unwrap();
+            }
+            store.claim_event_restore(&event_id, &stranded).unwrap();
+
+            let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+                home,
+                &data_root,
+                Vec::new(),
+            )
+            .unwrap();
+            let ctx = skill_studio_core::ports::OpContext::uncancellable(
+                skill_studio_core::identity::CorrelationId("fixture".into()),
+            );
+            drop(skill_studio_core::ports::MutationSession::begin(&rt, &ctx).unwrap());
+
+            assert_eq!(
+                store.get(&event_id).unwrap().unwrap().reverted_by,
+                None,
+                "a change marked undone by a {holder} undo must be freed by the next core write"
+            );
+            let lease = WriteLease::for_data_root(&data_root)
+                .try_acquire(home)
+                .unwrap();
+            let restore = store.restore(&lease, home, &event_id, false).unwrap();
+            assert!(fs::symlink_metadata(&removed_link).unwrap().is_symlink());
+            assert_eq!(
+                store.get(&event_id).unwrap().unwrap().reverted_by,
+                Some(restore)
+            );
+        }
+    }
+
     #[test]
     fn event_dto_keeps_non_restorable_backend_policy() {
         let temp = tempfile::tempdir().unwrap();

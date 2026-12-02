@@ -605,6 +605,11 @@
             "integer",
             "null"
           ]
+        },
+        "skip_requirements": {
+          "default": false,
+          "description": "Leave out `requirements`, which runs tools and reaches npm and\nGitHub. The desktop's startup pass sets it: the first-run screen\nchecks requirements on its own.",
+          "type": "boolean"
         }
       },
       "type": "object"

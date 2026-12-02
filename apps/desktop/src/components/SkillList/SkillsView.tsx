@@ -35,6 +35,8 @@ interface SkillsViewProps extends FirstScanStateProps {
  * the store's `skillListFilter`/`showCoverage`, so opening a skill and
  * coming back never loses them.
  */
+
+const SKILLS_SCOPE = "Skill folders on this Mac. Skills that MCP servers serve are not shown.";
 export function SkillsView({
   snapshot,
   onSelectSkill,
@@ -122,6 +124,7 @@ export function SkillsView({
   return (
     <PageShell
       title={title}
+      subtitle={SKILLS_SCOPE}
       toolbar={
         <SkillListFilterBar
           filter={filter}
