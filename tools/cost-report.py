@@ -97,6 +97,9 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     if first:
         lines += ["No earlier run to compare with: this run is the baseline.", ""]
     else:
+        # A run is cited only for results that both weeks have.
+        flows_run = flows_run if flows_before else None
+        ui_run = ui_run if ui and ui_before else None
         if flows_run and ui_run and flows_run != ui_run:
             lines += [f"CLI and MCP compared with {flows_run}; desktop compared with {ui_run}.", ""]
         elif flows_run or ui_run:

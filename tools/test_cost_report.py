@@ -32,6 +32,11 @@ class WeeklyPick(unittest.TestCase):
         self.assertIn("Make `mcp.fix` cheaper", text)
         self.assertIn("Compared with run 1.", text)
 
+    def test_a_week_without_desktop_results_cites_only_the_flow_run(self):
+        text = cost_report.report(flows(), flows(), None, {"browsers": {}}, "run 1", "run 2")
+        self.assertIn("Compared with run 1.", text)
+        self.assertNotIn("run 2", text)
+
     def test_a_bigger_answer_is_the_pick(self):
         bigger = flows()
         bigger["deterministic"]["cli.fix.answer_bytes"] = 660
