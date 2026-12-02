@@ -92,7 +92,10 @@ libc = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 ulid = "3.0.0"
 skill-studio-core = { path = "../../../crates/skill-studio-core" }
-skill-studio-host = { path = "../../../crates/skill-studio-host", features = ["telemetry"] }
+skill-studio-host = { path = "../../../crates/skill-studio-host", features = [
+  "served-skills",
+  "telemetry",
+] }
 schemars = { version = "1", features = ["chrono04"] }
 tempfile = "3"
 
