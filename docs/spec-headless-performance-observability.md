@@ -307,9 +307,7 @@ name and version to logs when available. Command and refresh logs and
 scan counts carry the native trace ID and span ID when a trace is sampled.
 Rust checks consent before recording the signals and the transport checks it again
 when a batch is sent. React SDK 11 supports logs and metrics, as does Rust
-SDK 0.49.5 with its `logs` and `metrics` features. The desktop uses the
-Rust seams for these signals so the WebView bridge accepts the existing
-error and timing items only. [Rust logs](https://docs.sentry.io/platforms/rust/logs/),
+SDK 0.49.5 with its `logs` and `metrics` features. The WebView bridge accepts errors, timings and fixed screen-open records. See the [launch signal inventory](observability.md) for the metrics and dashboard. [Rust logs](https://docs.sentry.io/platforms/rust/logs/),
 [Rust metrics](https://docs.sentry.io/platforms/rust/metrics/),
 [React logs](https://docs.sentry.io/platforms/javascript/guides/react/logs/),
 [React metrics](https://docs.sentry.io/platforms/javascript/guides/react/metrics/).
@@ -324,7 +322,7 @@ duration. The metrics and logs exclude URLs, queries, client headers and
 upstream error text. A staging Worker can set `SENTRY_ENVIRONMENT` to
 separate its events from the default production environment. The local Node proxy writes its structured terminal
 log. The marketing site uses its browser SDK for Web Vitals and errors,
-and already uploads its Vite source maps from Workers Builds.
+and uploads its Vite source maps when Workers Builds has the upload credential.
 [Cloudflare logs](https://docs.sentry.io/platforms/javascript/guides/cloudflare/logs/) ·
 [Cloudflare metrics](https://docs.sentry.io/platforms/javascript/guides/cloudflare/metrics/)
 

@@ -90,7 +90,14 @@ function devPrerender(): Plugin {
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 
 function sentrySourceMaps(): Plugin[] {
-  if (!sentryAuthToken) return [];
+  if (!sentryAuthToken) {
+    if (process.env.WORKERS_CI_BRANCH === "main") {
+      process.stderr.write(
+        "Skipping marketing source-map upload. Set SENTRY_AUTH_TOKEN in the production Workers Builds settings.\n",
+      );
+    }
+    return [];
+  }
   return sentryVitePlugin({
     org: "sergtech",
     project: "skill-studio-marketing",
