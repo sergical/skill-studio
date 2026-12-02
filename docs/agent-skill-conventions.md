@@ -416,8 +416,8 @@ problem).
 Verified on 2026-11-11 against Claude Code 2.1.319 and Codex CLI
 0.167.0, and on 2026-11-19 against Claude Code 2.1.327 and Codex CLI 0.170.0. `skill-studio doctor --json` and the MCP `doctor` tool return
 `listing_cost` for each harness and session scope. Project rows include global
-skills. Codex and Claude keep same-name skills from different files and remove
-duplicate file paths. Parked, hidden, disabled-plugin, and manual-only skills
+skills. Codex counts distinct files, including files with the same skill name.
+Claude Code lists each visible name once. Parked, hidden, disabled-plugin, and manual-only skills
 do not enter the count. Codex also rejects missing or blank descriptions.
 The five largest entries help the owner choose skills to park or make manual-only.
 
@@ -468,6 +468,9 @@ also apply. The skill directory loader removes duplicate real file paths.
 Disabled plugins do not supply skills. When an estimate uses a saved listing
 from a known project to account for bundled entries, it scans that project's
 skills as well. Entries supplied by the project stay in the project count.
+For an unconfigured project, the global estimate includes synced names and
+entries also observed in a home session. It reports how many other recorded
+names it could not assign to a scope.
 
 Codex's installed package identifies version 0.167.0. Its binary contains
 `SkillsConfig.max_context_tokens`, `SkillMetadataBudget`, and the bounded-list
