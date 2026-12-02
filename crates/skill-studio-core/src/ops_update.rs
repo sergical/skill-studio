@@ -258,6 +258,7 @@ fn other_declared_folders(
 /// A missing folder alone is not evidence of a split. Walk this skill's
 /// history back to the last change to this particular shared path.
 fn shared_folder_was_split(
+    fs: &dyn ScopeFs,
     session: &MutationSession,
     skill: SkillName,
     folder: &Path,
@@ -267,6 +268,9 @@ fn shared_folder_was_split(
         limit: 32,
         after: None,
     };
+    // The folder is absent, so compare its parent when the recorded home or
+    // project used another spelling (such as /tmp and /private/tmp on macOS).
+    let canonical_parent = folder.parent().and_then(|p| fs.canonicalize(p).ok());
     loop {
         let rows = session.store.list(&filter)?;
         for row in &rows {
@@ -278,7 +282,16 @@ fn shared_folder_was_split(
                 Some(EventKind::Install | EventKind::Update) => "destination",
                 _ => continue,
             };
-            if row.payload[field].as_str().map(Path::new) == Some(folder) {
+            let Some(recorded) = row.payload[field].as_str().map(Path::new) else {
+                continue;
+            };
+            let same_folder = recorded == folder
+                || (recorded.file_name() == folder.file_name()
+                    && recorded
+                        .parent()
+                        .and_then(|p| fs.canonicalize(p).ok())
+                        .is_some_and(|parent| Some(&parent) == canonical_parent.as_ref()));
+            if same_folder {
                 return Ok(row.kind() == Some(EventKind::Split));
             }
         }
@@ -1220,7 +1233,7 @@ fn prepare_update(
             let skill = SkillName(name.to_owned());
             if has_no_shared_copy(rt, &skill, &req.scope)
                 && (is_parked(rt, &skill, &req.scope)
-                    || shared_folder_was_split(session, skill, folder)?)
+                    || shared_folder_was_split(fs, session, skill, folder)?)
             {
                 plan.folders_to_keep_absent.push(folder.clone());
             }

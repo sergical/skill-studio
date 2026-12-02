@@ -2203,6 +2203,9 @@ const THREE_DECLARED_TOML: &str = "version = 1\n\n[[skills]]\nname = \"alpha\"\n
 #[test]
 fn dotagents_update_preserves_a_split_and_repairs_a_manually_deleted_sibling() {
     let home = tempfile::tempdir().unwrap();
+    let alias_dir = tempfile::tempdir().unwrap();
+    let alias = alias_dir.path().join("home");
+    std::os::unix::fs::symlink(home.path(), &alias).unwrap();
     for name in ["alpha", "beta", "gamma"] {
         seed_installed_skill(home.path(), name, "v1");
     }
@@ -2214,14 +2217,16 @@ fn dotagents_update_preserves_a_split_and_repairs_a_manually_deleted_sibling() {
         Arc::new(RealFs::new()),
         Some(Arc::new(spawner)),
     );
-    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut split_rt = runtime_with(&alias, Arc::new(RealFs::new()), None);
+    split_rt.ports.ids = rt.ports.ids.clone();
+    let inventory = ops::scan(&split_rt, &ctx(), &ScanRequest::default()).unwrap();
     let beta = inventory
         .skills
         .iter()
         .find(|s| s.name.0 == "beta")
         .unwrap();
     let split = ops::split(
-        &rt,
+        &split_rt,
         &ctx(),
         &skill_studio_core::dto::SplitRequest {
             deployment_id: beta.deployments[0].id.clone(),
