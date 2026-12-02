@@ -130,13 +130,8 @@ mod tests {
         )
         .expect("fix_skill");
 
-        // `derive_issues` also emits a `SpecViolation` issue for every
-        // `spec_violations` entry regardless of whether a `RepairableFrontmatter`
-        // issue repairs the same root cause, so the pre-repair YAML message
-        // still appears in `unrepaired` too - that duplication is
-        // pre-existing and out of scope here; what this test pins is that
-        // the repair itself lands (`applied`) and is on disk.
         assert_eq!(outcome.applied.len(), 1, "{outcome:?}");
+        assert!(outcome.unrepaired.is_empty(), "{outcome:?}");
         let repaired = std::fs::read_to_string(skills_dir.join("SKILL.md")).expect("read back");
         assert!(repaired.contains("description: |-"), "{repaired}");
     }

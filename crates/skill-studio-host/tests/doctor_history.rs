@@ -47,7 +47,7 @@ fn doctor_finds_a_real_sqlite_pending_event_without_reconciling_or_calling_the_j
     let report = ops::doctor(
         &rt,
         &OpContext::uncancellable(CorrelationId("doctor".into())),
-        &DoctorRequest {},
+        &DoctorRequest::default(),
     )
     .unwrap();
     assert!(
@@ -109,7 +109,7 @@ fn doctor_reads_delete_mode_history_without_changing_bytes_schema_or_mode_or_mig
         let report = ops::doctor(
             &rt,
             &OpContext::uncancellable(CorrelationId("read-only".into())),
-            &DoctorRequest {},
+            &DoctorRequest::default(),
         )
         .unwrap();
         assert_eq!(
@@ -151,7 +151,7 @@ fn doctor_pending_report_caps_examples_and_counts_all_or_returns_every_pending_e
     let report = ops::doctor(
         &rt,
         &OpContext::uncancellable(CorrelationId("doctor".into())),
-        &DoctorRequest {},
+        &DoctorRequest::default(),
     )
     .unwrap();
     let problems: Vec<_> = report
@@ -242,7 +242,7 @@ fn assert_doctor_retention_counts_copies_without_history(wal: bool) {
     let report = ops::doctor(
         &rt,
         &OpContext::uncancellable(CorrelationId("retention".into())),
-        &DoctorRequest {},
+        &DoctorRequest::default(),
     )
     .unwrap();
     assert!(
@@ -290,7 +290,7 @@ fn doctor_retention_reports_linked_metadata_without_external_grouping_or_reads_o
     let report = ops::doctor(
         &rt,
         &OpContext::uncancellable(CorrelationId("linked".into())),
-        &DoctorRequest {},
+        &DoctorRequest::default(),
     )
     .unwrap();
     assert_eq!(

@@ -8,7 +8,7 @@
   "steps": {
     "YouAskCoreToUndo": "You ask for Undo of a change the core wrote (Activity, `skill-studio restore`, or MCP `restore_event`).",
     "AnotherWriteStarts": "Another core write starts (park, install, update, remove) and begins its recovery pass.",
-    "RecoveryReleasesClaim": "Recovery looks for claims held by restore rows that are pending or interrupted, and releases each one it finds.",
+    "RecoveryReleasesClaim": "Recovery looks for claims that no finished restore holds (the restore row is missing, pending, interrupted or failed), and releases each one it finds.",
     "RecoveryMarksRowInterrupted": "Recovery marks a pending restore row interrupted.",
     "RecoveryDoneWithRows": "Recovery has no pending row left.",
     "CoreChecks": "The core reads the change and checks that it is not claimed and that its files did not change since.",

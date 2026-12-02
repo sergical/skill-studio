@@ -3031,6 +3031,11 @@ export interface UpdateAllItem {
  */
 export interface DoctorReport {
   /**
+   * What Skill Studio needs on this Mac (Node.js, Git, the GitHub CLI,
+   * network access), each with how to fix it. Empty for a fixture scope.
+   */
+  requirements: RequirementCheck[];
+  /**
    * Estimated skill listing cost per harness and session scope.
    */
   listing_cost: ListingCost[];
@@ -3045,6 +3050,35 @@ export interface DoctorReport {
    * so this does not add them in.
    */
   checked: number;
+}
+/**
+ * The answer for one requirement.
+ */
+export interface RequirementCheck {
+  /**
+   * Which requirement.
+   */
+  id: "node" | "git" | "github_cli" | "network";
+  /**
+   * Its name for a person.
+   */
+  label: string;
+  /**
+   * The features that need it.
+   */
+  needed_for: string;
+  /**
+   * Whether it is met.
+   */
+  state: "ready" | "missing" | "too_old" | "not_signed_in" | "unreachable" | "not_checked";
+  /**
+   * The version found, when the tool reports one.
+   */
+  version?: string | null;
+  /**
+   * One line that says how to fix it. `None` when it is met.
+   */
+  fix?: string | null;
 }
 /**
  * Listing cost for one harness in one session scope.

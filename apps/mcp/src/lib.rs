@@ -546,7 +546,7 @@ use skill_studio_host::NoGhLookup;
 #[tool_router]
 impl SkillStudioServer {
     #[tool(
-        description = "Raw file-level detail: ids, paths and deployments. Use library for per-skill answers about counts, uses, agents, modes, sources and copies; use scan when you need file-level detail or an id for a change.",
+        description = "Raw file-level detail: ids, paths and deployments. Use library for per-skill answers about counts, uses, agents, modes, sources and copies; use scan when you need file-level detail or an id for a change. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn scan(
@@ -567,7 +567,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "One call for library counts, uses per skill, agents, modes, sources and copies. Default: shared library, 30 days; all=true includes outside skills; top selects most used; unsupported modes are omitted.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count.",
+        description = "One call for library counts, uses per skill, agents, modes, sources and copies. Default: shared library, 30 days; all=true includes outside skills; top selects most used; unsupported modes are omitted.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn library(
@@ -902,7 +902,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "History detail by harness, project and trigger over the last 30 days: window use counts and the last use. Use library for a per-skill answer that also includes agents, modes, sources and copies.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count.",
+        description = "History detail by harness, project and trigger over the last 30 days: window use counts and the last use. Use library for a per-skill answer that also includes agents, modes, sources and copies.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn skill_usage(
@@ -934,24 +934,17 @@ impl SkillStudioServer {
                         message.as_str(),
                     )
                 })?;
-                filter
-                    .check_window(days, chrono::Utc::now())
-                    .map_err(|message| {
-                        CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
-                    })?;
+                let now = chrono::Utc::now();
+                let filter = filter.checked_window(days, now).map_err(|message| {
+                    CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
+                })?;
                 let inventory = ops::scan_for_usage(rt, ctx)?;
                 let mut usage = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
                 let usage = usage.get_or_insert_with(|| {
                     SkillUsage::load_read_only(scope::desktop_usage_cache().as_deref())
                 });
                 usage.set_codex_home(rt.scope.codex_home.clone());
-                Ok(usage.report_filtered(
-                    &rt.scope.home.canonical,
-                    &inventory,
-                    days,
-                    chrono::Utc::now(),
-                    filter,
-                ))
+                Ok(usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter))
             },
         )
         .await
@@ -1132,7 +1125,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Show which skills each harness lists for the model with a description, with a name only, truncated, omitted, or hidden. For Codex, `thresholds` gives the tier (all described, descriptions shortened, names only), the full and names-only costs, and how far the budget is from the next tier; `invocation_mismatch` flags skills Claude Code keeps manual-only that Codex still lists. Optional inputs predict a different Claude Code skillListingBudgetFraction, context window, or Codex skills.max_context_tokens, or compare with one Claude Code transcript or Codex rollout. This writes nothing.",
+        description = "Show which skills each harness lists for the model with a description, with a name only, truncated, omitted, or hidden. For Codex, `thresholds` gives the tier (all described, descriptions shortened, names only), the full and names-only costs, and how far the budget is from the next tier; `invocation_mismatch` flags skills Claude Code keeps manual-only that Codex still lists. Optional inputs predict a different Claude Code skillListingBudgetFraction, context window, or Codex skills.max_context_tokens, or compare with one Claude Code transcript or Codex rollout. This writes nothing. Estimated from skill folders on this computer and recorded sessions; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn listing(
@@ -1174,7 +1167,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Check skill state and model listing cost per harness. Reports near or over budget warnings and the five largest skills. This writes nothing.",
+        description = "Check skill state and model listing cost per harness. Reports near or over budget warnings and the five largest skills. This writes nothing. Estimated from skill folders on this computer and recorded sessions; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn doctor(

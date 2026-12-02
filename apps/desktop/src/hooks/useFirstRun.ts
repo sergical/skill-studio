@@ -7,8 +7,18 @@
 // ============================================================================
 
 import { useEffect, useEffectEvent, useState } from "react";
-import type { HarnessDetection, HarnessesChoice, HarnessReport } from "@skill-studio/lib";
-import { detectHarnesses, getHarnessesChoice, saveHarnessesChoice } from "../lib/skill-api";
+import type {
+  HarnessDetection,
+  HarnessesChoice,
+  HarnessReport,
+  RequirementCheck,
+} from "@skill-studio/lib";
+import {
+  checkRequirements,
+  detectHarnesses,
+  getHarnessesChoice,
+  saveHarnessesChoice,
+} from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
 
 import { setHarnessDetection } from "./useDetectedHarnesses";
@@ -243,4 +253,31 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     saving,
     continue: continueToApp,
   };
+}
+
+interface RequirementsState {
+  /** `null` while the check runs. */
+  checks: RequirementCheck[] | null;
+  /** Why the check itself failed; the screen still lets the user continue. */
+  error: string | null;
+}
+
+/** Checks once on mount what Skill Studio needs on this Mac. A missing
+ * requirement never blocks Continue. */
+export function useRequirements(): RequirementsState {
+  const [state, setState] = useState<RequirementsState>({ checks: null, error: null });
+  useEffect(() => {
+    let cancelled = false;
+    checkRequirements()
+      .then((checks) => {
+        if (!cancelled) setState({ checks, error: null });
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setState({ checks: null, error: invokeErrorMessage(cause) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return state;
 }

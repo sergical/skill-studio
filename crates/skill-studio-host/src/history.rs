@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_skill ON events(skill, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_reverted_by ON events(reverted_by)
+    WHERE reverted_by IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS backup_targets (
     event_id TEXT PRIMARY KEY,
@@ -1055,11 +1057,13 @@ impl HistoryStore for SqliteHistoryStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT r.id, t.id, t.kind FROM events r \
-                 JOIN events t ON t.reverted_by = r.id \
-                   AND t.id = json_extract(r.payload, '$.target_event') \
-                 WHERE r.kind = 'restore' AND r.status IN ('pending', 'interrupted') \
-                 ORDER BY r.rowid ASC",
+                // Reads `idx_events_reverted_by`, so it visits only marked
+                // rows. An `ORDER BY t.rowid` would make SQLite scan the
+                // whole table instead.
+                "SELECT t.reverted_by, t.id, t.kind FROM events t \
+                 LEFT JOIN events r ON r.id = t.reverted_by \
+                 WHERE t.reverted_by IS NOT NULL \
+                   AND (r.id IS NULL OR (r.kind = 'restore' AND r.status <> 'done'))",
             )
             .map_err(sql_err)?;
         let rows = stmt

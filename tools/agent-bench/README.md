@@ -90,10 +90,12 @@ python3 tools/agent-bench/bench.py contract --size 4000
 
 Each question gets one CLI call and one MCP tool call. The runner extracts an
 answer from that output and uses the existing scorer. A pass needs a correct
-answer and at most 2,048 output bytes. Most contracts start red. The table
+answer and at most 2,048 output bytes. The table
 shows missing answers, wrong counts and output over the limit. MCP bytes count
 the complete tool result, including text and structured content, without the
 JSON-RPC envelope or handshake. CLI bytes count stdout, including its newline.
+Both include the temporary home path, so the runner always makes it under
+`/tmp`: the same answer has the same byte count on macOS and Linux.
 
 The JSON report goes to `results/contracts.json`. Use `--json-out PATH` to
 change it. It records calls, byte counts, reasons and total run time, including
@@ -102,6 +104,8 @@ runner pins HOME, CODEX_HOME and agent data paths there, then deletes it.
 It does not read your skills or sessions.
 
 `--check` fails if a passing contract in `contracts/baseline.json` turns red.
+The `answer-contracts` job in `.github/workflows/rust.yml` runs it at sizes 40
+and 400 on every pull request.
 Expected red contracts do not fail the command. `--update-baseline` adds new
 passes and never removes an entry, so a regression stays red. To retire a
 contract, delete its line from `baseline.json` by hand in the same PR.
