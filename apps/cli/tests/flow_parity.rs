@@ -623,7 +623,7 @@ fn every_desktop_flow_has_named_executable_cli_and_mcp_coverage_or_an_explicit_g
 fn every_cli_command_and_mcp_tool_has_a_documented_flow() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    let help: BTreeMap<&str, serde::de::IgnoredAny> =
+    let help: BTreeMap<&str, String> =
         serde_json::from_str(include_str!("../../../.gate/snapshots/cli.snap")).unwrap();
     let mut commands: BTreeSet<_> = help.keys().copied().collect();
     commands.remove("<root>");
