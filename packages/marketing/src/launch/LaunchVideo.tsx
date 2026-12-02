@@ -125,12 +125,13 @@ function ProblemScene() {
   return (
     <AbsoluteFill>
       <SkillWall
-        // A slow push-in while the terminal and the broken rows are read, so no hold sits still.
+        // A slow push-in while each group of rows is read, so no hold sits still.
         cam={{
           ...cam,
           zoom:
             cam.zoom *
             mix(away, 1, 0.03) *
+            (1 + 0.03 * (1 - npx - spec) * ramp(frame, FORGOT + 24, NPX, (t) => t)) *
             (1 + 0.05 * npx * ramp(frame, NPX, SPEC, (t) => t)) *
             (1 + 0.04 * spec * ramp(frame, SPEC, G.drop, (t) => t)),
         }}
@@ -364,7 +365,7 @@ function RevealScene() {
         </Panel>
         <Panel at={panels + 16} label="MCP server" title="Your agent" width={460}>
           <PanelText at={panels + 28}>
-            <div style={{ color: color.text }}>› which skills are broken?</div>
+            <div style={{ color: color.text }}>› which links are broken?</div>
             <div>
               <span style={{ color: color.good }}>⏺ </span>skill-studio · diagnose
             </div>
@@ -441,10 +442,20 @@ const WARNING: Lift = {
   // The red line under the skill's description.
   rect: { x: 258, y: 168, w: 410, h: 24 },
   at: local(SCENE.fix, FIX_START)(6),
-  out: local(SCENE.fix, FIX_START)(9) - 4,
+  out: local(SCENE.fix, FIX_START)(8) - 4,
   scale: 2.2,
-  to: { x: 960, y: 330 },
+  to: { x: 960, y: 380 },
   tone: color.poor,
+};
+/** The row menu, held up long enough to read "Relink to the folder" before the click. */
+const MENU: Lift = {
+  shot: "launch-fix-menu",
+  rect: rectOf("launch-fix-menu", "menu"),
+  at: local(SCENE.fix, FIX_START)(8) + 5,
+  out: local(SCENE.fix, FIX_START)(10) + 4,
+  scale: 1.6,
+  tone: color.accent,
+  pad: 6,
 };
 
 function FixScene() {
@@ -461,23 +472,23 @@ function FixScene() {
       <AppStage
         dur={dur}
         enter={-240}
-        // The camera moves to where Locations will be as the row is clicked, and the skill page
-        // appears once it is there: the Agents rows above Locations, with Codex's estimated
-        // length, are never on screen.
+        // The camera cuts to Locations as the row is clicked: the Agents rows above Locations,
+        // with Codex's estimated length, are never on screen.
         stills={[
           { at: 0, shot: "launch-home" },
-          { at: b(6) - 2, shot: "launch-skill" },
-          { at: b(9) + 3, shot: "launch-fix-menu" },
+          { at: b(5) + 2, shot: "launch-skill" },
+          { at: b(8) + 3, shot: "launch-fix-menu" },
           { at: b(10) + 3, shot: "launch-fixed" },
         ]}
         cams={[
           { at: 0, x: 720, y: 450, zoom: 1 },
-          { at: b(5), x: 700, y: 640, zoom: 1.7 },
+          { at: b(5) + 2, x: 700, y: 640, zoom: 1.7, cut: true },
           { at: b(10) + 3, x: 700, y: fixedRow.y + 40, zoom: 1.7 },
         ]}
         lifts={[
           BROKEN_ROWS,
           WARNING,
+          MENU,
           {
             shot: "launch-fixed",
             // The project's Claude Code copy, now with no "Broken link".
@@ -490,19 +501,20 @@ function FixScene() {
         ]}
         overlay={(toScreen, camScale) => {
           const row = liftedPoint(frame, BROKEN_ROWS, toScreen, camScale, 350, 226);
+          const item = liftedPoint(frame, MENU, toScreen, camScale, relink.x, relink.y);
           return (
             <Cursor
               toScreen={toScreen}
               show={b(3)}
               hide={b(11)}
-              clicks={[b(5), b(9), b(10)]}
+              clicks={[b(5), b(8), b(10)]}
               stops={[
                 { at: b(3), x: 760, y: 600 },
                 { at: b(5), x: row.x, y: row.y, screen: true },
-                // Waits at a fixed point on screen while the camera moves.
+                // Rests at a fixed point on screen while the warning is read.
                 { at: b(6), x: 1250, y: 820, screen: true },
-                { at: b(9), x: more.x, y: more.y },
-                { at: b(10), x: relink.x, y: relink.y },
+                { at: b(8), x: more.x, y: more.y },
+                { at: b(10), x: item.x, y: item.y, screen: true },
               ]}
             />
           );
@@ -552,12 +564,12 @@ function SourcesScene() {
           { at: 0, shot: "launch-packs" },
           { at: b(4) + 4, shot: "launch-pack-remove-plan" },
           { at: b(7) + 3, shot: "launch-pack-removed" },
-          { at: b(9) + 6, shot: "launch-packs-after" },
+          { at: b(10) + 6, shot: "launch-packs-after" },
         ]}
         cams={[
           { at: 0, x: 833, y: 500, zoom: 1.2 },
           { at: b(4) + 4, x: 720, y: 440, zoom: 1.5 },
-          { at: b(9) + 6, x: 833, y: 420, zoom: 1.2 },
+          { at: b(10) + 6, x: 833, y: 420, zoom: 1.2 },
         ]}
         lifts={[
           PACK_ROW,
@@ -575,7 +587,7 @@ function SourcesScene() {
             shot: "launch-pack-removed",
             rect: rectOf("launch-pack-removed", "dialog-summary"),
             at: b(8) - 6,
-            out: b(9) + 2,
+            out: b(10) + 2,
             scale: 2.2,
             to: { x: 960, y: 560 },
             tone: color.good,
@@ -650,7 +662,6 @@ function ParkScene() {
   const first = center(rectOf("park-unused", "first-checkbox"));
   const last = center(rectOf("park-scrolled", "last-checkbox"));
   const park = center(rectOf("park-selected", `Park ${UNUSED}`));
-  const undo = center(rectOf("park-done", "Undo"));
   const unusedAt = center(UNUSED_COUNT.rect);
   const dur = at(SCENE.payoff) + HALF - PARK_START;
   return (
@@ -683,7 +694,6 @@ function ParkScene() {
             unusedAt.y,
           );
           const target = liftedPoint(frame, SELECTION, toScreen, camScale, park.x, park.y);
-          const undoAt = liftedPoint(frame, PARKED_TOAST, toScreen, camScale, undo.x, undo.y);
           return (
             <Cursor
               toScreen={toScreen}
@@ -696,7 +706,8 @@ function ParkScene() {
                 { at: b(3), x: first.x, y: first.y },
                 { at: b(5), x: last.x, y: last.y },
                 { at: b(8), x: target.x, y: target.y, screen: true },
-                { at: b(11), x: undoAt.x, y: undoAt.y, screen: true },
+                // Moves off the toast, so nothing looks like it clicks Undo.
+                { at: b(10), x: 700, y: 620, screen: true },
               ]}
             />
           );
@@ -706,7 +717,7 @@ function ParkScene() {
         end={dur - HALF}
         cues={[
           { at: 6, line: `~${UNUSED}~ more, unused for 30 days. *Park* them.` },
-          { at: b(8) + 8, line: "+Parked.+ _Undo_ _brings_ _them_ _back._" },
+          { at: b(8) + 8, line: "+Hidden+ +from+ +agents.+ _Undo_ _any_ _time._" },
         ]}
       />
     </AbsoluteFill>
@@ -750,8 +761,8 @@ function PayoffScene() {
       <Headline
         end={dur - HALF}
         cues={[
-          { at: 6, line: `Before: Claude Code described ~${DESCRIBED}~ of ${LISTED}.` },
-          { at: b(8) + 2, line: `Now: +${LISTED_AFTER}+ of +${LISTED_AFTER}.+` },
+          { at: 6, line: `Claude Code sees ~${DESCRIBED}~ of ${LISTED} descriptions.` },
+          { at: b(8) + 2, line: `Now it sees +all+ +${LISTED_AFTER}.+` },
         ]}
       />
     </AbsoluteFill>
@@ -787,7 +798,7 @@ function AgentsScene() {
         end={end}
         cues={[
           { at: 0, line: "Or ask your *agent* to clean up." },
-          { at: icons, line: "In _every_ _agent_ _you_ _use._" },
+          { at: icons, line: `In _any_ _of_ _these_ _${AGENTS.length}_ _agents._` },
         ]}
       />
       <div
@@ -933,7 +944,7 @@ const CUES: Cue[] = [
   { at: G.drop, sfx: "impact", volume: 0.6 },
   ...WHIPS.map((at) => ({ at: at - 12, sfx: "whoosh" as const, volume: 0.45 })),
   { at: fixAt(5), sfx: "click", volume: 0.8 },
-  { at: fixAt(9), sfx: "click", volume: 0.8 },
+  { at: fixAt(8), sfx: "click", volume: 0.8 },
   { at: fixAt(10), sfx: "click", volume: 0.8 },
   { at: fixAt(11), sfx: "chime", volume: 0.5 },
   { at: sourceAt(4), sfx: "click", volume: 0.8 },

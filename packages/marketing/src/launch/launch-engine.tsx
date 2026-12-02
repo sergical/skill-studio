@@ -93,13 +93,15 @@ export interface Cam {
   x: number;
   y: number;
   zoom: number;
+  /** Jump to this target instead of moving there. */
+  cut?: boolean;
 }
 
-/** Springs from each target to the next. Holds still between moves. */
+/** Springs from each target to the next, or jumps on a cut. Holds still between moves. */
 function camState(frame: number, cams: Cam[]) {
   let { x, y, zoom } = cams[0];
   for (const cam of cams.slice(1)) {
-    const t = settle(frame, cam.at, 110);
+    const t = cam.cut ? Number(frame >= cam.at) : settle(frame, cam.at, 110);
     x = mix(t, x, cam.x);
     y = mix(t, y, cam.y);
     zoom = mix(t, zoom, cam.zoom);
