@@ -222,7 +222,7 @@ export function HeroSurfaceShowcase({
     surface === "app"
       ? "Explore the app with an example skill library."
       : surface === "cli"
-        ? "Output recorded from the release CLI in an example home."
+        ? "Output recorded in an example home with a development build of the CLI."
         : "Selected fields from real tool calls in the same example home.";
 
   return (

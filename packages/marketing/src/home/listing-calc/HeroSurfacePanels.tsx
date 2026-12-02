@@ -1,6 +1,6 @@
 // ============================================================================
 // Skill Studio - Interactive CLI & MCP panels for the hero surface showcase
-// Recorded release CLI output and selected MCP result fields from a disposable home.
+// Recorded CLI output and selected MCP result fields from a disposable home.
 // ============================================================================
 import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
@@ -247,7 +247,10 @@ export function HeroMcpWindow() {
           <button
             type="button"
             {...stylex.props(styles.actionBtn)}
-            onClick={() => setShowNext(!showNext)}
+            onClick={() => {
+              setExpandedTool(null);
+              setShowNext(!showNext);
+            }}
           >
             {showNext ? "Replay example" : scenario.next.label}
           </button>
@@ -566,12 +569,15 @@ const styles = stylex.create({
     fontSize: siteType.note,
     fontWeight: 580,
     gap: 7,
-    minHeight: 36,
+    minHeight: 44,
     paddingInline: 13,
     touchAction: "manipulation",
     transition: `background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ${PRESS_EASE}`,
     [HOVER]: { ":hover": { backgroundColor: "oklch(0.72 0.16 293 / .28)" } },
-    ":active": { transform: "scale(.97)" },
+    ":active": {
+      backgroundColor: "oklch(0.72 0.16 293 / .32)",
+      transform: { default: "scale(.97)", [REDUCED]: "none" },
+    },
     ":focus-visible": { outline: "2px solid currentColor", outlineOffset: 2 },
   },
 });

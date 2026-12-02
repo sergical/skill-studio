@@ -141,11 +141,12 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       { text: "# write the install instructions", tone: "warn" },
       { text: "# “hey, which folder does Codex read again?”", tone: "err" },
     ],
-    fixVerb: "Preview acme/skills pack",
+    fixVerb: "Preview the example pack",
     solutionHeadline: "Share a pack that teammates can preview before installing.",
     solutionSummary:
       "Teammates can inspect the skills in a pack, select what they need and check for updates later.",
     solutionOutcome: "One pack to share",
-    command: "npx skill-studio@latest pack add acme/skills",
+    command:
+      "npx -y skill-studio@latest pack add sergical/skill-studio-fixtures --ref v1.0.0 --agent claude-code --dry-run",
   },
 ];

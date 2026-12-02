@@ -88,5 +88,9 @@ it.each(["dark", "light"] as const)(
     expect(ring.outlineColor).toBe(ring.color);
     await userEvent.keyboard("{Enter}");
     await expect.element(unpark).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Show unpark result" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(unpark).toHaveAttribute("aria-expanded", "false");
+    await expect.element(result).not.toBeInTheDocument();
   },
 );

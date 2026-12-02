@@ -245,8 +245,8 @@ function UpdatePreview({ initialUpdated = false }: { initialUpdated?: boolean })
   );
 }
 
-function SharePreview() {
-  const skills = ["writing-skills", "pr-review-checklist", "design-tokens-audit"] as const;
+function SharePreview({ command }: { command: string }) {
+  const skills = ["fixture-changelog", "fixture-greeting", "fixture-notes"] as const;
   const [selected, setSelected] = useState<ReadonlyArray<string>>(skills);
   const toggle = (name: string) =>
     setSelected((prev) =>
@@ -257,7 +257,7 @@ function SharePreview() {
       <div {...stylex.props(styles.head)}>
         <span {...stylex.props(styles.headTitle)}>
           <GitBranch size={13} aria-hidden="true" />
-          acme/skills · main
+          sergical/skill-studio-fixtures · v1.0.0
         </span>
         <span {...stylex.props(styles.headMeta, styles.num)}>
           {selected.length} of {skills.length} selected
@@ -282,24 +282,33 @@ function SharePreview() {
                   {on && <Check size={10} strokeWidth={3} aria-hidden="true" />}
                 </span>
                 <span {...stylex.props(styles.name)}>{skill}</span>
-                <span {...stylex.props(styles.tagMuted)}>All agents</span>
+                <span {...stylex.props(styles.tagMuted)}>Claude Code</span>
               </button>
             </li>
           );
         })}
       </ul>
+      {selected.length > 0 && (
+        <CopyCliButton
+          command={
+            selected.length === skills.length
+              ? command
+              : [command, ...selected.map((name) => `--skill ${name}`)].join(" ")
+          }
+        />
+      )}
     </div>
   );
 }
 
 export function LiveScenarioPreview({
-  id,
+  scenario,
   resolved = false,
 }: {
-  id: Scenario["id"];
+  scenario: Scenario;
   resolved?: boolean;
 }) {
-  switch (id) {
+  switch (scenario.id) {
     case "ignored":
       return <SkippedPreview initialFixed={resolved} />;
     case "unused":
@@ -309,7 +318,7 @@ export function LiveScenarioPreview({
     case "update":
       return <UpdatePreview initialUpdated={resolved} />;
     case "share":
-      return <SharePreview />;
+      return <SharePreview command={scenario.command} />;
   }
 }
 

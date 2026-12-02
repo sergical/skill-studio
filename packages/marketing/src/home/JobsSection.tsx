@@ -121,11 +121,11 @@ function StageViewContent({
       </div>
 
       <div data-anim="surface">
-        <LiveScenarioPreview id={scenario.id} resolved />
+        <LiveScenarioPreview scenario={scenario} resolved />
       </div>
 
       <div data-anim="foot" {...stylex.props(styles.solvedFoot)}>
-        <CopyCliButton command={scenario.command} />
+        {scenario.id !== "share" && <CopyCliButton command={scenario.command} />}
         <div {...stylex.props(styles.footerLinks)}>
           <a href="#download" {...stylex.props(homeSectionStyles.textLink, styles.ctaLink)}>
             Get the Mac app <span aria-hidden="true">→</span>
