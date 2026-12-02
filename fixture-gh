@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+case "$2" in
+  repos/getsentry/ss-probe/tarball/*) exec git -C "$FORK_PROOF/upstream" archive --prefix=fixture/ --format=tar.gz "${2##*/}" ;;
+  *) exit 1 ;;
+esac

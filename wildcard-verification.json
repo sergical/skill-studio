@@ -1,0 +1,42 @@
+[
+  {
+    "sample": 1,
+    "fork": 22089,
+    "unfork": 8455,
+    "sibling_refreshed": true,
+    "fork_edits_preserved": true,
+    "original_restored": true
+  },
+  {
+    "sample": 2,
+    "fork": 12654,
+    "unfork": 7214,
+    "sibling_refreshed": true,
+    "fork_edits_preserved": true,
+    "original_restored": true
+  },
+  {
+    "sample": 3,
+    "fork": 6795,
+    "unfork": 2277,
+    "sibling_refreshed": true,
+    "fork_edits_preserved": true,
+    "original_restored": true
+  },
+  {
+    "sample": 4,
+    "fork": 4414,
+    "unfork": 4383,
+    "sibling_refreshed": true,
+    "fork_edits_preserved": true,
+    "original_restored": true
+  },
+  {
+    "sample": 5,
+    "fork": 13464,
+    "unfork": 2961,
+    "sibling_refreshed": true,
+    "fork_edits_preserved": true,
+    "original_restored": true
+  }
+]
