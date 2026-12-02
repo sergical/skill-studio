@@ -691,6 +691,8 @@ fn a_watched_edit_lists_only_its_root_and_a_full_check_recovers_a_missed_change(
         .unwrap();
         file
     };
+    let parked_projects = home.join(".agents/skills-parked/projects");
+    std::fs::create_dir_all(&parked_projects).unwrap();
     write(&claude, "alpha", "first");
     write(&codex, "beta", "second");
     let fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
@@ -704,6 +706,7 @@ fn a_watched_edit_lists_only_its_root_and_a_full_check_recovers_a_missed_change(
         .unwrap();
     let directories = fs.read_dir_calls.lock().unwrap().clone();
     assert!(directories.contains(&claude));
+    assert!(!directories.contains(&parked_projects));
     assert!(
         !directories.iter().any(|p| p.starts_with(&codex)),
         "{directories:?}"
@@ -722,4 +725,47 @@ fn a_watched_edit_lists_only_its_root_and_a_full_check_recovers_a_missed_change(
         recovered.skills,
         scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
     );
+}
+
+#[test]
+fn a_relative_agent_link_follows_its_recreated_shared_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let claude = home.join(".claude/skills");
+    let shared = home.join(".agents/skills");
+    let folder = shared.join("shared-skill");
+    let file = folder.join("SKILL.md");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::os::unix::fs::symlink(
+        "../../.agents/skills/shared-skill",
+        claude.join("shared-skill"),
+    )
+    .unwrap();
+    let rt = memo_runtime(
+        &home,
+        &[],
+        Arc::new(CountingFs::wrap(Arc::new(RealFs::new()))),
+    );
+    let mut watched = skill_studio_core::ops::WatchedRoots::default();
+    watched.scan(&rt, &ctx(), None).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    for add in [true, false, true] {
+        if add {
+            std::fs::write(
+                &file,
+                "---\nname: shared-skill\ndescription: Shared skill\n---\n",
+            )
+            .unwrap();
+        } else {
+            std::fs::remove_file(&file).unwrap();
+        }
+        let refreshed = watched
+            .scan(&rt, &ctx(), Some(&BTreeSet::from([file.clone()])))
+            .unwrap();
+        assert_eq!(
+            refreshed.skills,
+            scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+        );
+    }
 }

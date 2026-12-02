@@ -730,9 +730,10 @@ fn scan_inventory(
     // out of read budget on a home with many projects still reaches every
     // home-scoped root before spending the budget on project roots. See
     // the module doc for the exact order.
-    let (global_targets, project_targets): (Vec<_>, Vec<_>) = scan_targets(rt)
-        .into_iter()
-        .partition(|target| matches!(target.scope, RootScope::Global));
+    let (global_targets, project_targets): (Vec<_>, Vec<_>) =
+        scan_targets(rt, cache.as_deref_mut())
+            .into_iter()
+            .partition(|target| matches!(target.scope, RootScope::Global));
     let (global_plugin_targets, project_plugin_targets): (Vec<_>, Vec<_>) = plugin_scan_targets(rt)
         .into_iter()
         .partition(|target| matches!(target.scope, RootScope::Global));
@@ -866,6 +867,7 @@ fn scan_inventory(
         completeness,
         resolved_paths,
         content_cache: _,
+        watched_links: _,
     } = accum;
 
     // Every root has been walked, so every canonical universal deployment
@@ -1195,6 +1197,7 @@ struct ScanAccum {
     /// and both listings resolve to the same canonical directory. Without
     /// this, the second listing would read the same `SKILL.md` again.
     content_cache: HashMap<PathBuf, CachedSkillRead>,
+    watched_links: Option<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl ScanAccum {
@@ -1210,6 +1213,7 @@ impl ScanAccum {
             // walked.
             resolved_paths: HashMap::new(),
             content_cache: HashMap::new(),
+            watched_links: None,
         }
     }
 }
@@ -1655,6 +1659,15 @@ fn process_entries(
             None
         };
 
+        // A directory without SKILL.md still depends on its link target: the
+        // next event there can turn it back into an installed skill.
+        if let (Some(links), Some(target)) = (&mut accum.watched_links, &link_target) {
+            links.insert(if unresolved_link {
+                watched_roots::physical_path(cx.fs, target)
+            } else {
+                target.clone()
+            });
+        }
         // A non-link entry's own canonicalized path, computed once and
         // reused below for `canonical_key`, `resolved_path`, and
         // `dto_resolved_path` instead of canonicalizing `skill_dir` again
@@ -2197,6 +2210,7 @@ fn truncated_skill_md_observation(
 /// [`RootRole::Universal`], and [`RootRole::Legacy`] roots, plus the parked
 /// root, which the catalog does not carry since it belongs to Skill Studio
 /// rather than to any one harness.
+#[derive(Clone)]
 struct ScanTarget {
     scope: RootScope,
     kind: RootKind,
@@ -2234,7 +2248,7 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
     roots
 }
 
-fn scan_targets(rt: &Runtime) -> Vec<ScanTarget> {
+fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
     let mut seen: HashSet<(RootScope, RootKind, PathBuf)> = HashSet::new();
     let mut targets = Vec::new();
     for facts in &rt.ports.catalog.facts {
@@ -2276,7 +2290,10 @@ fn scan_targets(rt: &Runtime) -> Vec<ScanTarget> {
             }
         }
     }
-    targets.extend(parked_scan_targets(rt));
+    match cache {
+        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
+        None => targets.extend(parked_scan_targets(rt)),
+    }
     targets
 }
 

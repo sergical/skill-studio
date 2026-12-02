@@ -813,7 +813,8 @@ fn rebuild_watched_snapshot_at(
     rebuild_snapshot_with(
         state,
         now,
-        || {
+        changed.is_none(),
+        |previous| {
             let (built, _) = build_snapshot_releasing(
                 home,
                 None,
@@ -827,6 +828,7 @@ fn rebuild_watched_snapshot_at(
                     projects,
                     roots: &mut roots,
                     changed,
+                    previous,
                 }),
                 || {},
             )?;
@@ -840,23 +842,35 @@ fn rebuild_watched_snapshot_at(
 fn rebuild_snapshot_with(
     state: &SkillRefreshState,
     now: DateTime<Utc>,
-    build: impl FnOnce() -> Result<SkillSnapshot, String>,
+    full: bool,
+    build: impl FnOnce(Option<&SkillSnapshot>) -> Result<SkillSnapshot, String>,
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<SkillSnapshot, String> {
-    let mut built = build()?;
     let previous = state
         .snapshot
         .read()
         .map_err(|error| format!("snapshot lock poisoned: {error}"))?
         .clone();
+    let mut built = build(previous.as_ref())?;
+    let mut reindex = full || previous.is_none();
     if let Some(previous) = previous {
         if built.scan_partial {
             built = merge_partial_scan_snapshot(built, &previous);
         }
+        reindex |= built
+            .skills
+            .iter()
+            .map(|s| &s.name)
+            .ne(previous.skills.iter().map(|s| &s.name));
         built.invocations = previous.invocations;
         built.heatmap = previous.heatmap;
     }
-    state.invocations_dirty.store(true, Ordering::SeqCst);
+    if reindex {
+        state.invocations_dirty.store(true, Ordering::SeqCst);
+    }
+    if !full && built.scan_partial {
+        state.mark_skills_dirty();
+    }
 
     let built = store_skill_snapshot(state, built)?;
     publish(&built)?;
@@ -1454,8 +1468,35 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     state.snapshot.read().ok().and_then(|guard| {
                         guard.as_ref().map(|s| KnownSkills::from_snapshot(&home, s))
                     });
+                // FSEvents can report a symlinked root using its physical spelling.
+                // Classify it under its harness root so ordinary skill files are recognized.
+                let aliases: Vec<_> = state
+                    .rebuild_lock
+                    .lock()
+                    .map(|roots| {
+                        roots
+                            .root_aliases()
+                            .map(|(physical, lexical)| (physical.to_owned(), lexical.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let paths = events
+                    .into_iter()
+                    .map(|event| {
+                        aliases
+                            .iter()
+                            .find_map(|(physical, lexical)| {
+                                event
+                                    .path
+                                    .strip_prefix(physical)
+                                    .ok()
+                                    .map(|rest| lexical.join(rest))
+                            })
+                            .unwrap_or(event.path)
+                    })
+                    .collect::<Vec<_>>();
                 let plan = plan_watch_batch(
-                    events.iter().map(|event| event.path.as_path()),
+                    paths.iter().map(PathBuf::as_path),
                     &home,
                     &claude_projects_dir,
                     &opencode_databases,
@@ -2690,6 +2731,7 @@ struct ManagedScan<'a> {
     projects: Vec<PathBuf>,
     roots: &'a mut WatchedRoots,
     changed: Option<&'a BTreeSet<PathBuf>>,
+    previous: Option<&'a SkillSnapshot>,
 }
 
 /// Drops `scan_lease` once the skill folders are read. An absent index leaves
@@ -2713,14 +2755,26 @@ fn build_snapshot_releasing(
         update_check_path,
     } = paths;
     let projects_start = Instant::now();
-    let (project_paths, watched) = match managed {
-        Some(scan) => (scan.projects, Some((scan.roots, scan.changed))),
-        None => (effective_project_paths(home)?, None),
+    let (project_paths, mut watched, previous) = match managed {
+        Some(scan) => (
+            scan.projects,
+            Some((scan.roots, scan.changed)),
+            scan.previous,
+        ),
+        None => (effective_project_paths(home)?, None, None),
     };
     let projects_ms = projects_start.elapsed().as_millis();
 
     let scan_start = Instant::now();
-    let core_result = core_scan_with_watcher(home, &project_paths, update_check_path, &[], watched);
+    let core_result = core_scan_with_watcher(
+        home,
+        &project_paths,
+        update_check_path,
+        &[],
+        watched
+            .as_mut()
+            .map(|(roots, paths)| (&mut **roots, *paths)),
+    );
     if let Some(error) = core_result.error {
         return Err(error);
     }
@@ -2753,6 +2807,19 @@ fn build_snapshot_releasing(
     let update_check = skill_update_check::summarize_current(&update_store, home, &project_paths);
 
     let current_owner_ids = snapshot_owner_ids(&skills);
+    let mut kept = Vec::new();
+    if let (Some((roots, Some(_))), Some(previous)) = (&watched, previous) {
+        let by_name: BTreeMap<_, _> = previous.skills.iter().map(|s| (&s.name, s)).collect();
+        skills.retain(|skill| {
+            if !roots.refreshed_names().contains(&skill.name) {
+                if let Some(old) = by_name.get(&skill.name) {
+                    kept.push((*old).clone());
+                    return false;
+                }
+            }
+            true
+        });
+    }
     let overlays_start = Instant::now();
     apply_skill_snapshot_overlays(
         home,
@@ -2762,6 +2829,10 @@ fn build_snapshot_releasing(
         &skill_plugin_update::read_plugin_versions_beside(update_check_path),
         &current_owner_ids,
     )?;
+    if !kept.is_empty() {
+        skills.append(&mut kept);
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     let overlays_ms = overlays_start.elapsed().as_millis();
 
     drop(scan_lease);
@@ -6937,7 +7008,8 @@ resolved_commit = "old"
             .map(describe_observation)
             .collect();
         let published =
-            rebuild_snapshot_with(&state, Utc::now(), || Ok(candidate), |_| Ok(())).unwrap();
+            rebuild_snapshot_with(&state, Utc::now(), false, |_| Ok(candidate), |_| Ok(()))
+                .unwrap();
         let names = |snapshot: &SkillSnapshot| {
             snapshot
                 .skills
@@ -6949,6 +7021,7 @@ resolved_commit = "old"
         assert!(!published.skills.is_empty());
         assert!(published.skills.len() >= before.skills.len());
         assert!(published.scan_partial);
+        assert!(state.is_skills_dirty());
         assert_eq!(
             names(state.snapshot.read().unwrap().as_ref().unwrap()),
             names(&published)
@@ -7029,7 +7102,8 @@ resolved_commit = "old"
             )
             .map(|(snapshot, _)| snapshot)
         };
-        let before = rebuild_snapshot_with(&state, Utc::now(), build, |_| Ok(())).unwrap();
+        let before =
+            rebuild_snapshot_with(&state, Utc::now(), true, |_| build(), |_| Ok(())).unwrap();
         assert!(!before.skills.is_empty());
         let broken = if registry {
             super::super::skill_fork_registry::fork_registry_path(&home)
@@ -7043,9 +7117,13 @@ resolved_commit = "old"
         let result = background.run(
             super::super::background_work::BackgroundWorker::Scan,
             || {
-                rebuild_snapshot_with(&state, Utc::now(), build, |_| {
-                    panic!("failed metadata reached publication")
-                })
+                rebuild_snapshot_with(
+                    &state,
+                    Utc::now(),
+                    true,
+                    |_| build(),
+                    |_| panic!("failed metadata reached publication"),
+                )
             },
             |status| events.lock().unwrap().push(status.clone()),
         );
@@ -7083,7 +7161,8 @@ resolved_commit = "old"
         let result = rebuild_snapshot_with(
             &state,
             Utc::now(),
-            || {
+            true,
+            |_| {
                 build_snapshot_releasing(
                     &missing_home,
                     None,

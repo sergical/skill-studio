@@ -21,10 +21,23 @@ struct RootResult {
 #[derive(Default)]
 pub struct WatchedRoots {
     results: HashMap<Key, RootResult>,
+    parked: Option<Vec<super::ScanTarget>>,
+    refreshed_names: BTreeSet<String>,
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
+}
+
+/// A deleted target may have dangling components below an existing symlink.
+pub(super) fn physical_path(fs: &dyn ScopeFs, path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|parent| {
+            let existing = fs.canonicalize(parent).ok()?;
+            let rest = path.strip_prefix(parent).ok()?;
+            Some(crate::fsops::join_lexical(&existing, rest))
+        })
+        .unwrap_or_else(|| crate::fsops::join_lexical(Path::new(""), path))
 }
 
 impl WatchedRoots {
@@ -36,9 +49,12 @@ impl WatchedRoots {
         ctx: &OpContext,
         changes: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Inventory, CoreError> {
-        match changes {
-            Some(paths) => self.invalidate(rt.ports.fs.as_ref(), paths),
-            None => self.results.clear(),
+        self.refreshed_names.clear();
+        if let Some(paths) = changes {
+            self.invalidate(rt, paths);
+        } else {
+            self.results.clear();
+            self.parked = None;
         }
         let result = rt.run(Operation::Scan, ctx, || {
             scan_body(rt, ctx, &ScanRequest::default(), Some(self))
@@ -46,26 +62,49 @@ impl WatchedRoots {
         if !matches!(&result, Ok(inventory) if inventory.completeness == super::Completeness::Complete)
         {
             self.results.clear();
+            self.parked = None;
         }
         result
     }
 
-    fn invalidate(&mut self, fs: &dyn ScopeFs, paths: &BTreeSet<PathBuf>) {
+    /// Names whose roots were read again, including names that disappeared.
+    pub fn refreshed_names(&self) -> &BTreeSet<String> {
+        &self.refreshed_names
+    }
+
+    /// Alternate spellings `FSEvents` can use for a symlinked skill root.
+    pub fn root_aliases(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        self.results.iter().filter_map(|((_, _, lexical), entry)| {
+            Some((entry.canonical_root.as_deref()?, lexical.as_path()))
+        })
+    }
+
+    pub(super) fn parked_targets(&mut self, rt: &Runtime) -> &[super::ScanTarget] {
+        self.parked
+            .get_or_insert_with(|| super::parked_scan_targets(rt))
+    }
+
+    fn invalidate(&mut self, rt: &Runtime, paths: &BTreeSet<PathBuf>) {
         let mut changed = paths.clone();
         for path in paths {
-            // Recover the canonical spelling through the closest existing
-            // parent even for a just-deleted file or folder.
-            if let Some((parent, canonical)) = path
-                .ancestors()
-                .find_map(|p| fs.canonicalize(p).ok().map(|c| (p, c)))
-            {
-                if let Ok(rest) = path.strip_prefix(parent) {
-                    changed.insert(canonical.join(rest));
-                }
+            changed.insert(physical_path(rt.ports.fs.as_ref(), path));
+            if path.ends_with(crate::park_layout::PROJECT_ORIGIN_MARKER) {
+                changed.extend(path.parent().map(Path::to_owned));
             }
         }
+        if changed.iter().any(|p| {
+            overlaps(
+                p,
+                &rt.scope
+                    .home
+                    .lexical
+                    .join(crate::identity::PARKED_ROOT_RELATIVE),
+            )
+        }) {
+            self.parked = None;
+        }
         self.results.retain(|(_, _, root), entry| {
-            !changed.iter().any(|path| {
+            let dirty = changed.iter().any(|path| {
                 overlaps(root, path)
                     || entry
                         .canonical_root
@@ -73,12 +112,16 @@ impl WatchedRoots {
                         .is_some_and(|dir| overlaps(dir, path))
                     || entry
                         .rows
-                        .skills
-                        .values()
-                        .flat_map(|skill| &skill.deployments)
-                        .filter_map(|deployment| deployment.link_target.as_ref())
+                        .watched_links
+                        .iter()
+                        .flatten()
                         .any(|target| overlaps(target, path))
-            })
+            });
+            if dirty {
+                self.refreshed_names
+                    .extend(entry.rows.skills.keys().cloned());
+            }
+            !dirty
         });
     }
 
@@ -99,11 +142,13 @@ impl WatchedRoots {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let mut rows = ScanAccum::empty();
+                rows.watched_links = Some(BTreeSet::new());
                 // A canonical skill and a symlink in another dirty root still
                 // share one folder read during this scan.
                 std::mem::swap(&mut rows.content_cache, &mut accum.content_cache);
                 walk(&mut rows)?;
                 std::mem::swap(&mut rows.content_cache, &mut accum.content_cache);
+                cache.refreshed_names.extend(rows.skills.keys().cloned());
                 entry.insert(RootResult {
                     canonical_root: fs.canonicalize(path).ok().filter(|p| p != path),
                     rows,
