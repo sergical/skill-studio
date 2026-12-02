@@ -432,6 +432,13 @@ esac
         assert!(!std::fs::read_to_string(agents.join("agents.lock"))
             .unwrap()
             .contains("skills.editable"));
+        let restored_registry: Value =
+            serde_json::from_slice(&std::fs::read(agents.join("skill-studio.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            restored_registry["forks"]["editable"]["base_commit"],
+            fork["data"]["fork"]["base_commit"]
+        );
         return;
     }
     let event = fork["event_id"].as_str().unwrap();

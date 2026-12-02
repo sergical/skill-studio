@@ -369,42 +369,12 @@ fn fork_selected(
     } else {
         deployment.owner_kind
     };
-    ops_remove::refuse_unbacked_cli_deletions(fs, home, owner, name, &RootScope::Global, live)?;
-    if skill.deployments.iter().any(|d| {
-        d.root.scope == RootScope::Global
-            && d.path != *live
-            && d.backing == BackingRelationship::Independent
-    }) {
-        return Err(unsupported("Fork cannot preserve independent agent copies"));
-    }
+    let links = fork_links(rt, skill, live, owner)?;
     if let Some(path) = ops_remove::find_nested_symlink(fs, live) {
         return Err(unsupported("Fork cannot preserve a link inside the skill folder").at(path));
     }
     let pre_fetch = crate::events::fingerprint_path(fs, live)?;
     let (record, tree) = origin_and_tree(rt, ctx, name, &deployment, remote)?;
-    let mut links: Vec<_> = ops::find_all_links(skill, live, fs)
-        .into_iter()
-        .map(|d| {
-            fs.read_link(&d.path)
-                .map(|target| (d.path.clone(), target))
-                .map_err(|e| CoreError::io(&d.path, e))
-        })
-        .collect::<Result<_, _>>()?;
-    if owner == LifecycleOwnerKind::SkillsSh {
-        let known: Vec<_> = links.iter().map(|(path, _)| path.clone()).collect();
-        let extra = ops_remove::cli_agent_folder_backups(
-            &rt.scope,
-            fs,
-            &RootScope::Global,
-            name,
-            live,
-            &known,
-        )?;
-        if !extra.folders.is_empty() {
-            return Err(unsupported("Fork cannot preserve independent agent copies"));
-        }
-        links.extend(extra.links);
-    }
     let base = crate::scope::desktop_fork_storage_root(
         home,
         rt.scope
@@ -491,7 +461,7 @@ fn fork_selected(
         // The provenance must exist before a successful owner removal can be observed.
         // A failed detach keeps the recovery backup of the local files.
         ops_install::write_registry_document(guard, fs, home, document)?;
-        let detached = record.set_owner(rt, ctx, name, false);
+        let detached = record.set_owner(rt, ctx, name, false, &links);
         // An owner can delete the folder and then fail. Always put its local files back.
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
             ops::restore_write_dir(rt, guard, live, &live_files)?;
@@ -539,6 +509,50 @@ fn fork_selected(
     })
 }
 
+/// Record every agent link the installer can remove, including links outside scanner roots.
+fn fork_links(
+    rt: &Runtime,
+    skill: &crate::dto::InstalledSkillDto,
+    live: &Path,
+    owner: LifecycleOwnerKind,
+) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let home = &rt.scope.home.lexical;
+    let name = &skill.name.0;
+    ops_remove::refuse_unbacked_cli_deletions(fs, home, owner, name, &RootScope::Global, live)?;
+    if skill.deployments.iter().any(|d| {
+        d.root.scope == RootScope::Global
+            && d.path != live
+            && d.backing == BackingRelationship::Independent
+    }) {
+        return Err(unsupported("Fork cannot preserve independent agent copies"));
+    }
+    let mut links: Vec<_> = ops::find_all_links(skill, live, fs)
+        .into_iter()
+        .map(|d| {
+            fs.read_link(&d.path)
+                .map(|target| (d.path.clone(), target))
+                .map_err(|e| CoreError::io(&d.path, e))
+        })
+        .collect::<Result<_, _>>()?;
+    if owner == LifecycleOwnerKind::SkillsSh {
+        let known: Vec<_> = links.iter().map(|(path, _)| path.clone()).collect();
+        let extra = ops_remove::cli_agent_folder_backups(
+            &rt.scope,
+            fs,
+            &RootScope::Global,
+            name,
+            live,
+            &known,
+        )?;
+        if !extra.folders.is_empty() {
+            return Err(unsupported("Fork cannot preserve independent agent copies"));
+        }
+        links.extend(extra.links);
+    }
+    Ok(links)
+}
+
 fn restore_links(
     rt: &Runtime,
     guard: &crate::ports::ExclusiveGuard,
@@ -571,14 +585,23 @@ impl ops::Outcome for ForkOutcome {
     }
 }
 
+impl OriginTool {
+    fn lifecycle_owner(self) -> LifecycleOwnerKind {
+        match self {
+            Self::SkillsSh => LifecycleOwnerKind::SkillsSh,
+            Self::Dotagents => LifecycleOwnerKind::Dotagents,
+        }
+    }
+}
+
 impl ForkRecord {
-    fn set_owner(
+    fn needs_owner_change(
         &self,
         rt: &Runtime,
-        ctx: &OpContext,
         name: &str,
         managed: bool,
-    ) -> Result<(), CoreError> {
+        links: &[(PathBuf, PathBuf)],
+    ) -> Result<bool, CoreError> {
         let home = &rt.scope.home.lexical;
         let fs = rt.ports.fs.as_ref();
         let expected_path = home.join(".agents/skills").join(name);
@@ -592,10 +615,7 @@ impl ForkRecord {
                 "Invalid local fork target",
             ));
         }
-        let owner_kind = match self.origin_tool {
-            OriginTool::SkillsSh => LifecycleOwnerKind::SkillsSh,
-            OriginTool::Dotagents => LifecycleOwnerKind::Dotagents,
-        };
+        let owner_kind = self.origin_tool.lifecycle_owner();
         let dotagents = dotagents_ledger::read_dotagents_ledger(fs, &home.join(".agents"))?
             .into_iter()
             .find(|e| e.name == name);
@@ -610,7 +630,7 @@ impl ForkRecord {
             }),
         };
         if managed && selected {
-            return Ok(());
+            return Ok(false);
         }
         if !managed && dotagents.is_none() && skills_row.is_none() {
             return match self.origin_tool {
@@ -622,7 +642,8 @@ impl ForkRecord {
                     &self.path,
                 ),
                 OriginTool::SkillsSh => Ok(()),
-            };
+            }
+            .map(|()| false);
         }
         if managed && (dotagents.is_some() || skills_row.is_some()) || !managed && !selected {
             return Err(CoreError::new(
@@ -630,6 +651,66 @@ impl ForkRecord {
                 "The skill's install source changed. Check its owner before continuing.",
             ));
         }
+        if !managed {
+            ops_remove::refuse_unbacked_cli_deletions(
+                fs,
+                home,
+                owner_kind,
+                name,
+                &RootScope::Global,
+                &expected_path,
+            )?;
+            if self.origin_tool == OriginTool::SkillsSh {
+                let found = ops_remove::cli_agent_folder_backups(
+                    &rt.scope,
+                    fs,
+                    &RootScope::Global,
+                    name,
+                    &expected_path,
+                    &[],
+                )?;
+                let live = fs.canonicalize(&expected_path).ok();
+                if let Some(path) = found.folders.first() {
+                    return Err(unsupported(
+                        "Move the independent agent copy before detaching this skill",
+                    )
+                    .at(path));
+                }
+                for (path, target) in found.links {
+                    if live
+                        .as_ref()
+                        .is_some_and(|root| fs.canonicalize(&path).as_ref().ok() == Some(root))
+                        || links.iter().any(|(saved_path, saved_target)| {
+                            saved_path == &path && saved_target == &target
+                        })
+                    {
+                        continue;
+                    }
+                    return Err(CoreError::new(
+                        ErrorCode::DriftConflict,
+                        "An agent link changed. Move it aside before detaching this skill.",
+                    )
+                    .at(path));
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn set_owner(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        name: &str,
+        managed: bool,
+        links: &[(PathBuf, PathBuf)],
+    ) -> Result<(), CoreError> {
+        let home = &rt.scope.home.lexical;
+        let fs = rt.ports.fs.as_ref();
+        if !self.needs_owner_change(rt, name, managed, links)? {
+            return Ok(());
+        }
+        let owner_kind = self.origin_tool.lifecycle_owner();
         let mut args = if managed {
             if self.origin_source.starts_with('-') || self.origin_source.is_empty() {
                 return Err(CoreError::new(
@@ -758,11 +839,14 @@ impl ForkOwnerUndo {
     pub(crate) fn mirror(&self) -> serde_json::Value {
         serde_json::json!({"restore_managed":!self.restore_managed,"record":self.record,"links":self.links,"base_tree":self.base_tree})
     }
-    pub(crate) fn prepare_pin(
+    pub(crate) fn prepare_restore(
         &mut self,
         rt: &Runtime,
         ctx: &OpContext,
+        skill: &SkillName,
     ) -> Result<Option<String>, CoreError> {
+        self.record
+            .needs_owner_change(rt, &skill.0, self.restore_managed, &self.links)?;
         if !self.restore_managed {
             return Ok(None);
         }
@@ -839,7 +923,7 @@ impl ForkOwnerUndo {
         skill: &SkillName,
     ) -> Result<(), CoreError> {
         self.record
-            .set_owner(rt, ctx, &skill.0, self.restore_managed)
+            .set_owner(rt, ctx, &skill.0, self.restore_managed, &self.links)
     }
     pub(crate) fn restore_links(
         &self,
@@ -1380,15 +1464,12 @@ fn reinstall_fork(
         .iter()
         .find(|s| &s.name.0 == name)
         .ok_or_else(|| unsupported("The local fork is no longer installed"))?;
-    let links = ops::find_all_links(skill, &target.live, fs)
-        .into_iter()
-        .map(|copy| {
-            let path = &copy.path;
-            fs.read_link(path)
-                .map(|to| (path.clone(), to))
-                .map_err(|e| CoreError::io(path, e))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let links = fork_links(
+        rt,
+        skill,
+        &target.live,
+        target.record.origin_tool.lifecycle_owner(),
+    )?;
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
     let registry = ops_install::guarded_registry_undo(
@@ -1402,13 +1483,21 @@ fn reinstall_fork(
     inverse["fork_owner"] = serde_json::json!({
         "restore_managed": false, "record": target.record, "links": links
     });
-    session.store.record(&session.guard,&id,&EventDraft{
-            kind:EventKind::Install,skill:req.skill.clone(),harness:None,scope:Some("global".into()),project_path:None,
-            payload:serde_json::json!({
-                "method": "unfork", "source": target.record.origin_source, "ref": target.record.declared_ref
-            }),
-            inverse:Some(inverse),backup_dir:Some(manifest.backup_dir.clone()),
-        })?;
+    let draft = EventDraft {
+        kind: EventKind::Install,
+        skill: req.skill.clone(),
+        harness: None,
+        scope: Some("global".into()),
+        project_path: None,
+        payload: serde_json::json!({
+            "method": "unfork",
+            "source": target.record.origin_source,
+            "ref": target.record.declared_ref
+        }),
+        inverse: Some(inverse),
+        backup_dir: Some(manifest.backup_dir.clone()),
+    };
+    session.store.record(&session.guard, &id, &draft)?;
     let retired = target.base.with_file_name(format!("retired-base-{}", id.0));
     let mut moved_base = false;
     let mut attempted_owner = false;
@@ -1431,7 +1520,7 @@ fn reinstall_fork(
             moved_base = true;
         }
         attempted_owner = true;
-        target.record.set_owner(rt, ctx, name, true)?;
+        target.record.set_owner(rt, ctx, name, true, &links)?;
         let post = crate::events::fingerprint_path(fs, &target.live)?
             .ok_or_else(|| unsupported("The installer did not restore the skill folder"))?;
         if !fs
@@ -1456,7 +1545,7 @@ fn reinstall_fork(
         Err(error) => {
             let mut recovery = Vec::new();
             if attempted_owner {
-                if let Err(e) = target.record.set_owner(rt, ctx, name, false) {
+                if let Err(e) = target.record.set_owner(rt, ctx, name, false, &links) {
                     recovery.push(e.text());
                 }
                 if let Err(e) =

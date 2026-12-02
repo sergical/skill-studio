@@ -90,7 +90,6 @@ pub trait RepoSnapshot {
     }
 }
 
-/// Real `LedgerTool`, shelling out to `npx`.
 /// Real `UpstreamFetch`, via `gh api .../tarball/<sha>` + `tar -xzf`.
 pub struct RealUpstreamFetch {
     pub gh_bin: PathBuf,
