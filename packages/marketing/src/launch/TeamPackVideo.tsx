@@ -47,7 +47,7 @@ import {
 
 export const TEAM_PACK_FRAMES = 3200;
 
-/** `owner`: who coworkers ask for setup help. `pack`: the pack to paste. */
+/** `owner`: whose repository coworkers need to access. `pack`: the pack to paste. */
 export type TeamPackProps = { owner: string; pack: string };
 
 const G: Grid = { drop: 720, beat: 30 };
@@ -344,9 +344,9 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
       </Scene>
       <Scene id="checklist" from={B(15)} to={END_FROM}>
         <Checklist
-          title={`Ask ${owner} to check`}
+          title="Check these on your Mac."
           at={[c(0), c(1), c(2)]}
-          items={["Node.js and npx.", "GitHub CLI signed in.", "Git can clone the repo."]}
+          items={["Node.js and npx.", "GitHub CLI signed in.", `Git can clone ${owner}’s repo.`]}
         />
       </Scene>
       <Scene id="end" from={END_FROM} to={TEAM_PACK_FRAMES} outEdge="none">

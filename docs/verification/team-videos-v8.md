@@ -48,7 +48,7 @@ The GitHub CLI instruction holds for 4.9 s. The Git clone line joins it for the 
 | 0:16–0:30   | First install                          | The empty field, all eight selected skills, destination controls, trust decision and success appear in order.       |
 | 0:30–0:34   | Asking for brand-voice                 | One request and reply get the full scene. The earlier cut added a second instruction before the chat could be read. |
 | 0:34–0:42   | Updating while keeping a local edit    | The plan highlights brand-voice. After “Update 7 skills”, the result holds for 2.8 s with “7 updated. 1 skipped.”   |
-| 0:42–0:48   | What to ask the pack owner for         | An extra second leaves time to read the three checks for Node and npx, GitHub CLI sign-in, and Git clone access.    |
+| 0:42–0:48   | What to check on the coworker’s Mac    | An extra second leaves time to read the three checks for Node and npx, GitHub CLI sign-in, and Git clone access.    |
 | 0:48–0:53.3 | Where to enter the repository          | The end card points to “Add from a repo”.                                                                           |
 
 The author picture runs 3,840 frames (64 s). The coworker picture runs 3,200 frames (53.33 s). The MP4 durations including audio are 64.0 and 53.4 s. Both use the previous music and end on its original beat.
