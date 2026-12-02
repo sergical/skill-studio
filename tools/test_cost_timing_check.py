@@ -74,6 +74,27 @@ class TimingGate(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.tune([(1, {("cli_mcp", "cli.remove"): 700}), (2, {("cli_mcp", "cli.remove"): 720})])
 
+    def test_tune_reads_only_the_runs_fetch_listed_and_their_pushes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            write_run(tmp / "1", {"cli.remove": 700}, {"app-open": 500})
+            write_run(tmp / "2", {"cli.remove": 2_000}, {"app-open": 500})
+            write_run(tmp / "3", {"cli.remove": 3_000}, {"app-open": 500})
+            # A folder left from an earlier fetch is not in runs.json and is ignored.
+            write_run(tmp / "0", {"cli.remove": 600}, {"app-open": 500})
+            (tmp / "runs.json").write_text(json.dumps([
+                {"id": 1, "event": "push"}, {"id": 2, "event": "pull_request"},
+                {"id": 3, "event": "workflow_dispatch"}]))
+            runs, pushes = gate.load_fetched(tmp)
+            self.assertEqual([run_id for run_id, _ in runs], [1, 2, 3])
+            self.assertEqual([run_id for run_id, _ in pushes], [1])
+
+    def test_fetch_refuses_a_folder_that_holds_earlier_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_run(Path(tmp) / "0", {"cli.remove": 600})
+            with self.assertRaises(RuntimeError):
+                gate.fetch(tmp, 30)
+
     def test_check_reads_run_folders_and_exits_1_on_a_slowdown(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

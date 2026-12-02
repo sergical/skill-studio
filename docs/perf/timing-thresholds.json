@@ -4,17 +4,17 @@
     "floor_ms": 350
   },
   "desktop": {
-    "ratio": 2.0,
+    "ratio": 2.25,
     "floor_ms": 100
   },
   "tuned": {
     "date": "2026-12-02",
-    "runs": 18,
-    "from": "every finished Cost run since the workflow started (11 pull request, 6 push to main, 1 manual), each compared with the median of the up to 5 pushes to main before it; 16 had one",
+    "runs": 27,
+    "from": "the last 27 completed Cost runs (19 pull request, 7 push to main, 1 manual), each compared with the median of the up to 5 pushes to main before it",
     "worst_seen": {
       "cli_mcp": "14.52x, +869 ms",
-      "desktop": "1.69x, +190 ms"
+      "desktop": "1.81x, +235 ms"
     },
-    "command": "tools/cost-timing-check.py tune <run folders> --main <the push-to-main folders>"
+    "command": "tools/cost-timing-check.py fetch <new folder>; tools/cost-timing-check.py tune --from <that folder>"
   }
 }

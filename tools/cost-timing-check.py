@@ -14,7 +14,13 @@ docs/perf/timing-thresholds.json. Exit 1 when a step fails, or when this run
 has no timings for a group (a measuring job failed). No main run yet passes.
 
 Re-tune the thresholds:
-  tools/cost-timing-check.py tune <dir> [<dir> ...] --main <push dir> [<push dir> ...]
+  tools/cost-timing-check.py fetch <new folder> [--runs 30]
+  tools/cost-timing-check.py tune --from <that folder>
+
+`fetch` downloads the Cost results of the last N completed runs of every kind
+(pull request, push, manual) into a new, empty folder and records each run's
+kind in runs.json; it stops when a listed artifact fails to download. `tune`
+reads that folder.
 
 Orders the runs by run id and compares each with the median of the 5 pushes
 to main before it (`--main` names them), as `check` judges a pull request,
@@ -27,6 +33,7 @@ flow, or the runner image changes, and commit the printed thresholds.
 import argparse
 import json
 import statistics
+import subprocess
 import sys
 from pathlib import Path
 
@@ -115,6 +122,43 @@ def tune(runs, main=None, window=5):
     return result
 
 
+def fetch(folder, count):
+    """Downloads cost-flows and cost-ui from the last `count` completed Cost
+    runs into `folder` (new or empty), and writes runs.json with each run's
+    id and event. Raises RuntimeError when a listed artifact fails to download."""
+    folder = Path(folder)
+    if folder.exists() and any(folder.iterdir()):
+        raise RuntimeError(f"{folder} is not empty; fetch into a new folder so no old run is tuned on")
+    folder.mkdir(parents=True, exist_ok=True)
+    gh = lambda *args: subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+    runs = json.loads(gh("run", "list", "--workflow", "cost.yml", "--status", "completed",
+                         "--limit", str(count), "--json", "databaseId,event"))
+    for run in runs:
+        listed = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run['databaseId']}/artifacts"))
+        names = {a["name"] for a in listed["artifacts"] if not a["expired"]}
+        for artifact in ("cost-flows", "cost-ui"):
+            if artifact in names:
+                try:
+                    gh("run", "download", str(run["databaseId"]), "--name", artifact,
+                       "--dir", str(folder / str(run["databaseId"]) / artifact))
+                except subprocess.CalledProcessError as error:
+                    raise RuntimeError(f"run {run['databaseId']}: {artifact} did not download: "
+                                       f"{error.stderr.strip()}") from error
+    (folder / "runs.json").write_text(json.dumps(
+        [{"id": run["databaseId"], "event": run["event"]} for run in runs], indent=2))
+    return runs
+
+
+def load_fetched(folder):
+    """(all runs, pushes to main) as (run id, timings) pairs from a `fetch` folder."""
+    folder = Path(folder)
+    listed = json.loads((folder / "runs.json").read_text())
+    runs = [(run["id"], timings(folder / str(run["id"]))) for run in listed]
+    runs = [(run_id, t) for run_id, t in runs if t]
+    pushes = {run["id"] for run in listed if run["event"] == "push"}
+    return runs, [(run_id, t) for run_id, t in runs if run_id in pushes]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -122,21 +166,25 @@ def main():
     check.add_argument("--now", required=True)
     check.add_argument("--main", nargs="+", required=True)
     check.add_argument("--thresholds", type=Path, default=THRESHOLDS)
+    fetch_cmd = sub.add_parser("fetch")
+    fetch_cmd.add_argument("folder")
+    fetch_cmd.add_argument("--runs", type=int, default=30)
     tune_cmd = sub.add_parser("tune")
-    tune_cmd.add_argument("runs", nargs="+",
-                          help="run folders named by their numeric run id: every run to judge")
-    tune_cmd.add_argument("--main", nargs="+", required=True,
-                          help="the folders among them that are pushes to main, the only runs "
-                               "the gate compares with")
+    tune_cmd.add_argument("--from", dest="folder", required=True, help="a folder `fetch` wrote")
     args = parser.parse_args()
 
-    if args.command == "tune":
-        def load(folders):
-            loaded = ((int("".join(filter(str.isdigit, Path(d).name)) or 0), timings(d))
-                      for d in folders)
-            return [(run_id, t) for run_id, t in loaded if t]
+    if args.command == "fetch":
         try:
-            print(json.dumps(tune(load(args.runs), load(args.main)), indent=2))
+            runs = fetch(args.folder, args.runs)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"Cannot fetch: {getattr(error, 'stderr', None) or error}", file=sys.stderr)
+            return 2
+        print(f"Fetched {len(runs)} runs into {args.folder}")
+        return 0
+
+    if args.command == "tune":
+        try:
+            print(json.dumps(tune(*load_fetched(args.folder)), indent=2))
         except ValueError as error:
             print(f"Cannot tune: {error}.", file=sys.stderr)
             return 2

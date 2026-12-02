@@ -276,11 +276,11 @@ and Mondays:
   times main **and** at least its floor slower, against the median of the
   last 5 main runs. The limits are in
   [`timing-thresholds.json`](timing-thresholds.json): CLI and MCP steps
-  2.5× and +350 ms, desktop interactions 2.0× and +100 ms. They were set on
-  2026-12-02 from all 18 runs so far, each compared with the up to 5 pushes
-  to main before it. The worst CLI or MCP run seen was 14.52× on a 20 ms step
-  and +869 ms on Remove, which runs `npx`; the worst desktop run was 1.69×
-  and +190 ms.
+  2.5× and +350 ms, desktop interactions 2.25× and +100 ms. They were set on
+  2026-12-02 from the last 27 runs, each compared with the up to 5 pushes to
+  main before it. The worst CLI or MCP run seen was 14.52× on a 20 ms step
+  and +869 ms on Remove, which runs `npx`; the worst desktop run was 1.81×
+  and +235 ms.
   `compare` also fails when this run measured nothing for a group (a
   measuring job failed), and lists steps that are new or renamed and so not
   judged. A first run, with no main history, passes.
@@ -289,16 +289,16 @@ and Mondays:
 
 Re-tune over the last 30 Cost runs of every kind (pull request, push,
 manual), with only the pushes to main as baselines, and commit what `tune`
-prints to `timing-thresholds.json` with the date and run count. In bash:
+prints to `timing-thresholds.json` with the date and run count:
 
 ```bash
-gh run list --workflow cost.yml --status completed --limit 30 \
-  --json databaseId,event --jq '.[] | "\(.databaseId) \(.event)"' > runs.txt
-while read -r id event; do
-  for a in cost-flows cost-ui; do gh run download "$id" -n "$a" -D "runs/$id/$a" || true; done
-done < runs.txt
-tools/cost-timing-check.py tune runs/*/ --main $(awk '$2 == "push" {print "runs/" $1}' runs.txt)
+tools/cost-timing-check.py fetch "$(mktemp -d)/runs"   # prints the folder it filled
+tools/cost-timing-check.py tune --from <that folder>
 ```
+
+`fetch` writes only into a new, empty folder, skips artifacts GitHub lists as
+missing or expired, stops when a listed one fails to download, and records
+each run's kind, so `tune` uses exactly those runs and their pushes.
 
 Do this when the gate fails a change that did not touch a flow, or when the
 runner image changes. The rule, in code: in the order the runs ran, compare
