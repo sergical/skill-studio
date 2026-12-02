@@ -17,7 +17,15 @@
 // ============================================================================
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { cpus, loadavg, release, totalmem, type } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,10 +79,10 @@ function percentile(sorted, p) {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
-/** The middle value, or the mean of the two middle values, rounded to 1 ms. */
+/** The middle value, or the mean of the two middle values. */
 function median(sorted) {
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 function stats(values) {
@@ -226,6 +234,13 @@ function comparison(before, after, beforeName, afterName) {
   return `${lines.join("\n")}\n`;
 }
 
+/** Whether two paths name one file, also when they differ only in case on macOS. */
+function sameFile(a, b) {
+  if (!existsSync(b)) return false;
+  const [first, second] = [statSync(a), statSync(b)];
+  return first.dev === second.dev && first.ino === second.ino;
+}
+
 function readResults(path) {
   return JSON.parse(readFileSync(resolve(path), "utf8"));
 }
@@ -249,7 +264,7 @@ function main() {
   const out = resolve(args.out);
   // Read the earlier file first: a run that writes over it would compare with itself.
   const earlier = args.check ? readResults(args.check) : null;
-  if (args.check && resolve(args.check) === out)
+  if (args.check && sameFile(args.check, out))
     throw new Error("--check names the file this run writes; pass --out <another file>");
 
   const loadBefore = loadavg()[0].toFixed(2);
