@@ -1142,7 +1142,8 @@ fn fork_skill_with_storage(
     if let Err(mut error) = detached {
         if !skill_dir.exists() {
             if let Err(restore) = copy_dir_all(&recovery_dir, &skill_dir) {
-                error.push_str(&format!(" Could not restore the live folder: {restore}."));
+                use std::fmt::Write as _;
+                let _ = write!(error, " Could not restore the live folder: {restore}.");
             }
         }
         return Err(rollback_fork_before_detach(
