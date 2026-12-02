@@ -1,15 +1,14 @@
-# Launch and team-pack videos: fact sheet
+# Facts behind Launch and Pack Author
 
-Every on-screen claim in `LaunchVideo.tsx`, `PackAuthorVideo.tsx` and
-`TeamPackVideo.tsx`, with its source. Numbers come from the capture fixtures
+Sources for the on-screen claims in `LaunchVideo.tsx` and `PackAuthorVideo.tsx`. Numbers come from the capture fixtures
 (`capture/launch-fixture.ts`, `capture/team-fixture.ts`), which drive the real
 desktop UI through the dev harness. People, the company "Acme" and the pack
 `acme/team-skills` are fictional.
 
 Recapture after a UI change: start the desktop Vite server (see
 `capture/README.md`), then `node scripts/capture-launch.mjs` from this package.
-That runs the launch flow. The team flows drive the Packs page as it was before
-#691 and no longer run, so the team videos still show the older app.
+That runs the launch flow. Pass `teamFirst` for the first install and `teamLater`
+for the update and the new upstream skill.
 
 ## Launch video (LaunchX)
 
@@ -150,16 +149,18 @@ by itself. The real descriptions average 233 characters (median 196). The
 video does not use these numbers: Claude Code's result depends on the model's
 context window, which a viewer cannot see.
 
-## Pack author video (PackAuthor) and coworker video (TeamPack)
+## Pack Author
 
-| Claim                                                                                    | Source                                                                                                                                            | Status                                                               |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| A git repo with `skills/<name>/SKILL.md` folders is a pack                               | `npx skills` 1.8.1 reads that layout; verified in the "Skill Packs and Upstream Updates" thread                                                   | Checked                                                              |
-| "Private is fine. Each person signs in with their own GitHub account. No shared tokens." | `docs/flows.md`: one `git ls-remote` and one shallow clone per git pack with the user's own git credentials; private-repo test in the same thread | Checked                                                              |
-| Packs → paste → Add pack → plan → "Add 8 skills" → "Installed 8 skills"                  | `team-*` captures; `apps/desktop/e2e/packs.e2e.ts`                                                                                                | Checked, **not released**                                            |
-| "Later, they click Check upstream." / "2 behind, 1 new" / "Add 1 new"                    | `later-packs-checked`; `pack_list --remote` finds changed and new upstream skills                                                                 | Checked, **not released**                                            |
-| "Jo's edited skill is skipped. Her edits stay."                                          | Update plan skips skills with local edits (`pack_update_dry_run_plans_clean_skills_and_skips_edited_ones`)                                        | Checked                                                              |
-| Skills reach the coworker's agents                                                       | Packs → Add pack installs for the same agents as the Add Skill sheet, Claude Code included (#672, merged 2026-11-17)                              | Checked, **not released**: ship after the release that includes #672 |
-| "Node.js 18 or later. Skill Studio runs npx skills."                                     | `pack_action.rs` installs with `npx skills add`; `npx skills` needs Node 18+ (`AGENTS.md`)                                                        | Checked                                                              |
-| "Or let it pick the right skill on its own."                                             | Team skills use invocation "both" (you or the model)                                                                                              | Checked                                                              |
-| Chat lines from Maya, Sam, Leo, Jo                                                       | Fictional, illustrative                                                                                                                           | n/a                                                                  |
+A coworker installs the author’s private pack for the first time. The second session starts weeks later with one local edit, two upstream revisions and one new upstream skill. The 15 stills come from the desktop running [the December 2 build](https://github.com/sergical/skill-studio/commit/812289b98b20788ee9ada8a257c9b45ad202a208) with the [coworker fixture](../../capture/team-fixture.ts). The fixture supplies the contents of the fictional GitHub repository and the desktop processes the selection, trust decision, install, and update.
+
+| Claim                                                                                                                                                            | Source                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One Git repository contains the team’s skills. Listing a private repository uses the coworker’s GitHub CLI sign-in. Installing uses their Git clone credentials. | The fixture defines eight skills with a name and description. Later, the upstream listing also includes customer-story. See [source access requirements](../../../../docs/capabilities.md).                                        |
+| In Packs, “Add from a repo” opens the Add skill sheet.                                                                                                           | Captures `team-packs-before`, `team-source-empty` and `team-packs-typed` show the current button, empty Source field, and pasted `acme/team-skills`.                                                                               |
+| The sheet lists eight selected skills. Coworkers review the install method, scope and destinations.                                                              | `team-packs-typed` shows the eight checked rows. `team-add-plan` shows skills.sh, Global, Universal, Claude Code and “Install 8 skills”. The caption reads the count from that button.                                             |
+| “Trust this repository?” appears on a first install from an unfamiliar publisher.                                                                                | `team-repo-trust` shows the source identity, the app’s explanation and “Trust repository and retry”. The capture clicks that control before installing.                                                                            |
+| The team pack adds eight skills beside the coworker’s three personal skills.                                                                                     | `team-add-done` shows the “Added 8 skills” toast. `team-packs-after` lists the pack with eight skills. `team-skills-after` has eleven skills and includes brand-voice.                                                             |
+| Check upstream finds two behind and one new. Local edits are skipped.                                                                                            | `later-packs-checked` shows the counts. `later-update-plan` lists seven to update and identifies brand-voice as skipped because of its local edits. After confirmation, `later-update-done` reports seven updated and one skipped. |
+| A new upstream skill can be added separately.                                                                                                                    | On `later-packs-new`, the “Add 1 new” action opens `later-add-new-plan` with customer-story. `later-add-new-done` shows the result.                                                                                                |
+| Coworkers need Skill Studio on macOS 13+, Node.js and npx, a signed-in GitHub CLI to list private skills, and Git credentials to clone the repository.           | The [site requirements](../site-links.ts) and [desktop capability reference](../../../../docs/capabilities.md) give the OS and tooling requirements.                                                                               |
+| The team chat, Git commands and names describe the fictional Acme team.                                                                                          | Illustrations. The demonstrations of install, trust, and update use the running desktop harness.                                                                                                                                   |

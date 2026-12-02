@@ -1,15 +1,22 @@
 // ============================================================================
 // Skill Studio - team video pieces
-// Chat bubbles, a typed terminal, a checklist, role cards and a file tree for
-// the two team-pack videos. Each one eases in from a given frame, with no bounce. People
-// and the acme/team-skills pack are fictional.
+// The people and the acme/team-skills pack in the author walkthrough are fictional.
 // ============================================================================
 
 import type { ReactNode } from "react";
 import { AbsoluteFill, Img, staticFile, useCurrentFrame } from "remotion";
 
-import { Kinetic, settle } from "./launch-engine";
+import type { Lift } from "./launch-engine";
+import { Kinetic, rectOf, settle } from "./launch-engine";
 import { color, mix, mono, sans } from "./launch-theme";
+
+export const updateSummary = {
+  shot: "later-update-done",
+  rect: rectOf("later-update-done", "dialog-summary"),
+  scale: 2.0,
+  to: { x: 960, y: 540 },
+  tone: color.good,
+} satisfies Omit<Lift, "at">;
 
 export interface ChatMessage {
   at: number;
@@ -17,25 +24,20 @@ export interface ChatMessage {
   role?: string;
   text: ReactNode;
   mine?: boolean;
-  /** The answer stamped on this message at `answers[i]`. */
-  answer?: string;
   /** Plain text typed in from frame `at`, one character per 1.5 frames; replaces `text`. */
   typed?: { text: string; at: number };
 }
 
 const AVATAR = ["#8b7cf6", "#f59e8b", "#5fc7a4", "#f2c14e", "#6aa7f8", "#e58bd0"];
 
-/** A chat thread. Each message eases in at its frame; answers appear at `answerAt[i]`. */
 export function ChatThread({
   messages,
-  answerAt = [],
   left = 300,
   top = 210,
   width = 1320,
   size = 40,
 }: {
   messages: ChatMessage[];
-  answerAt?: number[];
   left?: number;
   top?: number;
   width?: number;
@@ -57,7 +59,6 @@ export function ChatThread({
       {messages.map((m, i) => {
         if (frame < m.at) return null;
         const t = settle(frame, m.at, 170);
-        const stamp = m.answer ? settle(frame, answerAt[i] ?? Infinity, 170) : 0;
         return (
           <div
             key={`${m.who}-${m.at}`}
@@ -111,31 +112,12 @@ export function ChatThread({
                     fontSize: size,
                     lineHeight: 1.25,
                     border: "1px solid rgba(255,255,255,0.08)",
-                    opacity: m.answer ? mix(stamp, 1, 0.55) : 1,
                   }}
                 >
                   {m.typed
                     ? m.typed.text.slice(0, Math.max(0, Math.floor((frame - m.typed.at) / 1.5)))
                     : m.text}
                 </div>
-                {m.answer && stamp > 0 && (
-                  <div
-                    style={{
-                      padding: "12px 20px",
-                      borderRadius: 14,
-                      fontFamily: sans,
-                      fontSize: size * 0.82,
-                      fontWeight: 650,
-                      color: "#06140f",
-                      background: color.good,
-                      opacity: stamp,
-                      transform: `translate3d(${(1 - stamp) * -16}px, 0, 0)`,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    ✓ {m.answer}
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -252,68 +234,6 @@ export function Checklist({
         );
       })}
     </AbsoluteFill>
-  );
-}
-
-/** One team's card: role, skill name and what it does. */
-export function RoleCard({
-  icon,
-  role,
-  skill,
-  text,
-  at,
-  x,
-  y,
-}: {
-  icon: ReactNode;
-  role: string;
-  skill: string;
-  text: string;
-  at: number;
-  x: number;
-  y: number;
-}) {
-  const frame = useCurrentFrame();
-  const t = settle(frame, at);
-  return (
-    <div
-      style={{
-        position: "absolute",
-        left: x,
-        top: y,
-        width: 520,
-        height: 236,
-        padding: "28px 32px",
-        borderRadius: 22,
-        background: color.surface,
-        border: `1.5px solid color-mix(in oklch, ${color.accent} 12%, rgba(255,255,255,0.1))`,
-        opacity: t,
-        transform: `translate3d(0, ${(1 - t) * 30}px, 0)`,
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-        boxShadow: "0 30px 80px rgba(0,0,0,0.45)",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 14,
-          color: color.accent,
-          fontFamily: sans,
-          fontSize: 28,
-          fontWeight: 650,
-        }}
-      >
-        {icon}
-        {role}
-      </div>
-      <div style={{ fontFamily: mono, fontSize: 38, color: color.text }}>{skill}</div>
-      <div style={{ fontFamily: sans, fontSize: 27, lineHeight: 1.3, color: color.muted }}>
-        {text}
-      </div>
-    </div>
   );
 }
 
