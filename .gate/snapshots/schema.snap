@@ -6287,6 +6287,40 @@
     "title": "PackReport",
     "type": "object"
   },
+  "crates/skill-studio-core/schema/pack_restore_request.schema.json": {
+    "$defs": {
+      "AgentIdentity": {
+        "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Restore the project copy of a pack without changing global installations.",
+    "properties": {
+      "agents": {
+        "default": [],
+        "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+        "items": {
+          "$ref": "#/$defs/AgentIdentity"
+        },
+        "type": "array"
+      },
+      "dry_run": {
+        "default": false,
+        "description": "Preview without calling an installer or recording an event.",
+        "type": "boolean"
+      },
+      "project_path": {
+        "description": "A project in the runtime scope.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_path"
+    ],
+    "title": "PackRestoreRequest",
+    "type": "object"
+  },
   "crates/skill-studio-core/schema/pack_show_request.schema.json": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Input for `pack_show`.",

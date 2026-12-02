@@ -1,0 +1,372 @@
+//! Restore a project's checked-in skills through the CLI which owns its lock.
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::dto::InstallLinkMode;
+use crate::error::{CoreError, ErrorCode};
+use crate::events::{self, EventDraft, EventKind, EventStatus};
+use crate::identity::{AgentId, EventId, RootScope, SkillName};
+use crate::install_targets;
+use crate::ops::Operation;
+use crate::pack_action::{PackActionReport, PackStep, PackStepAction, PackStepState};
+use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime, ScopeFs};
+
+/// Restore the project copy of a pack without changing global installations.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PackRestoreRequest {
+    /// A project in the runtime scope.
+    pub project_path: PathBuf,
+    /// Agent folders to link. Empty selects the shared folder used by Universal agents.
+    #[serde(default)]
+    pub agents: Vec<AgentId>,
+    /// Preview without calling an installer or recording an event.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct LockedSkill {
+    source: String,
+    computed_hash: Option<String>,
+    install_mode: Option<String>,
+    source_type: Option<String>,
+    #[serde(rename = "ref")]
+    pin: Option<String>,
+}
+
+struct Restoration {
+    step: PackStep,
+    entry: LockedSkill,
+    destinations: Vec<PathBuf>,
+    missing: Vec<PathBuf>,
+}
+
+fn plan(
+    rt: &Runtime,
+    req: &PackRestoreRequest,
+    scope: &RootScope,
+    entries: BTreeMap<String, LockedSkill>,
+) -> Result<Vec<Restoration>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let mut agents = install_targets::requested_harnesses(&req.agents);
+    if !agents
+        .iter()
+        .any(|agent| agent.as_str() == install_targets::UNIVERSAL_TARGET)
+    {
+        agents.push(AgentId::from(install_targets::UNIVERSAL_TARGET));
+    }
+    install_targets::validate_harnesses(&agents)?;
+    let mut rows = Vec::new();
+    for (skill, entry) in entries {
+        if !crate::frontmatter::is_valid_skill_name(&skill) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "The project lock contains an invalid skill name",
+            ));
+        }
+        let shared = req.project_path.join(".agents/skills").join(&skill);
+        let mode = if entry.install_mode.as_deref() == Some("copy") {
+            InstallLinkMode::Copy
+        } else {
+            InstallLinkMode::Link
+        };
+        let destinations = install_targets::plan_restore(
+            fs,
+            &req.project_path,
+            scope,
+            &rt.scope,
+            &SkillName(skill.clone()),
+            &agents,
+            mode,
+        )?
+        .written_paths();
+        let mut missing = Vec::new();
+        for path in &destinations {
+            crate::ops_install::confine_planned(rt, fs, path)?;
+            if !matches_lock(fs, &req.project_path, &skill, &shared, path, &entry)? {
+                missing.push(path.clone());
+            }
+        }
+        let state = if missing.is_empty() {
+            PackStepState::Skipped {
+                reason: "Already installed for these agents.".into(),
+            }
+        } else {
+            PackStepState::Planned
+        };
+        let step = PackStep {
+            source: entry.source.clone(),
+            skill,
+            scope: scope.clone(),
+            action: PackStepAction::Install,
+            state,
+        };
+        rows.push(Restoration {
+            step,
+            entry,
+            destinations,
+            missing,
+        });
+    }
+    Ok(rows)
+}
+
+fn matches_lock(
+    fs: &dyn ScopeFs,
+    project: &Path,
+    skill: &str,
+    shared: &Path,
+    path: &Path,
+    entry: &LockedSkill,
+) -> Result<bool, CoreError> {
+    let facts = match fs.symlink_metadata(path) {
+        Ok(facts) => facts,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(CoreError::io(path, e)),
+    };
+    let conflict = || {
+        CoreError::new(
+            ErrorCode::DriftConflict,
+            format!("{skill} differs from the project lock. Move your edited copy aside before restoring {skill}."),
+        )
+        .at(path)
+    };
+    let source_dir = match facts.kind {
+        FileKind::Symlink => {
+            let link = fs.read_link(path).map_err(|e| CoreError::io(path, e))?;
+            let target = crate::fsops::join_lexical(path.parent().unwrap_or(path), &link);
+            if path != shared && target == shared {
+                return Ok(true);
+            }
+            if entry.source_type.as_deref() != Some("node_modules")
+                || !target.starts_with(project.join("node_modules"))
+            {
+                return Err(conflict());
+            }
+            target
+        }
+        FileKind::Dir => path.to_owned(),
+        _ => return Err(conflict()),
+    };
+    if entry.computed_hash.as_deref()
+        != Some(&crate::pack::skills_cli_folder_hash(fs, &source_dir)?)
+    {
+        return Err(conflict());
+    }
+    Ok(true)
+}
+
+fn read_plan(rt: &Runtime, req: &PackRestoreRequest) -> Result<Vec<Restoration>, CoreError> {
+    let scope = crate::pack::selected_scopes(rt, Some(&req.project_path))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| CoreError::new(ErrorCode::InvalidScope, "Select a project folder"))?
+        .0;
+    let lock = crate::lock_file::project_lock_file_path(&req.project_path);
+    let entries = crate::lock_file::read_project_lock_entries(rt.ports.fs.as_ref(), &lock)?;
+    if entries.is_empty() {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "The project has no skills in skills-lock.json",
+        )
+        .at(lock));
+    }
+    plan(rt, req, &scope, entries)
+}
+
+/// Preview or restore the skills and pins recorded in a project, keeping existing edits safe.
+pub fn pack_restore(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &PackRestoreRequest,
+) -> Result<PackActionReport, CoreError> {
+    rt.run(Operation::PackRestore, ctx, || {
+        let mut rows = read_plan(rt, req)?;
+        if !req.dry_run && rows.iter().any(|r| !r.missing.is_empty()) {
+            let names: Vec<_> = rows
+                .iter()
+                .map(|r| SkillName(r.step.skill.clone()))
+                .collect();
+            let mut session = MutationSession::begin_for(rt, ctx, &names)?;
+            rows = read_plan(rt, req)?;
+            run_restore(rt, ctx, req, &mut session, &mut rows)?;
+            session.finish(rt, ctx);
+        }
+        Ok(crate::pack_action::action_report(
+            req.dry_run,
+            PackStepAction::Install,
+            rows.into_iter().map(|r| r.step).collect(),
+        ))
+    })
+}
+
+fn run_restore(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &PackRestoreRequest,
+    session: &mut MutationSession,
+    rows: &mut [Restoration],
+) -> Result<(), CoreError> {
+    let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            "This host cannot run the skills CLI",
+        )
+    })?;
+    crate::install_tools::require_node(rt)?;
+    let mut pending = Vec::new();
+    for (index, row) in rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.missing.is_empty())
+    {
+        match prepare_row(rt, session, req, row) {
+            Ok(id) => pending.push((index, id)),
+            Err(error) => {
+                for (_, id) in pending {
+                    session
+                        .store
+                        .finish(&session.guard, &id, EventStatus::Failed, None)?;
+                }
+                return Err(error);
+            }
+        }
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![
+        crate::skills_cli_agents::SKILLS_CLI_PACKAGE.into(),
+        "install".into(),
+        "--frozen-lockfile".into(),
+        "--no-cleanup".into(),
+        "-y".into(),
+    ];
+    for agent in install_targets::requested_harnesses(&req.agents) {
+        args.extend([
+            "--agent".into(),
+            install_targets::cli_agent_id(&agent).into(),
+        ]);
+    }
+    let output = spawner.run(
+        &ProcessSpec {
+            program: "npx".into(),
+            args,
+            cwd: Some(req.project_path.clone()),
+            env: crate::skills_cli_agents::cli_environment(&rt.scope),
+            timeout_ms: 120_000,
+        },
+        ctx.cancel.as_ref(),
+    );
+    let failure = match &output {
+        Err(error) => Some(error.text()),
+        Ok(output) if output.status != Some(0) || output.timed_out => {
+            Some(crate::ops_update::cli_failure("npx skills install", output).text())
+        }
+        _ => None,
+    };
+    let lock = crate::lock_file::project_lock_file_path(&req.project_path);
+    let after =
+        crate::lock_file::read_project_lock_entries::<LockedSkill>(rt.ports.fs.as_ref(), &lock);
+    for (index, id) in pending {
+        let row = &mut rows[index];
+        let result = after
+            .as_ref()
+            .map_err(|error| CoreError::new(error.code, error.text()))
+            .and_then(|entries| {
+                if entries.get(&row.step.skill) != Some(&row.entry) {
+                    return Err(CoreError::new(
+                        ErrorCode::DriftConflict,
+                        "The project lock changed during restore",
+                    )
+                    .at(&lock));
+                }
+                let shared = req
+                    .project_path
+                    .join(".agents/skills")
+                    .join(&row.step.skill);
+                for path in &row.destinations {
+                    if !matches_lock(
+                        rt.ports.fs.as_ref(),
+                        &req.project_path,
+                        &row.step.skill,
+                        &shared,
+                        path,
+                        &row.entry,
+                    )? {
+                        return Err(CoreError::new(
+                            ErrorCode::ExecutionFailed,
+                            failure
+                                .as_deref()
+                                .unwrap_or("The skills CLI did not restore every planned folder"),
+                        )
+                        .at(path));
+                    }
+                }
+                Ok(())
+            });
+        row.step.state = match result {
+            Ok(()) => {
+                let patch = crate::ops_install::written_inverse_patch(
+                    rt.ports.fs.as_ref(),
+                    &row.missing[0],
+                    &row.missing,
+                );
+                session.store.patch_inverse(&session.guard, &id, patch)?;
+                let post = events::fingerprint_path(rt.ports.fs.as_ref(), &row.missing[0])?;
+                session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Done, post)?;
+                PackStepState::Done { event_id: id }
+            }
+            Err(error) => {
+                crate::ops_install::remove_written(rt, session, rt.ports.fs.as_ref(), &row.missing);
+                session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Failed, None)?;
+                PackStepState::Failed {
+                    code: error.code,
+                    reason: error.text(),
+                }
+            }
+        };
+    }
+    Ok(())
+}
+
+fn prepare_row(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    req: &PackRestoreRequest,
+    row: &Restoration,
+) -> Result<EventId, CoreError> {
+    let id = rt.ports.ids.next_event_id();
+    let manifest = session
+        .store
+        .backup_paths(&session.guard, &id, &row.missing)?;
+    if manifest.entries.iter().any(|e| e.fingerprint.is_some()) {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "A skill appeared while planning the project restore",
+        ));
+    }
+    session.store.record(
+        &session.guard,
+        &id,
+        &EventDraft {
+            kind: EventKind::Install,
+            skill: SkillName(row.step.skill.clone()),
+            harness: None,
+            scope: Some("project".into()),
+            project_path: Some(req.project_path.clone()),
+            payload: serde_json::json!({"source":row.step.source,"project_restore":true}),
+            inverse: Some(events::restore_backup_inverse(&row.missing[0], None, None)),
+            backup_dir: Some(manifest.backup_dir),
+        },
+    )?;
+    Ok(id)
+}

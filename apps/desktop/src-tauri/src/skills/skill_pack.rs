@@ -113,6 +113,22 @@ pub async fn pack_add(
     .await
 }
 
+/// Restore a project folder selected in the Packs page.
+#[tauri::command]
+pub async fn pack_restore(
+    trace: crate::timing_log::IpcTrace,
+    request: skill_studio_core::pack_restore::PackRestoreRequest,
+    app: tauri::AppHandle,
+) -> Result<PackActionReport, String> {
+    pack_action(app, trace, "pack_restore", move || {
+        let rt = super::core_runtime::build_runtime_write_in_project(&request.project_path)?;
+        run_pack_op_on(&rt, Operation::PackRestore, false, |rt, ctx, _| {
+            skill_studio_core::pack_restore::pack_restore(rt, ctx, &request)
+        })
+    })
+    .await
+}
+
 /// Plans (`dry_run`) or runs the update of one pack, or of every pack.
 #[tauri::command]
 pub async fn pack_update(

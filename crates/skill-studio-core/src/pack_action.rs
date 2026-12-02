@@ -772,7 +772,11 @@ fn update_by_scope(
     }
 }
 
-fn action_report(dry_run: bool, action: PackStepAction, steps: Vec<PackStep>) -> PackActionReport {
+pub(crate) fn action_report(
+    dry_run: bool,
+    action: PackStepAction,
+    steps: Vec<PackStep>,
+) -> PackActionReport {
     let count = |want: fn(&PackStepState) -> bool| steps.iter().filter(|s| want(&s.state)).count();
     let planned = count(|s| matches!(s, PackStepState::Planned));
     let done = count(|s| matches!(s, PackStepState::Done { .. }));

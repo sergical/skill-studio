@@ -42,6 +42,7 @@ import type {
   PackExportReport,
   PackExportRequest,
   PackRemoveRequest,
+  PackRestoreRequest,
   PackSwitchSourceRequest,
   PackReport,
   PackUpdateRequest,
@@ -669,6 +670,10 @@ export async function packAdd(request: PackAddRequest): Promise<PackActionReport
  * Plan (`dry_run`) or run the update of one pack or of every pack. Plugin and
  * npm packs and skills with local edits come back as skipped steps with a reason.
  */
+export async function packRestore(request: PackRestoreRequest): Promise<PackActionReport> {
+  return callCommand("pack_restore", { request });
+}
+
 export async function packUpdate(request: PackUpdateRequest): Promise<PackActionReport> {
   return callCommand("pack_update", { request });
 }
