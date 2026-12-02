@@ -21,7 +21,10 @@ const SAMPLES = process.env.PERF_UI_SAMPLES ?? "test-results/perf-ui/samples";
  * filler skills to 378, the middle size `perf:baseline` uses. The largest persona, `hoarder`
  * (250), keeps only healthy skills, so it has nothing to Fix, update or restore. */
 const SKILL_COUNT = 378;
-const APP = `/?n=${SKILL_COUNT}`;
+/** `returning` opens on Home, as for a user who passed the first-run screen before. */
+const APP = `/?n=${SKILL_COUNT}&returning=1`;
+/** One key that cuts the full list to 64 skills. */
+const SEARCH_KEY = "v";
 
 /** The manual copy with an unquoted colon in its frontmatter, the one problem Fix repairs. */
 const FIX_SKILL = "release-notes-draft";
@@ -36,15 +39,8 @@ const NAME_CELL = '[role="gridcell"]:nth-child(2) span.truncate';
 
 type Flow = (page: Page, context: BrowserContext) => Promise<Record<string, Sample>>;
 
-// --- Outcomes: run in the page on every frame, so each one stands alone. ---------------------
-
-function continueReady(doc: Document): Element | null {
-  return (
-    [...doc.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "Continue" && !b.disabled && b.checkVisibility(),
-    ) ?? null
-  );
-}
+// --- Outcomes: run in the page on every frame, so each one stands alone. A toast fades in from
+// opacity 0, so `opacityProperty` makes it count only once it is painted. ---------------------
 
 function regionShown(doc: Document, label: string): Element | null {
   const region = doc.querySelector(`[aria-label="${label}"]`);
@@ -59,15 +55,14 @@ function skillsListed(doc: Document): Element | null {
   return heading && row?.checkVisibility() ? grid : null;
 }
 
-/** The filter box holds `name` and the list shows that skill's rows and no other. */
-function filteredTo(doc: Document, name: string): Element | null {
+/** The filter box holds `query` and the list has a row count other than `before`. The list
+ * renders with the box's value (no deferred value), so a new count is the filtered list. */
+function filtered(doc: Document, [query, before]: string[]): Element | null {
   const box = doc.querySelector<HTMLInputElement>('input[aria-label="Filter skills"]');
   const grid = doc.querySelector('[role="grid"][aria-label="Skills"]');
-  if (box?.value !== name || !grid) return null;
-  const names = [...grid.querySelectorAll('[role="row"][aria-selected]')].map(
-    (row) => row.querySelector('[role="gridcell"]:nth-child(2) span.truncate')?.textContent,
-  );
-  return names.length > 0 && names.every((shown) => shown === name) && grid.checkVisibility()
+  if (box?.value !== query || !grid) return null;
+  const count = grid.getAttribute("aria-rowcount");
+  return count !== before && grid.querySelector('[role="row"][aria-selected]')?.checkVisibility()
     ? grid
     : null;
 }
@@ -75,7 +70,8 @@ function filteredTo(doc: Document, name: string): Element | null {
 function toastSays(doc: Document, text: string): Element | null {
   return (
     [...doc.querySelectorAll('[aria-label^="Notifications"] [data-sonner-toast]')].find(
-      (toast) => toast.textContent?.includes(text) && toast.checkVisibility(),
+      (toast) =>
+        toast.textContent?.includes(text) && toast.checkVisibility({ opacityProperty: true }),
     ) ?? null
   );
 }
@@ -99,7 +95,7 @@ function allParked(doc: Document, names: string[]): Element | null {
 /** "Restored" is in a toast and Activity no longer offers Restore. */
 function restored(doc: Document): Element | null {
   const toast = [...doc.querySelectorAll('[aria-label^="Notifications"] [data-sonner-toast]')].find(
-    (t) => t.textContent?.includes("Restored") && t.checkVisibility(),
+    (t) => t.textContent?.includes("Restored") && t.checkVisibility({ opacityProperty: true }),
   );
   const restore = [...doc.querySelectorAll("main button")].some(
     (b) => b.textContent?.trim() === "Restore",
@@ -131,7 +127,6 @@ function planShown(doc: Document): Element | null {
 async function openApp(page: Page, context: BrowserContext): Promise<void> {
   await installUiProbe(context);
   await page.goto(APP);
-  await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
 }
 
@@ -139,34 +134,13 @@ function sidebar(page: Page, name: string | RegExp) {
   return page.getByRole("navigation").getByRole("button", { name, exact: true });
 }
 
-/** Two timed steps as one: their times, long tasks and long frames add up. */
-function joined(a: Sample, b: Sample): Sample {
-  return {
-    ms: a.ms + b.ms,
-    longTasks: a.longTasks === null || b.longTasks === null ? null : a.longTasks + b.longTasks,
-    longTaskMs: a.longTaskMs === null || b.longTaskMs === null ? null : a.longTaskMs + b.longTaskMs,
-    longFrames: a.longFrames + b.longFrames,
-    longestFrameMs: Math.max(a.longestFrameMs, b.longestFrameMs),
-  };
-}
-
 const FLOWS = {
-  /** App open to Home, the Skills list, search, then Fix on the row the search found. */
   async browse(page, context) {
-    await installUiProbe(context, { outcome: continueReady, arg: null });
+    await installUiProbe(context, { outcome: regionShown, arg: "Your skills at a glance" });
     await page.goto(APP);
-    const proceed = page.getByRole("button", { name: "Continue" });
-    // The harness always shows the first-run screen; a returning user never sees it, so the
-    // time spent on it is left out: navigation to Continue ready, plus Continue to Home ready.
-    const firstScreen = await bootSample(page, proceed);
-    const home = await measure(
+    const home = await bootSample(
       page,
-      {
-        outcome: regionShown,
-        arg: "Your skills at a glance",
-        confirm: page.getByRole("region", { name: "Your skills at a glance" }),
-      },
-      () => proceed.click(),
+      page.getByRole("region", { name: "Your skills at a glance" }),
     );
 
     const skills = await measure(
@@ -176,15 +150,21 @@ const FLOWS = {
     );
     await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
 
-    // The name goes in as one input event, as a paste does. Typed key by key, Playwright's own
-    // pace (about 13 ms a key, 240 to 280 ms for this name) would hide the app's time.
+    // One key on the full list, the keystroke that drops the most rows.
+    const grid = page.getByRole("grid", { name: "Skills" });
     const filter = page.getByRole("textbox", { name: "Filter skills" });
     await filter.click();
+    const fullCount = (await grid.getAttribute("aria-rowcount")) ?? "";
     const search = await measure(
       page,
-      { outcome: filteredTo, arg: FIX_SKILL, confirm: skillRow(page, FIX_SKILL) },
-      () => filter.fill(FIX_SKILL),
+      { outcome: filtered, arg: [SEARCH_KEY, fullCount], confirm: grid },
+      () => filter.press(SEARCH_KEY),
     );
+    const shown = Number(await grid.getAttribute("aria-rowcount"));
+    expect(shown).toBeGreaterThan(1);
+    expect(shown).toBeLessThan(Number(fullCount));
+
+    await filter.fill(FIX_SKILL);
 
     const fix = await measure(
       page,
@@ -196,14 +176,13 @@ const FLOWS = {
       () => skillRow(page, FIX_SKILL).getByRole("button", { name: "Fix" }).click(),
     );
     return {
-      "app-open": joined(firstScreen, home),
+      "app-open": home,
       "skills-open": skills,
       "skills-search": search,
       "row-fix": fix,
     };
   },
 
-  /** Park several skills at once from the selection bar. */
   async park(page, context) {
     await openApp(page, context);
     await sidebar(page, /^Skills/).click();
@@ -226,7 +205,6 @@ const FLOWS = {
     return { "selection-park": park };
   },
 
-  /** Remove a skill, then Restore it from Activity. */
   async restore(page, context) {
     await openApp(page, context);
     await sidebar(page, /^Skills/).click();
@@ -247,7 +225,6 @@ const FLOWS = {
     return { "activity-undo": restore };
   },
 
-  /** Open a skill's page from the Skills list. */
   async "skill-page"(page, context) {
     await openApp(page, context);
     await sidebar(page, /^Skills/).click();
@@ -267,7 +244,6 @@ const FLOWS = {
     return { "skill-page-open": open };
   },
 
-  /** Open Packs, then the update plan for one pack. */
   async packs(page, context) {
     await openApp(page, context);
     const row = page.getByRole("main").getByRole("listitem", { name: PACK, exact: true });

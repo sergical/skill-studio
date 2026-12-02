@@ -18,9 +18,11 @@ export type OutcomeArg = string | string[] | null;
  * on every animation frame, so it is sent as source text: it may use only its arguments. */
 export type Outcome<A extends OutcomeArg> = (doc: Document, arg: A) => Element | null;
 
-/** One timed action. */
 export interface Sample {
   ms: number;
+  /** False when the page still had long frames 5 s after the last action, so this one started
+   * on a busy page. */
+  settled: boolean;
   /** Long tasks (50 ms or more) that overlap the action; null where the browser has no Long Tasks API. */
   longTasks: number | null;
   longTaskMs: number | null;
@@ -41,7 +43,7 @@ interface Probe {
   arm(done: Outcome<OutcomeArg>, arg: OutcomeArg): void;
   result(): Promise<Measured>;
   quiet(): Promise<boolean>;
-  window(start: number, end: number): Omit<Sample, "ms">;
+  window(start: number, end: number): Omit<Sample, "ms" | "settled">;
 }
 
 declare global {
@@ -189,14 +191,17 @@ export async function installUiProbe<A extends OutcomeArg>(
 }
 
 /** Waits until the page had no long frame for 300 ms, so the last action's work does not count
- * toward the next one. */
-async function settle(page: Page): Promise<void> {
-  const calm = await page.evaluate(() => window.__perfUi?.quiet() ?? false);
-  expect(calm, "the page settles within 5 s").toBe(true);
+ * toward the next one. Gives up after 5 s and says so. */
+function settle(page: Page): Promise<boolean> {
+  return page.evaluate(() => window.__perfUi?.quiet() ?? false);
 }
 
 /** The long tasks and frames between two page times. */
-function blockingBetween(page: Page, start: number, end: number): Promise<Omit<Sample, "ms">> {
+function blockingBetween(
+  page: Page,
+  start: number,
+  end: number,
+): Promise<Omit<Sample, "ms" | "settled">> {
   return page.evaluate(
     ([from, to]) => {
       const probe = window.__perfUi;
@@ -215,7 +220,7 @@ export async function bootSample(page: Page, confirm: Locator): Promise<Sample> 
     return boot;
   });
   await confirmSame(confirm);
-  return { ms: Math.round(end), ...(await blockingBetween(page, 0, end)) };
+  return { ms: Math.round(end), settled: true, ...(await blockingBetween(page, 0, end)) };
 }
 
 /** Times `act`: from its first trusted pointer, key or input event to the first frame that paints
@@ -226,7 +231,7 @@ export async function measure<A extends OutcomeArg>(
   timed: { outcome: Outcome<A>; arg: A; confirm: Locator },
   act: () => Promise<void>,
 ): Promise<Sample> {
-  await settle(page);
+  const settled = await settle(page);
   // The outcome goes in as page source, so the page can call it on every frame.
   await page.addScriptTag({ content: `window.__perfUiOutcome = ${timed.outcome.toString()};` });
   await page.evaluate((arg) => {
@@ -242,7 +247,11 @@ export async function measure<A extends OutcomeArg>(
     return probe.result();
   });
   await confirmSame(timed.confirm);
-  return { ms: Math.round(end - start), ...(await blockingBetween(page, start, end)) };
+  return {
+    ms: Math.round(end - start),
+    settled,
+    ...(await blockingBetween(page, start, end)),
+  };
 }
 
 async function confirmSame(confirm: Locator): Promise<void> {

@@ -9,7 +9,8 @@
 //   pnpm --filter skill-studio run perf:ui --compare <earlier.json> <later.json>
 //
 // Paths are relative to the current folder; through `pnpm --filter` that is
-// apps/desktop. The default --out is test-results/perf-ui/ui-timing.json there.
+// apps/desktop. The default --out is perf-results/ui-timing.json there, outside
+// test-results/, which every Playwright run empties.
 // --check and --compare print the change per interaction. They never fail on
 // a time: the noise is not known yet. The exit code is Playwright's, so it
 // fails only when an interaction did not reach its outcome.
@@ -26,9 +27,9 @@ const SAMPLES = join(APP_DIR, "test-results/perf-ui/samples");
 
 /** Each interaction in report order: what the user does and what counts as done. */
 const INTERACTIONS = [
-  ["app-open", "Open the app to Home ready (first-run screen left out)"],
+  ["app-open", "Open the app to Home ready"],
   ["skills-open", "Home → Skills list with rows"],
-  ["skills-search", "Filter skills: a name in, the list down to its rows"],
+  ["skills-search", "Type one letter in Filter skills → the shorter list"],
   ["row-fix", "Fix on a Skills row → Fixed toast"],
   ["selection-park", "Park 5 from the selection bar → all 5 rows Parked"],
   ["activity-undo", "Restore in Activity → Restored toast"],
@@ -41,7 +42,7 @@ function parseArgs(argv) {
   const args = {
     runs: 5,
     project: null,
-    out: join(APP_DIR, "test-results/perf-ui/ui-timing.json"),
+    out: join(APP_DIR, "perf-results/ui-timing.json"),
     label: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -70,11 +71,17 @@ function percentile(sorted, p) {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
+/** The middle value, or the mean of the two middle values, rounded to 1 ms. */
+function median(sorted) {
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
 function stats(values) {
   if (values.some((value) => value === null)) return null;
   const sorted = [...values].sort((a, b) => a - b);
   return {
-    median: percentile(sorted, 50),
+    median: median(sorted),
     p95: percentile(sorted, 95),
     min: sorted[0],
     max: sorted[sorted.length - 1],
@@ -114,6 +121,7 @@ function readSamples() {
         longTaskMs: stats(runs.map((r) => r.longTaskMs)),
         longFrames: stats(runs.map((r) => r.longFrames)),
         longestFrameMs: stats(runs.map((r) => r.longestFrameMs)),
+        unsettled: runs.filter((r) => r.settled === false).length,
       };
     }
     const longTaskApi = Object.values(interactions).some((i) => i.longTasks !== null);
@@ -129,7 +137,7 @@ function summary(results) {
     `# Desktop UI timing${results.label ? `: ${results.label}` : ""}`,
     "",
     `Commit ${results.commit ?? "unknown"}${results.dirty ? " (uncommitted changes)" : ""}, ${results.date}.`,
-    `${results.runs} counted runs per interaction after 1 warm-up, ${results.durationSeconds} s in all.`,
+    `${results.runs} counted run${results.runs === 1 ? "" : "s"} per interaction after 1 warm-up, ${results.durationSeconds} s in all.`,
     `${results.machine.cpu}, ${results.machine.cores} cores, ${results.machine.memoryGb} GB, ${results.machine.os}.`,
     `Load average before ${results.loadAverage.before}, after ${results.loadAverage.after}.`,
     "",
@@ -156,6 +164,14 @@ function summary(results) {
         `| ${label} | ${row.ms.median} | ${row.ms.p95} | ${cell(row.longTasks?.median)} | ${cell(row.longTaskMs?.median)} | ${row.longFrames.median} | ${row.longestFrameMs.median} |`,
       );
     }
+    const busy = INTERACTIONS.filter(([name]) => browser.interactions[name]?.unsettled);
+    if (busy.length)
+      lines.push(
+        "",
+        `Started before the page settled (still had long frames after 5 s): ${busy
+          .map(([name]) => `${name} ${browser.interactions[name].unsettled}×`)
+          .join(", ")}.`,
+      );
   }
   return `${lines.join("\n")}\n`;
 }
@@ -178,8 +194,8 @@ function comparison(before, after, beforeName, afterName) {
   lines.push(
     "",
     "Report only: nothing here fails the check until the noise is known.",
-    "Long tasks marked ▲ rose above every earlier run's count; in 10 runs on one Mac each",
-    "interaction but app open kept one count, so a rise there is worth a look.",
+    "Long tasks marked ▲ rose above every earlier run's count. In 10 runs on one Mac each",
+    "interaction kept one count, so a rise is worth a look.",
   );
   for (const [project, later] of Object.entries(after.browsers)) {
     const earlier = before.browsers?.[project];
@@ -230,6 +246,12 @@ function main() {
     return 0;
   }
 
+  const out = resolve(args.out);
+  // Read the earlier file first: a run that writes over it would compare with itself.
+  const earlier = args.check ? readResults(args.check) : null;
+  if (args.check && resolve(args.check) === out)
+    throw new Error("--check names the file this run writes; pass --out <another file>");
+
   const loadBefore = loadavg()[0].toFixed(2);
   const started = Date.now();
   rmSync(SAMPLES, { recursive: true, force: true });
@@ -268,15 +290,12 @@ function main() {
     loadAverage: { before: loadBefore, after: loadavg()[0].toFixed(2) },
     browsers: readSamples(),
   };
-  const out = resolve(args.out);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`);
   const markdown = summary(results);
   writeFileSync(out.replace(/\.json$/, "") + ".md", markdown);
   process.stdout.write(`\n${markdown}\nWrote ${out} and its .md summary.\n`);
-  if (args.check) {
-    process.stdout.write(`\n${comparison(readResults(args.check), results, args.check, args.out)}`);
-  }
+  if (earlier) process.stdout.write(`\n${comparison(earlier, results, args.check, args.out)}`);
   if (status !== 0)
     process.stderr.write(
       `Playwright exited ${status}: an interaction did not reach its outcome.\n`,
@@ -284,4 +303,9 @@ function main() {
   return status;
 }
 
-process.exitCode = main();
+try {
+  process.exitCode = main();
+} catch (error) {
+  process.stderr.write(`perf:ui: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 2;
+}

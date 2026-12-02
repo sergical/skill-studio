@@ -113,7 +113,7 @@ macOS) and Chromium:
 | ------------------ | --------------------------------- | ----------------------------------------- |
 | `app-open`         | navigation start                  | Home's "Your skills at a glance"          |
 | `skills-open`      | click Skills in the sidebar       | the Skills heading and a skill row        |
-| `skills-search`    | a name entered in Filter skills   | the list shows only that skill's rows     |
+| `skills-search`    | press `v` in empty Filter skills  | the list with its new, shorter row count  |
 | `row-fix`          | click Fix on a Skills row         | the "Fixed" toast                         |
 | `selection-park`   | click Park 5 in the selection bar | all 5 rows show Parked                    |
 | `activity-undo`    | click Restore in Activity         | the "Restored" toast, and no Restore left |
@@ -121,21 +121,25 @@ macOS) and Chromium:
 | `packs-open`       | click Packs in the sidebar        | the `getsentry/skills` pack row           |
 | `pack-update-plan` | click Update on that pack         | the plan's "N to update" count            |
 
-The harness always shows the first-run screen, which a returning user never
-sees. `app-open` leaves the time on it out: navigation start to Continue
-ready, plus Continue to Home ready.
+The app opens as a returning user (`?returning=1`, a saved agent choice), so
+`app-open` is one interval from navigation start to Home, with no first-run
+screen in it.
 
-`skills-search` enters the name as one input event, as a paste does. Typed
-key by key, Playwright's own pace (about 13 ms a key, 240 to 280 ms for the
-19-letter name) would hide the app's time.
+`skills-search` times one keystroke on the full list: `v` cuts the 372 rows
+to 64 skills. The first key a user types is the one that redraws the most. A
+whole name typed by Playwright would mostly time Playwright's own pace, about
+13 ms a key.
 
 How it times. Playwright's own waits poll at 100 to 1,000 ms steps, too
 coarse for a click. A probe in the page (`apps/desktop/e2e/perf/ui-probe.ts`)
 checks the outcome on every animation frame, from the timestamp of the
 trusted pointer, key or input event to the frame that paints the outcome.
 Then the run checks the same outcome with the role and name locators the e2e
-specs use, and fails if the two find different elements. Each interaction
-also records:
+specs use, and fails if the two find different elements. A toast fades in
+from opacity 0, so it counts only once it is painted. Before each action the
+run waits until the page had no long frame for 300 ms; a sample that started
+on a busy page after 5 s of waiting is counted and named in the summary. Each
+interaction also records:
 
 - **Long tasks**: tasks of 50 ms or more that overlap it, from the Long Tasks
   API, as a count and a total. Chromium has the API; WebKit does not, so its
@@ -159,19 +163,22 @@ build, so React runs its development build too. Compare one run with another,
 not with the packaged app.
 
 ```bash
-# Run (about 2 minutes for 5 runs in both browsers); writes
-# apps/desktop/test-results/perf-ui/ui-timing.json and ui-timing.md
+# Run (about 1.5 minutes for 5 runs in both browsers); writes
+# apps/desktop/perf-results/ui-timing.json and ui-timing.md
 pnpm --filter skill-studio run perf:ui
 
 # One browser, more runs, a named file, and the change from an earlier file
 pnpm --filter skill-studio run perf:ui --project webkit --runs 10 \
-  --out test-results/perf-ui/after.json --check test-results/perf-ui/before.json
+  --out perf-results/after.json --check perf-results/before.json
 
 # Compare two files without running
 pnpm --filter skill-studio run perf:ui --compare before.json after.json
 ```
 
-Paths are relative to `apps/desktop`. The run builds the app into
+Paths are relative to `apps/desktop`. Keep results in `perf-results/`
+(ignored by git): every Playwright run empties `test-results/`. `--check`
+reads the earlier file before the run and refuses the file the run writes.
+The run builds the app into
 `test-results/perf-ui/dist` and serves it on port 1450 (`PERF_UI_PORT`), and
 stops the server when it ends. It is its own Playwright config
 (`apps/desktop/playwright.perf.config.ts`), so `test:e2e` does not run it.
@@ -181,7 +188,8 @@ They never fail on a time until two weeks of data show the noise. The exit
 code is Playwright's: it fails only when an interaction never reached its
 outcome. A long-task count is marked ▲ when its median rose above every
 earlier run's count. In 10 runs on an Apple M3 Max (2026-12-01, load average
-100 to 275 from other agents), Chromium kept one long-task count in every run
-of every interaction except `app-open` (3 in nine runs, 4 in one). That holds
-for one machine only; a slower runner turns 40 ms tasks into 50 ms ones, so
-the count does not fail the check either.
+7 to 11), Chromium gave each interaction the same long-task count in every
+run: 1 for `app-open`, `skills-open`, `skills-search` and `selection-park`,
+0 for the rest. That holds for one machine only: on a slower CI runner, Fix's
+45 to 53 ms would put a 30 to 40 ms task over 50 ms. So the count does not
+fail the check either, until runs on the CI runner show it holds there too.
