@@ -75,7 +75,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, Implementation, ProgressNotificationParam, ServerCapabilities, ServerConfig,
+    CallToolResponse, CallToolResult, Implementation, ProgressNotificationParam,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::stdio;
@@ -306,12 +307,10 @@ pub fn run_stdio() -> anyhow::Result<()> {
     // Consent lives on the real machine, same as the CLI's own startup
     // resolution; there is no scope flag here to point it anywhere else.
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let registry_telemetry_enabled = skill_studio_host::telemetry::consent_from_registry(&home);
-    let consent =
-        skill_studio_host::telemetry::Consent::new(skill_studio_host::telemetry::resolve_consent(
-            std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-            registry_telemetry_enabled,
-        ));
+    let consent = skill_studio_host::telemetry::Consent::for_server(
+        home,
+        std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+    );
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Mcp,
         env!("CARGO_PKG_VERSION"),
@@ -364,7 +363,7 @@ fn build_runtime(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope::process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports)
+    Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
 }
 
 fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
@@ -765,6 +764,25 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Restore the skills and pins declared by a project through npx skills. Supply the project folder and optionally the agents to install for. Set dry_run to preview the changes. Undo each restored skill with restore_event and its event_id.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn pack_restore(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::pack_restore::PackRestoreRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op_in_project(
+            Operation::PackRestore,
+            true,
+            Some(&req.project_path),
+            &context,
+            |rt, ctx| skill_studio_host::pack_restore(rt, ctx, &req),
+        )
+        .await
+    }
+
+    #[tool(
         description = "Install the skills of one git pack (owner/repo or a git URL) with npx skills add. Name skills, or leave skills empty to install every skill of the pack that is not installed yet (reads the source with git). Set dry_run to get the plan only. Each installed skill gets its own event_id; undo one with restore_event.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
@@ -840,6 +858,51 @@ impl SkillStudioServer {
             &context,
             |rt, ctx| ops::pack_export(rt, ctx, &req),
         )
+        .await
+    }
+
+    #[tool(
+        description = "Merge upstream changes into the fork and return paths to resolve. Returns the Activity event for Undo.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn pull_upstream(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::PullUpstream, true, &context, |rt, ctx| {
+            skill_studio_core::ops_fork::pull_upstream(rt, ctx, &req)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Reinstall the fork from its original source and restore its original installer. Returns the Activity event for Undo.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn unfork(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::Unfork, true, &context, |rt, ctx| {
+            skill_studio_core::ops_fork::unfork(rt, ctx, &req)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn fork(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::Fork, true, &context, |rt, ctx| {
+            skill_studio_host::fork(rt, ctx, &req)
+        })
         .await
     }
 
@@ -1548,8 +1611,58 @@ fn inline_value(
     }
 }
 
+/// Count the serialized MCP result without keeping a second copy of the answer in memory.
+#[derive(Default)]
+struct AnswerBytes(u64);
+
+impl std::io::Write for AnswerBytes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SkillStudioServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let timing = skill_studio_host::telemetry::Invocation::start();
+        // The router owns these names. Unknown caller-supplied names stay private.
+        let name = self
+            .tool_router
+            .get(&request.name)
+            .map_or("unknown", |tool| tool.name.as_ref());
+        let call = self
+            .tool_router
+            .call(rmcp::handler::server::tool::ToolCallContext::new(
+                self, request, context,
+            ));
+        let Some(timing) = timing else {
+            return call.await;
+        };
+        let result = timing.run(call).await;
+        let ok = match &result {
+            Ok(CallToolResponse::Complete(answer)) => {
+                let mut bytes = AnswerBytes::default();
+                if serde_json::to_writer(&mut bytes, answer).is_ok() {
+                    timing.answer_bytes(name, bytes.0);
+                }
+                !answer.is_error.unwrap_or(false)
+            }
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        timing.finish("mcp.tool", name, ok);
+        result
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(

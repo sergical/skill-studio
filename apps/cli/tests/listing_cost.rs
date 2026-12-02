@@ -205,6 +205,69 @@ fn row(data: &serde_json::Value, harness: &str, project: bool) -> serde_json::Va
 }
 
 #[test]
+fn doctor_counts_synced_skills_at_the_configured_models_listing_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    skill(home, ".claude/skills/review");
+    write(
+        home,
+        ".claude/settings.json",
+        r#"{"model":"opus","skillListingBudgetFraction":0.003}"#,
+    );
+    write(
+        home,
+        ".claude/cache/model-catalog/catalog.json",
+        r#"{"catalog":{"config":{"provider_alias_targets":{"opus":{"default":"claude-opus-5-5"}},"models":[{"id":"claude-opus-5-5","runtime":{"max_input_tokens":1000000}}]}}}"#,
+    );
+    let mut names = vec!["review".to_string()];
+    let mut lines = vec!["- review: Review code".to_string()];
+    for i in 0..12 {
+        let name = format!("anthropic-skills:docs-{i:02}");
+        lines.push(format!("- {name}: {}", "x".repeat(750)));
+        names.push(name);
+    }
+    let project = home.join("work");
+    write(
+        home,
+        "work/.claude/skills/private-review/SKILL.md",
+        "---\nname: private-review\ndescription: Project only\n---\n",
+    );
+    names.push("private-review".into());
+    lines.push("- private-review: Project only".into());
+    let recorded = serde_json::json!({"type":"attachment","cwd":project,"attachment":{
+        "type":"skill_listing","isInitial":true,"names":names, "content":lines.join("\n")
+    }});
+    write(
+        home,
+        ".claude/projects/-work/session.jsonl",
+        &recorded.to_string(),
+    );
+    let data = report(home, "doctor", false);
+    let claude = row(&data, "claude-code", false);
+    assert_eq!(claude["limit_tokens"], 3000);
+    assert_eq!(claude["context_window_tokens"], 1_000_000);
+    assert_eq!(claude["uses_default_context_window"], false);
+    assert_eq!(claude["limit_tokens_chars_div_4"], 2250);
+    assert!(claude["context_window_source"]
+        .as_str()
+        .unwrap()
+        .contains("claude-opus-5-5"));
+    assert_eq!(claude["listed_skills"], 13);
+    assert!(claude["coverage_note"]
+        .as_str()
+        .unwrap()
+        .contains("unconfigured project"));
+    assert_eq!(claude["top_skills"][0]["name"], "anthropic-skills:docs-00");
+    assert!(claude["estimated_tokens_chars_div_4"].as_u64().unwrap() < 3000);
+    assert!(claude["estimated_model_tokens"].as_u64().unwrap() > 3000);
+    assert_eq!(claude["warning"], "over_limit");
+    assert_eq!(
+        data["checked"], 1,
+        "only the locally installed skill belongs in the managed inventory"
+    );
+}
+
+#[test]
 fn doctor_excludes_disabled_claude_plugins_instead_of_charging_their_listing() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
@@ -226,7 +289,7 @@ fn doctor_excludes_disabled_claude_plugins_instead_of_charging_their_listing() {
 }
 
 #[test]
-fn doctor_keeps_same_name_files_in_codex_and_claude_instead_of_replacing_global_entries() {
+fn doctor_counts_distinct_files_in_codex_and_distinct_names_in_claude() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     for path in [
@@ -238,14 +301,18 @@ fn doctor_keeps_same_name_files_in_codex_and_claude_instead_of_replacing_global_
         skill(home, path);
     }
     let data = report(home, "doctor", true);
-    for harness in ["codex", "claude-code"] {
-        assert_eq!(row(&data, harness, true)["listed_skills"], 2, "{harness}");
+    for (harness, listed) in [("codex", 2), ("claude-code", 1)] {
+        assert_eq!(
+            row(&data, harness, true)["listed_skills"],
+            listed,
+            "{harness}"
+        );
         assert_eq!(
             row(&data, harness, true)["top_skills"]
                 .as_array()
                 .unwrap()
                 .len(),
-            2
+            listed
         );
     }
 }

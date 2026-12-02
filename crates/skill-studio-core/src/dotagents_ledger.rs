@@ -38,12 +38,16 @@ pub struct DotagentsSkill {
     /// Commit `agents.lock` resolved this skill to, if recorded.
     pub installed_commit: Option<String>,
     /// The `ref` declared in `agents.toml` for this skill's `[[skills]]` row.
-    /// `None` for an unpinned or wildcard (`--all`) entry.
+    /// Includes the pin of a wildcard that supplied the locked skill.
     pub declared_ref: Option<String>,
     /// True when `agents.toml` has a `[[skills]]` row for this name at all -
     /// false for a wildcard (`--all`) entry, which `update_skill` re-installs
     /// with `dotagents install` instead of a per-skill `dotagents add`.
     pub has_manifest_row: bool,
+    /// A manifest wildcard includes this locked member at its source and path.
+    pub supplied_by_wildcard: bool,
+    /// Removing the named row or excluding the first wildcard detaches this skill from its source.
+    pub can_detach: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -71,7 +75,179 @@ struct AgentsManifest {
 struct ManifestSkill {
     name: String,
     #[serde(default)]
+    source: String,
+    #[serde(default)]
+    exclude: Vec<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
     r#ref: Option<String>,
+}
+
+/// `owner/repo` of a hosted URL body such as `owner/repo.git/@ref`; GitLab
+/// owners may be nested groups. Mirrors the GITHUB_* and GITLAB_* patterns of
+/// dotagents-lib (`sources/repository-source.js`).
+fn hosted_owner_repo(rest: &str, nested_groups: bool, trailing_slash: bool) -> Option<String> {
+    let base = match rest.split_once('@') {
+        Some((_, "")) => return None,
+        Some((base, _ref)) => base,
+        None => rest,
+    };
+    let base = if trailing_slash {
+        base.strip_suffix('/').unwrap_or(base)
+    } else {
+        base
+    };
+    let base = base.strip_suffix(".git").unwrap_or(base);
+    let (owner, repo) = if nested_groups {
+        base.rsplit_once('/')?
+    } else {
+        base.split_once('/')?
+    };
+    let starts_alphanumeric = |part: &str| {
+        part.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+    };
+    if !starts_alphanumeric(owner) || !starts_alphanumeric(repo) || repo.contains('/') {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+/// dotagents-lib's `normalizeSource` (over `parseSource`): GitHub and GitLab
+/// URLs and `owner/repo@ref` shorthand become `owner/repo`, other https URLs
+/// get a lowercase host and no trailing slash, and `git:`, `path:` and
+/// anything it cannot parse stay as written.
+fn normalize_source(source: &str) -> String {
+    if source.starts_with("path:") || source.starts_with("git:") {
+        return source.to_string();
+    }
+    // The GitHub and GitLab patterns are case-sensitive; only the generic
+    // `https://` check below ignores case. SSH sources take no trailing `/`.
+    let hosts: [(&str, bool, bool); 6] = [
+        ("https://github.com/", false, true),
+        ("http://github.com/", false, true),
+        ("git@github.com:", false, false),
+        ("https://gitlab.com/", true, true),
+        ("http://gitlab.com/", true, true),
+        ("git@gitlab.com:", true, false),
+    ];
+    for (prefix, nested_groups, trailing_slash) in hosts {
+        if let Some(rest) = source.strip_prefix(prefix) {
+            if let Some(repo) = hosted_owner_repo(rest, nested_groups, trailing_slash) {
+                return repo;
+            }
+        }
+    }
+    if source.to_ascii_lowercase().starts_with("https://") {
+        let rest = &source["https://".len()..];
+        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (host, tail) = rest.split_at(host_end);
+        let path = tail.split(['?', '#']).next().unwrap_or_default();
+        return format!(
+            "https://{}{}",
+            host.to_lowercase(),
+            path.trim_end_matches('/')
+        );
+    }
+    let shorthand = source.strip_prefix('@').unwrap_or(source);
+    let base = match shorthand.split_once('@') {
+        Some((_, "")) => return source.to_string(),
+        Some((base, _ref)) => base,
+        None => shorthand,
+    };
+    match base.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, repo] if !owner.is_empty() && !repo.is_empty() => format!("{owner}/{repo}"),
+        _ => source.to_string(),
+    }
+}
+
+pub(crate) fn sources_match(a: &str, b: &str) -> bool {
+    normalize_source(a) == normalize_source(b)
+}
+
+/// `posix.normalize` plus the backslash and trailing-slash handling dotagents
+/// applies to a wildcard entry's `path`.
+pub(crate) fn normalize_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            _ => parts.push(part),
+        }
+    }
+    let joined = parts.join("/");
+    match (absolute, joined.is_empty()) {
+        (true, _) => format!("/{joined}"),
+        (false, true) => ".".to_string(),
+        (false, false) => joined,
+    }
+}
+
+/// Whether a wildcard path covers a locked skill, including legacy lock rows without a path.
+fn wildcard_covers_path(wildcard: Option<&str>, resolved: Option<&str>) -> bool {
+    let (Some(wildcard), Some(resolved)) = (
+        wildcard.filter(|p| !p.is_empty()),
+        resolved.filter(|p| !p.is_empty()),
+    ) else {
+        return true;
+    };
+    let path = normalize_path(wildcard);
+    path == "." || resolved == path || resolved.starts_with(&format!("{path}/"))
+}
+
+/// Match the owning tool's source, selected folder and exclusions for a wildcard.
+pub(crate) fn wildcard_selects(
+    source: &str,
+    path: Option<&str>,
+    excluded: bool,
+    locked_source: &str,
+    locked_path: Option<&str>,
+) -> bool {
+    !excluded && sources_match(source, locked_source) && wildcard_covers_path(path, locked_path)
+}
+
+impl ManifestSkill {
+    fn selects(&self, name: &str, source: &str, path: Option<&str>) -> bool {
+        self.name == "*"
+            && wildcard_selects(
+                &self.source,
+                self.path.as_deref(),
+                self.exclude.iter().any(|item| item == name),
+                source,
+                path,
+            )
+    }
+}
+
+/// Check what a new install would do, even if remove already deleted the original lock row.
+pub fn verify_detached(
+    fs: &dyn ScopeFs,
+    agents_dir: &Path,
+    name: &str,
+    source: &str,
+    path: &str,
+) -> Result<(), CoreError> {
+    let manifest =
+        read_toml::<AgentsManifest>(fs, &agents_dir.join("agents.toml"))?.unwrap_or_default();
+    let lock = read_toml::<AgentsLock>(fs, &agents_dir.join("agents.lock"))?.unwrap_or_default();
+    if lock.skills.contains_key(name)
+        || manifest
+            .skills
+            .iter()
+            .any(|row| row.name == name || row.selects(name, source, Some(path)))
+    {
+        return Err(CoreError::new(ErrorCode::InvalidRequest,
+            format!("dotagents still manages {name}. Check its named entry and wildcard exclusions in agents.toml before retrying Fork.")));
+    }
+    Ok(())
 }
 
 /// True for a `path:` source, the one `dotagents sync` gives an undeclared
@@ -141,10 +317,13 @@ pub fn read_dotagents_ledger(
     let manifest =
         read_toml::<AgentsManifest>(fs, &agents_dir.join("agents.toml"))?.unwrap_or_default();
 
-    let declared_refs: HashMap<String, Option<String>> = manifest
+    let (wildcards, named): (Vec<_>, Vec<_>) = manifest
         .skills
         .into_iter()
-        .map(|s| (s.name, s.r#ref))
+        .partition(|entry| entry.name == "*");
+    let declared_refs: HashMap<_, _> = named
+        .into_iter()
+        .map(|entry| (entry.name, entry.r#ref))
         .collect();
 
     let mut skills: Vec<DotagentsSkill> = lock
@@ -153,7 +332,27 @@ pub fn read_dotagents_ledger(
         .map(|(name, locked)| {
             let github_repo = github_repo_from_source(&locked.source);
             let manifest_row = declared_refs.get(&name);
-            let declared_ref = manifest_row.cloned().flatten();
+            let mut same_source = wildcards
+                .iter()
+                .filter(|row| sources_match(&row.source, &locked.source));
+            let first = same_source.next();
+            let supplies = |row: &ManifestSkill| {
+                row.selects(&name, &locked.source, locked.resolved_path.as_deref())
+            };
+            let first_supplier = first.filter(|row| supplies(row));
+            let later_supplier = same_source.find(|row| supplies(row));
+            let wildcard = first_supplier.or(later_supplier);
+            // dotagents remove excludes the first wildcard for the source. No other
+            // declaration may still select this name on the next install.
+            let can_detach = if manifest_row.is_some() {
+                wildcard.is_none()
+            } else {
+                first_supplier.is_some() && later_supplier.is_none()
+            };
+            let declared_ref = manifest_row
+                .or_else(|| wildcard.map(|row| &row.r#ref))
+                .cloned()
+                .flatten();
             let has_manifest_row = manifest_row.is_some();
             DotagentsSkill {
                 name,
@@ -163,6 +362,8 @@ pub fn read_dotagents_ledger(
                 installed_commit: locked.resolved_commit,
                 declared_ref,
                 has_manifest_row,
+                supplied_by_wildcard: wildcard.is_some(),
+                can_detach,
             }
         })
         .collect();
@@ -273,7 +474,7 @@ path = "skills/find-bugs"
     }
 
     #[test]
-    fn wildcard_entry_has_no_manifest_row() {
+    fn a_lock_entry_without_a_manifest_has_no_declaration() {
         let fs = FixtureBuilder::new()
             .dir("/home/.agents")
             .file(
@@ -285,14 +486,14 @@ resolved_path = "skills/some-wildcard-skill"
 resolved_commit = "3333333333333333333333333333333333cccc"
 "#,
             )
-            // No agents.toml at all - the wildcard case.
+            // The lock can survive a deleted manifest.
             .build_fs();
         let skills = read_dotagents_ledger(&fs, Path::new("/home/.agents")).unwrap();
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].declared_ref, None);
         assert!(
             !skills[0].has_manifest_row,
-            "no agents.toml row, so the skill is owned by a wildcard entry (WildcardDotagents)"
+            "the missing manifest has no named declaration"
         );
     }
 }

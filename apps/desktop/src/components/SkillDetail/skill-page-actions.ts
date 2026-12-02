@@ -450,7 +450,7 @@ export function useSkillPageActions(
   const doUnfork = async () => {
     const origin = skill.fork?.origin_source ?? "its origin";
     const confirmed = await ask(
-      `Discard your changes and reinstall ${skill.name} from ${origin}?`,
+      `Reinstall ${skill.name} from ${origin}? Use Restore in Activity to get your edits back.`,
       {
         title: "Un-fork skill",
         kind: "warning",
@@ -462,7 +462,7 @@ export function useSkillPageActions(
       addToast({
         type: "success",
         title: "Un-forked",
-        message: `${skill.name} is reinstalled from ${origin}`,
+        message: `${skill.name} is reinstalled from ${origin}. Restore in Activity brings back your edits.`,
       });
     });
   };

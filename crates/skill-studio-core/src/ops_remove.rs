@@ -66,7 +66,7 @@ fn cli_package(owner_kind: LifecycleOwnerKind) -> Option<&'static str> {
 /// itself has no `--project`/`--cwd` flag of its own either. A global
 /// scope runs in `home`, not the caller's folder: for agents with no global
 /// skills folder the CLI deletes `<cwd>/agent/skills/<name>` and similar paths.
-fn remove_cli_args_and_cwd(
+pub(crate) fn remove_cli_args_and_cwd(
     owner_kind: LifecycleOwnerKind,
     name: &str,
     scope: &RootScope,
@@ -187,7 +187,7 @@ fn cli_extra_deletion_paths(
 /// Refuses a skills.sh removal that the CLI would turn into the loss of a real folder it does
 /// not back up. A symlink is fine: the CLI deletes only the link. A folder that is the removed
 /// folder itself, reached through a directory link, is fine too.
-fn refuse_unbacked_cli_deletions(
+pub(crate) fn refuse_unbacked_cli_deletions(
     fs: &dyn ScopeFs,
     home: &Path,
     owner_kind: LifecycleOwnerKind,
@@ -227,12 +227,12 @@ fn refuse_unbacked_cli_deletions(
 /// `links`. Both skip the removed folder itself (even when reached through a directory link)
 /// and the links `links` already holds, and neither repeats a folder two agent folders share.
 #[derive(Default)]
-struct CliAgentBackups {
-    folders: Vec<PathBuf>,
-    links: Vec<(PathBuf, PathBuf)>,
+pub(crate) struct CliAgentBackups {
+    pub(crate) folders: Vec<PathBuf>,
+    pub(crate) links: Vec<(PathBuf, PathBuf)>,
 }
 
-fn cli_agent_folder_backups(
+pub(crate) fn cli_agent_folder_backups(
     normalized: &crate::scope::NormalizedScope,
     fs: &dyn ScopeFs,
     scope: &RootScope,
@@ -286,7 +286,7 @@ fn cli_agent_folder_backups(
 
 /// The first symlink inside the real folder at `dir`, if any. A backup copy cannot hold a
 /// symlink, so Undo could not bring such a folder back.
-fn find_nested_symlink(fs: &dyn ScopeFs, dir: &Path) -> Option<PathBuf> {
+pub(crate) fn find_nested_symlink(fs: &dyn ScopeFs, dir: &Path) -> Option<PathBuf> {
     let entries = fs.read_dir(dir).ok()?;
     for entry in entries {
         let path = dir.join(&entry.name);

@@ -227,6 +227,7 @@ mod tests {
                     folder_hash: String::new(),
                 })
                 .collect(),
+            subagents: Vec::new(),
         }
     }
 

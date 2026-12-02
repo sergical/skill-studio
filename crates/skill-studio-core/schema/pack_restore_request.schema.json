@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PackRestoreRequest",
+  "description": "Restore the project copy of a pack without changing global installations.",
+  "type": "object",
+  "properties": {
+    "project_path": {
+      "description": "A project in the runtime scope.",
+      "type": "string"
+    },
+    "agents": {
+      "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AgentIdentity"
+      },
+      "default": []
+    },
+    "dry_run": {
+      "description": "Preview without writing to the selected project or recording an event.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "project_path"
+  ],
+  "$defs": {
+    "AgentIdentity": {
+      "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+      "type": "string"
+    }
+  }
+}

@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
@@ -234,6 +234,20 @@ enum Command {
         modes: Vec<(String, skill_studio_core::ops_invocation::InvocationMode)>,
         #[command(flatten)]
         view: ViewArgs,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Keep a local copy of an installed skill and record its upstream for later pulls.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Fork {
+        /// Installed skill in the global shared folder.
+        #[arg(required = true)]
+        skill: Option<String>,
+        #[command(subcommand)]
+        action: Option<ForkCommand>,
+        #[command(flatten)]
+        scope: ScopeArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -501,6 +515,17 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         view: ViewArgs,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List skills advertised by one running loopback MCP server, without loading them.
+    ServedSkills {
+        /// Display name for this server.
+        #[arg(long)]
+        server: String,
+        /// Direct HTTP address with a literal loopback IP.
+        #[arg(long)]
+        url: String,
         #[arg(long)]
         json: bool,
     },
@@ -772,6 +797,25 @@ enum RecoveryCommand {
 }
 
 #[derive(clap::Subcommand)]
+enum ForkCommand {
+    /// Pull upstream changes into a local fork and list files that need resolution.
+    Pull(ForkActionArgs),
+    /// Reinstall a fork from its original source. Activity Undo recovers the editable copy.
+    Undo(ForkActionArgs),
+}
+
+#[derive(clap::Args)]
+struct ForkActionArgs {
+    /// Name of the local fork.
+    skill: String,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Subcommand)]
 enum PackCommand {
     /// List every installed pack. Reads local files only unless --remote is given.
     List {
@@ -783,6 +827,14 @@ enum PackCommand {
         source: String,
         #[command(flatten)]
         args: PackArgs,
+    },
+    /// Restore this project's declared skills and pins through npx skills.
+    Restore {
+        /// Agent to restore for. Repeat to use more than one.
+        #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+        agents: Vec<String>,
+        #[command(flatten)]
+        args: PackWriteArgs,
     },
     /// Install the skills of one git pack with npx skills add.
     Add {
@@ -934,7 +986,9 @@ fn main() -> ExitCode {
     }
     // Parse before telemetry starts: `mcp` reports as its own surface, and
     // `run_stdio` sets that up itself.
-    let cli = Cli::parse();
+    let mut matches = Cli::command().get_matches();
+    let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
             Ok(()) => ExitCode::SUCCESS,
@@ -962,6 +1016,15 @@ fn main() -> ExitCode {
         consent,
     );
 
+    let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
+        return dispatch(cli);
+    };
+    let status = timing.span.enter(|| dispatch(cli));
+    timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
+    status
+}
+
+fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
         Command::Scan {
@@ -1062,6 +1125,43 @@ fn main() -> ExitCode {
             };
             run_library(&scope, &request, &view.into(), json, time)
         }
+        Command::Fork {
+            skill,
+            action,
+            scope,
+            json,
+        } => match action {
+            Some(ForkCommand::Undo(args)) => run_fork_job(
+                args.skill,
+                &args.scope,
+                args.json,
+                time,
+                Operation::Unfork,
+                skill_studio_core::ops_fork::unfork,
+                output::print_unfork,
+            ),
+            Some(ForkCommand::Pull(args)) => run_fork_job(
+                args.skill,
+                &args.scope,
+                args.json,
+                time,
+                Operation::PullUpstream,
+                skill_studio_core::ops_fork::pull_upstream,
+                output::print_pull_upstream,
+            ),
+            None => match skill {
+                Some(skill) => run_fork_job(
+                    skill,
+                    &scope,
+                    json,
+                    time,
+                    Operation::Fork,
+                    skill_studio_host::fork,
+                    output::print_fork,
+                ),
+                None => unreachable!("clap requires a skill name or a fork action"),
+            },
+        },
         Command::Pack { action } => run_pack(action, time),
         Command::Recovery { action } => run_recovery(action, time),
         Command::Usage {
@@ -1125,6 +1225,7 @@ fn main() -> ExitCode {
         Command::Conflicts { scope, view, json } => {
             run_diagnose_conflict(&scope, &view.into(), json, time)
         }
+        Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
         Command::Extras { scope, view, json } => run_extras(&scope, &view.into(), json, time),
         Command::Links {
             skill,
@@ -1360,7 +1461,7 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
             "Fixture scope is read-only; writes are refused.",
         ))
     } else {
-        Runtime::new(&runtime_scope, ports)
+        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
     };
     runtime.map_err(|err| {
         let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
@@ -1403,18 +1504,20 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports).map_err(|err| {
-        let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
-        let code = exit_code(envelope.exit_status());
-        if json {
-            output::print_json(&envelope, &ViewRequest::default(), &(), false);
-        } else {
-            for error in &envelope.errors {
-                eprintln!("{}: {}", error.code.as_str(), error.message);
+    Runtime::new(&runtime_scope, ports)
+        .map(skill_studio_host::with_fork_remote)
+        .map_err(|err| {
+            let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
+            let code = exit_code(envelope.exit_status());
+            if json {
+                output::print_json(&envelope, &ViewRequest::default(), &(), false);
+            } else {
+                for error in &envelope.errors {
+                    eprintln!("{}: {}", error.code.as_str(), error.message);
+                }
             }
-        }
-        code
-    })
+            code
+        })
 }
 
 /// Builds an envelope for a scope-construction failure, before a
@@ -3191,6 +3294,33 @@ fn run_invocation_mismatches(
     )
 }
 
+fn run_fork_job<T: ops::Outcome + serde::Serialize>(
+    skill: String,
+    scope: &ScopeArgs,
+    json: bool,
+    time: bool,
+    operation: Operation,
+    run: impl FnOnce(
+        &Runtime,
+        &OpContext,
+        &skill_studio_core::ops_fork::ForkRequest,
+    ) -> Result<T, skill_studio_core::error::CoreError>,
+    print: impl FnOnce(&ResultEnvelope<T>),
+) -> ExitCode {
+    let rt = match build_runtime_write::<T>(scope, operation, json) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let request = skill_studio_core::ops_fork::ForkRequest {
+        skill: SkillName(skill),
+        deployment_id: None,
+    };
+    let result = run(&rt, &ctx, &request);
+    let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, print)
+}
+
 fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     use skill_studio_core::pack::{PackListRequest, PackReport, PackShowRequest};
     let (source, args) = match action {
@@ -3268,6 +3398,7 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
         PackSwitchSourceRequest, PackUpdateRequest,
     };
     let (operation, args) = match &action {
+        PackCommand::Restore { args, .. } => (Operation::PackRestore, args),
         PackCommand::Add { args, .. } => (Operation::PackAdd, args),
         PackCommand::Update { args, .. } => (Operation::PackUpdate, args),
         PackCommand::Remove { args, .. } => (Operation::PackRemove, args),
@@ -3276,18 +3407,44 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
             unreachable!("handled by run_pack")
         }
     };
+    let project_path = args.project_path.clone().or_else(|| {
+        matches!(action, PackCommand::Restore { .. })
+            .then(std::env::current_dir)
+            .and_then(Result::ok)
+    });
     let rt = match build_runtime_write_with_project::<PackActionReport>(
         &args.scope,
         operation,
         args.json,
-        args.project_path.as_deref(),
+        project_path.as_deref(),
     ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
-    let (project_path, dry_run, json) = (args.project_path.clone(), args.dry_run, args.json);
+    let (dry_run, json) = (args.dry_run, args.json);
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = match action {
+        PackCommand::Restore { agents, .. } => agents
+            .iter()
+            .map(|agent| AgentId::parse_harness(agent))
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|agents| {
+                let project_path = project_path.ok_or_else(|| {
+                    skill_studio_core::CoreError::new(
+                        skill_studio_core::ErrorCode::InvalidScope,
+                        "Could not resolve the current project folder",
+                    )
+                })?;
+                skill_studio_host::pack_restore(
+                    &rt,
+                    &ctx,
+                    &skill_studio_core::pack_restore::PackRestoreRequest {
+                        project_path,
+                        agents,
+                        dry_run,
+                    },
+                )
+            }),
         PackCommand::Add {
             source,
             skills,

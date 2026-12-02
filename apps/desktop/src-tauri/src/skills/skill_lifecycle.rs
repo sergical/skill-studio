@@ -85,7 +85,10 @@ pub fn revalidate_deployment(deployment: &Deployment, expected_id: &str) -> Resu
     Ok(())
 }
 
-fn revalidate_deployment_fingerprint(deployment: &Deployment, action: &str) -> Result<(), String> {
+pub(super) fn revalidate_deployment_fingerprint(
+    deployment: &Deployment,
+    action: &str,
+) -> Result<(), String> {
     if deployment.content_hash.is_empty() {
         return Err(format!(
             "{action} refused: {} has no verifiable content fingerprint",
@@ -322,19 +325,6 @@ pub fn preview_owner_deployments(
     Ok(out)
 }
 
-pub fn skills_sh_remove_args_for_scope(name: &str, scope: InstallScope) -> Vec<String> {
-    let mut args = vec![
-        skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE.to_string(),
-        "remove".to_string(),
-        name.to_string(),
-        "--yes".to_string(),
-    ];
-    if scope == InstallScope::Global {
-        args.push("--global".to_string());
-    }
-    args
-}
-
 pub fn ledger_matching_deployment<'a>(
     ledgers: &'a [OwnershipLedgers],
     deployment: &Deployment,
@@ -380,43 +370,6 @@ mod tests {
     use chrono::Utc;
     use skill_studio_core::skill_uses::InvocationHeatmap;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn skills_sh_remove_args_selects_global_flag() {
-        assert_eq!(
-            skills_sh_remove_args_for_scope("foo", InstallScope::Global),
-            vec![
-                skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE,
-                "remove",
-                "foo",
-                "--yes",
-                "--global"
-            ]
-        );
-        assert_eq!(
-            skills_sh_remove_args_for_scope("foo", InstallScope::Project),
-            vec![
-                skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE,
-                "remove",
-                "foo",
-                "--yes"
-            ]
-        );
-    }
-
-    #[test]
-    fn dotagents_remove_args_selects_project_mode() {
-        use super::super::commands::dotagents_remove_args;
-
-        assert_eq!(
-            dotagents_remove_args("foo", InstallScope::Project),
-            vec!["-y", "@sentry/dotagents", "--project", "remove", "foo"]
-        );
-        assert_eq!(
-            dotagents_remove_args("foo", InstallScope::Global),
-            vec!["-y", "@sentry/dotagents", "remove", "foo"]
-        );
-    }
 
     fn dep(id: &str, name: &str, path: &str, scope: &str, dest: SkillDestination) -> Deployment {
         Deployment {

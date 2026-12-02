@@ -1,11 +1,13 @@
 {
-  "accepted_on_top_of": "87fd178435818827193974e680cc4aa1c4e5afe0",
+  "accepted_on_top_of": "3c12f3a2c70656bf932374d9c68b62276f6cad7a",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
       "function": "restore_event_body",
       "mirrors": [
         "CoreChecks",
+        "CoreOwnerChangesFolder",
+        "CoreRestoresAgentLinks",
         "CoreRecordsRestoreRow",
         "CoreClaims",
         "CoreWritesAtOnce",
@@ -17,7 +19,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "ea216ca8e4bfc5c78016c5c6ed00998d9581f495e227b70df1c6f0cd7cb3405a"
+      "sha256": "bc6bab22f6a1d5e56a13d3e0984bc9cc09275a8d43d33838f28b02e2041162d0"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",

@@ -13,7 +13,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Deployment, FrontmatterRepairPreview, InstalledSkill } from "@skill-studio/lib";
 import { CommandPalette } from "../CommandPalette/CommandPalette";
 import { useAppStore } from "../../store/appStore";
+import { setupMarkdownDiffTests } from "./markdown-diff-test-setup";
 import { SkillPage } from "./SkillPage";
+
+setupMarkdownDiffTests();
 
 const DESCRIPTION_LINE =
   "description: Use when the user asks to find bugs: race conditions, leaks, and off-by-one errors in changed code, then report each with a file and line";

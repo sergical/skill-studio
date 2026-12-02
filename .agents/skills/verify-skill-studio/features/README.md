@@ -30,7 +30,10 @@ this index, then use the matching feature file as the recipe.
 | File                                                 | Feature                            | Entry points                                                          |
 | ---------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
 | [add-from-repo.md](add-from-repo.md)                 | Add skills from a repo or pack     | `pack add`, `add`, Add Skill sheet, Packs → Add N new                 |
+| [share-pack.md](share-pack.md)                       | Share an installed pack            | Packs → Copy install command, `pack show`, MCP `pack_show`            |
+| [pack-restore.md](pack-restore.md)                   | Restore a project’s locked packs   | Packs, CLI pack restore, MCP pack_restore                             |
 | [pack-update.md](pack-update.md)                     | Update a pack or every pack        | `pack update`, `update`, Packs → Update / Update all, Home Update all |
+| [headless-fork.md](headless-fork.md)                 | Fork a skill and Undo              | Skill page Fork, CLI fork, MCP fork                                   |
 | [missing-locked-skills.md](missing-locked-skills.md) | Report lock entries with no folder | `outdated`, `library --source <source>`                               |
 | [undo.md](undo.md)                                   | Undo one change                    | `restore --event-id`, `undo`, Activity                                |
 | [park-unpark.md](park-unpark.md)                     | Turn skills off and on             | `park`, `unpark`, selection bar Park / Unpark                         |
@@ -39,6 +42,7 @@ this index, then use the matching feature file as the recipe.
 | [split.md](split.md)                                 | Split a shared skill per agent     | `split`, MCP `split`, skill page Split                                |
 | [fix.md](fix.md)                                     | Repair a skill                     | `fix`, MCP `fix`, row and skill page Fix                              |
 | [invocation.md](invocation.md)                       | Set how agents load a skill        | `invocation`, MCP `invocation`, skill page invocation control         |
+| [served-skills.md](served-skills.md)                 | Read a served catalog              | `served-skills`                                                       |
 | [desktop-harness.md](desktop-harness.md)             | Desktop UI flows on the harness    | `pnpm --filter skill-studio run test:e2e`                             |
 
 ## Feature entry contract

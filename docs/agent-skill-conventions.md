@@ -287,33 +287,33 @@ lifecycle: dotagents `install` overwrites the folder outright (`sync`
 preserves edits, but `install`/re-adding does not), and a folder `sync`
 finds with neither a `[[skills]]` row nor a lock table gets silently adopted
 as `source = "path:.agents/skills/<name>"` rather than kept as the skill the
-user meant to edit. "Fork" (`src-tauri/src/skills/skill_fork.rs`) detaches a
-skill from its owning ledger so edits stick: it snapshots the current folder,
+user meant to edit. "Fork" in `skill-studio-core::ops_fork` detaches a
+skill from its owner. It saves the installed Git tree and the local edits,
 removes the skill from its ledger (`npx @sentry/dotagents remove` or
 `npx skills remove`), restores the folder if the removal deleted it, and
-records a `ForkRecord` in `~/.agents/skill-studio.json`. Wildcard dotagents
-entries (`name = "*"`, no per-skill manifest row) are refused in v1 - forking
-one by name first requires adding a named row for it, which dotagents
-doesn't offer without a fresh `add`.
+records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row,
+dotagents adds the skill to its exclusions. Fork checks the manifest and lock
+before it reports success. Un-fork adds a named declaration with the saved
+source and pin. Later changes to the wildcard's pin affect its other skills.
+Activity Undo asks the owner CLI to reinstall the same revision. If the original
+branch or tag moved, Undo compares the skill's own Git tree. If that tree changed,
+Undo pins the install to the saved commit and reports the pin in Activity and the
+CLI/MCP result. An unrelated upstream change keeps the original branch or tag. It then puts
+back the local edits. The owner needs access to its source to reinstall.
 
-"Pull upstream" never merges automatically: it compares the skill's
-last-synced snapshot (`base`), its current on-disk copy (`mine`), and a
-freshly fetched upstream copy at the latest commit (`theirs`), file by file:
-unchanged-in-mine takes theirs; unchanged-in-theirs keeps mine; a text file
-that differs on all three sides gets git-style conflict markers written into
-it, and the file is opened in the user's editor for manual resolution; a
-binary file that differs on all three sides keeps mine and is flagged. Files
-added or removed upstream are added or removed locally when the local copy
-hadn't diverged.
-The snapshot always advances to the new upstream commit afterward, even when
-there were conflicts, so the fork's `base_commit` stays a true "last pulled"
-marker. The upstream copy is fetched read-only via
-`gh api repos/{owner}/{repo}/tarball/<sha>`, extracted with `tar`, and never
-writes back to GitHub or to the owning CLI's own files.
+Pull compares the saved upstream folder, the local copy and the latest version
+at the fork's declared Git ref. Files changed on just one side keep those changes.
+When both sides change the same text file, Pull writes conflict markers. A binary
+conflict keeps the local file. A deletion conflicting with an edit keeps the edited
+file. The CLI and MCP list conflict paths. The desktop also opens them in the editor.
 
-"Un-fork" discards local edits and reinstalls the skill from its recorded
-origin (`declared_ref`, if any, for a dotagents fork), then drops the fork
-record and snapshot - the frontend confirms this destructively first.
+The saved upstream folder advances to the pulled commit, including when a file
+needs resolution. Activity Undo restores the local edits and the preceding
+upstream folder and commit. An already-current pull writes no event.
+
+Un-fork reinstalls the skill through its original installer at its recorded
+source and ref. Activity Undo restores the editable copy, its saved upstream
+folder and the fork record. The CLI and MCP return the event ID.
 
 ## Lifecycle targets and safety
 
@@ -331,7 +331,9 @@ Global Universal deployment. They do not move Project deployments or Per harness
 copies.
 
 Skill Studio can change deployments owned by skills.sh, dotagents, Copy, or a fork.
-Plugin, in-repo, manual, wildcard-dotagents, and ambiguous deployments are read-only.
+A wildcard-dotagents deployment can be forked. Other direct writes to it
+and all direct writes to plugin, in-repo, manual and ambiguous deployments
+are refused.
 Lifecycle commands reject read-only deployments. They do not guess an owner or
 delete a path found during discovery. Source reads, update checks, plugin-cache
 enumeration, and GitHub fetches do not write to those sources. Managed updates and
@@ -414,8 +416,8 @@ problem).
 Verified on 2026-11-11 against Claude Code 2.1.319 and Codex CLI
 0.167.0, and on 2026-11-19 against Claude Code 2.1.327 and Codex CLI 0.170.0. `skill-studio doctor --json` and the MCP `doctor` tool return
 `listing_cost` for each harness and session scope. Project rows include global
-skills. Codex and Claude keep same-name skills from different files and remove
-duplicate file paths. Parked, hidden, disabled-plugin, and manual-only skills
+skills. Codex counts distinct files, including files with the same skill name.
+Claude Code lists each visible name once. Parked, hidden, disabled-plugin, and manual-only skills
 do not enter the count. Codex also rejects missing or blank descriptions.
 The five largest entries help the owner choose skills to park or make manual-only.
 
@@ -466,6 +468,9 @@ also apply. The skill directory loader removes duplicate real file paths.
 Disabled plugins do not supply skills. When an estimate uses a saved listing
 from a known project to account for bundled entries, it scans that project's
 skills as well. Entries supplied by the project stay in the project count.
+For an unconfigured project, the global estimate includes synced names and
+entries also observed in a home session. It reports how many other recorded
+names it could not assign to a scope.
 
 Codex's installed package identifies version 0.167.0. Its binary contains
 `SkillsConfig.max_context_tokens`, `SkillMetadataBudget`, and the bounded-list

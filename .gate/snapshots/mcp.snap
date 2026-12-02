@@ -680,6 +680,36 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "deployment_id": {
+          "anyOf": [
+            {
+              "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact deployment selected when the user opened the action."
+        },
+        "skill": {
+          "description": "Name of the installed skill.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "skill"
+      ],
+      "type": "object"
+    },
+    "name": "fork"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
         "count_by": {
           "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
@@ -1455,6 +1485,36 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "agents": {
+          "default": [],
+          "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+          "items": {
+            "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Preview without writing to the selected project or recording an event.",
+          "type": "boolean"
+        },
+        "project_path": {
+          "description": "A project in the runtime scope.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_path"
+      ],
+      "type": "object"
+    },
+    "name": "pack_restore"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
         "count_by": {
           "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
@@ -1640,6 +1700,36 @@
       "type": "object"
     },
     "name": "preview_frontmatter_repair"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "deployment_id": {
+          "anyOf": [
+            {
+              "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact deployment selected when the user opened the action."
+        },
+        "skill": {
+          "description": "Name of the installed skill.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "skill"
+      ],
+      "type": "object"
+    },
+    "name": "pull_upstream"
   },
   {
     "inputSchema": {
@@ -2287,6 +2377,36 @@
       "type": "object"
     },
     "name": "turn_off_for_agent"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "deployment_id": {
+          "anyOf": [
+            {
+              "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact deployment selected when the user opened the action."
+        },
+        "skill": {
+          "description": "Name of the installed skill.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "skill"
+      ],
+      "type": "object"
+    },
+    "name": "unfork"
   },
   {
     "inputSchema": {

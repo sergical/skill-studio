@@ -161,6 +161,14 @@ pub enum Operation {
     PackList,
     /// Show the packs with one source.
     PackShow,
+    /// Restore the skills and pins checked into a project.
+    PackRestore,
+    /// Detach a global skill and save its upstream merge base.
+    Fork,
+    /// Reinstall the fork from its original source and restore its original installer.
+    Unfork,
+    /// Merge upstream changes into the fork and return paths to resolve.
+    PullUpstream,
     /// Install the skills of one pack.
     PackAdd,
     /// Update the skills of one pack or every pack.
@@ -5646,6 +5654,13 @@ fn restore_event_body(
     if !saved_dotagents.inverse.is_null() {
         restore_inverse["dotagents_saved_entries"] = saved_dotagents.inverse;
     }
+    let mut fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
+    if let Some(owner) = &fork_owner {
+        restore_inverse["fork_owner"] = owner.mirror();
+    }
+    let pinned_commit = fork_owner.as_mut().map_or(Ok(None), |owner| {
+        owner.prepare_restore(rt, ctx, &target.skill)
+    })?;
     let displaced_inverse = restore_inverse.clone();
     let mut attempt_inverse = inverse.clone();
     if let Some(edits) = attempt_inverse["registry_undo"].as_array_mut() {
@@ -5718,7 +5733,7 @@ fn restore_event_body(
             .clone()
             .ok_or_else(|| CoreError::new(ErrorCode::Io, "restore retry has no inverse"))?;
     }
-    let draft = crate::events::EventDraft {
+    let mut draft = crate::events::EventDraft {
         kind: crate::events::EventKind::Restore,
         skill: target.skill.clone(),
         harness: target.harness.clone(),
@@ -5741,6 +5756,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(pin) = &pinned_commit {
+        draft.payload["pinned_commit"] = serde_json::json!(pin);
+    }
     session.store.record(&session.guard, &restore_id, &draft)?;
 
     // Every fallible, non-mutating step runs before the claim below: a
@@ -5776,7 +5794,12 @@ fn restore_event_body(
         )?;
     }
 
-    let mutation_result = match &plan {
+    let ownership_result = fork_owner
+        .as_ref()
+        .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
+    // An install tool can replace or delete the folder before it reports failure.
+    // The archival bytes and agent links must survive that call as well.
+    let content_result = match &plan {
         RestorePlan::RemoveIfPresent => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.
@@ -5801,6 +5824,12 @@ fn restore_event_body(
             apply_backup_content(rt, &session.guard, &path, &scoped, content)
         }
     };
+    let mutation_result = content_result.and_then(|()| {
+        if let Some(owner) = &fork_owner {
+            owner.restore_links(rt, &session.guard)?;
+        }
+        ownership_result
+    });
     if let Err(err) = mutation_result {
         // A failed write can have moved files. Keep the backup and release
         // the claim so the user can retry with force.
@@ -6119,6 +6148,7 @@ fn restore_event_body(
     ));
     Ok(RestoreOutcome {
         restore_event_id: restore_id,
+        pinned_commit,
         reverted_event_id: target.id,
         restored_paths: std::iter::once(path).chain(write_back).collect(),
     })
@@ -7561,6 +7591,15 @@ pub(crate) fn ensure_dir_all_tracked(
     fs: &dyn ScopeFs,
     dir: &Path,
 ) -> Result<Vec<PathBuf>, CoreError> {
+    ensure_dir_all_locked(rt, &session.guard, fs, dir)
+}
+
+pub(crate) fn ensure_dir_all_locked(
+    rt: &Runtime,
+    guard: &crate::ports::ExclusiveGuard,
+    fs: &dyn ScopeFs,
+    dir: &Path,
+) -> Result<Vec<PathBuf>, CoreError> {
     let mut missing = Vec::new();
     let mut current = dir.to_path_buf();
     while fs.symlink_metadata(&current).is_err() {
@@ -7573,7 +7612,7 @@ pub(crate) fn ensure_dir_all_tracked(
     missing.reverse();
     for path in &missing {
         let scoped = crate::ports::confine(&rt.scope, fs, path)?;
-        fs.create_dir_all(&session.guard, &scoped)
+        fs.create_dir_all(guard, &scoped)
             .map_err(|e| CoreError::io(path, e))?;
     }
     Ok(missing)
@@ -8939,6 +8978,10 @@ mod tests {
                     Operation::Review => "review",
                     Operation::ReviewDue => "review_due",
                     Operation::PackList => "pack_list",
+                    Operation::PackRestore => "pack_restore",
+                    Operation::Fork => "fork",
+                    Operation::Unfork => "unfork",
+                    Operation::PullUpstream => "pull_upstream",
                     Operation::PackShow => "pack_show",
                     Operation::PackAdd => "pack_add",
                     Operation::PackUpdate => "pack_update",

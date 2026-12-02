@@ -1,0 +1,159 @@
+{
+  "title": "Skill Studio launch",
+  "projects": [4512090768474112, 4512090766901248, 4512090767622144, 4512090769391616],
+  "environment": ["production"],
+  "period": "7d",
+  "widgets": [
+    {
+      "title": "Crash-free sessions",
+      "displayType": "big_number",
+      "widgetType": "metrics",
+      "interval": "5m",
+      "queries": [
+        {
+          "name": "",
+          "aggregates": ["crash_free_rate(session)"],
+          "columns": [],
+          "fields": ["crash_free_rate(session)"],
+          "conditions": "",
+          "orderby": ""
+        }
+      ],
+      "layout": { "x": 0, "y": 0, "w": 3, "h": 2, "minH": 2 }
+    },
+    {
+      "title": "Errors per minute by project and surface",
+      "displayType": "line",
+      "widgetType": "error-events",
+      "interval": "5m",
+      "queries": [
+        {
+          "name": "",
+          "aggregates": ["epm()"],
+          "columns": ["project", "surface"],
+          "fields": ["project", "surface", "epm()"],
+          "conditions": "",
+          "orderby": ""
+        }
+      ],
+      "layout": { "x": 3, "y": 0, "w": 3, "h": 2, "minH": 2 },
+      "limit": 10
+    },
+    {
+      "title": "Flow latency by operation",
+      "displayType": "table",
+      "widgetType": "spans",
+      "interval": "5m",
+      "queries": [
+        {
+          "name": "",
+          "aggregates": ["p75(span.duration)", "p95(span.duration)", "count()"],
+          "columns": ["span.description"],
+          "fields": ["span.description", "p75(span.duration)", "p95(span.duration)", "count()"],
+          "conditions": "span.op:[skill.scan,skill.install,skill.update,skill.update_all,skill.park,skill.unpark,skill.remove,skill.turn_off_for_agent,skill.split,skill.fix_skill,skill.restore_event] OR (span.op:command span.description:[command.fix_skill,command.turn_off_for_agent,command.split_skill,command.restore_skill_event,command.park_skill,command.unpark_skill,command.remove_skill,command.update_skill])",
+          "orderby": "-p95(span.duration)"
+        }
+      ],
+      "layout": { "x": 0, "y": 2, "w": 3, "h": 2, "minH": 2 },
+      "limit": 20
+    },
+    {
+      "title": "npx failure rate",
+      "displayType": "line",
+      "widgetType": "spans",
+      "interval": "5m",
+      "queries": [
+        {
+          "name": "",
+          "aggregates": ["failure_rate()"],
+          "columns": [],
+          "fields": ["failure_rate()"],
+          "conditions": "span.op:process.run span.description:[npx.skills,npx.dotagents]",
+          "orderby": ""
+        }
+      ],
+      "layout": { "x": 3, "y": 2, "w": 3, "h": 2, "minH": 2 }
+    },
+    {
+      "title": "MCP latency by tool",
+      "widgetType": "spans",
+      "displayType": "table",
+      "interval": "5m",
+      "layout": { "x": 0, "y": 4, "w": 3, "h": 2, "minH": 2 },
+      "queries": [
+        {
+          "name": "",
+          "columns": ["span.description"],
+          "aggregates": ["p75(span.duration)", "p95(span.duration)"],
+          "fields": ["span.description", "p75(span.duration)", "p95(span.duration)"],
+          "conditions": "span.op:mcp.tool",
+          "orderby": ""
+        }
+      ]
+    },
+    {
+      "title": "Child process latency",
+      "widgetType": "spans",
+      "displayType": "table",
+      "interval": "5m",
+      "layout": { "x": 3, "y": 4, "w": 3, "h": 2, "minH": 2 },
+      "queries": [
+        {
+          "name": "",
+          "columns": ["span.description"],
+          "aggregates": ["p75(span.duration)", "p95(span.duration)"],
+          "fields": ["span.description", "p75(span.duration)", "p95(span.duration)"],
+          "conditions": "span.op:process.run",
+          "orderby": ""
+        }
+      ]
+    },
+    {
+      "title": "Time to first desktop inventory",
+      "widgetType": "tracemetrics",
+      "displayType": "line",
+      "interval": "5m",
+      "layout": { "x": 0, "y": 6, "w": 3, "h": 2, "minH": 2 },
+      "queries": [
+        {
+          "name": "",
+          "columns": [],
+          "aggregates": [
+            "p75(value,skill_studio.startup.duration,distribution,millisecond)",
+            "p95(value,skill_studio.startup.duration,distribution,millisecond)"
+          ],
+          "fields": [
+            "p75(value,skill_studio.startup.duration,distribution,millisecond)",
+            "p95(value,skill_studio.startup.duration,distribution,millisecond)"
+          ],
+          "conditions": "",
+          "orderby": ""
+        }
+      ]
+    },
+    {
+      "title": "MCP answer bytes by tool",
+      "widgetType": "tracemetrics",
+      "displayType": "table",
+      "interval": "5m",
+      "layout": { "x": 3, "y": 6, "w": 3, "h": 2, "minH": 2 },
+      "queries": [
+        {
+          "name": "",
+          "columns": ["tool"],
+          "aggregates": [
+            "p75(value,skill_studio.mcp.answer_bytes,distribution,byte)",
+            "p95(value,skill_studio.mcp.answer_bytes,distribution,byte)"
+          ],
+          "fields": [
+            "tool",
+            "p75(value,skill_studio.mcp.answer_bytes,distribution,byte)",
+            "p95(value,skill_studio.mcp.answer_bytes,distribution,byte)"
+          ],
+          "conditions": "",
+          "orderby": ""
+        }
+      ]
+    }
+  ]
+}

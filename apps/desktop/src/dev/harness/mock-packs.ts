@@ -51,6 +51,7 @@ type StepAction = PackStep["action"];
 
 function packSource(item: InstalledSkill): string {
   const plugin = item.deployments.find((d) => d.plugin)?.plugin;
+  if (item.source_kind === "fork" && item.fork) return item.fork.origin_source;
   return plugin ? `${plugin.name}@${plugin.marketplace}` : item.source;
 }
 
@@ -67,6 +68,7 @@ function packSkills(item: InstalledSkill): PackSkill[] {
         : { scope: "global" };
     const row = byScope.get(scopeKey(scope)) ?? {
       name: item.name,
+      forked: item.source_kind === "fork" && scope.scope === "global",
       scope,
       path: d.path,
       agents: [],
@@ -83,7 +85,12 @@ function packSkills(item: InstalledSkill): PackSkill[] {
 export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackReport {
   const packs = new Map<string, Pack>();
   for (const item of snapshot.skills) {
-    const kind = KIND_BY_SOURCE.get(item.source_kind);
+    const kind =
+      item.source_kind === "fork"
+        ? item.fork?.origin_tool === "dotagents"
+          ? "dotagents"
+          : "skills_sh"
+        : KIND_BY_SOURCE.get(item.source_kind);
     // `pack_list` leaves out skills copied from a local folder. The scan says
     // "manual" for a dotagents `path:` folder, and also for a dotagents source
     // on a git host other than GitHub, which the fixture does not have.
@@ -114,7 +121,18 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
   }
   const list = [...packs.values()].sort((a, b) => a.source.localeCompare(b.source));
   for (const pack of list) {
-    const installed = new Set(pack.skills.map((s) => s.name));
+    const installed = new Set<string>();
+    const managed = new Set<string>();
+    for (const skill of pack.skills) {
+      installed.add(skill.name);
+      if (!skill.forked) managed.add(skill.name);
+    }
+    if (pack.kind === "skills_sh" && managed.size > 0) {
+      pack.install_command = `npx skills add ${pack.source}${[...managed]
+        .sort()
+        .map((name) => ` --skill ${name}`)
+        .join("")}`;
+    }
     pack.edited_count = pack.skills.filter((s) => s.edited).length;
     pack.behind_count = pack.skills.filter((s) => s.behind).length;
     if (remote) {
@@ -122,9 +140,12 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
         pack.kind === "plugin"
           ? { state: "no_git_source" }
           : { state: "checked", commit: "abc1234" };
+      if (pack.kind === "skills_sh" && pack.source === "vitest-dev/vitest") {
+        pack.subagents_not_installed = ["triage-reviewer"];
+      }
       pack.new_upstream = (UPSTREAM_ONLY.get(pack.source) ?? []).filter((n) => !installed.has(n));
     }
-    const parts = [plural(new Set(pack.skills.map((s) => s.name)).size, "skill")];
+    const parts = [plural(installed.size, "skill")];
     if (pack.edited_count) parts.push(`${pack.edited_count} edited locally`);
     if (remote && pack.kind !== "plugin") parts.push(`${pack.behind_count} behind upstream`);
     if (pack.new_upstream.length) parts.push(`new upstream: ${pack.new_upstream.join(", ")}`);
@@ -138,6 +159,7 @@ function plural(count: number, one: string): string {
 }
 
 function skipReason(pack: Pack, row: PackSkill, action: StepAction, snapshot: SkillSnapshot) {
+  if (row.forked) return action === "update" ? null : "Un-fork the skill first.";
   if (pack.kind === "plugin") {
     return action === "remove"
       ? "a plugin; remove it in the agent"
@@ -156,12 +178,17 @@ function skipReason(pack: Pack, row: PackSkill, action: StepAction, snapshot: Sk
 function report(dryRun: boolean, action: StepAction, steps: PackStep[]): PackActionReport {
   const count = (state: PackStep["state"]["state"]) =>
     steps.filter((s) => s.state.state === state).length;
-  const verb = { install: "install", update: "update", remove: "remove", switch_source: "switch" }[
-    action
-  ];
+  const verb = {
+    install: "install",
+    update: "update",
+    pull_upstream: "pull",
+    remove: "remove",
+    switch_source: "switch",
+  }[action];
   const past = {
     install: "Installed",
     update: "Updated",
+    pull_upstream: "Pulled",
     remove: "Removed",
     switch_source: "Switched",
   }[action];
@@ -183,16 +210,25 @@ function packStep(
     : dryRun
       ? { state: "planned" }
       : { state: "done", event_id: `evt:v1/mock/${action}/${row.name}` };
-  return { source: pack.source, skill: row.name, scope: row.scope, action, state };
+  const method: StepAction = row.forked && action === "update" ? "pull_upstream" : action;
+  return {
+    source: pack.source,
+    skill: row.name,
+    scope: row.scope,
+    action: method,
+    state,
+    conflicts: row.forked && state.state === "done" && action === "update" ? ["SKILL.md"] : [],
+  };
 }
 
-/** `pack_update` or `pack_remove` on `snapshot`: the report, and the next snapshot for a real run. */
+/** Apply a pack action to the fixture, keeping a dry run read-only. */
 export function mockPackChange(
   snapshot: SkillSnapshot,
-  action: "update" | "remove",
+  change: { action: "update" | "remove" } | { action: "switch_source"; to: string },
   source: string | null,
   dryRun: boolean,
 ): MockPackResult {
+  const { action } = change;
   const packs = mockPackReport(snapshot, false).packs.filter((p) => !source || p.source === source);
   if (source && packs.length === 0) {
     throw new Error(`no installed pack has source ${source}; pack list shows the sources`);
@@ -207,6 +243,10 @@ export function mockPackChange(
   const skills = snapshot.skills.flatMap((item): InstalledSkill[] => {
     const mine = done.filter((s) => s.skill === item.name);
     if (mine.length === 0) return [item];
+    if (change.action === "switch_source") {
+      const url = change.to.includes("://") ? change.to : `https://github.com/${change.to}`;
+      return [{ ...item, source: change.to, source_url: url, updated_at: now }];
+    }
     if (action === "update") return [{ ...item, has_update: false, updated_at: now }];
     const removed = new Set(mine.map((s) => scopeKey(s.scope)));
     const deployments = item.deployments.filter((d) => !removed.has(d.project_path ?? "global"));
@@ -283,4 +323,52 @@ export function mockPackAdd(
     report: report(dryRun, "install", steps),
     next: { ...snapshot, skills: [...snapshot.skills, ...added] },
   };
+}
+
+/** Restore the checked-in teammate project lock into project-scoped skill folders. */
+export function mockPackRestore(
+  snapshot: SkillSnapshot,
+  project: string,
+  dryRun: boolean,
+): MockPackResult {
+  const name = "team-onboarding";
+  const source = "acme/team-skills";
+  const existing = snapshot.skills.find((item) => item.name === name);
+  const installed = existing?.deployments.some((d) => d.project_path === project) ?? false;
+  const step: PackStep = {
+    source,
+    skill: name,
+    scope: { scope: "project", project },
+    action: "install",
+    state: installed
+      ? { state: "skipped", reason: "Already installed for these agents." }
+      : dryRun
+        ? { state: "planned" }
+        : { state: "done", event_id: "evt:v1/mock/restore-project" },
+  };
+  const next =
+    dryRun || installed
+      ? snapshot
+      : {
+          ...snapshot,
+          skills: [
+            ...snapshot.skills,
+            skill({
+              name,
+              source,
+              source_kind: "skills-sh",
+              source_url: "https://github.com/acme/team-skills",
+              deployments: [
+                deployment({
+                  agent: "shared",
+                  scope: "project",
+                  project_path: project,
+                  path: project + "/.agents/skills/" + name,
+                  owner_kind: "skills-sh",
+                }),
+              ],
+            }),
+          ],
+        };
+  return { report: report(dryRun, "install", [step]), next };
 }

@@ -3,7 +3,19 @@
 use super::Surface;
 
 /// Reports the first desktop inventory's counts.
-pub fn record_desktop_startup(skills: usize, agents: usize, projects: usize) {
+pub fn record_desktop_startup(
+    elapsed: std::time::Duration,
+    skills: usize,
+    agents: usize,
+    projects: usize,
+) {
+    sentry::metrics::distribution(
+        "skill_studio.startup.duration",
+        elapsed.as_secs_f64() * 1000.0,
+    )
+    .unit(sentry::protocol::Unit::Millisecond)
+    .attribute("surface", "desktop")
+    .capture();
     sentry::logger_info!(
         surface = "desktop",
         skills = skills as u64,
@@ -31,6 +43,12 @@ pub fn record_desktop_data_folder(blocked: bool, event_store_open: bool) {
 
 /// Reports the updater's fixed outcome and trigger.
 pub fn record_desktop_update_check(manual: bool, outcome: &'static str) {
+    if matches!(outcome, "error" | "check_failed") {
+        sentry::metrics::counter("skill_studio.update.failures", 1)
+            .attribute("surface", "desktop")
+            .attribute("outcome", outcome)
+            .capture();
+    }
     let trigger = if manual { "manual" } else { "background" };
     sentry::logger_info!(
         surface = "desktop",

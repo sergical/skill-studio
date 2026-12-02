@@ -166,9 +166,11 @@ cmd_cli() {
   label=$(printf '%02d-%s' "$((n + 1))" "$(echo "${*:1:2}" | tr ' /' '--')")
   base="$dir/evidence/$label"
   : > "$dir/npx.log"
-  printf '%s\n' "$CLI $* --home $dir/home --json" > "$base.cmd"
+  # Catalog requests have no filesystem scope. run_env still isolates HOME.
+  if [[ "$1" != served-skills ]]; then set -- "$@" --home "$dir/home"; fi
+  printf '%s\n' "$CLI $* --json" > "$base.cmd"
   local code=0
-  run_env "$dir" "$CLI" "$@" --home "$dir/home" --json > "$base.json" 2> "$base.stderr" || code=$?
+  run_env "$dir" "$CLI" "$@" --json > "$base.json" 2> "$base.stderr" || code=$?
   echo "$code" > "$base.exit"
   cp "$dir/npx.log" "$base.npx"
   echo "exit $code, npx calls $(grep -c . "$base.npx" || true), evidence $base.*"

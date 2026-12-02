@@ -253,6 +253,57 @@ pub(crate) fn plan_install(
     destination: SkillDestination,
     method: InstallMethod,
 ) -> Result<InstallPlan, CoreError> {
+    plan_for_owners(
+        fs,
+        root,
+        scope,
+        normalized,
+        skill,
+        harnesses,
+        mode,
+        destination,
+        method,
+        false,
+    )
+}
+
+/// The lock installer creates even a missing project agent folder when explicitly selected.
+pub(crate) fn plan_restore(
+    fs: &dyn ScopeFs,
+    root: &Path,
+    scope: &RootScope,
+    normalized: &NormalizedScope,
+    skill: &SkillName,
+    harnesses: &[AgentId],
+    mode: InstallLinkMode,
+) -> Result<InstallPlan, CoreError> {
+    plan_for_owners(
+        fs,
+        root,
+        scope,
+        normalized,
+        skill,
+        harnesses,
+        mode,
+        SkillDestination::Universal,
+        InstallMethod::SkillsSh,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_for_owners(
+    fs: &dyn ScopeFs,
+    root: &Path,
+    scope: &RootScope,
+    normalized: &NormalizedScope,
+    skill: &SkillName,
+    harnesses: &[AgentId],
+    mode: InstallLinkMode,
+    destination: SkillDestination,
+    method: InstallMethod,
+    create_missing_agents: bool,
+) -> Result<InstallPlan, CoreError> {
     let universal_root = root.join(UNIVERSAL_ROOT_RELATIVE);
     let shared_path = universal_root.join(&skill.0);
     let mut shared_needed = mode == InstallLinkMode::Link;
@@ -273,7 +324,8 @@ pub(crate) fn plan_install(
                     RootScope::Global => normalized.global_root_path(Path::new(relative)),
                     RootScope::Project(_) => root.join(relative),
                 };
-                let marker_missing = matches!(scope, RootScope::Project(_))
+                let marker_missing = !create_missing_agents
+                    && matches!(scope, RootScope::Project(_))
                     && project_marker.is_some_and(|m| fs.symlink_metadata(&root.join(m)).is_err());
                 if marker_missing {
                     StepAction::Skip {

@@ -46,8 +46,7 @@ npm run deploy -w @skill-studio/server
 
 When `SENTRY_DSN` is set, a failed skills.sh request, a skills.sh 5xx or non-JSON answer,
 and an unhandled route error are sent to Sentry - never the user block, request headers,
-cookies, query strings, request body, breadcrumbs, or the timezone context, and tracing
-stays off.
+cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
 The optional second path is `.github/workflows/deploy-server.yml`, which
 redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
@@ -55,6 +54,15 @@ redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
 
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.
+
+### Pause catalog requests
+
+From `apps/server`, run `npx wrangler secret put SKILL_STUDIO_PROXY_PAUSED` and
+enter `1`. Catalog requests return HTTP 503 without reading the cache or
+contacting skills.sh. The health check stays available. Resume traffic with
+`npx wrangler secret delete SKILL_STUDIO_PROXY_PAUSED`. Both commands take
+effect immediately for installed desktop versions. The switch survives Worker
+code deployments. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ### Abuse control
 
