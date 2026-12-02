@@ -238,6 +238,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Keep a local copy of an installed skill and record its upstream for later pulls.
+    Fork {
+        /// Installed skill in the global shared folder.
+        skill: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// List, add, update, remove or switch the source of packs: one source
     /// that ships skills.
     Pack {
@@ -1092,6 +1102,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             };
             run_library(&scope, &request, &view.into(), json, time)
         }
+        Command::Fork { skill, scope, json } => run_fork(skill, &scope, json, time),
         Command::Pack { action } => run_pack(action, time),
         Command::Recovery { action } => run_recovery(action, time),
         Command::Usage {
@@ -1391,7 +1402,7 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
             "Fixture scope is read-only; writes are refused.",
         ))
     } else {
-        Runtime::new(&runtime_scope, ports)
+        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
     };
     runtime.map_err(|err| {
         let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
@@ -1434,18 +1445,20 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports).map_err(|err| {
-        let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
-        let code = exit_code(envelope.exit_status());
-        if json {
-            output::print_json(&envelope, &ViewRequest::default(), &(), false);
-        } else {
-            for error in &envelope.errors {
-                eprintln!("{}: {}", error.code.as_str(), error.message);
+    Runtime::new(&runtime_scope, ports)
+        .map(skill_studio_host::with_fork_remote)
+        .map_err(|err| {
+            let envelope: ResultEnvelope<T> = error_envelope(operation, err, &runtime_scope);
+            let code = exit_code(envelope.exit_status());
+            if json {
+                output::print_json(&envelope, &ViewRequest::default(), &(), false);
+            } else {
+                for error in &envelope.errors {
+                    eprintln!("{}: {}", error.code.as_str(), error.message);
+                }
             }
-        }
-        code
-    })
+            code
+        })
 }
 
 /// Builds an envelope for a scope-construction failure, before a
@@ -3220,6 +3233,22 @@ fn run_invocation_mismatches(
         time,
         output::print_invocation_mismatches,
     )
+}
+
+fn run_fork(skill: String, scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
+    use skill_studio_core::ops_fork::{ForkOutcome, ForkRequest};
+    let rt = match build_runtime_write::<ForkOutcome>(scope, Operation::Fork, json) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let request = ForkRequest {
+        skill: SkillName(skill),
+        deployment_id: None,
+    };
+    let result = skill_studio_host::fork(&rt, &ctx, &request);
+    let envelope = ResultEnvelope::from_result(Operation::Fork, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, output::print_fork)
 }
 
 fn run_pack(action: PackCommand, time: bool) -> ExitCode {

@@ -597,18 +597,8 @@ pub async fn apply_skill_frontmatter_repair(
             )?;
 
             if mode == FrontmatterRepairApplyMode::ForkAndFix {
-                let home = dirs::home_dir().ok_or("Could not find home directory")?;
-                let app_data = app
-                    .path()
-                    .app_data_dir()
-                    .map_err(|error| format!("Could not resolve app data dir: {error}"))?;
-                if let Err(error) = super::skill_fork::fork_resolved_deployment_with_real_services(
-                    &write_guard,
-                    &home,
-                    &app_data,
-                    &name,
-                    Path::new(&deployment.path),
-                ) {
+                let fork = super::skill_fork::fork_for_repair(&write_guard, &deployment.id);
+                if let Err(error) = fork {
                     store.finish(&event_id, EventStatus::Failed)?;
                     return Err(error);
                 }

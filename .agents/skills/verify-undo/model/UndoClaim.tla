@@ -68,7 +68,7 @@ Broken(m) == m \in Break
 \* write the code does in one atomic operation the half-way state cannot
 \* happen, so the model allows more than the code does there, never less.
 WriteShapes ==
-    IF Owner = "core" THEN {"plain", "journaled_swap"} ELSE {"plain"}
+    IF Owner = "core" THEN {"plain", "journaled_swap", "owner_then_swap"} ELSE {"plain"}
 
 Attempts == 1..MaxAttempts
 None == 0
@@ -97,7 +97,7 @@ Steps == {
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_write_rest",
     "core_swap", "core_swap_rest", "core_plan_done", "core_finish",
-    "core_fail_release", "core_fail_finish",
+    "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish",
     "desk_read", "desk_check", "desk_record", "desk_claim", "desk_apply",
     "desk_apply_rest", "desk_finish", "desk_release", "desk_fail_finish",
     "desk_err_release"
@@ -294,19 +294,33 @@ AfterCoreWrite == IF Broken("core_finish_before_mutation") THEN "idle" ELSE "cor
 \* A write under a journal plan starts by recording the swap in the plan
 \* (fsops.rs `swap`, `record_swap_with_parent`), before it touches the folder.
 CoreOpensSwapPlan ==
-    /\ pc = "core_write"
-    /\ shape = "journaled_swap"
+    /\ \/ pc = "core_write" /\ shape = "journaled_swap"
+       \/ pc = "core_owner_returned"
     /\ plan' = files
     /\ pc' = "core_swap"
     /\ UNCHANGED <<revertedBy, row, files, shape, job, cur, force, asked, crashes,
                    recovered>>
+
+\* The original installer may replace the live skill and its agent links.
+\* Any partial owner state remains visible if the process dies before the archive is applied.
+CoreOwnerChangesFolder ==
+    /\ pc = "core_write" /\ shape = "owner_then_swap"
+    /\ files' \in {files, "partial"}
+    /\ GoTo("core_owner_returned")
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+CoreRestoresAgentLinks ==
+    /\ pc = "core_agent_links"
+    /\ files' = "restored"
+    /\ GoTo(AfterCoreWrite)
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
 \* The write lands at once: `write_atomic`, `remove_file`, or the folder
 \* exchange of a swap.
 CoreWritesAtOnce ==
     /\ \/ pc = "core_write" /\ shape = "plain"
        \/ pc = "core_swap"
-    /\ files' = "restored"
+    /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
     /\ GoTo(IF pc = "core_swap" THEN "core_plan_done" ELSE AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
@@ -332,7 +346,7 @@ CoreStartsWrite ==
 
 CoreEndsWrite ==
     /\ pc \in {"core_write_rest", "core_swap_rest"}
-    /\ files' = "restored"
+    /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
     /\ GoTo(IF pc = "core_swap_rest" THEN "core_plan_done" ELSE AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
@@ -341,7 +355,7 @@ CoreEndsWrite ==
 CoreClosesPlan ==
     /\ pc = "core_plan_done"
     /\ plan' = "none"
-    /\ GoTo(AfterCoreWrite)
+    /\ GoTo(IF shape = "owner_then_swap" THEN "core_agent_links" ELSE AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, files, shape, cur, force, asked, crashes, recovered>>
 
 \* The primary write returns an error (`mutation_result` is Err), or a later
@@ -350,7 +364,7 @@ CoreClosesPlan ==
 \* the move to quarantine fails after the folders were exchanged.
 CoreWriteFails ==
     /\ pc \in {"core_write", "core_write_rest", "core_swap", "core_swap_rest",
-              "core_plan_done", "core_finish"}
+              "core_plan_done", "core_owner_returned", "core_agent_links", "core_finish"}
     /\ ~Broken("core_finish_before_mutation")
     /\ pc' = IF Broken("core_fail_finish_before_release")
                  THEN "core_fail_finish" ELSE "core_fail_release"
@@ -566,6 +580,8 @@ Next ==
     \/ CoreChecks
     \/ CoreRecordsRestoreRow
     \/ CoreClaims
+    \/ CoreOwnerChangesFolder
+    \/ CoreRestoresAgentLinks
     \/ CoreOpensSwapPlan
     \/ CoreWritesAtOnce
     \/ CoreFindsFilesAlreadyBack

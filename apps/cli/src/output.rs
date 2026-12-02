@@ -642,6 +642,9 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
     );
+    if let Some(commit) = &outcome.pinned_commit {
+        println!("Pinned to {commit} because this skill changed upstream.");
+    }
     for path in &outcome.restored_paths {
         println!("  - {}", path.display());
     }
@@ -870,6 +873,12 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         }),
         ("skill_sessions_report", || {
             schemars::schema_for!(skill_studio_core::skill_sessions::SkillSessionsReport)
+        }),
+        ("fork_request", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::ForkRequest)
+        }),
+        ("fork_outcome", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::ForkOutcome)
         }),
         ("pack_list_request", || {
             schemars::schema_for!(skill_studio_core::pack::PackListRequest)
@@ -1613,5 +1622,17 @@ pub fn served_skills(server: &str, url: &str, json: bool) -> ExitCode {
     match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => crate::exit_code(error.code.exit_status()),
+    }
+}
+/// Where the local fork lives and which Activity event can return it to its owner.
+pub fn print_fork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::ForkOutcome>) {
+    print_errors(envelope);
+    if let Some(result) = &envelope.data {
+        println!(
+            "Forked {} at {}. Undo with skill-studio restore --event-id {}.",
+            result.fork.origin_source,
+            result.fork.skill_dir.display(),
+            result.event_id.0
+        );
     }
 }

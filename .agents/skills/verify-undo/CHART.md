@@ -17,7 +17,7 @@ the shortest path to it with a red border. Neither chart has one today.
 Undo from Activity, `skill-studio restore` or the MCP tool `restore_event`,
 for a change such as an update, a remove or an invocation change. This chart
 is the undo that swaps a whole folder back, as for an update, with the swap
-landing at once. Every rule holds.
+landing at once. The full check also covers Undo of a local fork, where the installer can change the folder before Skill Studio restores the saved files and agent links. Every rule holds.
 
 ```mermaid
 ---
