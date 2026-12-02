@@ -161,7 +161,17 @@ pnpm run doctor
 
 # Full gate (frontend checks plus workspace Rust checks and tests)
 pnpm run check
+
+# Refresh wire types, JSON schemas, command snapshots and golden fixtures
+pnpm run regen
+
+# Check formatting, lint, types and CLI/MCP contracts before pushing
+pnpm run prepush
 ```
+
+The repository pre-push hook runs the landing checks below. If you maintain
+your own pre-push hook, add `pnpm run prepush || exit 1` to opt into the
+focused contract check.
 
 ### Versions
 
