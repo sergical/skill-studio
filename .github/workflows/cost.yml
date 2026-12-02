@@ -49,7 +49,7 @@ jobs:
           name: cost-flows
           path: cost/
       - run: cat cost/flows.md >> "$GITHUB_STEP_SUMMARY"
-      - run: python3 -m unittest tools/test_cost_report.py
+      - run: python3 -m unittest tools/test_cost_report.py tools/test_cost_timing_check.py
       - name: Process calls, journal events and answer bytes are at or below the baseline
         run: python3 tools/perf-flows.py --from-results cost/flows.json --check
 
@@ -77,8 +77,10 @@ jobs:
           path: cost/
       - run: cat cost/ui.md >> "$GITHUB_STEP_SUMMARY"
 
-  # Timings against the latest main run. Reported only: a shared runner moves
-  # them by tens of percent, so no threshold yet (see #826).
+  # Timings against main. The per-step comparison with the latest main run is
+  # reported; the gate fails a step past the limits in
+  # docs/perf/timing-thresholds.json against the median of the last 5 main
+  # runs (tools/cost-timing-check.py says how the limits are re-tuned).
   compare:
     # Also after a failed check in flows or ui: whatever was measured is
     # still compared.
@@ -123,6 +125,23 @@ jobs:
               node apps/desktop/scripts/perf-ui.mjs --compare main-ui/ui.json now/cost-ui/ui.json
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Timing gate (median of the last 5 main runs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A lookup failure is reported, not failed on: the gate judges
+          # timings, not GitHub's availability.
+          for artifact in cost-flows cost-ui; do
+            if ! tools/cost-earlier-results.sh main "$artifact" main-runs 5 > /dev/null; then
+              # Exit 1 (no main run has it yet) leaves nothing behind. Exit 2
+              # can leave some runs downloaded; drop them so one run never
+              # decides the verdict.
+              rm -rf main-runs/*/"$artifact"
+              echo "::warning::Could not fetch $artifact from 5 main runs; the gate does not judge it."
+            fi
+          done
+          python3 tools/cost-timing-check.py check --now now --main main-runs/*/ | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
 
   weekly-report:
     # Only main's numbers go to the issue, also after a failed check in ui.
