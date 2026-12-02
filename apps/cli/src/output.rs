@@ -1437,6 +1437,9 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
                 flags.join(",")
             );
         }
+        for name in &pack.subagents_not_installed {
+            println!("  subagent: {name}");
+        }
         for command in &pack.update_commands {
             println!("  update with: {command}");
         }
