@@ -220,10 +220,10 @@ export function HeroSurfaceShowcase({
 
   const bottomSummary =
     surface === "app"
-      ? "Interactive macOS app preview. Inspect skills, check listing budgets, or switch views."
+      ? "Explore the app with an example skill library."
       : surface === "cli"
-        ? `${activeCli.summary}. Runs in any shell with zero install.`
-        : "Local stdio MCP server. Works with Claude Code, Codex, Cursor, OpenCode, and pi.";
+        ? "Output recorded from the release CLI in an example home."
+        : "Selected fields from real tool calls in the same example home.";
 
   return (
     <section id="product" data-theme-bound {...stylex.props(siteLayout.container, styles.section)}>

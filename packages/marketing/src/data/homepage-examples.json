@@ -1,0 +1,318 @@
+{
+  "build": "850f9b272fa02ac42be53d99f62308eff22f30f5:launch",
+  "recorded": "2026-12-02T04:27:04+00:00",
+  "cli": {
+    "listing": {
+      "command": "listing",
+      "exit": 0,
+      "lines": [
+        "Estimated from skill folders and recorded sessions on this Mac. Skill Studio does not ask MCP servers for the skills they serve.",
+        "claude-code global: budget 8000 characters, full listing 466 characters. Described 4, truncated 0, name only 0, omitted 0, hidden 0.",
+        "  described  deploy-preview",
+        "  described  motion",
+        "  described  release-notes",
+        "  described  writing-skills",
+        "codex global: budget 8000 characters, full listing 598 characters. Described 4, truncated 0, name only 0, omitted 0, hidden 0.",
+        "  Full listing 598 characters, names and paths only 194 characters (skill roots table 0). Every description is whole. 7,402 characters are left before Codex starts to shorten descriptions. The setting is capped at 10,000 characters.",
+        "  described  deploy-preview",
+        "  described  motion",
+        "  described  release-notes",
+        "  described  writing-skills",
+        "opencode global: 4 skills found in folders this agent reads, 0 hidden.",
+        "pi global base prompt preview: 3 skills, 0 hidden.",
+        "  Scanned default skill folders with the read tool enabled and the selected project trusted. Custom resources, tool selection and extensions can change a session’s prompt.",
+        "<skills>",
+        "The following skills provide specialized instructions for specific tasks.",
+        "Use the read tool to load a skill's file when the task matches its description.",
+        "Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
+        "",
+        "<available_skills>",
+        "  <skill>",
+        "    <name>deploy-preview</name>",
+        "    <description>Use when the task involves deploy preview. Gives a checklist and the house style for deploy preview.</description>",
+        "    <location>~/.agents/skills/deploy-preview/SKILL.md</location>",
+        "  </skill>",
+        "  <skill>",
+        "    <name>release-notes</name>",
+        "    <description>Use when the task involves release notes. Gives a checklist and the house style for release notes.</description>",
+        "    <location>~/.agents/skills/release-notes/SKILL.md</location>",
+        "  </skill>",
+        "  <skill>",
+        "    <name>writing-skills</name>",
+        "    <description>Use when the task involves writing skills. Gives a checklist and the house style for writing skills.</description>",
+        "    <location>~/.agents/skills/writing-skills/SKILL.md</location>",
+        "  </skill>",
+        "</available_skills>",
+        "</skills>",
+        "cursor global: 4 skills found in folders this agent reads, 0 hidden.",
+        "grok-build global: 4 skills found in folders this agent reads, 0 hidden."
+      ]
+    },
+    "sessions": {
+      "command": "sessions",
+      "exit": 0,
+      "lines": [
+        "Described: the model sees the name and the description, so it can pick the skill from your words.",
+        "Name only: the model sees only the name and must guess from it. The skill can still run.",
+        "Not listed: the model does not see the skill. It can still read SKILL.md by path.",
+        "Possibly missed is a guess: a short first prompt matched the skill's description, and the session used no skill.",
+        "",
+        "claude-code: Skill Studio reads listings and skill uses when present in Claude Code sessions from the last 30 days.",
+        "  Docs: https://code.claude.com/docs/en/skills",
+        "  1 sessions read, 0 with a listing, 1 used a skill, 0 possibly missed one.",
+        "",
+        "codex: Skill Studio reads listings and skill uses when present in Codex sessions from the last 30 days.",
+        "  Docs: https://developers.openai.com/codex/skills",
+        "  0 sessions read, 0 with a listing, 0 used a skill, 0 possibly missed one.",
+        "",
+        "opencode: Latest saved skill guidance for each OpenCode session and agent. It reflects the permissions and auto-invocation settings when saved.",
+        "  Docs: https://opencode.ai/docs/skills",
+        "  0 of 0 sessions have readable saved skill guidance.",
+        "",
+        "pi: Latest saved skills section on each pi session’s active branch. Extensions can override the prompt sent to the provider.",
+        "  Docs: https://docs.pi.dev/latest/skills",
+        "  0 of 0 sessions have readable saved skill guidance.",
+        "  Installed but not reachable by this agent:",
+        "    motion                                   described   0  shortened   0  name only   0  not listed   0  used   0  missed   0  Not in a folder pi reads.",
+        "",
+        "cursor: Skill Studio does not yet read saved listings for Cursor.",
+        "  Docs: https://cursor.com/docs/skills",
+        "",
+        "grok-build: Skill Studio does not yet read saved listings for Grok Build."
+      ]
+    },
+    "diagnose": {
+      "command": "diagnose",
+      "exit": 1,
+      "lines": [
+        "deploy-preview  [manual]  (2 copies)",
+        "  - ~/.claude/skills/deploy-preview  id dep:v1/global/claude-code/universal/deploy-preview/-/~%2F.claude%2Fskills%2Fdeploy-preview  claude-code copy: link",
+        "  - ~/.agents/skills/deploy-preview  id dep:v1/global/universal/universal/deploy-preview/-/~%2F.agents%2Fskills%2Fdeploy-preview",
+        "motion  [manual]  (2 copies)",
+        "  - ~/.claude/skills/motion  id dep:v1/global/claude-code/universal/motion/-/~%2F.claude%2Fskills%2Fmotion  claude-code copy: link",
+        "  - ~/.agents/skills/motion  id dep:v1/global/universal/universal/motion/-/~%2F.agents%2Fskills%2Fmotion",
+        "release-notes  [manual]  (2 copies)",
+        "  - ~/.claude/skills/release-notes  id dep:v1/global/claude-code/universal/release-notes/-/~%2F.claude%2Fskills%2Frelease-notes  claude-code copy: link",
+        "  - ~/.agents/skills/release-notes  id dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes",
+        "writing-skills  [manual]  (2 copies)",
+        "  - ~/.claude/skills/writing-skills  id dep:v1/global/claude-code/universal/writing-skills/-/~%2F.claude%2Fskills%2Fwriting-skills  claude-code copy: link",
+        "  - ~/.agents/skills/writing-skills  id dep:v1/global/universal/universal/writing-skills/-/~%2F.agents%2Fskills%2Fwriting-skills",
+        "Issues:",
+        "  [warning] header can be fixed, motion: Encode the top-level description value so its `: ` is text, not YAML syntax.",
+        "  [warning] does not follow the skill format, motion: invalid YAML frontmatter at line 3, column 22: mapping values are not allowed in this context (unquoted colon in a value)",
+        "  [warning] does not follow the skill format, motion: invalid YAML frontmatter at line 3, column 22: mapping values are not allowed in this context (unquoted colon in a value)"
+      ]
+    },
+    "usage": {
+      "command": "usage --days 30",
+      "exit": 0,
+      "lines": [
+        "Uses of skills in folders on this Mac, from agent history recorded here. Skills that MCP servers serve are not counted.",
+        "Not used (last 30 days):",
+        "  deploy-preview  last used not in 30 days",
+        "  motion          last used not in 30 days",
+        "  release-notes   last used not in 30 days",
+        "",
+        "Used (last 30 days):",
+        "  writing-skills     1 use   last used 2026-11-30  (claude-code 1)",
+        "    triggers {\"agent\": 1, \"file_read\": 0, \"unknown\": 0, \"user\": 0}",
+        "",
+        "3 of 4 skills not used in 30 days"
+      ]
+    },
+    "park": {
+      "command": "park release-notes deploy-preview",
+      "exit": 0,
+      "lines": [
+        "Parked dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes. Event 01M8TG34QGFE5207K50Y3V0CNF. Now in ~/.agents/skills-parked/universal/release-notes.",
+        "Parked dep:v1/global/universal/universal/deploy-preview/-/~%2F.agents%2Fskills%2Fdeploy-preview. Event 01M8TG34Y1GF0KPWBVBVTTH485. Now in ~/.agents/skills-parked/universal/deploy-preview."
+      ]
+    }
+  },
+  "mcp": {
+    "usage": {
+      "tool": "library",
+      "arguments": {
+        "days": 30,
+        "fields": [
+          "name",
+          "uses"
+        ]
+      },
+      "data": {
+        "count": 4,
+        "used": 1,
+        "days": 30,
+        "rows": [
+          {
+            "name": "deploy-preview",
+            "uses": 0
+          },
+          {
+            "name": "motion",
+            "uses": 0
+          },
+          {
+            "name": "release-notes",
+            "uses": 0
+          },
+          {
+            "name": "writing-skills",
+            "uses": 1
+          }
+        ],
+        "partial": false
+      }
+    },
+    "park": {
+      "tool": "park",
+      "arguments": {
+        "skills": [
+          "release-notes"
+        ]
+      },
+      "data": {
+        "event_id": "01M8TG35R65DBTBT56VAFA32N1",
+        "deployment_id": "dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes",
+        "parked_path": "~/.agents/skills-parked/universal/release-notes"
+      }
+    },
+    "unpark": {
+      "tool": "unpark",
+      "arguments": {
+        "skills": [
+          "release-notes"
+        ]
+      },
+      "data": {
+        "event_id": "01M8TG35VQSVKQC1Y7MYXNJAEV",
+        "deployment_id": "dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes",
+        "restored_path": "~/.agents/skills/release-notes"
+      }
+    },
+    "listing": {
+      "tool": "listing",
+      "arguments": {},
+      "data": {
+        "harness": "claude-code",
+        "evidence": "preview",
+        "budget": 8000,
+        "budget_unit": "characters",
+        "full_size": 466
+      }
+    },
+    "diagnose": {
+      "tool": "diagnose",
+      "arguments": {
+        "skills": [
+          "motion"
+        ]
+      },
+      "data": {
+        "issues": [
+          "repairable_frontmatter",
+          "spec_violation",
+          "spec_violation"
+        ]
+      }
+    },
+    "fix": {
+      "tool": "fix",
+      "arguments": {
+        "skill": "motion"
+      },
+      "data": {
+        "skill": "motion",
+        "applied": [
+          {
+            "kind": "frontmatter_repair",
+            "deployment_id": "dep:v1/global/universal/universal/motion/-/~%2F.agents%2Fskills%2Fmotion",
+            "event_id": "01M8TG366JW0ETDZ6B2QYFJEC8"
+          }
+        ],
+        "unrepaired": [],
+        "conflicts": []
+      }
+    },
+    "recheck": {
+      "tool": "diagnose",
+      "arguments": {
+        "skills": [
+          "motion"
+        ]
+      },
+      "data": {
+        "issues": []
+      }
+    }
+  },
+  "listing_states": {
+    "described": 4
+  },
+  "budget": {
+    "codex": {
+      "budget": 20000,
+      "budget_unit": "tokens",
+      "full_size": 16555,
+      "thresholds": {
+        "tier": "all_described",
+        "full_cost": 16555,
+        "names_only_cost": 3655,
+        "roots_table_cost": 0,
+        "average_line_cost": 17,
+        "average_description_chars": 240,
+        "cap": 10000,
+        "summary": "Every description is whole. 3,445 tokens are left before Codex starts to shorten descriptions. The setting is capped at 10,000 tokens."
+      },
+      "caps": {
+        "1000": {
+          "states": {
+            "name_only": 58,
+            "omitted": 157
+          },
+          "shown_chars": {
+            "0": 215
+          }
+        },
+        "3655": {
+          "states": {
+            "truncated": 215
+          },
+          "shown_chars": {
+            "2": 215
+          }
+        },
+        "10000": {
+          "states": {
+            "truncated": 215
+          },
+          "shown_chars": {
+            "122": 110,
+            "118": 105
+          }
+        }
+      }
+    },
+    "skills": 215,
+    "name_chars": 20,
+    "description_chars": 240,
+    "context_tokens": 1000000,
+    "samples": {
+      "1": {
+        "budget": 40000,
+        "full_size": 56974,
+        "states": {
+          "described": 144,
+          "name_only": 71
+        }
+      },
+      "2": {
+        "budget": 80000,
+        "full_size": 56974,
+        "states": {
+          "described": 215
+        }
+      }
+    }
+  }
+}

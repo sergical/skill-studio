@@ -4,6 +4,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 
+import examples from "../../data/homepage-examples.json";
+import { estimateClaude, estimateCodex } from "./budget";
 import { KineticCalculator } from "./KineticCalculator";
 
 afterEach(cleanup);
@@ -28,4 +30,28 @@ it("counts the Codex skills still listed by name when a low token cap leaves the
   expect(Number(leftOut)).toBeGreaterThan(0);
   expect(shown).toBeGreaterThan(0);
   expect(shown + Number(leftOut.replaceAll(",", ""))).toBe(Number(total.replaceAll(",", "")));
+});
+
+it("matches the release listing for the calculator’s example skills", () => {
+  const { context_tokens: window, skills, samples, codex } = examples.budget;
+  for (const [percent, sample] of Object.entries(samples)) {
+    expect(estimateClaude(window, skills, Number(percent) / 100).described).toBe(
+      sample.states.described,
+    );
+  }
+  expect(estimateCodex(window, skills)).toMatchObject({
+    budget: codex.budget,
+    needed: codex.full_size,
+  });
+  for (const [cap, sample] of Object.entries(codex.caps)) {
+    const result = estimateCodex(window, skills, Number(cap));
+    const states: Record<string, number> = sample.states;
+    expect(result.shortened).toBe(states.truncated ?? 0);
+    expect(result.leftOut).toBe(states.omitted ?? 0);
+    const chars = Object.entries(sample.shown_chars).reduce(
+      (sum, [n, count]) => sum + Number(n) * count,
+      0,
+    );
+    expect(result.kept).toBe(Math.round(chars / skills));
+  }
 });

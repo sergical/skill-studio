@@ -10,7 +10,7 @@ import { ChevronDown } from "lucide-react";
 
 import rawData from "../data/agent-benchmark.json";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
-import { MCP_DOCS_URL } from "../site-links";
+import { GITHUB_REPOSITORY_URL, MCP_DOCS_URL } from "../site-links";
 import { chartTokens } from "./BenchmarkChart.stylex";
 import { closeDisclosureWithMotion } from "./disclosure-close";
 import {
@@ -43,7 +43,12 @@ const TASKS: ReadonlyArray<{ id: BenchTask; label: string; question: string }> =
   {
     id: "share",
     label: "Share a setup",
-    question: "Which repos did my skills come from, and which did I write myself?",
+    question: "Which repos did my skills come from, and which do I need to send as files?",
+  },
+  {
+    id: "update",
+    label: "Check an update",
+    question: "How many skills came from the updated pack, and which agent copies are stale?",
   },
 ];
 
@@ -392,8 +397,9 @@ export function BenchmarkSection() {
           </ul>
 
           <p {...stylex.props(styles.note)}>
-            {summary.pairs} agent and model pairs, three runs per method. Time and tool calls are
-            medians.
+            On the {data.size}-skill fixture, {summary.pairs} agent and model pairs ran each method
+            three times. Times and tool calls are medians from this shared Mac. Model response times
+            vary.
             {summary.measures.some((measure) => measure.id === "wrong") &&
               " Wrong answers are totals."}
           </p>
@@ -411,13 +417,20 @@ export function BenchmarkSection() {
             <div {...stylex.props(homeSectionStyles.disclosureClip)}>
               <p {...stylex.props(styles.methodText)}>
                 Across these tasks, we ran {harnesses} agents and {models} models for a total of{" "}
-                {shownRuns} runs on {runDate}. Each run started with a fresh copy of the same
-                made-up home folder with {data.size} skills, in a sandbox that blocked the real one.
-                By hand, agents searched skill files and session logs. With Skill Studio, they
-                queried the same data through its MCP server. We scored the answers against their
-                known contents. Model listing and Sessions were outside the benchmark.
+                {shownRuns} scored runs. The last run started on {runDate}. Each run started with a
+                fresh copy of the same synthetic home with {data.size} library skills and short
+                session logs, inside a macOS sandbox. By hand, agents searched skill files and
+                session logs. With Skill Studio, they queried the same data through its MCP server.
+                We scored the answers against their known contents. The table gives each group’s
+                median and full range. Codex and OpenCode costs use list prices.
               </p>
               <ResultsTable task={task} />
+              <a
+                href={`${GITHUB_REPOSITORY_URL}/tree/main/tools/agent-bench`}
+                {...stylex.props(homeSectionStyles.textLink)}
+              >
+                Read the methodology and raw runs
+              </a>
             </div>
           </details>
         </div>

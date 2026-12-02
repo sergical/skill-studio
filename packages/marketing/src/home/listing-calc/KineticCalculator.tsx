@@ -107,7 +107,7 @@ export function KineticCalculator() {
   const stateAt = (index: number): DotState => {
     if (index >= calc.total) return "off";
     if (isClaude) return index < calc.claude.described ? "described" : "nameOnly";
-    if (calc.codex.full > 0) return "described";
+    if (index < calc.codex.full) return "described";
     if (calc.codex.shortened > 0) return "nameOnly";
     return index < calc.total - calc.codex.leftOut ? "nameOnly" : "leftOut";
   };
@@ -149,7 +149,7 @@ export function KineticCalculator() {
               <br />
               {isClaude
                 ? "keep their description"
-                : calc.codex.full
+                : calc.codex.full === calc.total
                   ? "fit in full"
                   : "stay in the list"}
             </span>
@@ -181,7 +181,9 @@ export function KineticCalculator() {
             </li>
             <li {...stylex.props(styles.legendItem)}>
               <span {...stylex.props(styles.key, styles.nameOnly)} />
-              {isClaude ? "Name only" : "Shortened"}
+              {isClaude || (calc.codex.leftOut > 0 && !calc.codex.shortened)
+                ? "Name only"
+                : "Shortened"}
             </li>
             {!isClaude && (
               <li {...stylex.props(styles.legendItem)}>

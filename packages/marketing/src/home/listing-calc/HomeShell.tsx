@@ -58,7 +58,7 @@ function AgentStrip() {
             ))}
           </div>
           <span {...stylex.props(styles.visuallyHidden)}>
-            Claude Code, Codex, OpenCode, pi, Cursor, and Grok Build
+            {AGENTS.map((agent) => agent.name).join(", ")}
           </span>
         </div>
       </div>
@@ -144,7 +144,8 @@ export function HomeShell({
             {HERO_TITLE}
           </h2>
           <p {...stylex.props(styles.closingCopy)}>
-            See what each session listed and used. Park the skills that never run. Undo any time.
+            See recorded skill use and available session listings. Park an idle skill and unpark it
+            when you need it.
           </p>
           <DownloadButton place="finale" />
           <TrustLine />

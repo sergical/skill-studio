@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - Interactive Fixer scenarios
 // Five everyday multi-agent skill problems paired with the real manual checks
-// they replace and Skill Studio's one-click resolution.
+// they replace and the available Skill Studio operation.
 // ============================================================================
 
 export interface Scenario {
@@ -24,7 +24,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     question: "“Why did Claude ignore my skill?”",
     painSummary:
       "You installed a skill, asked for it, and the agent ignored it. No error, just silence.",
-    painCost: "4 folders · 5 manual checks",
+    painCost: "Inspect files and logs",
     painSteps: [
       "Check ~/.claude/skills, ~/.codex/skills, ~/.agents/skills",
       "Inspect symlinks to see if the target repo moved",
@@ -39,11 +39,11 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       { text: "$ head -n 12 ~/.claude/skills/motion/SKILL.md", tone: "cmd" },
       { text: "# still guessing which session saw what…", tone: "dim" },
     ],
-    fixVerb: "Inspect & fix in Sessions",
-    solutionHeadline: "See what loaded, why it missed, and fix broken links in 1 click.",
+    fixVerb: "Inspect the example",
+    solutionHeadline: "Inspect recorded use and repair a malformed description.",
     solutionSummary:
-      "Sessions reads every agent’s transcript, flags name-only skills and broken headers, and repairs dead symlinks with undo.",
-    solutionOutcome: "1 view · 1-click Fix",
+      "Sessions shows evidence of a load. Diagnose identifies a malformed skill, and Fix can repair an unquoted colon in its description.",
+    solutionOutcome: "Frontmatter repaired",
     command: "npx skill-studio@latest sessions",
   },
   {
@@ -51,25 +51,25 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     question: "“Which skills are wasting my budget?”",
     painSummary:
       "Dozens of skills you tried once still eat listing budget every session, pushing the skills you actually need down to name-only.",
-    painCost: "30 days of logs · 6 agent folders",
+    painCost: "Compare usage across agents",
     painSteps: [
       "Parse session logs across Claude Code, Codex and Cursor",
-      "Tally which skills loaded 90+ times with 0 runs",
+      "Count skill loads in the available sessions",
       "Manually move folders out of every agent directory",
       "Remember where you stashed them if you need one back",
     ],
     painTerminal: [
       { text: "$ find ~/.claude/projects -name '*.jsonl' -mtime -30", tone: "cmd" },
-      { text: "412 files found (no usage summary)", tone: "dim" },
+      { text: "Each matching file is a transcript to inspect.", tone: "dim" },
       { text: "$ mv ~/.claude/skills/release-notes ~/skills-bak/", tone: "cmd" },
       { text: "$ mv ~/.codex/skills/release-notes ~/skills-bak/", tone: "cmd" },
-      { text: "mv: rename failed: symlink in ~/.cursor/skills still points here", tone: "err" },
+      { text: "# check whether links still reach the moved skill", tone: "err" },
     ],
-    fixVerb: "Park 3 idle skills",
-    solutionHeadline: "Spot skills that never run and park them across every agent.",
+    fixVerb: "Try parking idle skills",
+    solutionHeadline: "Find skills with no recorded use in the selected window.",
     solutionSummary:
-      "Usage ranks every skill by sessions listed vs. actually invoked. Park removes clutter cleanly across agents; Unpark puts it right back.",
-    solutionOutcome: "+70 descriptions freed · Undo",
+      "Usage counts loads found in local agent history. Park selected skills and unpark them when you need them.",
+    solutionOutcome: "Park and unpark",
     command: "npx skill-studio@latest usage",
   },
   {
@@ -86,16 +86,16 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     ],
     painTerminal: [
       { text: "$ wc -c ~/.claude/skills/*/SKILL.md | tail -n 1", tone: "cmd" },
-      { text: "  48,920 total  (which ones get cut at 1%?)", tone: "warn" },
+      { text: "  # full file sizes also include the skill bodies", tone: "warn" },
       { text: "$ vim ~/.claude/settings.json", tone: "cmd" },
       { text: '  "skillListingBudgetFraction": 0.02  // try 2%?', tone: "dim" },
       { text: "# restart Claude Code and hope writing-skills made the cut", tone: "dim" },
     ],
     fixVerb: "Preview 2% budget diff",
-    solutionHeadline: "See which exact skills gain descriptions before touching settings.",
+    solutionHeadline: "Preview which descriptions fit at a different budget.",
     solutionSummary:
-      "Model listing simulates your real library at any context window or budget, then hands you the exact setting line and file path.",
-    solutionOutcome: "Exact diff · Zero guesswork",
+      "Model listing predicts how a different Claude Code or Codex budget affects this library.",
+    solutionOutcome: "Compare listing estimates",
     command: "npx skill-studio@latest listing",
   },
   {
@@ -103,7 +103,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     question: "“Which agent has the stale copy?”",
     painSummary:
       "Claude Code has Tuesday’s skill, Codex has last month’s, and running a blind update risks clobbering the skill you tweaked locally.",
-    painCost: "Diff 6 folders · Risk local edits",
+    painCost: "Compare copies and edits",
     painSteps: [
       "Diff ~/.claude/skills against ~/.codex/skills & ~/.cursor/skills",
       "Check which upstream repos pushed new versions",
@@ -112,40 +112,40 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     ],
     painTerminal: [
       { text: "$ diff -rq ~/.claude/skills ~/.codex/skills", tone: "cmd" },
-      { text: "Files react-best-practices/SKILL.md differ (v1.4 vs v1.7)", tone: "warn" },
+      { text: "Files react-best-practices/SKILL.md differ", tone: "warn" },
       { text: "$ npx skills update", tone: "cmd" },
       { text: "WARNING: local changes in deploy-preview may be overwritten", tone: "err" },
     ],
     fixVerb: "Update safe copies now",
     solutionHeadline: "Update every agent together without touching your local edits.",
     solutionSummary:
-      "Home flags outdated skills across every linked folder, updates clean copies in one click, and pauses on anything you edited locally.",
-    solutionOutcome: "4 agents synced · Local edits safe",
+      "Home flags outdated skills across every linked folder, can update clean copies, and pauses on anything you edited locally.",
+    solutionOutcome: "Review the update plan",
     command: "npx skill-studio@latest outdated",
   },
   {
     id: "share",
     question: "“How do I share my skills with teammates?”",
     painSummary:
-      "Onboarding a teammate means pasting a dozen repo links into Slack and hoping they put every folder in the right agent directory.",
-    painCost: "14 URLs in Slack · Manual sync",
+      "Onboarding a teammate means pasting repo links into Slack and hoping they put every folder in the right agent directory.",
+    painCost: "Collect repository links",
     painSteps: [
       "Dump ~/.agents/.skill-lock.json and clean out personal skills",
-      "Paste 14 git URLs + install commands into Notion or Slack",
+      "Paste the git URLs and install commands into team docs",
       "Walk teammates through Claude, Codex and Cursor paths",
       "Ping the channel every time a skill updates upstream",
     ],
     painTerminal: [
       { text: "$ cat ~/.agents/.skill-lock.json | grep url", tone: "cmd" },
-      { text: "14 repos + 3 custom local folders", tone: "dim" },
-      { text: "# paste 14 install lines into #eng-onboarding", tone: "warn" },
+      { text: "# separate repository sources from local skills", tone: "dim" },
+      { text: "# write the install instructions", tone: "warn" },
       { text: "# “hey, which folder does Codex read again?”", tone: "err" },
     ],
     fixVerb: "Preview acme/skills pack",
-    solutionHeadline: "Share one git repo. Teammates preview and install in one click.",
+    solutionHeadline: "Share a pack that teammates can preview before installing.",
     solutionSummary:
-      "Packs turns any git repo into a curated skill bundle with upstream update checks that respect each teammate’s local edits.",
-    solutionOutcome: "1 git URL · Team-wide updates",
+      "Teammates can inspect the skills in a pack, select what they need and check for updates later.",
+    solutionOutcome: "One pack to share",
     command: "npx skill-studio@latest pack add acme/skills",
   },
 ];

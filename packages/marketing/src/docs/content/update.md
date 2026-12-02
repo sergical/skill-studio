@@ -18,10 +18,7 @@ npx -y skill-studio@latest pack update sergical/skill-studio-fixtures --dry-run
 npx -y skill-studio@latest pack update sergical/skill-studio-fixtures
 ```
 
-```text
-Would update 3 skills; 0 skipped.
-Updated 3 skills; 0 skipped; 0 failed.
-```
+The update summary counts updated, skipped and failed skills.
 
 For one skill, name the skill and its recorded installer. For a skills.sh install, use:
 

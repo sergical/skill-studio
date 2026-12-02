@@ -7,6 +7,7 @@ import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, GitBranch, RefreshCw, RotateCcw, Wrench } from "lucide-react";
 
+import examples from "../data/homepage-examples.json";
 import { AgentIcon } from "../AgentIcon";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles } from "./HomeSection.stylex";
@@ -37,29 +38,32 @@ function SkippedPreview({ initialFixed = false }: { initialFixed?: boolean }) {
       <div {...stylex.props(styles.head)}>
         <span {...stylex.props(styles.headTitle)}>
           <AgentIcon agent="claude" size={14} />
-          Sessions · acme-web
+          Recorded fixture · motion
         </span>
         <span {...stylex.props(styles.headMeta, styles.num)}>
-          {fixed ? "215 listed · 0 errors" : "215 listed · 2 issues"}
+          {fixed
+            ? examples.mcp.recheck.data.issues.length
+            : examples.mcp.diagnose.data.issues.length}{" "}
+          findings
         </span>
       </div>
       <ul {...stylex.props(styles.list)}>
         <li {...stylex.props(styles.row)}>
           <span {...stylex.props(styles.dot, styles.dotSuccess)} />
-          <span {...stylex.props(styles.name)}>commit-conventional</span>
-          <span {...stylex.props(styles.tagMuted)}>Described · ran 4×</span>
+          <span {...stylex.props(styles.name)}>writing-skills</span>
+          <span {...stylex.props(styles.tagMuted)}>Recorded use</span>
         </li>
         <li {...stylex.props(styles.row)}>
           <span {...stylex.props(styles.dot, styles.dotWarn)} />
-          <span {...stylex.props(styles.name)}>writing-skills-guide</span>
-          <span {...stylex.props(styles.tagWarn)}>Name only · missed 1</span>
+          <span {...stylex.props(styles.name)}>deploy-preview</span>
+          <span {...stylex.props(styles.tagWarn)}>No recorded use</span>
         </li>
         <li {...stylex.props(styles.row, styles.rowLast)}>
           <span {...stylex.props(styles.dot, fixed ? styles.dotSuccess : styles.dotError)} />
-          <span {...stylex.props(styles.name)}>pdf-tools-extractor</span>
+          <span {...stylex.props(styles.name)}>motion</span>
           {fixed ? (
             <span {...stylex.props(styles.endGroup)}>
-              <span {...stylex.props(styles.tagSuccess)}>Link repaired</span>
+              <span {...stylex.props(styles.tagSuccess)}>Frontmatter repaired</span>
               <button
                 type="button"
                 onClick={() => setFixed(false)}
@@ -71,7 +75,7 @@ function SkippedPreview({ initialFixed = false }: { initialFixed?: boolean }) {
             </span>
           ) : (
             <span {...stylex.props(styles.endGroup)}>
-              <span {...stylex.props(styles.tagError)}>Broken link</span>
+              <span {...stylex.props(styles.tagError)}>Invalid YAML</span>
               <button
                 type="button"
                 onClick={() => setFixed(true)}
@@ -88,15 +92,13 @@ function SkippedPreview({ initialFixed = false }: { initialFixed?: boolean }) {
   );
 }
 
-const IDLE_LIST = [
-  { id: "release-notes-generator", meta: "98 sessions · 0 runs" },
-  { id: "deploy-preview-cloudflare", meta: "94 sessions · 0 runs" },
-  { id: "legacy-graphql-codegen", meta: "86 sessions · 0 runs" },
-] as const;
+const IDLE_LIST = examples.mcp.usage.data.rows
+  .filter((row) => row.uses === 0)
+  .map((row) => ({ id: row.name, meta: "No recorded use" }));
 
 function UnusedPreview({ startAllParked = false }: { startAllParked?: boolean }) {
   const [parked, setParked] = useState<ReadonlyArray<string>>(
-    startAllParked ? IDLE_LIST.map((s) => s.id) : ["release-notes-generator"],
+    startAllParked ? IDLE_LIST.map((s) => s.id) : [],
   );
   const toggle = (id: string) =>
     setParked((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -107,7 +109,7 @@ function UnusedPreview({ startAllParked = false }: { startAllParked?: boolean })
         <span
           {...stylex.props(styles.headMeta, styles.num, parked.length > 0 && styles.textSuccess)}
         >
-          {parked.length} parked · +{parked.length} slots freed
+          {parked.length} parked
         </span>
       </div>
       <ul {...stylex.props(styles.list)}>
@@ -144,8 +146,9 @@ function UnusedPreview({ startAllParked = false }: { startAllParked?: boolean })
 
 function BudgetPreview() {
   const [fraction, setFraction] = useState<1 | 2>(2);
-  const described = fraction === 1 ? 145 : 215;
-  const nameOnly = fraction === 1 ? 70 : 0;
+  const { samples, skills } = examples.budget;
+  const described = samples[fraction].states.described;
+  const nameOnly = skills - described;
   return (
     <div {...stylex.props(styles.frame)}>
       <div {...stylex.props(styles.head)}>
@@ -186,7 +189,7 @@ function BudgetPreview() {
         </div>
         <div {...stylex.props(styles.stat)}>
           <span {...stylex.props(styles.statNum, styles.num, fraction === 2 && styles.textSuccess)}>
-            {fraction === 2 ? "+70" : "0"}
+            {described - samples[1].states.described}
           </span>
           <span {...stylex.props(styles.statLabel)}>Regained</span>
         </div>
@@ -206,7 +209,7 @@ function UpdatePreview({ initialUpdated = false }: { initialUpdated?: boolean })
   return (
     <div {...stylex.props(styles.frame)}>
       <div {...stylex.props(styles.head)}>
-        <span {...stylex.props(styles.headTitle)}>Outdated across 4 agents</span>
+        <span {...stylex.props(styles.headTitle)}>Example update plan</span>
         <button
           type="button"
           onClick={() => setUpdated((v) => !v)}
@@ -224,14 +227,14 @@ function UpdatePreview({ initialUpdated = false }: { initialUpdated?: boolean })
             <span {...stylex.props(styles.sub)}>Claude · Codex · Cursor · OpenCode</span>
           </div>
           <span {...stylex.props(updated ? styles.tagSuccess : styles.tagMuted, styles.num)}>
-            {updated ? "v1.7 synced" : "v1.4 → v1.7"}
+            {updated ? "Updated" : "Update available"}
           </span>
         </li>
         <li {...stylex.props(styles.row, styles.rowLast)}>
           <span {...stylex.props(styles.dot, styles.dotMuted)} />
           <div {...stylex.props(styles.stack)}>
             <span {...stylex.props(styles.name)}>deploy-preview-cloudflare</span>
-            <span {...stylex.props(styles.sub)}>Edited locally 2 days ago</span>
+            <span {...stylex.props(styles.sub)}>Edited locally</span>
           </div>
           <span {...stylex.props(styles.tagWarn)}>Protected</span>
         </li>
@@ -241,7 +244,7 @@ function UpdatePreview({ initialUpdated = false }: { initialUpdated?: boolean })
 }
 
 function SharePreview() {
-  const skills = ["commit-conventional", "pr-review-checklist", "design-tokens-audit"] as const;
+  const skills = ["writing-skills", "pr-review-checklist", "design-tokens-audit"] as const;
   const [selected, setSelected] = useState<ReadonlyArray<string>>(skills);
   const toggle = (name: string) =>
     setSelected((prev) =>
