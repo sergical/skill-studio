@@ -2764,6 +2764,144 @@
     "title": "FixSkillRequest",
     "type": "object"
   },
+  "crates/skill-studio-core/schema/fork_outcome.schema.json": {
+    "$defs": {
+      "EventId": {
+        "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
+        "type": "string"
+      },
+      "ForkRecord": {
+        "description": "One forked skill's provenance, enough to reinstall it from its origin\n(`unfork_skill`) or to fetch its upstream at a specific commit\n(`pull_fork_upstream`).",
+        "properties": {
+          "base_commit": {
+            "description": "The commit the local copy was last synced from - the \"base\"\n`pull_fork_upstream` diffs against to tell an edited file from an\nuntouched one, writing conflict markers (never merging) where both\nsides changed.",
+            "type": "string"
+          },
+          "declared_ref": {
+            "description": "The `ref` dotagents had declared for this skill, if any. `None` for\nskills.sh forks and unpinned dotagents forks.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "deployment_id": {
+            "description": "Global Universal deployment detached by this fork. Empty only for a\nlegacy record, which callers must resolve by its exact local path.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "forked_at": {
+            "description": "RFC 3339 creation time.",
+            "type": "string"
+          },
+          "origin_source": {
+            "description": "The exact source string the owning CLI would reinstall from -\n`agents.lock`'s `source` for dotagents, the lock file's `source` for\nskills.sh.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "origin_tool": {
+            "$ref": "#/$defs/OriginTool",
+            "description": "The tool that will reinstall this skill."
+          },
+          "path": {
+            "description": "Skill folder relative to the Git repository root.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "repo": {
+            "description": "Git source, or a GitHub slug for desktop-created records.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "skill_dir": {
+            "description": "The global shared folder that contains local edits.",
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "forked_at",
+          "origin_tool",
+          "origin_source",
+          "repo",
+          "path",
+          "base_commit"
+        ],
+        "type": "object"
+      },
+      "OriginTool": {
+        "description": "Which CLI a forked skill was originally managed by.",
+        "oneOf": [
+          {
+            "const": "dotagents",
+            "description": "An entry in the dotagents manifest.",
+            "type": "string"
+          },
+          {
+            "const": "skills-sh",
+            "description": "A skills.sh lock entry.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "The saved merge base and the Activity event that can undo the fork.",
+    "properties": {
+      "event_id": {
+        "$ref": "#/$defs/EventId",
+        "description": "Event holding the original files and owner operation for Undo."
+      },
+      "fork": {
+        "$ref": "#/$defs/ForkRecord",
+        "description": "Origin and current location, also used by the desktop."
+      }
+    },
+    "required": [
+      "event_id",
+      "fork"
+    ],
+    "title": "ForkOutcome",
+    "type": "object"
+  },
+  "crates/skill-studio-core/schema/fork_request.schema.json": {
+    "$defs": {
+      "DeploymentId": {
+        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "type": "string"
+      },
+      "SkillName": {
+        "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+        "type": "string",
+        "x-untrusted": true
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Detach a skill in the global Universal folder. Desktop can bind its selection to a deployment.",
+    "properties": {
+      "deployment_id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DeploymentId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Exact deployment selected when the user opened the action."
+      },
+      "skill": {
+        "$ref": "#/$defs/SkillName",
+        "description": "Name of the installed skill."
+      }
+    },
+    "required": [
+      "skill"
+    ],
+    "title": "ForkRequest",
+    "type": "object"
+  },
   "crates/skill-studio-core/schema/frontmatter_repair_preview.schema.json": {
     "$defs": {
       "DeploymentId": {

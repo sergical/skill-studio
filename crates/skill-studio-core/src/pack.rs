@@ -560,14 +560,7 @@ fn ledger_entries(
             .into_iter()
             .collect()
     } else {
-        let path = rt
-            .scope
-            .agent_home_roots
-            .get(SKILLS_CLI_STATE_ROOT)
-            .map_or_else(
-                || lock_file::lock_file_path(home),
-                |root| root.lexical.join(".skill-lock.json"),
-            );
+        let path = lock_file::global_lock_file_path(&rt.scope);
         let lock = lock_file::read_lock_file(fs, &path)?;
         let rows = lock
             .skills

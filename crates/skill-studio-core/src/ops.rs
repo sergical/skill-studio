@@ -163,6 +163,8 @@ pub enum Operation {
     PackShow,
     /// Restore the skills and pins checked into a project.
     PackRestore,
+    /// Detach a global skill and save its upstream merge base.
+    Fork,
     /// Install the skills of one pack.
     PackAdd,
     /// Update the skills of one pack or every pack.
@@ -5648,6 +5650,10 @@ fn restore_event_body(
     if !saved_dotagents.inverse.is_null() {
         restore_inverse["dotagents_saved_entries"] = saved_dotagents.inverse;
     }
+    let fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
+    if let Some(owner) = &fork_owner {
+        restore_inverse["fork_owner"] = owner.mirror();
+    }
     let displaced_inverse = restore_inverse.clone();
     let mut attempt_inverse = inverse.clone();
     if let Some(edits) = attempt_inverse["registry_undo"].as_array_mut() {
@@ -5778,7 +5784,12 @@ fn restore_event_body(
         )?;
     }
 
-    let mutation_result = match &plan {
+    let ownership_result = fork_owner
+        .as_ref()
+        .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
+    // An install tool can replace or delete the folder before it reports failure.
+    // The archival bytes and agent links must survive that call as well.
+    let content_result = match &plan {
         RestorePlan::RemoveIfPresent => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.
@@ -5803,6 +5814,12 @@ fn restore_event_body(
             apply_backup_content(rt, &session.guard, &path, &scoped, content)
         }
     };
+    let mutation_result = content_result.and_then(|()| {
+        if let Some(owner) = &fork_owner {
+            owner.restore_links(rt, &session.guard)?;
+        }
+        ownership_result
+    });
     if let Err(err) = mutation_result {
         // A failed write can have moved files. Keep the backup and release
         // the claim so the user can retry with force.
@@ -8942,6 +8959,7 @@ mod tests {
                     Operation::ReviewDue => "review_due",
                     Operation::PackList => "pack_list",
                     Operation::PackRestore => "pack_restore",
+                    Operation::Fork => "fork",
                     Operation::PackShow => "pack_show",
                     Operation::PackAdd => "pack_add",
                     Operation::PackUpdate => "pack_update",

@@ -1,0 +1,152 @@
+//! Read a local fork's merge base and new upstream from the same Git transport as Packs.
+use std::path::{Component, Path, PathBuf};
+
+use skill_studio_core::dto::InstallFile;
+use skill_studio_core::error::{CoreError, ErrorCode};
+use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
+use skill_studio_core::pack::skills_cli_folder_hash;
+use skill_studio_core::ports::{CancelToken, ScopeFs};
+
+use crate::{GitPackRemote, RealFs};
+
+struct Checkout(PathBuf);
+
+impl Drop for Checkout {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn invalid(message: &str) -> CoreError {
+    CoreError::new(ErrorCode::InvalidRequest, message)
+}
+
+fn relative(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+}
+
+impl ForkRemote for GitPackRemote {
+    fn fetch_dir(
+        &self,
+        url: &str,
+        path: &str,
+        revision: ForkRevision<'_>,
+        cancel: &dyn CancelToken,
+    ) -> Result<ForkTree, CoreError> {
+        let path = if path == "." { "" } else { path };
+        let reference = match revision {
+            ForkRevision::Commit(sha) => sha,
+            ForkRevision::Latest(reference) | ForkRevision::Installed { reference, .. } => {
+                reference.unwrap_or("HEAD")
+            }
+        };
+        if !(url.starts_with("https://")
+            || url.starts_with("http://")
+            || url.starts_with("ssh://")
+            || url.starts_with("git://")
+            || url.starts_with("git@"))
+            || !relative(path)
+            || url.starts_with('-')
+            || reference.starts_with('-')
+            || reference.is_empty()
+        {
+            return Err(invalid("Invalid Git source, skill folder, or ref"));
+        }
+        let temporary =
+            std::env::temp_dir().join(format!("skill-studio-fork-{}", ulid::Ulid::generate()));
+        std::fs::create_dir(&temporary).map_err(|e| CoreError::io(&temporary, e))?;
+        let checkout = Checkout(temporary);
+        let directory = checkout.0.to_string_lossy();
+        let git = |command: &[&str]| {
+            let mut args = vec!["-C", directory.as_ref()];
+            args.extend_from_slice(command);
+            self.git(&args, cancel)
+                .map_err(|e| CoreError::new(ErrorCode::ExecutionFailed, e.text(url)))
+        };
+        git(&["init", "--quiet"])?;
+        let mut args = vec!["fetch", "--quiet", "--no-tags"];
+        if !matches!(revision, ForkRevision::Installed { .. }) {
+            args.extend(["--depth", "1"]);
+        }
+        args.extend(["--", url, reference]);
+        git(&args)?;
+
+        let mut commit = git(&["rev-parse", "FETCH_HEAD^{commit}"])?
+            .trim()
+            .to_owned();
+        let skill = checkout.0.join(path);
+        let fs = RealFs::new();
+        if let ForkRevision::Installed {
+            updated_at,
+            folder_hash,
+            ..
+        } = revision
+        {
+            if !updated_at.is_empty() {
+                let until = format!("--before={updated_at}");
+                let at_install = git(&["rev-list", "-1", &until, &commit])?;
+                if !at_install.trim().is_empty() {
+                    at_install.trim().clone_into(&mut commit);
+                }
+            }
+            git(&["checkout", "--quiet", "--detach", &commit])?;
+            let object = format!("{commit}:{path}");
+            if git(&["cat-file", "-t", &object])?.trim() != "tree" {
+                return Err(invalid("The installed skill path is not a Git directory"));
+            }
+            let tree = git(&["rev-parse", &object])?;
+            if tree.trim() != folder_hash && skills_cli_folder_hash(&fs, &skill)? != folder_hash {
+                return Err(CoreError::new(ErrorCode::DriftConflict,
+                    "The upstream tree does not match the recorded install. Your local edits are still in place."));
+            }
+        } else {
+            git(&["checkout", "--quiet", "--detach", &commit])?;
+        }
+        let tree = format!("{commit}:{path}");
+        let listing = git(&["ls-tree", "-r", "-z", &tree])?;
+        let mut files = Vec::new();
+        for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
+            let (metadata, name) = entry
+                .split_once('\t')
+                .ok_or_else(|| invalid("Invalid Git tree entry"))?;
+            let mode = match metadata.split_whitespace().next() {
+                Some("100644") => 0o644,
+                Some("100755") => 0o755,
+                _ => continue,
+            };
+            if !relative(name) || name.is_empty() {
+                return Err(invalid("Invalid path in upstream skill"));
+            }
+            let file = skill.join(name);
+            files.push(InstallFile {
+                relative_path: PathBuf::from(name),
+                contents: fs
+                    .read_capped(&file, 64 * 1024 * 1024)
+                    .map_err(|e| CoreError::io(&file, e))?,
+                mode: Some(mode),
+            });
+        }
+        if !files
+            .iter()
+            .any(|f| f.relative_path == Path::new("SKILL.md"))
+        {
+            return Err(invalid("The upstream folder has no SKILL.md"));
+        }
+        Ok(ForkTree { commit, files })
+    }
+}
+
+/// Fork one skill through the shared core using this runtime's Git credentials.
+pub fn fork(
+    rt: &skill_studio_core::ports::Runtime,
+    ctx: &skill_studio_core::ports::OpContext,
+    request: &skill_studio_core::ops_fork::ForkRequest,
+) -> Result<skill_studio_core::ops_fork::ForkOutcome, CoreError> {
+    let spawner =
+        rt.ports.spawner.clone().ok_or_else(|| {
+            CoreError::new(ErrorCode::Unsupported, "Git is unavailable on this host")
+        })?;
+    skill_studio_core::ops_fork::fork(rt, ctx, request, &GitPackRemote::new(spawner))
+}

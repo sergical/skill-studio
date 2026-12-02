@@ -862,6 +862,21 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn fork(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::Fork, true, &context, |rt, ctx| {
+            skill_studio_host::fork(rt, ctx, &req)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Remove the skills of one pack (source as pack_list reports it) through the tool that installed them. Skips plugin and npm packs, and skills with local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]

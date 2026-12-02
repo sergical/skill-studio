@@ -32,6 +32,7 @@ this index, then use the matching feature file as the recipe.
 | [add-from-repo.md](add-from-repo.md)                 | Add skills from a repo or pack     | `pack add`, `add`, Add Skill sheet, Packs → Add N new                 |
 | [pack-restore.md](pack-restore.md)                   | Restore a project’s locked packs   | Packs, CLI pack restore, MCP pack_restore                             |
 | [pack-update.md](pack-update.md)                     | Update a pack or every pack        | `pack update`, `update`, Packs → Update / Update all, Home Update all |
+| [headless-fork.md](headless-fork.md)                 | Fork a skill and Undo              | Skill page Fork, CLI fork, MCP fork                                   |
 | [missing-locked-skills.md](missing-locked-skills.md) | Report lock entries with no folder | `outdated`, `library --source <source>`                               |
 | [undo.md](undo.md)                                   | Undo one change                    | `restore --event-id`, `undo`, Activity                                |
 | [park-unpark.md](park-unpark.md)                     | Turn skills off and on             | `park`, `unpark`, selection bar Park / Unpark                         |

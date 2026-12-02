@@ -1178,56 +1178,36 @@ pub async fn fork_skill(
     target: super::skill_dto::LifecycleTarget,
     app: tauri::AppHandle,
 ) -> Result<ForkRecord, String> {
-    let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(&timing_app, trace, "fork_skill", move || {
-        let refresh_state = app.state::<SkillRefreshState>();
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let write_lease = super::write_lease::WriteLease::default();
-        let guard = write_lease.try_acquire(&home)?;
-        let app_data = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
-        let lookup = resolve_lookup();
-        let gh_bin = skill_update_check::resolve_gh_binary()
-            .ok_or_else(|| "Run Check for updates first".to_string())?;
-        let fetch = RealUpstreamFetch {
-            gh_bin,
-            cache_dir: app_data.join("skill-studio").join("cache"),
-        };
-
-        let snapshot =
-            super::skill_lifecycle::rebuild_fresh_lifecycle_snapshot(&app, &refresh_state)?;
-        let id = target
+    let state = app.clone();
+    crate::timing_log::time_command_blocking(&app, trace, "fork_skill", move || {
+        use skill_studio_core::identity::{CorrelationId, DeploymentId};
+        use skill_studio_core::ops::Operation;
+        use skill_studio_core::ops_fork::ForkRequest;
+        use skill_studio_core::ports::OpContext;
+        let raw_id = target
             .deployment_id
             .as_deref()
-            .ok_or("Fork needs one Global Universal folder copy")?;
-        if target.owner_id.is_some() {
-            return Err(
-                "Fork targets one Global Universal folder, not a group of copies".to_string(),
-            );
-        }
-        let (skill, deployment) = super::skill_lifecycle::find_deployment(&snapshot, id)?;
-        super::skill_lifecycle::revalidate_deployment(deployment, id)?;
-        if deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::WildcardDotagents {
-            super::skill_lifecycle::require_direct_deployment_mutable(deployment, "Fork")?;
-        }
-        super::skill_lifecycle::revalidate_deployment_fingerprint(deployment, "Fork")?;
-        super::skill_lifecycle::require_global_universal_park_target(deployment)
-            .map_err(|_| "Fork is only available for the Global Universal folder.".to_string())?;
-
-        let result = fork_skill_with(
-            &guard,
-            &home,
-            &app_data,
-            &skill.name,
-            Path::new(&deployment.path),
-            &RealLedgerTool,
-            &fetch,
-            lookup.as_ref(),
+            .filter(|_| target.owner_id.is_none())
+            .ok_or("Select one global shared folder to fork")?;
+        let id = DeploymentId::parse(raw_id).map_err(|e| e.text())?;
+        let skill = id
+            .skill_name()
+            .ok_or("The selected deployment has no skill name")?;
+        let rt = super::core_runtime::build_runtime_write()?;
+        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+        let result = skill_studio_host::fork(
+            &rt,
+            &ctx,
+            &ForkRequest {
+                skill: skill.clone(),
+                deployment_id: Some(id),
+            },
         );
-        skill_refresh::request_snapshot_rebuild(&app);
-        result
+        let record = super::core_runtime::finish_core_command(Operation::Fork, &rt, &ctx, result)
+            .map_err(|e| e.to_string())?
+            .fork;
+        super::skill_park::emit_snapshot_for_names(&state, "fork_skill", vec![skill.0]);
+        Ok(record)
     })
     .await
 }
