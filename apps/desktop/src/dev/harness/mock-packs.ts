@@ -121,10 +121,12 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
   }
   const list = [...packs.values()].sort((a, b) => a.source.localeCompare(b.source));
   for (const pack of list) {
-    const installed = new Set(pack.skills.map((s) => s.name));
-    const managed = new Set(
-      pack.skills.filter((skill) => !skill.forked).map((skill) => skill.name),
-    );
+    const installed = new Set<string>();
+    const managed = new Set<string>();
+    for (const skill of pack.skills) {
+      installed.add(skill.name);
+      if (!skill.forked) managed.add(skill.name);
+    }
     if (pack.kind === "skills_sh" && managed.size > 0) {
       pack.install_command = `npx skills add ${pack.source}${[...managed]
         .sort()
@@ -143,7 +145,7 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
       }
       pack.new_upstream = (UPSTREAM_ONLY.get(pack.source) ?? []).filter((n) => !installed.has(n));
     }
-    const parts = [plural(new Set(pack.skills.map((s) => s.name)).size, "skill")];
+    const parts = [plural(installed.size, "skill")];
     if (pack.edited_count) parts.push(`${pack.edited_count} edited locally`);
     if (remote && pack.kind !== "plugin") parts.push(`${pack.behind_count} behind upstream`);
     if (pack.new_upstream.length) parts.push(`new upstream: ${pack.new_upstream.join(", ")}`);
