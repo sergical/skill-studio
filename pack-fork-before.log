@@ -1,0 +1,13 @@
+[WebServer] (node:28265) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 1 test using 1 worker
+(node:28326) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 2:08:15 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2366324346. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+·
+  1 passed (7.4s)
+::notice title=🎭 Playwright Run Summary::  1 passed (7.4s)

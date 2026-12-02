@@ -1,0 +1,24 @@
+cli skills install command: None
+cli 1 pack-pull skills original f0235af2 new upstream 8b8a431e edits preserved
+mcp skills install command: None
+mcp 1 pack-pull skills original f0235af2 new upstream 8b8a431e edits preserved
+cli pack_update preview median [ms, npx calls, journal events, bytes] [57, 0, 0, 779]
+cli pack_update median [ms, npx calls, journal events, bytes] [1041, 0, 1, 886]
+cli restore_event median [ms, npx calls, journal events, bytes] [228, 0, 1, 848]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [90, 0, 0, 2176]
+mcp pack_update median [ms, npx calls, journal events, bytes] [997, 0, 1, 2398]
+mcp restore_event median [ms, npx calls, journal events, bytes] [263, 0, 1, 2082]
+cli dotagents install command: npx @sentry/dotagents --project add getsentry/ss-probe beta --ref v1
+cli updated managed beta and merged forked alpha in one pack call
+cli each Undo preserved the other member and restored its own files
+cli 1 pack-pull dotagents original 875bd415 new upstream e84bb73d edits preserved
+mcp dotagents install command: npx @sentry/dotagents --project add getsentry/ss-probe beta --ref v1
+mcp updated managed beta and merged forked alpha in one pack call
+mcp each Undo preserved the other member and restored its own files
+mcp 1 pack-pull dotagents original 875bd415 new upstream e84bb73d edits preserved
+cli pack_update preview median [ms, npx calls, journal events, bytes] [46, 0, 0, 872]
+cli pack_update median [ms, npx calls, journal events, bytes] [1991, 1, 2, 1016]
+cli restore_event median [ms, npx calls, journal events, bytes] [211, 0, 1, 839]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [100, 0, 0, 2386]
+mcp pack_update median [ms, npx calls, journal events, bytes] [2387, 1, 2, 2686]
+mcp restore_event median [ms, npx calls, journal events, bytes] [307, 0, 1, 2064]
