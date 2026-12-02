@@ -86,13 +86,15 @@ export interface Cam {
   x: number;
   y: number;
   zoom: number;
+  /** Jump to this target instead of moving there. */
+  cut?: boolean;
 }
 
-/** Springs from each target to the next. Holds still between moves. */
+/** Springs from each target to the next, or jumps on a cut. Holds still between moves. */
 function camState(frame: number, cams: Cam[]) {
   let { x, y, zoom } = cams[0];
   for (const cam of cams.slice(1)) {
-    const t = settle(frame, cam.at, 110);
+    const t = cam.cut ? Number(frame >= cam.at) : settle(frame, cam.at, 110);
     x = mix(t, x, cam.x);
     y = mix(t, y, cam.y);
     zoom = mix(t, zoom, cam.zoom);
@@ -144,19 +146,31 @@ export interface Lift {
   tone?: string;
   /** Margin around the rect, in still px. */
   pad?: number;
+  /** Fade out where it is at `out`, instead of flying back into the window. */
+  fadeOut?: boolean;
+  /** Gone from this frame on, for a camera cut that must not show it still settling. */
+  end?: number;
   /** A second, larger scale it grows to from frame `at2`. */
   scale2?: number;
   at2?: number;
 }
 
 function liftState(frame: number, lift: Lift, toScreen: ToScreen, camScale: number) {
-  const t = settle(frame, lift.at, 150) * (1 - settle(frame, lift.out ?? Infinity, 150));
+  const exit = settle(frame, lift.out ?? Infinity, 150);
+  const t = settle(frame, lift.at, 150) * (lift.fadeOut ? 1 : 1 - exit);
+  const fade = lift.fadeOut ? 1 - exit : 1;
   const grow = lift.scale2 === undefined ? 0 : settle(frame, lift.at2 ?? Infinity, 120);
   const scale = mix(grow, lift.scale ?? 1.25, lift.scale2 ?? 1);
   const { rect } = lift;
   const from = toScreen(rect.x + rect.w / 2, rect.y + rect.h / 2);
   const to = lift.to ?? from;
-  return { t, k: camScale * mix(t, 1, scale), cx: mix(t, from.x, to.x), cy: mix(t, from.y, to.y) };
+  return {
+    t,
+    fade,
+    k: camScale * mix(t, 1, scale),
+    cx: mix(t, from.x, to.x),
+    cy: mix(t, from.y, to.y),
+  };
 }
 
 /** Where a point of the still sits on screen while `lift` holds it lifted. */
@@ -190,7 +204,8 @@ export function AppStage({
   dur = 400,
   children,
 }: {
-  stills: { at: number; shot: ShotName }[];
+  /** `cut` swaps without the dissolve, for a still that arrives with a camera cut. */
+  stills: { at: number; shot: ShotName; cut?: boolean }[];
   cams: Cam[];
   lifts?: Lift[];
   overlay?: (toScreen: ToScreen, camScale: number) => ReactNode;
@@ -246,7 +261,7 @@ export function AppStage({
             {stills.map((s, i) => {
               const next = stills[i + 1];
               if (i > 0 && frame < s.at) return null;
-              if (next && frame >= next.at + 5) return null;
+              if (next && frame >= next.at + (next.cut ? 0 : 5)) return null;
               return (
                 <Img
                   key={`${s.shot}-${s.at}`}
@@ -256,7 +271,7 @@ export function AppStage({
                     inset: 0,
                     width: STILL.w,
                     height: STILL.h,
-                    opacity: i === 0 ? 1 : ramp(frame, s.at, s.at + 5),
+                    opacity: i === 0 || s.cut ? 1 : ramp(frame, s.at, s.at + 5),
                   }}
                 />
               );
@@ -267,7 +282,12 @@ export function AppStage({
           <AbsoluteFill style={{ background: "#000", opacity: dim * 0.32 }} />
         </div>
         {lifts.map((l) => (
-          <Lifted key={`${l.shot}-${l.at}`} lift={l} toScreen={cam.toScreen} camScale={cam.scale} />
+          <Lifted
+            key={`${l.shot}-${l.at}-${l.rect.x}`}
+            lift={l}
+            toScreen={cam.toScreen}
+            camScale={cam.scale}
+          />
         ))}
       </AbsoluteFill>
       {/* The overlay gets the window's push-in too, so a cursor stays on its target. */}
@@ -292,8 +312,8 @@ function Lifted({
 }) {
   const frame = useCurrentFrame();
   const state = liftState(frame, lift, toScreen, camScale);
-  const { t, cx, cy } = state;
-  if (t <= 0.001) return null;
+  const { t, fade, cx, cy } = state;
+  if (t * fade <= 0.001 || frame >= (lift.end ?? Infinity)) return null;
   const { rect } = lift;
   const pad = lift.pad ?? 6;
   const k = state.k / LIFT_BASE;
@@ -311,7 +331,7 @@ function Lifted({
         borderRadius: 12 * LIFT_BASE,
         overflow: "hidden",
         background: color.surface,
-        opacity: Math.min(1, t * 2),
+        opacity: Math.min(1, t * 2) * fade,
         boxShadow: `0 ${50 * t}px ${120 * t}px rgba(0,0,0,0.6), 0 0 0 ${3}px color-mix(in oklch, ${tone} ${Math.round(75 * t)}%, transparent)`,
       }}
     >

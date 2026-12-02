@@ -4,16 +4,6 @@
   "copies": 1519,
   "npxPack": "skillhub/cloud",
   "npxPackSkills": 79,
-  "claudeListing": {
-    "budget": 30000,
-    "unit": "characters",
-    "fullSize": 68372,
-    "described": 165,
-    "truncated": 0,
-    "nameOnly": 262,
-    "omitted": 0,
-    "hidden": 0
-  },
   "folders": [
     {
       "path": "~/.agents/skills",
@@ -105,37 +95,37 @@
         },
         {
           "name": "argo-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -201,61 +191,61 @@
         },
         {
           "name": "aws-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -371,37 +361,37 @@
         },
         {
           "name": "cloudflare-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -598,19 +588,19 @@
         },
         {
           "name": "docker-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -621,19 +611,19 @@
         },
         {
           "name": "docker-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -939,97 +929,97 @@
         },
         {
           "name": "fly-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -1105,37 +1095,37 @@
         },
         {
           "name": "helm-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -1226,37 +1216,37 @@
         },
         {
           "name": "k8s-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -1537,37 +1527,37 @@
         },
         {
           "name": "nginx-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -1748,37 +1738,37 @@
         },
         {
           "name": "pulumi-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -2415,19 +2405,19 @@
         },
         {
           "name": "terraform-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -2438,19 +2428,19 @@
         },
         {
           "name": "terraform-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -2521,31 +2511,31 @@
         },
         {
           "name": "vercel-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "never": true,
           "pack": true
         },
@@ -2746,42 +2736,42 @@
         },
         {
           "name": "argo-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -2854,70 +2844,70 @@
         },
         {
           "name": "aws-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3026,42 +3016,42 @@
         },
         {
           "name": "cloudflare-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3248,21 +3238,21 @@
         },
         {
           "name": "docker-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3275,21 +3265,21 @@
         },
         {
           "name": "docker-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3566,112 +3556,112 @@
         },
         {
           "name": "fly-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3738,42 +3728,42 @@
         },
         {
           "name": "helm-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -3863,42 +3853,42 @@
         },
         {
           "name": "k8s-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -4175,42 +4165,42 @@
         },
         {
           "name": "nginx-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -4391,42 +4381,42 @@
         },
         {
           "name": "pulumi-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -5057,42 +5047,42 @@
         },
         {
           "name": "terraform-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -5159,35 +5149,35 @@
         },
         {
           "name": "vercel-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7129,112 +7119,112 @@
         },
         {
           "name": "argo-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "argo-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "aws-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "azure-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7271,42 +7261,42 @@
         },
         {
           "name": "cloudflare-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "cloudflare-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7330,42 +7320,42 @@
         },
         {
           "name": "docker-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "docker-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7408,112 +7398,112 @@
         },
         {
           "name": "fly-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "fly-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "gcp-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "github-actions-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7532,42 +7522,42 @@
         },
         {
           "name": "helm-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "helm-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7598,42 +7588,42 @@
         },
         {
           "name": "k8s-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "k8s-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7664,42 +7654,42 @@
         },
         {
           "name": "nginx-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "nginx-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7730,42 +7720,42 @@
         },
         {
           "name": "pulumi-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "pulumi-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7838,42 +7828,42 @@
         },
         {
           "name": "terraform-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-security",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "terraform-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
@@ -7898,35 +7888,35 @@
         },
         {
           "name": "vercel-costs",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-debug",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-deploy",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-review",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true
         },
         {
           "name": "vercel-setup",
-          "added": "2026-11-17",
+          "added": "2026-11-18",
           "kind": "link",
           "never": true,
           "pack": true

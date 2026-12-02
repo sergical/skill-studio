@@ -158,15 +158,12 @@ export interface WallFocus {
   pack: number;
   /** Broken links and SKILL.md files that fail the spec. */
   offSpec: number;
-  /** The share of the wall, top to bottom, that the agent has read this turn. */
-  read: number;
 }
 
 function drawWall(ctx: CanvasRenderingContext2D, focus: WallFocus) {
   ctx.setTransform(RASTER, 0, 0, RASTER, 0, 0);
   ctx.clearRect(0, 0, WALL.w, WALL.h);
   ctx.textBaseline = "middle";
-  const readTo = focus.read * WALL.h;
   for (const win of WINDOWS) {
     const all = FOLDERS.get(win.path);
     if (!all) continue;
@@ -211,11 +208,6 @@ function drawWall(ctx: CanvasRenderingContext2D, focus: WallFocus) {
       if (lit) {
         ctx.globalAlpha = 0.2 * lit.level;
         ctx.fillStyle = lit.tone;
-        ctx.fillRect(x, top, w, ROW);
-      }
-      if (top < readTo) {
-        ctx.globalAlpha = 0.16;
-        ctx.fillStyle = color.accent;
         ctx.fillRect(x, top, w, ROW);
       }
       ctx.globalAlpha = lit ? 1 : mix(fade, 1, 0.22);
@@ -270,11 +262,6 @@ function drawWall(ctx: CanvasRenderingContext2D, focus: WallFocus) {
   } else {
     windowEdge(ctx, x, y, w, h);
   }
-
-  if (focus.read > 0 && focus.read < 1) {
-    ctx.fillStyle = color.accent;
-    ctx.fillRect(0, readTo - 3, WALL.w, 6);
-  }
 }
 
 export interface WallCam {
@@ -292,11 +279,11 @@ interface SkillWallProps {
 
 export function SkillWall({ cam, focus, opacity = 1 }: SkillWallProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { forgotten: aged, pack, offSpec: bad, read } = focus;
+  const { forgotten: aged, pack, offSpec: bad } = focus;
   useLayoutEffect(() => {
     const ctx = canvas.current?.getContext("2d");
-    if (ctx) drawWall(ctx, { forgotten: aged, pack, offSpec: bad, read });
-  }, [aged, pack, bad, read]);
+    if (ctx) drawWall(ctx, { forgotten: aged, pack, offSpec: bad });
+  }, [aged, pack, bad]);
   return (
     <canvas
       ref={canvas}
