@@ -258,6 +258,8 @@ configured DSN. Look in `skill-studio-desktop-rust` for the desktop. CLI and
 MCP use the configured native DSN and set `surface:cli` or `surface:mcp`.
 Filter by release (`skill-studio@<version>`) and environment.
 
+An operation transaction includes the generated `correlation_id` from the caller’s answer in its trace data and the `error_code` tag on failures. Validation errors have `invalid_argument` status and an edit conflict has `aborted` status.
+
 | Signal                                 | Payload and query                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Command or operation issue             | Error event with a fixed message, `command` (`command.<ipc_name>` or `skill.<operation>`), `error_code`, `surface`, release, environment and the transaction's trace and span IDs. The command and code form the issue fingerprint. In Issues, filter by `command:command.skill_listing error_code:too_many_open_files`, then open the event's trace. |
