@@ -126,6 +126,11 @@ pub struct Pack {
     /// Upstream skills that are not installed. Empty without a remote check.
     #[schemars(extend("x-untrusted" = true))]
     pub new_upstream: Vec<String>,
+    /// Subagents upstream ships that `npx skills` does not install, for a
+    /// skills.sh pack after a remote check. dotagents `[[subagents]]` installs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub subagents_not_installed: Vec<String>,
     /// Skills with local edits.
     pub edited_count: usize,
     /// Skills behind upstream.
@@ -190,6 +195,9 @@ pub struct RemotePack {
     pub commit: String,
     /// Every skill folder in the checkout.
     pub skills: Vec<RemoteSkill>,
+    /// Subagents in the checkout's root `agents/*.md`, by file name without
+    /// `.md`. `npx skills` does not install them; dotagents `[[subagents]]` does.
+    pub subagents: Vec<String>,
 }
 
 /// Why a git source could not be read.
@@ -953,7 +961,7 @@ fn pack(
         let own = upstream.as_ref().map_err(Clone::clone);
         crate::pack_original::compare(source, own, fetched, &installed)
     });
-    let (new_upstream, remote) = match upstream {
+    let (new_upstream, subagents_not_installed, remote) = match upstream {
         Ok(up) => {
             let mut names: Vec<String> = up
                 .skills
@@ -964,9 +972,14 @@ fn pack(
                 .collect();
             names.sort();
             names.dedup();
-            (names, RemoteState::Checked { commit: up.commit })
+            let subagents = if key.kind == PackKind::SkillsSh {
+                up.subagents
+            } else {
+                Vec::new()
+            };
+            (names, subagents, RemoteState::Checked { commit: up.commit })
         }
-        Err(state) => (Vec::new(), state),
+        Err(state) => (Vec::new(), Vec::new(), state),
     };
     let edited_count = skills.iter().filter(|s| s.edited == Some(true)).count();
     let behind_count = skills.iter().filter(|s| s.behind == Some(true)).count();
@@ -977,6 +990,7 @@ fn pack(
         &new_upstream,
         &remote,
         original.as_ref(),
+        &subagents_not_installed,
     );
     Pack {
         source: key.source,
@@ -987,12 +1001,24 @@ fn pack(
         scopes: scopes.into_iter().collect(),
         skills,
         new_upstream,
+        subagents_not_installed,
         edited_count,
         behind_count,
         remote,
         original,
         summary,
     }
+}
+
+/// What to tell a person about the subagents a pack ships, which
+/// `npx skills` leaves behind. `None` when it ships none.
+pub(crate) fn subagents_note(subagents: &[String]) -> Option<String> {
+    (!subagents.is_empty()).then(|| {
+        format!(
+            "ships {} outside the npx skills install. To install one, add [[subagents]] to agents.toml with its name and this pack's source, then run dotagents install in that scope",
+            plural(subagents.len(), "subagent"),
+        )
+    })
 }
 
 /// The original most of a pack's skills moved away from, when any of them
@@ -1026,6 +1052,7 @@ fn pack_summary(
     new_upstream: &[String],
     remote: &RemoteState,
     original: Option<&crate::pack_original::PackOriginal>,
+    subagents: &[String],
 ) -> String {
     let mut parts = vec![plural(skills, "skill")];
     if edited > 0 {
@@ -1057,6 +1084,9 @@ fn pack_summary(
             }
             _ => format!("moved from {}", original.source),
         });
+    }
+    if let Some(note) = subagents_note(subagents) {
+        parts.push(note);
     }
     parts.join(", ")
 }

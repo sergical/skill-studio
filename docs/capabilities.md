@@ -63,8 +63,8 @@ A Finder-launched app can inherit a soft limit of 256 open files. On the Mac whe
 
 ## Served skills (experimental)
 
-The experimental `served-skills --server <name> --url <address>` command
-reads one running MCP server's catalog. Enter a direct HTTP URL with a
+Settings and the experimental `served-skills --server <name> --url <address>`
+command read one running MCP server's catalog on request. Enter a direct HTTP URL with a
 literal loopback IP, such as `http://127.0.0.1:8000/mcp`. Discovery and
 pagination share a five-second deadline and a 1 MiB response budget.
 A catalog requiring more than ten pages fails as incomplete.

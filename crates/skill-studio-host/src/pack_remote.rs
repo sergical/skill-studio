@@ -81,7 +81,7 @@ impl PackRemote for GitPackRemote {
             args.extend(["--branch", git_ref]);
         }
         args.extend(["--", url, &dir_arg]);
-        let skills = self.git(&args, cancel).and_then(|_| {
+        let result = self.git(&args, cancel).and_then(|_| {
             let trees = self.git(
                 &[
                     "-C",
@@ -99,14 +99,37 @@ impl PackRemote for GitPackRemote {
             let trees = tree_hashes(&trees, root.trim());
             let mut skills = Vec::new();
             skill_folders(&dir, "", url_stem(url), 0, &trees, &mut skills);
-            Ok(skills)
+            let subagents = if trees.contains_key("agents") {
+                subagents(&dir)
+            } else {
+                Vec::new()
+            };
+            Ok(RemotePack {
+                commit,
+                skills,
+                subagents,
+            })
         });
         let _ = std::fs::remove_dir_all(&dir);
-        Ok(RemotePack {
-            commit,
-            skills: skills?,
-        })
+        result
     }
+}
+
+/// The names of the subagent files in the checkout's root `agents/`
+/// folder, sorted, without `.md`.
+fn subagents(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir.join("agents")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(".md").map(String::from))
+        .filter(|name| !name.eq_ignore_ascii_case("readme"))
+        .collect();
+    names.sort();
+    names
 }
 
 /// The commit a ref points at, preferring the peeled `^{}` line of an annotated tag.

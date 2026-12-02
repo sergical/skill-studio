@@ -122,6 +122,9 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
         pack.kind === "plugin"
           ? { state: "no_git_source" }
           : { state: "checked", commit: "abc1234" };
+      if (pack.kind === "skills_sh" && pack.source === "vitest-dev/vitest") {
+        pack.subagents_not_installed = ["triage-reviewer"];
+      }
       pack.new_upstream = (UPSTREAM_ONLY.get(pack.source) ?? []).filter((n) => !installed.has(n));
     }
     const parts = [plural(new Set(pack.skills.map((s) => s.name)).size, "skill")];
