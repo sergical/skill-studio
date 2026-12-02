@@ -351,7 +351,7 @@ fn fork_selected(
     {
         return Err(CoreError::new(
             ErrorCode::OwnershipChanged,
-            "The selected deployment changed",
+            "The selected copy changed",
         ));
     }
     let home = &rt.scope.home.lexical;

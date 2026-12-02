@@ -549,7 +549,7 @@ pub(super) fn fork_for_repair(
     let id = DeploymentId::parse(deployment).map_err(|e| e.text())?;
     let skill = id
         .skill_name()
-        .ok_or("The selected deployment has no skill name")?;
+        .ok_or("The selected copy has no skill name")?;
     let rt = super::core_runtime::build_runtime_write()?;
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let spawner = rt
@@ -592,7 +592,7 @@ pub async fn fork_skill(
         let id = DeploymentId::parse(raw_id).map_err(|e| e.text())?;
         let skill = id
             .skill_name()
-            .ok_or("The selected deployment has no skill name")?;
+            .ok_or("The selected copy has no skill name")?;
         let rt = super::core_runtime::build_runtime_write()?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let result = skill_studio_host::fork(
