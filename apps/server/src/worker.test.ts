@@ -133,6 +133,15 @@ describe("Worker tracing", () => {
     for (const detail of [...CALLER_DETAILS, API_KEY]) expect(payload).not.toContain(detail);
   });
 
+  it.each([401, 429])("reports the upstream %i without sending the server key", async (status) => {
+    upstreamStatus = status;
+    const { payload, response } = await callWorker();
+
+    expect(response.status).toBe(status);
+    expect(payload).toContain(`skills.sh answered ${status}`);
+    expect(payload).not.toContain(API_KEY);
+  });
+
   it("keeps the caller's details and the skills.sh key out of the error a 5xx upstream reports", async () => {
     upstreamStatus = 503;
     const { payload } = await callWorker();

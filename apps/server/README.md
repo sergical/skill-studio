@@ -62,7 +62,7 @@ npx wrangler secret put SENTRY_DSN          # optional; without it error reporti
 npm run deploy -w @skill-studio/server
 ```
 
-When `SENTRY_DSN` is set, a failed skills.sh request, a skills.sh 5xx or non-JSON answer,
+When `SENTRY_DSN` is set, a failed skills.sh request, an upstream 401, 429, 5xx or non-JSON answer,
 and an unhandled route error are sent to Sentry - never the user block, request headers,
 cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
