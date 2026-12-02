@@ -312,6 +312,10 @@ int main(int argc, char **argv) {
             .unwrap()
             .status
             .success());
+        // PATH is part of the probe cache key. Other desktop tests replace it.
+        let _env = super::super::test_support::opencode_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for _ in 0..2 {
             let runtime = build_runtime_write_at_with_search_dirs(
                 home.path(),
