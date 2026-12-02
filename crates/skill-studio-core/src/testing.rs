@@ -1684,8 +1684,8 @@ pub mod fixtures {
     }
 
     /// `malformed_frontmatter`: an unquoted `description: ...: ...` that
-    /// breaks YAML parsing, plus a second skill whose frontmatter `name` has
-    /// uppercase letters (a spec violation, not a YAML error).
+    /// breaks YAML parsing, a cosmetic name-format note, and a skill with
+    /// both a missing description and a mismatched name.
     fn malformed_frontmatter() -> FixtureBuilder {
         FixtureBuilder::new()
             .file(
@@ -1695,6 +1695,10 @@ pub mod fixtures {
             .file(
                 ".claude/skills/UpperCase/SKILL.md",
                 b"---\nname: UpperCase\ndescription: Has an uppercase name, which the spec forbids.\n---\nBody.\n",
+            )
+            .file(
+                ".claude/skills/no-description/SKILL.md",
+                b"---\nname: another-name\n---\nBody.\n",
             )
     }
 

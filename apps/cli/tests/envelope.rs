@@ -269,6 +269,28 @@ fn diagnose_with_warnings_exits_1() {
 }
 
 #[test]
+fn diagnose_reports_a_cosmetic_header_note_and_exits_0() {
+    let home = materialized_fixture("malformed_frontmatter");
+    let result = run(&[
+        "diagnose",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--skill",
+        "UpperCase",
+        "--json",
+    ]);
+    std::fs::remove_dir_all(home).unwrap();
+
+    assert_eq!(result.status, 0);
+    let issues = result.json["data"]["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|issue| {
+        issue["skill"] == "UpperCase"
+            && issue["kind"] == "spec_violation"
+            && issue["severity"] == "off"
+    }));
+}
+
+#[test]
 fn a_zero_scan_budget_forces_a_partial_scan_that_exits_4() {
     let home = materialized_fixture("basic");
     let run = run(&[
