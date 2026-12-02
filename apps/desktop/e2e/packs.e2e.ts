@@ -89,6 +89,26 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
   await expect.poll(() => page.locator("html").getAttribute("data-copied")).toBe(command);
 });
 
+test("copy an installed pack's install command", async ({ page }) => {
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.packCommand = text;
+        },
+      },
+    }),
+  );
+  const row = packRow(page, "vitest-dev/vitest");
+  await row.hover();
+  await row.getByRole("button", { name: "Copy install command" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-pack-command",
+    "npx skills add vitest-dev/vitest --skill test-flake-hunt",
+  );
+});
+
 /** The opacity the element shows on screen: its own times every ancestor's. */
 function shownOpacity(locator: Locator) {
   return locator.evaluate((element) => {
@@ -119,6 +139,14 @@ test("Check upstream offers the pack's new skills, and adding them installs them
   await expect(row.getByRole("button", { name: "Add 1 new" })).toHaveCount(0);
 });
 
+test("Check upstream shows which subagents need a separate install", async ({ page }) => {
+  const row = packRow(page, "vitest-dev/vitest");
+  await page.getByRole("button", { name: "Check upstream" }).click();
+  await row.getByText("1 subagent outside the skills.sh install").click();
+  await expect(row.getByRole("list", { name: "Subagents" })).toHaveText("triage-reviewer");
+  await expect(row.getByText("npx @sentry/dotagents install", { exact: true })).toBeVisible();
+});
+
 test("a pack's added skill reaches Claude Code, not only the shared folder", async ({ page }) => {
   const row = packRow(page, "getsentry/skills");
   await page.getByRole("button", { name: "Check upstream" }).click();
@@ -140,6 +168,25 @@ test("a pack's added skill reaches Claude Code, not only the shared folder", asy
   await expect(
     skillRow.getByRole("img", { name: "Claude Code · link to the Universal folder" }),
   ).toBeVisible();
+});
+
+test("move a pack to a fork and compare it with the original", async ({ page }) => {
+  const source = packRow(page, "vitest-dev/vitest");
+  await source.getByRole("button", { name: "Move to fork" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("textbox", { name: "Fork repository" }).fill("team/vitest");
+  await dialog.getByRole("button", { name: "Preview move" }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("test-flake-hunt");
+  await dialog.getByRole("button", { name: "Move 1 skill" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("1 switched");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const fork = packRow(page, "team/vitest");
+  await expect(fork).toContainText("Moved from vitest-dev/vitest");
+  await expect(source).toHaveCount(0);
+  await page.getByRole("button", { name: "Check upstream" }).click();
+  await fork.getByText("Differences from vitest-dev/vitest").click();
+  await expect(fork.getByText("Changed in the fork or original: test-flake-hunt")).toBeVisible();
+  await expect(fork.getByText("Only in the original: upstream-only")).toBeVisible();
 });
 
 test("removing a pack asks first, and Confirm removes its skills and drops the row", async ({
@@ -193,4 +240,42 @@ test("Add from a repo opens the Add Skill sheet, where a skill installed here sh
   await expect(sheet).toHaveCount(0);
   // Only the two new skills were added; `sentry-triage` was not sent again.
   await expect(skillsNav).toHaveText(new RegExp(`${countBefore + 2}$`));
+});
+
+test("restore a teammate's packs to the selected project", async ({ page }) => {
+  await page.getByRole("button", { name: "Restore project packs" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("heading", { name: "Restore packs in teammate?" })).toBeVisible();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("team-onboarding");
+  await dialog.getByRole("button", { name: "Restore 1 skill" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("1 installed");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Restore project packs" }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Already installed");
+});
+
+test("Pack update lists conflicts for a forked member", async ({ page }) => {
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("test-flake-hunt", (skill) => ({
+      ...skill,
+      source_kind: "fork",
+      fork: {
+        origin_source: skill.source,
+        origin_tool: "skills-sh",
+        repo: skill.source,
+        base_commit: "fixture",
+        forked_at: "2026-11-14T12:00:00Z",
+      },
+    })),
+  );
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /^Skills/ })
+    .click();
+  await page.getByRole("navigation").getByRole("button", { name: "Packs" }).click();
+  const row = packRow(page, "vitest-dev/vitest");
+  await row.getByRole("button", { name: "Update", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Update 1 skill", exact: true }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Resolve SKILL.md");
 });

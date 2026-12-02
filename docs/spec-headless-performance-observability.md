@@ -307,9 +307,7 @@ name and version to logs when available. Command and refresh logs and
 scan counts carry the native trace ID and span ID when a trace is sampled.
 Rust checks consent before recording the signals and the transport checks it again
 when a batch is sent. React SDK 11 supports logs and metrics, as does Rust
-SDK 0.49.5 with its `logs` and `metrics` features. The desktop uses the
-Rust seams for these signals so the WebView bridge accepts the existing
-error and timing items only. [Rust logs](https://docs.sentry.io/platforms/rust/logs/),
+SDK 0.49.5 with its `logs` and `metrics` features. The WebView bridge accepts errors, timings and fixed screen-open records. See the [launch signal inventory](observability.md) for the metrics and dashboard. [Rust logs](https://docs.sentry.io/platforms/rust/logs/),
 [Rust metrics](https://docs.sentry.io/platforms/rust/metrics/),
 [React logs](https://docs.sentry.io/platforms/javascript/guides/react/logs/),
 [React metrics](https://docs.sentry.io/platforms/javascript/guides/react/metrics/).
@@ -324,7 +322,7 @@ duration. The metrics and logs exclude URLs, queries, client headers and
 upstream error text. A staging Worker can set `SENTRY_ENVIRONMENT` to
 separate its events from the default production environment. The local Node proxy writes its structured terminal
 log. The marketing site uses its browser SDK for Web Vitals and errors,
-and already uploads its Vite source maps from Workers Builds.
+and uploads its Vite source maps when Workers Builds has the upload credential.
 [Cloudflare logs](https://docs.sentry.io/platforms/javascript/guides/cloudflare/logs/) ·
 [Cloudflare metrics](https://docs.sentry.io/platforms/javascript/guides/cloudflare/metrics/)
 
@@ -356,16 +354,32 @@ API and does not collect from the macOS WebKit WebView.
 
 ## Delivery phases and exit criteria
 
-| Phase | Deliverable                                               | Exit criteria                                                                                       |
-| ----- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 0     | Workflow fixtures, instrumentation and baseline           | Measured release artifacts; reference hardware and budgets recorded; staging telemetry verified     |
-| 1     | Explicit scan core and CLI                                | No Tauri dependency in core; fixture isolation; canonical diagnostics; desktop scan parity          |
-| 2     | Shared repair, history, restore and mutation coordination | Desktop and CLI share implementation; round trip, conflicts, concurrency and recovery pass          |
-| 3     | Local stdio MCP                                           | Tool contract tests and normalized result parity; no stdout logging; bounded lifecycle              |
-| 4     | Remaining existing workflows migrate in bounded groups    | Each group's workflow contract and desktop regression checks pass before legacy deletion            |
-| 5     | Measured UI optimization and production readiness         | Performance budgets, soak tests, native UI tests, telemetry delivery and release-symbol checks pass |
+| Phase | Deliverable                                                | Exit criteria                                                                                       |
+| ----- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 0     | Workflow fixtures, instrumentation and baseline            | Measured release artifacts; reference hardware and budgets recorded; staging telemetry verified     |
+| 1     | Explicit scan core and CLI                                 | No Tauri dependency in core; fixture isolation; canonical diagnostics; desktop scan parity          |
+| 2     | Shared repair, history, restore and mutation coordination  | Desktop and CLI share implementation; round trip, conflicts, concurrency and recovery pass          |
+| 3     | Local stdio MCP                                            | Tool contract tests and normalized result parity; no stdout logging; bounded lifecycle              |
+| 4     | [Remaining workflow migrations](#phase-4-migration-status) | Each group's workflow contract and desktop regression checks pass before legacy deletion            |
+| 5     | Measured UI optimization and production readiness          | Performance budgets, soak tests, native UI tests, telemetry delivery and release-symbol checks pass |
 
 Phases 1 and 2 can begin while production telemetry inputs are being supplied. Performance claims require the baseline. Hosted MCP and cloud deployment changes do not enter these phases.
+
+### Phase 4 migration status
+
+| Operation                                                            | Status  | Current owner or remaining desktop work                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install, update, remove, split, park, unpark, turn off for one agent | Shared  | The desktop calls the [core lifecycle operations](../crates/skill-studio-core/src/ops.rs) and [per-agent switch](../crates/skill-studio-core/src/ops_agent_off.rs).                                                                                                                                                                                                                                                                           |
+| History and Undo                                                     | Partial | [Desktop history commands](../apps/desktop/src-tauri/src/skills/event_commands.rs) route by event kind. The [desktop event store](../apps/desktop/src-tauri/src/skills/event_store.rs) still owns legacy migration, backup and restore paths alongside the [host history adapter](../crates/skill-studio-host/src/history.rs). The [desktop refresh](../apps/desktop/src-tauri/src/skills/skill_refresh.rs) also queries park times directly. |
+| Materialize a root, repair a broken link or make an independent copy | Desktop | [Materialize](../apps/desktop/src-tauri/src/skills/skill_materialize.rs) and [independent copy](../apps/desktop/src-tauri/src/skills/skill_independent_copy.rs) still change directories and record their events in the desktop.                                                                                                                                                                                                              |
+| Fork and edit                                                        | Desktop | The [fork operation](../apps/desktop/src-tauri/src/skills/skill_fork.rs) fetches and swaps the working copy. The [desktop registry](../apps/desktop/src-tauri/src/skills/skill_fork_registry.rs) also writes trust, editor, telemetry, first-run and add preferences through its own document type.                                                                                                                                           |
+| Edit an installed skill file                                         | Desktop | The [desktop file editor](../apps/desktop/src-tauri/src/skills/skill_md_write.rs) checks the expected content and replaces the file under the shared write lease.                                                                                                                                                                                                                                                                             |
+| Frontmatter repair                                                   | Partial | The CLI and MCP use core repair. The [desktop repair dialog's backend](../apps/desktop/src-tauri/src/skills/skill_frontmatter_repair.rs) still applies its own preview and records its backup and event.                                                                                                                                                                                                                                      |
+| Restore a folder moved aside by an older desktop version             | Desktop | [Legacy restore](../apps/desktop/src-tauri/src/skills/skill_harness_disable.rs) uses a core mutation session but still implements the move in the desktop.                                                                                                                                                                                                                                                                                    |
+| Check for updates                                                    | Partial | The desktop keeps its [skill update check](../apps/desktop/src-tauri/src/skills/skill_update_check.rs) and [plugin version cache](../apps/desktop/src-tauri/src/skills/skill_plugin_update.rs). Headless callers use [core currency checks](../crates/skill-studio-core/src/skill_update_check.rs).                                                                                                                                           |
+| Local caches, helper scripts and diagnostic output                   | Desktop | The desktop writes its [install count cache](../apps/desktop/src-tauri/src/skills/skill_install_counts.rs), [editor launcher](../apps/desktop/src-tauri/src/skills/skill_editor.rs), [process output](../apps/desktop/src-tauri/src/skills/skill_process.rs) and [timing log](../apps/desktop/src-tauri/src/timing_log.rs). The refresh also owns its invocation cache.                                                                       |
+
+The [state ownership audit](https://github.com/sergical/skill-studio/issues/572) tracks the remaining migrations. Update this table when a desktop command switches to its shared owner.
 
 ## Acceptance matrix
 

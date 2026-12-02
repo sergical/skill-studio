@@ -149,11 +149,7 @@ impl<'de, R: tauri::Runtime> CommandArg<'de, R> for IpcTrace {
 pub fn spawn_blocking_in_span<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> tauri::async_runtime::JoinHandle<T> {
-    let span = CommandSpan::current();
-    tauri::async_runtime::spawn_blocking(move || match span {
-        Some(span) => span.enter(f),
-        None => f(),
-    })
+    tauri::async_runtime::spawn_blocking(CommandSpan::bind_current(f))
 }
 
 /// Times a synchronous `#[tauri::command]` body and appends one record for

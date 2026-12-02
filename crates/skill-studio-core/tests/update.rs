@@ -2108,8 +2108,24 @@ fn update_all_runs_one_dotagents_install_per_scope_and_shares_its_event_or_names
     std::fs::create_dir_all(&home).unwrap();
     seed_installed_skill(&home, "delta", "v1");
     seed_installed_skill(&home, "other", "v1");
-    seed_dotagents_files(&home, DECLARED_TOML);
-    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    seed_dotagents_files(
+        &home,
+        r#"[[skills]]
+name = "*"
+source = "o/r"
+exclude = ["other"]
+[[skills]]
+name = "other"
+source = "o/r"
+"#,
+    );
+    std::fs::write(
+        home.join(".agents/agents.lock"),
+        "[skills.delta]\nsource = \"o/r\"\n",
+    )
+    .unwrap();
+    let spawner =
+        Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["delta"]));
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
 
     let requests = vec![
@@ -2199,6 +2215,60 @@ fn update_all_refuses_a_parked_dotagents_skill_after_an_install_or_runs_the_cli_
 }
 
 const THREE_DECLARED_TOML: &str = "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"beta\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"gamma\"\nsource = \"o/r\"\n";
+
+#[test]
+fn dotagents_update_preserves_a_split_and_repairs_a_manually_deleted_sibling() {
+    let home = tempfile::tempdir().unwrap();
+    let alias_dir = tempfile::tempdir().unwrap();
+    let alias = alias_dir.path().join("home");
+    std::os::unix::fs::symlink(home.path(), &alias).unwrap();
+    for name in ["alpha", "beta", "gamma"] {
+        seed_installed_skill(home.path(), name, "v1");
+    }
+    seed_dotagents_files(home.path(), THREE_DECLARED_TOML);
+    let spawner =
+        FakeNpxUpdateSpawner::new(home.path().to_owned(), "v2").installing_new(&["beta", "gamma"]);
+    let rt = runtime_with(
+        home.path(),
+        Arc::new(RealFs::new()),
+        Some(Arc::new(spawner)),
+    );
+    let mut split_rt = runtime_with(&alias, Arc::new(RealFs::new()), None);
+    split_rt.ports.ids = rt.ports.ids.clone();
+    let inventory = ops::scan(&split_rt, &ctx(), &ScanRequest::default()).unwrap();
+    let beta = inventory
+        .skills
+        .iter()
+        .find(|s| s.name.0 == "beta")
+        .unwrap();
+    let split = ops::split(
+        &split_rt,
+        &ctx(),
+        &skill_studio_core::dto::SplitRequest {
+            deployment_id: beta.deployments[0].id.clone(),
+            harnesses: vec![AgentId::from("claude-code")],
+        },
+    )
+    .unwrap();
+    std::fs::remove_dir_all(dir_of(home.path(), "gamma")).unwrap();
+
+    ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::Dotagents)).unwrap();
+
+    assert!(
+        !dir_of(home.path(), "beta").exists(),
+        "a shared copy makes beta visible to excluded agents"
+    );
+    assert!(
+        std::fs::read_to_string(split.copies[0].path.join("SKILL.md"))
+            .unwrap()
+            .contains("v1")
+    );
+    assert!(
+        std::fs::read_to_string(dir_of(home.path(), "gamma").join("SKILL.md"))
+            .unwrap()
+            .contains("v2")
+    );
+}
 
 /// Flow: update-all asks for a declared dotagents skill, then a folder that
 /// `agents.toml` does not name.

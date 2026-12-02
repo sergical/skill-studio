@@ -4,57 +4,53 @@
 // sends must never leak who called it or what they asked for.
 // ============================================================================
 
-import { methodLabel } from "./skills-proxy-app";
+import { methodLabel, PROXY_ROUTE_TEMPLATES, proxyRouteFor } from "./skills-proxy-app";
 
 import type { CloudflareOptions, ErrorEvent } from "@sentry/cloudflare";
 
-/** Strips request headers, cookies, query strings, user data, breadcrumbs, and the
- *  culture (timezone) context from a Sentry event before it leaves the Worker, so a
- *  caller's IP (cf-connecting-ip), Authorization header, or search text never reach
- *  Sentry - breadcrumbs and the exception message get the same query-string scrub as
- *  `request.url`, since the SDK's fetch instrumentation records the upstream skills.sh
- *  URL (query included) as a breadcrumb before the rejection reaches the proxy's catch. */
+/** Keep the route, known upstream failures and original stack frames. */
 export function scrubSentryEvent<E extends ErrorEvent>(event: E): E {
   delete event.user;
   delete event.breadcrumbs;
   if (event.contexts) delete event.contexts.culture;
   if (event.request) {
-    delete event.request.headers;
-    delete event.request.cookies;
-    delete event.request.query_string;
-    delete event.request.data;
-    if (event.request.url) {
-      event.request.url = event.request.url.split("?")[0];
-    }
+    const method = methodLabel(event.request.method ?? "");
+    const url = event.request.url;
+    const path = url && URL.canParse(url) ? new URL(url).pathname : "";
+    const route = proxyRouteFor(path);
+    event.request = { method, url: route === "other" ? "other" : PROXY_ROUTE_TEMPLATES[route] };
   }
+  // Fetch exceptions can quote arbitrary upstream URLs. Preserve their original frames.
   for (const value of event.exception?.values ?? []) {
-    if (value.value) {
-      value.value = value.value.replace(/\?\S*/g, "");
+    if (
+      value.value &&
+      !/^skills\.sh answered \d{3}( with (a redirect|a non-JSON body))?$/.test(value.value)
+    ) {
+      value.value = "Skills proxy request failed";
     }
   }
+  if (event.contexts?.trace) delete event.contexts.trace.data;
   return event;
 }
 
 type StreamedSpan = Parameters<NonNullable<CloudflareOptions["beforeSendSpan"]>>[0];
 
-const UNSCRUBBED_SPAN_ATTRIBUTES = [
-  "user_agent.original",
-  "culture.timezone",
-  "culture.locale",
-  "http.request.body.size",
-  "http.response.body.size",
-];
+const routeNames = new Set<string>([...Object.values(PROXY_ROUTE_TEMPLATES), "other"]);
 
-/** Drops the request details `dataCollection` cannot turn off: the caller's
- * user agent, the timezone Cloudflare derives from their location, and the
- * `Content-Length` header values the SDK copies into body sizes. A made-up
- * request method is reported as `OTHER`. */
+/** The SDK instruments outgoing fetches too. Keep the templated inbound name
+ * and the status, without copying URLs, baggage, or HTTP attributes. */
 export function scrubSentrySpan(span: StreamedSpan): StreamedSpan {
-  for (const key of UNSCRUBBED_SPAN_ATTRIBUTES) delete span.attributes[key];
-  const method = span.attributes["http.request.method"];
-  // A span attribute is a primitive or an array of them; any value that is not a known method
-  // name, including an array's joined text, labels as OTHER.
-  // oxlint-disable-next-line typescript/no-base-to-string -- see above
-  if (method !== undefined) span.attributes["http.request.method"] = methodLabel(String(method));
+  const [method, path] = span.name.split(" ");
+  span.name =
+    span.is_segment && routeNames.has(path) ? `${methodLabel(method)} ${path}` : "proxy.fetch";
+  const attributes = span.attributes;
+  span.attributes = {
+    "sentry.op": span.is_segment ? "http.server" : "http.client",
+    surface: "proxy",
+  };
+  for (const key of ["sentry.release", "sentry.environment", "http.response.status_code"]) {
+    if (attributes[key] !== undefined) span.attributes[key] = attributes[key];
+  }
+  delete span.links;
   return span;
 }

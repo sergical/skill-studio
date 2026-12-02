@@ -19,7 +19,7 @@ describe("scrubSentryEvent", () => {
       user: { id: "caller-1" },
       request: {
         method: "GET",
-        url: "https://api.example/skills/search?q=my%20secret",
+        url: "https://api.example/api/v1/skills/search?q=my%20secret",
         headers: { "cf-connecting-ip": "203.0.113.7" },
         cookies: { session: "abc" },
         query_string: "q=my%20secret",
@@ -34,7 +34,7 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed.request?.cookies).toBeUndefined();
     expect(scrubbed.request?.query_string).toBeUndefined();
     expect(scrubbed.request?.data).toBeUndefined();
-    expect(scrubbed.request?.url).toBe("https://api.example/skills/search");
+    expect(scrubbed.request?.url).toBe("/api/v1/skills/search");
     expect(scrubbed.request?.method).toBe("GET");
   });
 
@@ -75,7 +75,7 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed.contexts?.runtime).toEqual({ name: "workerd" });
   });
 
-  it("an exception message loses its query string but keeps the rest of the text", () => {
+  it("a fetch exception keeps caller text out of its message", () => {
     // SAFETY: only `exception.values` matters to this test.
     const event = {
       type: undefined,
@@ -86,8 +86,6 @@ describe("scrubSentryEvent", () => {
 
     const scrubbed = scrubSentryEvent(event);
 
-    expect(scrubbed.exception?.values?.[0]?.value).toBe(
-      "fetch failed for https://skills.sh/api/v1/skills/search",
-    );
+    expect(scrubbed.exception?.values?.[0]?.value).toBe("Skills proxy request failed");
   });
 });

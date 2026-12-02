@@ -42,6 +42,8 @@ import {
   skillListing,
   skillSessions,
   packRemove,
+  packRestore,
+  packSwitchSource,
   packUpdate,
 } from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
@@ -117,9 +119,11 @@ export function shownAgentIds(detection: HarnessDetectionState): string[] | unde
 }
 
 export type PackIntent =
+  | { kind: "restore"; project: string }
   | { kind: "update"; source: string | null }
   | { kind: "remove"; source: string }
-  | { kind: "add"; source: string; skills: string[]; refPin: string | null };
+  | { kind: "add"; source: string; skills: string[]; refPin: string | null }
+  | { kind: "move"; source: string; to: string };
 
 /** `shown` is `shownAgentIds`. Pack add installs for the same agents
  * the Add Skill sheet ticks by default; with no agents, `npx skills` writes
@@ -130,6 +134,14 @@ async function packActionCall(
   shown: readonly string[] | undefined,
 ): Promise<PackActionReport> {
   switch (intent.kind) {
+    case "restore": {
+      const defaults = await getAddMethodDefaults(intent.project);
+      return packRestore({
+        project_path: intent.project,
+        agents: defaultSharedInstallAgents(defaults.installed_harnesses, shown),
+        dry_run: dryRun,
+      });
+    }
     case "update":
       return packUpdate({
         source: intent.source,
@@ -139,6 +151,14 @@ async function packActionCall(
       });
     case "remove":
       return packRemove({ source: intent.source, project_path: null, dry_run: dryRun });
+    case "move":
+      return packSwitchSource({
+        source: intent.source,
+        to: intent.to,
+        skills: [],
+        project_path: null,
+        dry_run: dryRun,
+      });
     case "add": {
       const defaults = await getAddMethodDefaults(null);
       return packAdd({

@@ -157,6 +157,7 @@ impl PackRemote for FakeRemote {
                     folder_hash: String::new(),
                 })
                 .collect(),
+            subagents: Vec::new(),
         })
     }
 }
@@ -268,6 +269,7 @@ impl PackRemote for ByUrlRemote {
                     folder_hash: String::new(),
                 })
                 .collect(),
+            subagents: Vec::new(),
         })
     }
 }
@@ -1088,6 +1090,7 @@ impl PackRemote for RefRemote {
         Ok(RemotePack {
             commit: "c".to_string(),
             skills: Vec::new(),
+            subagents: Vec::new(),
         })
     }
 }

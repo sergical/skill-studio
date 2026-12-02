@@ -19,7 +19,7 @@ type Envelope = Parameters<Transport["send"]>[0];
 
 /** The envelope item types Rust accepts. Replays, attachments, sessions,
  * and client reports never leave the WebView. */
-const SENT_ITEM_TYPES = new Set(["event", "transaction", "span"]);
+const SENT_ITEM_TYPES = new Set(["event", "transaction", "span", "log", "trace_metric"]);
 
 /** Never contacted: the transport below replaces the network. The SDK
  * needs a well-formed DSN to start. */
@@ -104,6 +104,7 @@ export async function syncWebviewTelemetry(): Promise<void> {
   if (enabled && !started) {
     started = true;
     start();
+    recordScreenOpen();
   }
 }
 
@@ -113,11 +114,18 @@ export function setScreenSource(screen: () => string): void {
   currentScreen = screen;
 }
 
+function recordScreenOpen(): void {
+  const attributes = { screen: screenName() };
+  Sentry.logger.info("Screen opened", attributes);
+  Sentry.metrics.count("skill_studio.view.opened", 1, { attributes });
+}
+
 /** Starts the timing for a screen change. */
 export function trackScreenChange(): void {
   const client = Sentry.getClient();
   if (!enabled || !client) return;
   Sentry.startBrowserTracingNavigationSpan(client, { name: screenName() });
+  recordScreenOpen();
 }
 
 /** Runs one Tauri command inside an `ipc` span and gives `run` the

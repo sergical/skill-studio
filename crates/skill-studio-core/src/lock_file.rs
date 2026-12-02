@@ -85,6 +85,17 @@ pub fn lock_file_path_in(agents_dir: &Path) -> PathBuf {
     agents_dir.join(LOCK_FILE_NAME)
 }
 
+/// The skills CLI's global lock, including a state root selected through XDG.
+pub(crate) fn global_lock_file_path(scope: &crate::scope::NormalizedScope) -> PathBuf {
+    scope
+        .agent_home_roots
+        .get(crate::pack::SKILLS_CLI_STATE_ROOT)
+        .map_or_else(
+            || lock_file_path(&scope.home.lexical),
+            |root| lock_file_path_in(&root.lexical),
+        )
+}
+
 /// Reads and parses the lock file at `path` through `fs`.
 ///
 /// A missing file is not an error: it yields the same empty, version-3 lock

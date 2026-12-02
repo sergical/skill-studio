@@ -211,6 +211,8 @@ fn client_for(
             .map_err(|e| format!("Invalid API key: {e}"))?;
         auth_value.set_sensitive(true);
         headers.insert(reqwest::header::AUTHORIZATION, auth_value);
+    } else if !skill_studio_host::telemetry::enabled() {
+        headers.insert("dnt", reqwest::header::HeaderValue::from_static("1"));
     }
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)

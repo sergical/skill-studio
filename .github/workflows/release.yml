@@ -126,6 +126,7 @@ jobs:
           full="${GITHUB_REF_NAME#v}"
           base="${full%%-*}"
           echo "RELEASE_VERSION=$full" >> "$GITHUB_ENV"
+          echo "SKILL_STUDIO_RELEASE_VERSION=$full" >> "$GITHUB_ENV"
           echo "RELEASE_BASE_VERSION=$base" >> "$GITHUB_ENV"
       - name: Check CHANGELOG.md has a section for this tag
         run: |
@@ -143,6 +144,7 @@ jobs:
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SKILL_STUDIO_WEBVIEW_SOURCE_MAPS: "1"
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
@@ -155,7 +157,7 @@ jobs:
           pnpm exec sentry-cli sourcemaps inject apps/desktop/dist/assets
           node scripts/release/stamp-webview-debug-ids.mjs apps/desktop/dist
           SENTRY_AUTH_TOKEN="$sentry_auth_token" pnpm exec sentry-cli sourcemaps upload --org sergtech \
-            --project skill-studio-desktop-react apps/desktop/dist/assets
+            --project skill-studio-desktop-react --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" apps/desktop/dist/assets
           find apps/desktop/dist -type f -name '*.map' -delete
           # Package the exact JS that was just uploaded, including its debug IDs.
           config=apps/desktop/src-tauri/tauri.release.conf.json
@@ -567,10 +569,10 @@ jobs:
               exit 1
             fi
           done
-      # Platform packages first: the main package pins them, so publishing it
-      # first would leave a window where installs resolve no binary. A package
-      # already on npm at this version is skipped, so a re-run can finish a
-      # half-done publish.
+      # Platform packages first, then wait until npm serves them, then the
+      # main package: it pins them, and an install that sees it before them
+      # skips the binary with no error (#759). A package already on npm at
+      # this version is skipped, so a re-run can finish a half-done publish.
       - name: Publish to npm
         run: |
           set -euo pipefail
@@ -579,12 +581,16 @@ jobs:
           if [[ "$version" == *-* ]]; then
             dist_tag=(--tag next)
           fi
-          for package in cli-darwin-arm64 cli-darwin-x64 skill-studio; do
-            dir="packages/npm/$package"
+          publish() {
+            local dir="packages/npm/$1" name
             name="$(jq -r .name "$dir/package.json")"
             if npm view "$name@$version" version > /dev/null 2>&1; then
               echo "$name@$version is already on npm; skipping."
-              continue
+              return
             fi
             npm publish "./$dir" --access public --provenance "${dist_tag[@]}"
-          done
+          }
+          publish cli-darwin-arm64
+          publish cli-darwin-x64
+          ./scripts/release/wait-for-npm.sh "$version" @skill-studio/cli-darwin-arm64 @skill-studio/cli-darwin-x64
+          publish skill-studio

@@ -10,8 +10,8 @@ use std::process::Command;
 
 use super::api;
 use super::skill_dto::{
-    InstallCount, InstallCountKey, InstallScope, InstalledSkill, LifecycleTarget,
-    PaginatedSkillsResponse, SkillDetails,
+    InstallCount, InstallCountKey, InstalledSkill, LifecycleTarget, PaginatedSkillsResponse,
+    SkillDetails,
 };
 use super::skill_editor;
 use super::skill_lifecycle::{self, rebuild_fresh_lifecycle_snapshot, resolve_lifecycle_target};
@@ -25,37 +25,6 @@ use skill_studio_core::identity::{CorrelationId, DeploymentId};
 use skill_studio_core::ops::{self, Operation};
 use skill_studio_core::ports::OpContext;
 use tauri::{Emitter, Manager};
-
-/// The `npx -y @sentry/dotagents add <source> --name <name> [--ref <ref>]`
-/// argv - the plain (non-re-pinning) shape of what `dotagents_update_args`
-/// builds for a named entry, reused by `skill_fork::unfork_skill` to
-/// reinstall a fork from its recorded origin.
-pub(crate) fn dotagents_add_args(source: &str, name: &str, r#ref: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "-y".to_string(),
-        "@sentry/dotagents".to_string(),
-        "add".to_string(),
-        source.to_string(),
-        "--name".to_string(),
-        name.to_string(),
-    ];
-    if let Some(r#ref) = r#ref {
-        args.push("--ref".to_string());
-        args.push(r#ref.to_string());
-    }
-    args
-}
-
-/// The `npx -y @sentry/dotagents remove <name>` argv, reused by
-/// `skill_fork::fork_skill` to detach a dotagents-managed skill.
-pub(crate) fn dotagents_remove_args(name: &str, scope: InstallScope) -> Vec<String> {
-    let mut args = vec!["-y".to_string(), "@sentry/dotagents".to_string()];
-    if scope == InstallScope::Project {
-        args.push("--project".to_string());
-    }
-    args.extend(["remove".to_string(), name.to_string()]);
-    args
-}
 
 /// Search for skills on skills.sh
 #[tauri::command]
