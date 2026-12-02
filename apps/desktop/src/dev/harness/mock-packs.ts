@@ -298,3 +298,51 @@ export function mockPackAdd(
     next: { ...snapshot, skills: [...snapshot.skills, ...added] },
   };
 }
+
+/** Restore the checked-in teammate project lock into project-scoped skill folders. */
+export function mockPackRestore(
+  snapshot: SkillSnapshot,
+  project: string,
+  dryRun: boolean,
+): MockPackResult {
+  const name = "team-onboarding";
+  const source = "acme/team-skills";
+  const existing = snapshot.skills.find((item) => item.name === name);
+  const installed = existing?.deployments.some((d) => d.project_path === project) ?? false;
+  const step: PackStep = {
+    source,
+    skill: name,
+    scope: { scope: "project", project },
+    action: "install",
+    state: installed
+      ? { state: "skipped", reason: "Already installed for these agents." }
+      : dryRun
+        ? { state: "planned" }
+        : { state: "done", event_id: "evt:v1/mock/restore-project" },
+  };
+  const next =
+    dryRun || installed
+      ? snapshot
+      : {
+          ...snapshot,
+          skills: [
+            ...snapshot.skills,
+            skill({
+              name,
+              source,
+              source_kind: "skills-sh",
+              source_url: "https://github.com/acme/team-skills",
+              deployments: [
+                deployment({
+                  agent: "shared",
+                  scope: "project",
+                  project_path: project,
+                  path: project + "/.agents/skills/" + name,
+                  owner_kind: "skills-sh",
+                }),
+              ],
+            }),
+          ],
+        };
+  return { report: report(dryRun, "install", [step]), next };
+}

@@ -241,3 +241,15 @@ test("Add from a repo opens the Add Skill sheet, where a skill installed here sh
   // Only the two new skills were added; `sentry-triage` was not sent again.
   await expect(skillsNav).toHaveText(new RegExp(`${countBefore + 2}$`));
 });
+
+test("restore a teammate's packs to the selected project", async ({ page }) => {
+  await page.getByRole("button", { name: "Restore project packs" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("heading", { name: "Restore packs in teammate?" })).toBeVisible();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("team-onboarding");
+  await dialog.getByRole("button", { name: "Restore 1 skill" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("1 installed");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Restore project packs" }).click();
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Already installed");
+});

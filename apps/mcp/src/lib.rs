@@ -764,6 +764,25 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Restore the skills and pins declared by a project through npx skills. Supply the project folder and optionally the agents to install for. Set dry_run to preview the changes. Undo each restored skill with restore_event and its event_id.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn pack_restore(
+        &self,
+        Parameters(req): Parameters<skill_studio_core::pack_restore::PackRestoreRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op_in_project(
+            Operation::PackRestore,
+            true,
+            Some(&req.project_path),
+            &context,
+            |rt, ctx| skill_studio_core::pack_restore::pack_restore(rt, ctx, &req),
+        )
+        .await
+    }
+
+    #[tool(
         description = "Install the skills of one git pack (owner/repo or a git URL) with npx skills add. Name skills, or leave skills empty to install every skill of the pack that is not installed yet (reads the source with git). Set dry_run to get the plan only. Each installed skill gets its own event_id; undo one with restore_event.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]

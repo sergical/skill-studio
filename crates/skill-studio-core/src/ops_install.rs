@@ -872,7 +872,11 @@ fn finish_install(
 /// the nearest existing ancestor of the parent stands in for the parent, so
 /// a harness folder under a link out of the scope is refused before the
 /// journal row and the first write.
-fn confine_planned(rt: &Runtime, fs: &dyn ScopeFs, path: &Path) -> Result<(), CoreError> {
+pub(crate) fn confine_planned(
+    rt: &Runtime,
+    fs: &dyn ScopeFs,
+    path: &Path,
+) -> Result<(), CoreError> {
     let parent = path.parent().unwrap_or(path);
     let resolved_parent = crate::ops::codex_path_form(fs, parent);
     let lexical_ok = path.is_absolute()
@@ -889,7 +893,12 @@ fn confine_planned(rt: &Runtime, fs: &dyn ScopeFs, path: &Path) -> Result<(), Co
 /// absent before the install began, so whatever is there now is this
 /// install's own (or its CLI's). Links go before the shared folder they
 /// point at.
-fn remove_written(rt: &Runtime, session: &MutationSession, fs: &dyn ScopeFs, written: &[PathBuf]) {
+pub(crate) fn remove_written(
+    rt: &Runtime,
+    session: &MutationSession,
+    fs: &dyn ScopeFs,
+    written: &[PathBuf],
+) {
     for path in written.iter().rev() {
         let Ok(facts) = fs.symlink_metadata(path) else {
             continue;
@@ -905,7 +914,7 @@ fn remove_written(rt: &Runtime, session: &MutationSession, fs: &dyn ScopeFs, wri
 /// The inverse fields only a finished install knows: the primary folder's
 /// fingerprint, and every other written link or folder with its own, for
 /// undo to drift-check and remove.
-fn written_inverse_patch(
+pub(crate) fn written_inverse_patch(
     fs: &dyn ScopeFs,
     destination: &Path,
     written: &[PathBuf],

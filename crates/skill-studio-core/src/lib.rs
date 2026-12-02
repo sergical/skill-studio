@@ -74,6 +74,7 @@ pub mod pack;
 pub mod pack_action;
 pub mod pack_export;
 pub mod pack_original;
+pub mod pack_restore;
 mod park_layout;
 mod park_move;
 pub mod ports;

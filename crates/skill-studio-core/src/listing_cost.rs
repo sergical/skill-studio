@@ -19,6 +19,9 @@ pub struct ListingSkillCost {
     pub name: String,
     /// UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.
     pub estimated_tokens_chars_div_4: u64,
+    /// Estimated tokens in the model's units when its conversion differs from four characters per token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_model_tokens: Option<u64>,
 }
 
 /// Listing cost for one harness in one session scope.
@@ -32,10 +35,23 @@ pub struct ListingCost {
     pub listed_skills: usize,
     /// UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.
     pub estimated_tokens_chars_div_4: u64,
-    /// Budget in estimated tokens, or null when not verified.
+    /// Estimated tokens in the model's units when its conversion differs from four characters per token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_model_tokens: Option<u64>,
+    /// Budget in the same units as `estimated_model_tokens` (or `estimated_tokens_chars_div_4` when absent).
+    /// Null when the budget is unknown.
     pub limit_tokens: Option<u64>,
+    /// Budget in the legacy four-character units when the model uses a different conversion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_tokens_chars_div_4: Option<u64>,
+    /// Model and catalog path, or the reason for the default context window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_source: Option<String>,
     /// Setting file path, default, or reason the limit is unknown.
     pub limit_source: String,
+    /// Known limits on which listing entries were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_note: Option<String>,
     /// Context size used for a fractional budget.
     pub context_window_tokens: Option<u64>,
     /// Whether a verified fallback was used instead of a session context size.
@@ -983,6 +999,7 @@ pub(crate) fn listing_cost(
             .map(|p| RootScope::Project(crate::identity::ProjectRef(p.lexical.clone()))),
     );
     let mut rows = Vec::new();
+    let mut recordings = crate::listing_visibility::ClaudeRecordings::default();
     for scope in scopes {
         for facts in &rt.ports.catalog.facts {
             let harness = facts.id.as_str();
@@ -991,33 +1008,44 @@ pub(crate) fn listing_cost(
             let mut source = "no known limit".to_string();
             let mut context = None;
             let mut fallback = false;
-            let mut claude = None;
-            if harness == AgentId::CLAUDE_CODE {
-                let settings = claude_settings(rt, &scope)?;
-                let budget = claude_budget(rt, &settings, None, None, None);
-                cap = settings.max_desc_chars;
-                source = if settings.fraction.is_some() {
-                    budget.fraction_source
-                } else {
-                    "Claude Code 2.1.327 default (1%)".into()
-                };
+            let mut context_window_source = None;
+            let mut limit_tokens_chars_div_4 = None;
+            let mut chars_per_token = 4;
+            let mut total_join_chars = 0;
+            let mut coverage_note = None;
+            let entries: Vec<(String, u64)> = if harness == AgentId::CLAUDE_CODE {
+                let listing = crate::listing_visibility::claude_listing_cost(
+                    rt,
+                    inventory,
+                    facts,
+                    &scope,
+                    &mut recordings,
+                )?;
+                coverage_note = listing.coverage_note;
+                let budget = listing.budget;
+                source = budget.fraction_source;
+                context_window_source = Some(budget.context_source);
+                limit_tokens_chars_div_4 =
+                    (budget.chars_per_token != 4).then(|| budget.chars.div_ceil(4));
                 context = Some(budget.context_tokens);
                 fallback = budget.default_context;
-                limit = Some(budget.chars.div_ceil(4).max(1));
-                claude = Some(settings);
-            } else if harness == AgentId::CODEX {
-                let budget = codex_budget(rt, &codex_listing_settings(rt, &scope)?, None, None);
-                cap = 1024;
-                source = budget.source;
-                context = budget.context_tokens;
-                fallback = budget.default_context;
-                limit = Some(match budget.limit {
-                    CodexLimit::Tokens(tokens) => tokens,
-                    CodexLimit::Chars(chars) => chars / 4,
-                });
-            }
-            let entries: BTreeMap<_, _> =
-                listed_skills(rt, inventory, facts, &scope, claude.as_ref())?
+                chars_per_token = budget.chars_per_token;
+                limit = Some(budget.chars.div_ceil(chars_per_token));
+                total_join_chars = listing.entries.len().saturating_sub(1) as u64;
+                listing.entries
+            } else {
+                if harness == AgentId::CODEX {
+                    let budget = codex_budget(rt, &codex_listing_settings(rt, &scope)?, None, None);
+                    cap = 1024;
+                    source = budget.source;
+                    context = budget.context_tokens;
+                    fallback = budget.default_context;
+                    limit = Some(match budget.limit {
+                        CodexLimit::Tokens(tokens) => tokens,
+                        CodexLimit::Chars(chars) => chars / 4,
+                    });
+                }
+                listed_skills(rt, inventory, facts, &scope, None)?
                     .into_values()
                     .filter(|e| e.hidden.is_none())
                     .map(|e| {
@@ -1030,15 +1058,20 @@ pub(crate) fn listing_cost(
                         } else {
                             e.name.encode_utf16().count() + description.encode_utf16().count() + 5
                         };
-                        (e.path.clone(), (e.name, chars as u64))
+                        (e.name, chars as u64)
                     })
-                    .collect();
-            let total_chars: u64 = entries.values().map(|(_, chars)| chars).sum();
+                    .collect()
+            };
+            let total_chars =
+                entries.iter().map(|(_, chars)| chars).sum::<u64>() + total_join_chars;
             let estimated = total_chars.div_ceil(4);
+            let model_tokens = total_chars.div_ceil(chars_per_token);
             let warning = limit.and_then(|max| {
-                if estimated > max {
+                if model_tokens > max {
                     Some("over_limit".into())
-                } else if estimated > 0 && estimated.saturating_mul(5) >= max.saturating_mul(4) {
+                } else if model_tokens > 0
+                    && model_tokens.saturating_mul(5) >= max.saturating_mul(4)
+                {
                     Some("near_limit".into())
                 } else {
                     None
@@ -1046,15 +1079,21 @@ pub(crate) fn listing_cost(
             });
             let count = entries.len();
             let mut top: Vec<_> = entries
-                .into_values()
+                .into_iter()
                 .map(|(name, chars)| ListingSkillCost {
                     name,
                     estimated_tokens_chars_div_4: chars.div_ceil(4),
+                    estimated_model_tokens: (chars_per_token != 4)
+                        .then(|| chars.div_ceil(chars_per_token)),
                 })
                 .collect();
             top.sort_by(|a, b| {
-                b.estimated_tokens_chars_div_4
-                    .cmp(&a.estimated_tokens_chars_div_4)
+                b.estimated_model_tokens
+                    .unwrap_or(b.estimated_tokens_chars_div_4)
+                    .cmp(
+                        &a.estimated_model_tokens
+                            .unwrap_or(a.estimated_tokens_chars_div_4),
+                    )
                     .then(a.name.cmp(&b.name))
             });
             top.truncate(5);
@@ -1063,8 +1102,12 @@ pub(crate) fn listing_cost(
                 scope: scope.clone(),
                 listed_skills: count,
                 estimated_tokens_chars_div_4: estimated,
+                estimated_model_tokens: (chars_per_token != 4).then_some(model_tokens),
+                coverage_note,
                 limit_tokens: limit,
                 limit_source: source,
+                limit_tokens_chars_div_4,
+                context_window_source,
                 context_window_tokens: context,
                 uses_default_context_window: fallback,
                 warning,
