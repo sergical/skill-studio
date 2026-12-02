@@ -292,8 +292,7 @@ manual), with only the pushes to main as baselines, and commit what `tune`
 prints to `timing-thresholds.json` with the date and run count:
 
 ```bash
-tools/cost-timing-check.py fetch "$(mktemp -d)/runs"   # prints the folder it filled
-tools/cost-timing-check.py tune --from <that folder>
+F="$(mktemp -d)/runs" && tools/cost-timing-check.py fetch "$F" && tools/cost-timing-check.py tune --from "$F"
 ```
 
 `fetch` writes only into a new, empty folder, skips artifacts GitHub lists as

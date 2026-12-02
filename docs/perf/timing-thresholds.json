@@ -15,6 +15,6 @@
       "cli_mcp": "14.52x, +869 ms",
       "desktop": "1.81x, +235 ms"
     },
-    "command": "tools/cost-timing-check.py fetch <new folder>; tools/cost-timing-check.py tune --from <that folder>"
+    "command": "F=\"$(mktemp -d)/runs\" && tools/cost-timing-check.py fetch \"$F\" && tools/cost-timing-check.py tune --from \"$F\""
   }
 }

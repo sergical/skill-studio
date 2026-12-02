@@ -176,13 +176,17 @@ def main():
     if args.command == "fetch":
         try:
             runs = fetch(args.folder, args.runs)
-        except (RuntimeError, subprocess.CalledProcessError) as error:
+        except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
             print(f"Cannot fetch: {getattr(error, 'stderr', None) or error}", file=sys.stderr)
             return 2
         print(f"Fetched {len(runs)} runs into {args.folder}")
         return 0
 
     if args.command == "tune":
+        if not (Path(args.folder) / "runs.json").exists():
+            print(f"Cannot tune: {args.folder} has no runs.json, so its fetch did not finish. "
+                  "Fetch into a new folder.", file=sys.stderr)
+            return 2
         try:
             print(json.dumps(tune(*load_fetched(args.folder)), indent=2))
         except ValueError as error:
