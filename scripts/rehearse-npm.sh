@@ -222,4 +222,115 @@ handshake()
   .catch((error) => fail(error.message));
 JS
 
+# An npx start in the minutes after a release (#759): npm serves skill-studio
+# before its binary package, skips the optional binary with no error, and npx
+# keeps that install. The next start, once npm serves the binary, must repair
+# the install and answer MCP. A local registry serves the packed tarballs and
+# lists no binary version while $work/hide-binary exists. It sends npm's
+# five-minute Cache-Control, so the repair also proves it skips npm's cached
+# version list.
+version="$(node -p 'require(process.argv[1]).version' "$work/src/skill-studio/package.json")"
+touch "$work/hide-binary"
+node - "$work" > "$work/registry.log" 2>&1 <<'JS' &
+"use strict";
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const work = process.argv[2];
+const packages = new Map();
+for (const dir of ["cli-darwin-arm64", "cli-darwin-x64", "skill-studio"]) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(work, "src", dir, "package.json"), "utf8"));
+  const tgz = path.join(work, "packs", fs.readdirSync(path.join(work, "packs")).find((file) =>
+    file.startsWith(`${manifest.name.replace("@", "").replace("/", "-")}-${manifest.version}`)));
+  const bytes = fs.readFileSync(tgz);
+  packages.set(manifest.name, { manifest, bytes });
+}
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(req.url);
+  const tarball = url.match(/^\/tarballs\/(.+)\.tgz$/);
+  if (tarball && packages.has(tarball[1])) {
+    res.writeHead(200, { "content-type": "application/octet-stream" });
+    return res.end(packages.get(tarball[1]).bytes);
+  }
+  const entry = packages.get(url.slice(1));
+  if (!entry) {
+    res.writeHead(404, { "content-type": "application/json" });
+    return res.end("{}");
+  }
+  const { manifest, bytes } = entry;
+  const hidden = manifest.name.startsWith("@skill-studio/cli-") && fs.existsSync(path.join(work, "hide-binary"));
+  const dist = {
+    tarball: `http://127.0.0.1:${server.address().port}/tarballs/${manifest.name}.tgz`,
+    integrity: `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`,
+    shasum: crypto.createHash("sha1").update(bytes).digest("hex"),
+  };
+  const versions = hidden ? {} : { [manifest.version]: { ...manifest, dist } };
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "public, max-age=300" });
+  res.end(JSON.stringify({ name: manifest.name, "dist-tags": hidden ? {} : { latest: manifest.version }, versions }));
+});
+server.listen(0, "127.0.0.1", () => fs.writeFileSync(path.join(work, "registry.port"), String(server.address().port)));
+JS
+registry_pid=$!
+trap 'kill "$registry_pid" 2> /dev/null || true; rm -rf "$work"' EXIT
+for _ in $(seq 50); do
+  [[ -s "$work/registry.port" ]] && break
+  sleep 0.1
+done
+registry="http://127.0.0.1:$(cat "$work/registry.port")/"
+
+# The registries are set in the .npmrc of the project npx starts from, as a
+# company mirror would be. npx passes `registry` on to the launcher but not
+# `@skill-studio:registry`, and the user .npmrc points that scope at a dead
+# registry. A repair that loses the project's choice fails instead of passing.
+# npx starts in a workspace package folder of that project, where
+# `npm config get` refuses to run without the project root.
+mkdir -p "$work/project/packages/app"
+printf 'registry=%s\n@skill-studio:registry=%s\n' "$registry" "$registry" > "$work/project/.npmrc"
+echo '{"name":"project","private":true,"workspaces":["packages/*"]}' > "$work/project/package.json"
+echo '{"name":"app","version":"0.0.0"}' > "$work/project/packages/app/package.json"
+echo "@skill-studio:registry=http://127.0.0.1:9/" > "$work/dead-registry.npmrc"
+npx_start() {
+  local initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearse-npm","version":"0"}}}'
+  { echo "$initialize"; sleep 2; } |
+    (cd "$work/project/packages/app" &&
+      env -u NPM_CONFIG_REGISTRY -u npm_config_registry npm_config_userconfig="$work/dead-registry.npmrc" \
+        npm_config_prefix="$work/npx-prefix" npx -y "skill-studio@$version" mcp 2> "$work/npx.stderr")
+}
+
+set +e
+first="$(npx_start)"
+status=$?
+set -e
+if [[ $status -eq 0 || "$first" == *'"name":"skill-studio"'* ]]; then
+  echo "FAIL: npx started skill-studio mcp while the registry served no binary package" >&2
+  exit 1
+fi
+if ! grep -q "could not install @skill-studio/$platform@$version" "$work/npx.stderr"; then
+  echo "FAIL: the first npx start did not say it could not install the binary:" >&2
+  cat "$work/npx.stderr" >&2
+  exit 1
+fi
+echo "ok: an npx start without the binary package says how to repair it"
+
+rm "$work/hide-binary"
+set +e
+second="$(npx_start)"
+status=$?
+set -e
+# Every stdout line must be a JSON-RPC message: the repair's npm output on
+# stdout would break the client's MCP stream.
+if [[ $status -ne 0 ]] || ! node -e '
+  const lines = process.argv[1].split("\n").filter(Boolean);
+  const messages = lines.map((line) => JSON.parse(line));
+  const reply = messages.find((message) => message.id === 1);
+  if (reply?.result?.serverInfo?.name !== "skill-studio") process.exit(1);
+' "$second"; then
+  echo "FAIL: the next npx start, once the registry serves the binary, did not exit 0 with only MCP on stdout and an initialize reply (exit $status):" >&2
+  printf '%s\n' "$second" >&2
+  cat "$work/npx.stderr" >&2
+  exit 1
+fi
+echo "ok: the next npx start repairs the install and answers MCP initialize"
+
 echo "Rehearsal passed for $platform."
