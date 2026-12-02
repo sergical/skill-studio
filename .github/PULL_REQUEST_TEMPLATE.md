@@ -10,11 +10,9 @@
 
 ## Cost
 
-<!-- For a change to a user flow: the flow's cost before and after, from the
-     same runner on both builds (docs/perf/README.md). Wall time (median of at
-     least 5), npx calls, answer bytes for CLI --json and MCP, and for desktop
-     changes click-to-result time. Say why any cost goes up. Delete this
-     section only when no user flow changed. -->
+<!-- For a change to a user flow: the before and after numbers that the
+     "Cost" checklist in AGENTS.md (Testing) asks for, and why any of them
+     went up. Delete this section only when no user flow changed. -->
 
 ## Proof
 

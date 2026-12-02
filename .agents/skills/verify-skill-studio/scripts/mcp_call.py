@@ -1,13 +1,16 @@
 """One MCP tool call against `skill-studio mcp` over stdio.
 
-Usage: mcp_call.py <run folder> <cli> <tool> <json arguments>
+Usage: mcp_call.py <run folder> <cli> <tool> <json arguments> [raw file]
 
 Refuses a `project_path`, `project` or `path` argument outside the run
 folder, so a call never reaches a real checkout. Sends initialize,
 initialized and tools/call, waits up to TIMEOUT_S for the answer, prints the
 result's structured content (or its text) as one JSON document, and exits 1
 when the call is an error. Every failure still prints one JSON document.
-control-skill-studio runs it in the run's environment.
+When a raw file is given, the server's whole tools/call response line is
+written there as received, without its newline: its size is the MCP answer
+bytes the "Cost" checklist in AGENTS.md counts. control-skill-studio runs it
+in the run's environment.
 """
 
 import json
@@ -49,6 +52,7 @@ def fail(message: str) -> int:
 
 def main() -> int:
     run, cli, tool, raw = sys.argv[1:5]
+    raw_file = sys.argv[5] if len(sys.argv) > 5 else None
     try:
         arguments = json.loads(raw)
     except json.JSONDecodeError as error:
@@ -100,6 +104,9 @@ def main() -> int:
             except json.JSONDecodeError:
                 return fail(f"the server wrote a line that is not JSON: {line[:200]}")
             if reply.get("id") == 2:
+                if raw_file:
+                    with open(raw_file, "w", encoding="utf-8", newline="") as out:
+                        out.write(line.rstrip("\n"))
                 break
     finally:
         if server.poll() is None:

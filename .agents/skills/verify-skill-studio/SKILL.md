@@ -97,11 +97,10 @@ Each `cli` call saves `NN-<command>.cmd` (the exact command), `.json`
 - Check side effects: folders under `home/.agents/skills`, lock rows, journal
   rows, and the `npx` call count.
 - Measure the cost of every flow you change, not only when you claim a speed
-  gain: run the flow on the base build (`SKILL_STUDIO_VERIFY_CLI` pointing at
-  a CLI built from `main`) and on yours, and give wall time, the `npx` call
-  count, and the answer bytes of the `.json` evidence for both. Use the
-  runners in `docs/perf/README.md` for medians over several runs. A cost that
-  went up needs a reason.
+  gain, by the "Cost" checklist in AGENTS.md (Testing). For the base build,
+  point `SKILL_STUDIO_VERIFY_CLI` at a CLI built from `main`. CLI answer bytes
+  are the size of the `.json` evidence; MCP answer bytes are the size of the
+  `.raw` evidence.
 - A dry run (`--dry-run`) must change nothing: check that the home did not change.
 
 ## Cleanup
