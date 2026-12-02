@@ -678,3 +678,130 @@ fn a_scan_memo_waits_two_seconds_before_it_keeps_and_reads_again_after_ten_minut
 
     std::fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn a_watched_edit_lists_only_its_root_and_a_full_check_recovers_a_missed_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let claude = home.join(".claude/skills");
+    let codex = home.join(".codex/skills");
+    let write = |root: &Path, name: &str, description: &str| {
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("SKILL.md");
+        std::fs::write(
+            &file,
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+        file
+    };
+    let parked_projects = home.join(".agents/skills-parked/projects");
+    std::fs::create_dir_all(&parked_projects).unwrap();
+    write(&claude, "alpha", "first");
+    write(&codex, "beta", "second");
+    let fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
+    let rt = memo_runtime(&home, &[], fs.clone());
+    let mut watched = skill_studio_core::ops::WatchedRoots::default();
+    watched.scan(&rt, &ctx(), None).unwrap();
+    let change = write(&claude, "alpha", "new description");
+    fs.read_dir_calls.lock().unwrap().clear();
+    let updated = watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([change])))
+        .unwrap();
+    let directories = fs.read_dir_calls.lock().unwrap().clone();
+    assert!(directories.contains(&claude));
+    assert!(!directories.contains(&parked_projects));
+    assert!(
+        !directories.iter().any(|p| p.starts_with(&codex)),
+        "{directories:?}"
+    );
+    assert_eq!(
+        updated.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
+    write(&codex, "missed", "added without a watch event");
+    let recovered = watched.scan(&rt, &ctx(), None).unwrap();
+    assert!(recovered
+        .skills
+        .iter()
+        .any(|skill| skill.name.0 == "missed"));
+    assert_eq!(
+        recovered.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
+}
+
+#[test]
+fn a_relative_agent_link_follows_its_recreated_shared_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let claude = home.join(".claude/skills");
+    let shared = home.join(".agents/skills");
+    let folder = shared.join("shared-skill");
+    let file = folder.join("SKILL.md");
+    let dotfiles_root = home.join("dotfiles/config/claude-skills");
+    std::fs::create_dir_all(&dotfiles_root).unwrap();
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&dotfiles_root, &claude).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::os::unix::fs::symlink(
+        "../../../.agents/skills/shared-skill",
+        claude.join("shared-skill"),
+    )
+    .unwrap();
+    let codex = home.join(".codex/skills/shared-skill");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::os::unix::fs::symlink(
+        "../../../.agents/skills/shared-skill/SKILL.md",
+        codex.join("SKILL.md"),
+    )
+    .unwrap();
+    let rt = memo_runtime(
+        &home,
+        &[],
+        Arc::new(CountingFs::wrap(Arc::new(RealFs::new()))),
+    );
+    let mut watched = skill_studio_core::ops::WatchedRoots::default();
+    watched.scan(&rt, &ctx(), None).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    for add in [true, false, true] {
+        if add {
+            std::fs::write(
+                &file,
+                "---\nname: shared-skill\ndescription: Shared skill\n---\n",
+            )
+            .unwrap();
+        } else {
+            std::fs::remove_file(&file).unwrap();
+        }
+        let refreshed = watched
+            .scan(&rt, &ctx(), Some(&BTreeSet::from([file.clone()])))
+            .unwrap();
+        assert_eq!(
+            refreshed.skills,
+            scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+        );
+    }
+    // An editable source checkout can also be linked into the shared folder.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let checkout = home.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(
+        checkout.join("SKILL.md"),
+        "---\nname: shared-skill\ndescription: Checkout copy\n---\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&checkout, &folder).unwrap();
+    watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([folder.clone()])))
+        .unwrap();
+    std::fs::remove_file(&folder).unwrap();
+    let removed = watched
+        .scan(&rt, &ctx(), Some(&BTreeSet::from([folder])))
+        .unwrap();
+    assert_eq!(
+        removed.skills,
+        scan(&rt, &ctx(), &ScanRequest::default()).unwrap().skills
+    );
+}
