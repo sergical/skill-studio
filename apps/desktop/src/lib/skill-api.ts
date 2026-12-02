@@ -185,7 +185,7 @@ export async function getPopularSkills(
 
 /**
  * Get skill details, including the skill's SKILL.md/AGENTS.md body, from
- * skills.sh. `skillId` is the full `owner/repo/slug` id.
+ * skills.sh. `skillId` is the catalog's `owner/repo/slug` or `domain/slug` id.
  */
 export async function getSkillDetails(skillId: string): Promise<SkillDetails> {
   return callCommand("get_skill_details", { skillId });

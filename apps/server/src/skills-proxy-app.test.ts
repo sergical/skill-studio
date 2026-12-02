@@ -202,6 +202,18 @@ describe("GET /api/v1/skills/:owner/:repo/:slug", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("serves a well-known skill from its catalog id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: "mintlify.com/mintlify" }));
+    const response = await createSkillsProxyApp({ apiKey: "test", fetch: fetchMock }).request(
+      "http://localhost/api/v1/skills/mintlify.com/mintlify",
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: "mintlify.com/mintlify" });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://skills.sh/api/v1/skills/mintlify.com/mintlify",
+    );
+  });
+
   it("encodes decoded safe segments once and drops the query, since the detail route takes none", async () => {
     const fetchMock = vi
       .fn()

@@ -360,56 +360,78 @@ pub async fn get_popular_skills(
     })
 }
 
-/// Get skill details, including its `SKILL.md`/`AGENTS.md` body, from
-/// skills.sh. `skill_id` is the full `owner/repo/slug` (or `domain.com/slug`)
-/// id - appended to the URL path as-is (not url-encoded, since the API wants
-/// its slashes literal), after validating it can't be used to escape the
-/// intended path.
+/// Read a GitHub or well-known skill from the configured catalog.
 pub async fn get_skill_details(
     access: &SkillsShAccess,
     skill_id: &str,
 ) -> Result<SkillDetails, String> {
-    if skill_id.is_empty()
-        || skill_id.starts_with('/')
-        || skill_id.contains("..")
-        || skill_id.chars().any(char::is_whitespace)
-    {
+    if skill_id.chars().any(char::is_whitespace) {
         return Err(format!("Invalid skill id: {skill_id}"));
     }
-
-    let url = format!("{}/skills/{}", access.base(), skill_id);
-    let url = reqwest::Url::parse(&url).map_err(|e| format!("Invalid skill id: {e}"))?;
+    let parts = skill_id
+        .split('/')
+        .map(urlencoding::decode)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| format!("Invalid skill id: {skill_id}"))?;
+    let parts: Vec<_> = parts.iter().map(AsRef::as_ref).collect();
+    let url = skill_details_url(access, &parts)?;
     fetch_skill_details(access, url).await
 }
 
-/// Builds `<base>/skills/{owner}/{repo}/{skill}` one pushed segment at a
-/// time, so a segment can never add or remove path levels, and refuses any
-/// URL whose parsed path is not exactly the base plus those four segments.
-/// Callers validate the segments' characters first; this is the second wall.
-fn skill_details_url(
-    access: &SkillsShAccess,
-    owner: &str,
-    repo: &str,
-    skill: &str,
-) -> Result<reqwest::Url, String> {
-    let invalid = || format!("Invalid skill id: {owner}/{repo}/{skill}");
+fn skill_details_url(access: &SkillsShAccess, parts: &[&str]) -> Result<reqwest::Url, String> {
+    let invalid = || format!("Invalid skill id: {}", parts.join("/"));
+    let valid_source = match parts {
+        [_, _, _] => true,
+        [domain, _] => {
+            domain.contains('.')
+                && domain.split('.').all(|label| {
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+                })
+        }
+        _ => false,
+    };
+    if !valid_source
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || *part == "."
+                || *part == ".."
+                || !urlencoding::decode(part).is_ok_and(|decoded| decoded == *part)
+                || part
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | '?' | '#'))
+        })
+    {
+        return Err(invalid());
+    }
     let mut url = reqwest::Url::parse(access.base()).map_err(|_| invalid())?;
-    let mut expected: Vec<String> = url
-        .path_segments()
-        .ok_or_else(invalid)?
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut expected = decoded_path(&url).ok_or_else(invalid)?;
+    if expected.last().is_some_and(String::is_empty) {
+        expected.pop();
+    }
+    expected.push("skills".into());
+    expected.extend(parts.iter().map(|part| (*part).to_owned()));
     url.path_segments_mut()
         .map_err(|()| invalid())?
         .pop_if_empty()
-        .extend(["skills", owner, repo, skill]);
-    expected.extend(["skills", owner, repo, skill].map(str::to_string));
-    let actual: Vec<&str> = url.path_segments().ok_or_else(invalid)?.collect();
-    if actual != expected {
+        .push("skills")
+        .extend(parts.iter().copied());
+    if decoded_path(&url).as_ref() != Some(&expected) {
         return Err(invalid());
     }
     Ok(url)
+}
+
+fn decoded_path(url: &reqwest::Url) -> Option<Vec<String>> {
+    url.path_segments()?
+        .map(|segment| {
+            urlencoding::decode(segment)
+                .ok()
+                .map(std::borrow::Cow::into_owned)
+        })
+        .collect()
 }
 
 /// `get_skill_details` for an id already split into owner, repo and slug,
@@ -420,7 +442,7 @@ pub async fn get_skill_details_by_segments(
     repo: &str,
     skill: &str,
 ) -> Result<SkillDetails, DetailsFailure> {
-    let url = skill_details_url(access, owner, repo, skill)?;
+    let url = skill_details_url(access, &[owner, repo, skill])?;
     send_skill_details(access, url).await
 }
 
@@ -686,7 +708,7 @@ mod tests {
             base_url: "http://127.0.0.1:8787/api/v1".to_string(),
         };
 
-        let url = skill_details_url(&access, "obra", "write-tests", "tdd").unwrap();
+        let url = skill_details_url(&access, &["obra", "write-tests", "tdd"]).unwrap();
         let segments: Vec<&str> = url.path_segments().unwrap().collect();
         assert_eq!(
             segments,
@@ -694,7 +716,7 @@ mod tests {
         );
 
         for hostile in ["..", "a/b", "%2e%2e/%2e%2e/x/y/z"] {
-            if let Ok(url) = skill_details_url(&access, "obra", "write-tests", hostile) {
+            if let Ok(url) = skill_details_url(&access, &["obra", "write-tests", hostile]) {
                 assert_eq!(url.path_segments().unwrap().count(), 6, "{url}");
             }
         }
