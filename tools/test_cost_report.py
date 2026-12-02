@@ -47,6 +47,11 @@ class WeeklyPick(unittest.TestCase):
         self.assertNotIn("100 → 3,000 ms", report)
         self.assertIn("machine descriptions differ", report)
 
+    def test_kernel_updates_keep_the_weekly_timing_comparison(self):
+        previous, current = flows(100), flows(200)
+        previous["machine"], current["machine"] = "Linux 6.1 x86_64", "Linux 6.2 x86_64"
+        self.assertIn("100 → 200 ms", cost_report.report(current, previous, None, None))
+
     def test_a_bigger_answer_is_the_pick(self):
         bigger = flows()
         bigger["deterministic"]["cli.fix.answer_bytes"] = 660

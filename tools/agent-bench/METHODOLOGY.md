@@ -368,7 +368,7 @@ averages before and after the model call. The report date comes from the trials.
 
 The three planned repetitions supply each group's median and range. Keep
 all valid planned repetitions, including slow ones. For a diagnostic
-outlier check, flag a duration more than three times its cell median and
+outlier check, the publication report flags a duration more than three times its cell median and
 over 60 seconds above it. Extra observations stay separate from the headline
 sample and cannot replace a valid original. A failed attempt contributes
 to spend, and only a scored retry completes its cell.
@@ -377,3 +377,5 @@ After the MCP answer redesign, rerun all paired tasks for time, tool calls,
 accuracy, token totals and model-cost estimates. Also rerun the MCP answer
 contracts, cleanup-flow byte checks and recorded tool examples. The listing
 calculator, agent catalog and license use separate sources.
+
+The [launch measurements](../../docs/perf/launch-2026-12-02/README.md) include the scored trials, costs, machine load, fixture differences and remaining answer limits. The [homepage comparison](../../docs/perf/launch-2026-12-02/claims.md) reports both publications side by side.

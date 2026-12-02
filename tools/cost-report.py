@@ -31,6 +31,17 @@ def load(path):
     return json.loads(Path(path).read_text()) if path and Path(path).exists() else None
 
 
+def platform_key(machine):
+    if isinstance(machine, str):
+        # Native runner: "<OS> <kernel release> <architecture>".
+        parts = machine.split()
+        return (parts[0], parts[-1]) if len(parts) >= 2 else None
+    if isinstance(machine, dict) and machine.get("os") and machine.get("cpu"):
+        # Desktop runner stores the CPU, cores and RAM separately from the kernel.
+        return (machine["os"].split()[0], machine["cpu"], machine.get("cores"), machine.get("memoryGb"))
+    return None
+
+
 def flow_rises(now, before, compare_time=True):
     """(fixed, pct, line) for each flow metric that rose. fixed is True for a
     metric that does not vary between runs."""
@@ -77,12 +88,14 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
     rises = []
     skipped = []
     if flows_before:
-        same_machine = flows.get("machine") and flows["machine"] == flows_before.get("machine")
+        platform = platform_key(flows.get("machine"))
+        same_machine = platform is not None and platform == platform_key(flows_before.get("machine"))
         rises += flow_rises(flows, flows_before, compare_time=same_machine)
         if not same_machine:
             skipped.append("CLI/MCP")
     if ui and ui_before:
-        if ui.get("machine") and ui["machine"] == ui_before.get("machine"):
+        platform = platform_key(ui.get("machine"))
+        if platform is not None and platform == platform_key(ui_before.get("machine")):
             rises += ui_rises(ui, ui_before)
         else:
             skipped.append("desktop")

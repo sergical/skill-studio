@@ -88,7 +88,7 @@ export function HeroCliWindow({
           <span {...stylex.props(styles.promptCmd)}>{active.cmd}</span>
         </div>
 
-        <pre {...stylex.props(styles.recordedOutput)}>
+        <pre tabIndex={0} aria-label="Recorded CLI output" {...stylex.props(styles.recordedOutput)}>
           {examples.cli[activeId].lines.join("\n")}
         </pre>
       </div>
@@ -229,7 +229,11 @@ export function HeroMcpWindow() {
                   </button>
 
                   {open ? (
-                    <pre {...stylex.props(styles.recordedOutput)}>
+                    <pre
+                      tabIndex={0}
+                      aria-label={`Result of ${tool.tool}`}
+                      {...stylex.props(styles.recordedOutput)}
+                    >
                       {JSON.stringify(tool.data, null, 2)}
                     </pre>
                   ) : null}
@@ -242,7 +246,6 @@ export function HeroMcpWindow() {
         {scenario.next && (
           <button
             type="button"
-            aria-pressed={showNext}
             {...stylex.props(styles.actionBtn)}
             onClick={() => setShowNext(!showNext)}
           >

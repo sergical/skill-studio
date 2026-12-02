@@ -33,18 +33,20 @@ export function CopyCliButton({ command }: { command: string }) {
 
 function SkippedPreview({ initialFixed = false }: { initialFixed?: boolean }) {
   const [fixed, setFixed] = useState(initialFixed);
+  const findings = fixed ? examples.mcp.recheck.data.issues : examples.mcp.diagnose.data.issues;
   return (
     <div {...stylex.props(styles.frame)}>
       <div {...stylex.props(styles.head)}>
         <span {...stylex.props(styles.headTitle)}>
           <AgentIcon agent="claude" size={14} />
-          Recorded fixture · motion
+          Example home · motion
         </span>
         <span {...stylex.props(styles.headMeta, styles.num)}>
-          {fixed
-            ? examples.mcp.recheck.data.issues.length
-            : examples.mcp.diagnose.data.issues.length}{" "}
-          findings
+          {findings.length === 0
+            ? "No findings"
+            : findings.includes("repairable_frontmatter")
+              ? "Repairable header"
+              : "Review findings"}
         </span>
       </div>
       <ul {...stylex.props(styles.list)}>

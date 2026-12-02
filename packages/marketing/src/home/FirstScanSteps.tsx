@@ -34,10 +34,10 @@ const FOLDER_ROWS = [
   { path: "~/work/design-system", source: "history" },
 ] as const;
 
-// Counts from the release listing recorded for the CLI and MCP examples.
-const listingStates: Readonly<Record<string, number>> = examples.listing_states;
+// Counts from the release listing for the calculator’s 1% example.
+const listingStates: Readonly<Record<string, number>> = examples.budget.samples["1"].states;
 const SCAN_ROWS = [
-  { label: "skills found", value: examples.mcp.usage.data.count, color: siteTokens.text },
+  { label: "skills found", value: examples.budget.skills, color: siteTokens.text },
   {
     label: "listed with a description",
     value: listingStates.described ?? 0,
@@ -188,7 +188,7 @@ export function FirstScanSteps() {
         <Step
           number={3}
           title="Preview the model listing."
-          copy="See which descriptions are predicted to fit in Claude Code and Codex. Park the skills you do not use, and fix the broken ones."
+          copy="This example shows Claude Code’s 1% listing budget in a 1M-token window. You can also check Codex."
         >
           <ScanRows />
         </Step>

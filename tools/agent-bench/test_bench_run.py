@@ -42,5 +42,56 @@ class SpendLimitTest(unittest.TestCase):
         self.assertEqual(len(started), 1)
 
 
+class PublishTest(unittest.TestCase):
+    def test_only_complete_stock_scores_from_the_requested_release_replace_the_homepage(self):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            matrix = root / "plan.json"
+            model = {"harness": "example", "model": "model", "tasks": ["usage"]}
+            matrix.write_text(json.dumps({"runs": 3, "methods": ["raw", "mcp"], "cells": [model]}))
+            revision = "a" * 40
+            raw = root / "runs.jsonl"
+            public = root / "homepage.json"
+            args = argparse.Namespace(out=raw, matrix=matrix, size=bench.BOXED_SIZE, seed=bench.BOXED_SEED,
+                                      partial=False, revision=revision)
+            records = []
+            for method in ("raw", "mcp"):
+                cell = {**model, "task": "usage", "method": method}
+                for rep in range(1, 4):
+                    records.append({**cell, "id": bench.run_id_for(cell, rep, args.size, args.seed),
+                                    "size": args.size, "seed": args.seed, "started": "2026-01-01T00:00:00Z",
+                                    "label": "model", "binary_sha256": "b" * 64, "build_id": revision + ":release",
+                                    "sandboxed": True, "fixture_intact": True, "error": None, "answer": {},
+                                    "score": {**dict.fromkeys(bench.QUESTIONS["usage"], False), "correct": 0},
+                                    "truth": {"fixture_version": fixture.FIXTURE_VERSION}, "duration_s": rep,
+                                    "cost_usd": 0.1, "cost_source": "estimate", "tokens": {}, "tool_calls": 1})
+            def save(rows):
+                raw.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            with patch.multiple(bench, BOXED_MATRIX=matrix, MARKETING=public, SUMMARY=root / "all.json", REPO=root):
+                save(records)
+                bench.cmd_report(args)
+                self.assertEqual(json.loads(public.read_text())["total_runs"], 6)
+                public.unlink()
+                args.revision = "c" * 40
+                with self.assertRaises(SystemExit):
+                    bench.cmd_report(args)
+                self.assertFalse(public.exists())
+                args.revision = revision
+                save(records[:-1])
+                with self.assertRaises(SystemExit):
+                    bench.cmd_report(args)
+                args.partial = True
+                bench.cmd_report(args)
+                self.assertTrue(raw.with_suffix(".summary.json").exists())
+                self.assertFalse(public.exists())
+                args.partial = False
+                save([{**r, "custom_prompts": "modified"} for r in records])
+                bench.cmd_report(args)
+                self.assertFalse(public.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

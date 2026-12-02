@@ -39,10 +39,7 @@ it("matches the release listing for the calculator’s example skills", () => {
       sample.states.described,
     );
   }
-  expect(estimateCodex(window, skills)).toMatchObject({
-    budget: codex.budget,
-    needed: codex.full_size,
-  });
+  expect(estimateCodex(window, skills).full).toBe(skills);
   for (const [cap, sample] of Object.entries(codex.caps)) {
     const result = estimateCodex(window, skills, Number(cap));
     const states: Record<string, number> = sample.states;

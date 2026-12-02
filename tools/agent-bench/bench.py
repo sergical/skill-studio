@@ -100,6 +100,16 @@ def run_id_for(cell: dict, rep: int, size: int = fixture.DEFAULT_SIZE, seed: int
     return base if cell["task"] == "usage" else f"{cell['task']}--{base}"
 
 
+def source_revision(revision: str) -> str:
+    return subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
+                                   cwd=REPO, text=True).strip()
+
+
+def require_build(build_id: str, revision: str) -> None:
+    if not build_id.startswith(revision + ":") or not build_id[len(revision) + 1:]:
+        raise SystemExit(f"Expected a release stamped for {revision}, got {build_id!r}.")
+
+
 def same_experiment(record: dict, args) -> bool:
     """A record from this fixture version, size and seed, so a run or report never mixes in another."""
     return (
@@ -501,6 +511,7 @@ def cmd_report(args) -> None:
     summary = {
         "generated": max((r["started"] for r in records), default=None),
         "build_id": records[0].get("build_id") if records else None,
+        "binary_sha256": records[0].get("binary_sha256") if records else None,
         "seed": args.seed,
         "fixture_version": records[0]["truth"]["fixture_version"] if records else None,
         "size": args.size,
@@ -513,6 +524,20 @@ def cmd_report(args) -> None:
                and (args.size, args.seed) == (BOXED_SIZE, BOXED_SEED)
                and all(r.get("sandboxed") is True and r.get("binary_sha256") and not r.get("custom_prompts")
                        and re.fullmatch(r"[0-9a-f]{40}:.+", r.get("build_id") or "") for r in records))
+    if publish:
+        for record in records:
+            require_build(record["build_id"], args.revision)
+        outliers = []
+        for group in grouped.values():
+            middle = statistics.median(r["duration_s"] for r in group)
+            for r in group:
+                if r["duration_s"] > 3 * middle and r["duration_s"] > middle + 60:
+                    outliers.append({"id": r["id"], "duration_s": r["duration_s"],
+                                     "cell_median_s": middle, "load_before": r["load_before"],
+                                     "load_after": r["load_after"]})
+        summary["timing_outliers"] = outliers
+        for outlier in outliers:
+            print(f"Repeat separately for timing: {outlier['id']} ({outlier['duration_s']} s)")
     summary_path = SUMMARY if publish else args.out.with_suffix(".summary.json")
     summary_path.write_text(json.dumps(summary, indent=1) + "\n")
     if publish:
@@ -561,10 +586,13 @@ def main() -> None:
     contract.add_argument("--check", action="store_true")
     contract.add_argument("--update-baseline", action="store_true")
     contract.add_argument("--json-out", type=Path, default=RESULTS / "contracts.json")
+    for command_parser in (run, report):
+        command_parser.add_argument("--revision", default="HEAD", help="product commit expected in the release stamp (default: HEAD)")
     args = parser.parse_args()
-    if args.cmd in ("run", "report") and args.out is None:
-        revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=REPO, text=True).strip()
-        args.out = RESULTS / f"runs-boxed-{revision}.jsonl"
+    if args.cmd in ("run", "report"):
+        args.revision = source_revision(args.revision)
+        if args.out is None:
+            args.out = RESULTS / f"runs-boxed-{args.revision[:8]}.jsonl"
     if args.cmd == "contract":
         import answer_contracts
 
@@ -581,8 +609,8 @@ def main() -> None:
             for template in sorted(args.prompts.glob("*.md")):
                 digest.update(template.name.encode() + b"\0" + template.read_bytes() + b"\0")
             args.custom_prompts = digest.hexdigest()
-        if args.build_id == "unmarked" and not args.dry_run:
-            raise SystemExit("Stamp the release build with SKILL_STUDIO_PERF_BUILD as documented before starting a paid run.")
+        if not args.dry_run:
+            require_build(args.build_id, args.revision)
         cmd_run(args)
     elif args.cmd == "report":
         cmd_report(args)

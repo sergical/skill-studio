@@ -1,6 +1,6 @@
 {
   "build": "850f9b272fa02ac42be53d99f62308eff22f30f5:launch",
-  "recorded": "2026-12-02T04:27:04+00:00",
+  "recorded": "2026-12-02T04:44:28+00:00",
   "cli": {
     "listing": {
       "command": "listing",
@@ -124,8 +124,8 @@
       "command": "park release-notes deploy-preview",
       "exit": 0,
       "lines": [
-        "Parked dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes. Event 01M8TG34QGFE5207K50Y3V0CNF. Now in ~/.agents/skills-parked/universal/release-notes.",
-        "Parked dep:v1/global/universal/universal/deploy-preview/-/~%2F.agents%2Fskills%2Fdeploy-preview. Event 01M8TG34Y1GF0KPWBVBVTTH485. Now in ~/.agents/skills-parked/universal/deploy-preview."
+        "Parked dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes. Event 01M8TH30JSWQRP0MTCN19658E7. Now in ~/.agents/skills-parked/universal/release-notes.",
+        "Parked dep:v1/global/universal/universal/deploy-preview/-/~%2F.agents%2Fskills%2Fdeploy-preview. Event 01M8TH30RDAV4D2R264QKEAF5Z. Now in ~/.agents/skills-parked/universal/deploy-preview."
       ]
     }
   },
@@ -172,7 +172,7 @@
         ]
       },
       "data": {
-        "event_id": "01M8TG35R65DBTBT56VAFA32N1",
+        "event_id": "01M8TH31JMQ8QHWEPN030PDK26",
         "deployment_id": "dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes",
         "parked_path": "~/.agents/skills-parked/universal/release-notes"
       }
@@ -185,7 +185,7 @@
         ]
       },
       "data": {
-        "event_id": "01M8TG35VQSVKQC1Y7MYXNJAEV",
+        "event_id": "01M8TH31QG78HSWK76X6Q9816K",
         "deployment_id": "dep:v1/global/universal/universal/release-notes/-/~%2F.agents%2Fskills%2Frelease-notes",
         "restored_path": "~/.agents/skills/release-notes"
       }
@@ -227,7 +227,7 @@
           {
             "kind": "frontmatter_repair",
             "deployment_id": "dep:v1/global/universal/universal/motion/-/~%2F.agents%2Fskills%2Fmotion",
-            "event_id": "01M8TG366JW0ETDZ6B2QYFJEC8"
+            "event_id": "01M8TH31ZBCRYGR723AHY0RNBR"
           }
         ],
         "unrepaired": [],
@@ -246,6 +246,7 @@
       }
     }
   },
+  "binary_sha256": "466477e9c93bb263c59d1ed6a3baf18a0c27871e46f771a7e875ef45bb2edc21",
   "listing_states": {
     "described": 4
   },

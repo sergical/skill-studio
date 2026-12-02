@@ -1,4 +1,6 @@
 """Record the homepage examples with the release CLI and MCP server in a disposable home."""
+import argparse
+import hashlib
 from collections import Counter
 import json
 import random
@@ -9,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import answer_contracts
+from bench import require_build, source_revision
 import fixture
 
 REPO = Path(__file__).resolve().parents[2]
@@ -83,11 +86,13 @@ def budget_example(home, cli):
             "context_tokens": 1000000, "samples": samples}
 
 
-def record():
+def record(revision):
     now = datetime.now(timezone.utc)
     cli = BIN / "skill-studio"
     report = {"build": subprocess.check_output([cli, "--perf-build-id"], text=True).strip(),
               "recorded": now.isoformat(timespec="seconds"), "cli": {}, "mcp": {}}
+    require_build(report["build"], source_revision(revision))
+    report["binary_sha256"] = hashlib.sha256(cli.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="homepage-", dir="/tmp") as temp:
         home = Path(temp).resolve() / "home"
         make_home(home, now)
@@ -129,4 +134,6 @@ def record():
 
 
 if __name__ == "__main__":
-    record()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", default="HEAD", help="expected product commit in the release stamp")
+    record(parser.parse_args().revision)

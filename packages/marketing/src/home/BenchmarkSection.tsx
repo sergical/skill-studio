@@ -398,7 +398,7 @@ export function BenchmarkSection() {
 
           <p {...stylex.props(styles.note)}>
             On the {data.size}-skill fixture, {summary.pairs} agent and model pairs ran each method
-            three times. Times and tool calls are medians from this shared Mac. Model response times
+            three times. Times and tool calls are medians from one shared Mac. Model response times
             vary.
             {summary.measures.some((measure) => measure.id === "wrong") &&
               " Wrong answers are totals."}

@@ -30,7 +30,7 @@ pnpm run bench:agents
 
 The default is the homepage matrix: three tasks, four agent/model pairs, two
 methods, three repetitions, 200 synthetic library skills and seed 20261129.
-Two agents run at once. At $30 in model use, including attempts already in
+Up to two agents run at once, with each harness running its own trials in order. At $30 in model use, including attempts already in
 the selected raw file, the scheduler stops starting trials. The November 29
 run used $10.77. Codex and OpenCode costs are API equivalents from the dated
 price table. Claude Code and pi report model cost; this is not a billing receipt.
@@ -47,9 +47,7 @@ If a CLI is not on `PATH`, set `BENCH_<NAME>_BIN`, for example
 `BENCH_CODEX_BIN=/path/to/native/codex`.
 
 Each run uses a private fixture and runtime home. Its raw output is in
-a fresh folder under `/tmp` printed at startup (change with `--workdir`). The runner deletes each trial’s home, scratch files and credential links after saving its result. Nothing goes to
-the published raw rows except task answers, scores, timing, tokens, costs and
-provenance. Each fixture is read-only and its hash is checked after the run. A fresh home is not a sandbox, so a run whose output names a path in
+a fresh folder under `/tmp` printed at startup (change with `--workdir`). The runner deletes each trial’s home, scratch files and credential links after saving its result. The JSONL holds answers, scores, timing, tokens, costs and provenance. Each fixture is read-only and its hash is checked after the run. A fresh home is not a sandbox, so a run whose output names a path in
 your real home is marked as an error and left out of the scores.
 
 ## Files
@@ -65,8 +63,12 @@ your real home is marked as an error and left out of the scores.
 | `results/results.json` | Median and spread per cell, and per method.                               |
 | `results/prices.json`  | OpenRouter list prices used to estimate cost when a CLI does not give it. |
 
-The homepage reads `packages/marketing/src/data/agent-benchmark.json`, which
-`bench.py report` writes.
+`bench.py report` writes `packages/marketing/src/data/agent-benchmark.json`.
+Generate the CLI, MCP and budget examples with `python3 tools/agent-bench/homepage_examples.py`.
+Both generators and the paid runner verify the CLI’s release stamp against HEAD.
+When using an analysis branch with an earlier release, pass the same explicit
+`--revision <product commit>` to all three commands. Start from clean native
+sources when compiling the stamped release.
 
 ## Check the fixture by hand
 

@@ -1,9 +1,12 @@
 {
- "generated": "2026-11-30T06:53:30+00:00",
- "fixture_version": 2,
+ "generated": "2026-12-02T04:47:13+00:00",
+ "build_id": "850f9b272fa02ac42be53d99f62308eff22f30f5:launch",
+ "binary_sha256": "466477e9c93bb263c59d1ed6a3baf18a0c27871e46f771a7e875ef45bb2edc21",
+ "seed": 20261129,
+ "fixture_version": 3,
  "size": 200,
  "total_runs": 72,
- "total_cost_usd": 10.77,
+ "total_cost_usd": 10.7,
  "tasks": {
   "usage": {
    "runs": 24,
@@ -22,19 +25,19 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 19.75,
-      "min": 9.0,
-      "max": 37.3
+      "median": 20.0,
+      "min": 10.5,
+      "max": 33.9
      },
      "cost_usd": {
-      "median": 0.0766,
-      "min": 0.062,
-      "max": 0.1241
+      "median": 0.0563,
+      "min": 0.0527,
+      "max": 0.0861
      },
      "tool_calls": {
-      "median": 6.0,
+      "median": 3.5,
       "min": 2,
-      "max": 8
+      "max": 4
      }
     },
     "raw": {
@@ -45,19 +48,19 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 101.15,
-      "min": 89.2,
-      "max": 127.1
+      "median": 127.95,
+      "min": 79.7,
+      "max": 159.3
      },
      "cost_usd": {
-      "median": 0.361,
-      "min": 0.1358,
-      "max": 0.4398
+      "median": 0.3497,
+      "min": 0.1365,
+      "max": 0.4865
      },
      "tool_calls": {
-      "median": 14.5,
-      "min": 9,
-      "max": 21
+      "median": 17.5,
+      "min": 10,
+      "max": 24
      }
     }
    }
@@ -77,17 +80,17 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 33.7,
-      "min": 25.2,
-      "max": 36.8
+      "median": 34.5,
+      "min": 28.5,
+      "max": 63.4
      },
      "cost_usd": {
-      "median": 0.1496,
-      "min": 0.0666,
-      "max": 0.1785
+      "median": 0.1416,
+      "min": 0.0656,
+      "max": 0.1938
      },
      "tool_calls": {
-      "median": 6.5,
+      "median": 6.0,
       "min": 2,
       "max": 8
      }
@@ -100,19 +103,19 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 45.7,
-      "min": 34.9,
-      "max": 55.0
+      "median": 46.0,
+      "min": 30.1,
+      "max": 74.2
      },
      "cost_usd": {
-      "median": 0.1181,
-      "min": 0.0967,
-      "max": 0.1791
+      "median": 0.1471,
+      "min": 0.1131,
+      "max": 0.1779
      },
      "tool_calls": {
-      "median": 6.0,
+      "median": 6.5,
       "min": 5,
-      "max": 8
+      "max": 9
      }
     }
    }
@@ -132,19 +135,19 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 18.15,
-      "min": 15.7,
-      "max": 19.8
+      "median": 20.15,
+      "min": 13.1,
+      "max": 26.8
      },
      "cost_usd": {
-      "median": 0.0605,
-      "min": 0.0405,
-      "max": 0.0812
+      "median": 0.0537,
+      "min": 0.0337,
+      "max": 0.0615
      },
      "tool_calls": {
-      "median": 3.0,
+      "median": 2.5,
       "min": 1,
-      "max": 4
+      "max": 3
      }
     },
     "raw": {
@@ -155,18 +158,18 @@
       "max": 1.0
      },
      "duration_s": {
-      "median": 39.7,
-      "min": 35.2,
-      "max": 58.7
+      "median": 56.9,
+      "min": 40.5,
+      "max": 80.3
      },
      "cost_usd": {
-      "median": 0.1429,
-      "min": 0.1086,
-      "max": 0.1911
+      "median": 0.1677,
+      "min": 0.1109,
+      "max": 0.2181
      },
      "tool_calls": {
-      "median": 8.0,
-      "min": 5,
+      "median": 9.5,
+      "min": 8,
       "max": 12
      }
     }
@@ -202,25 +205,25 @@
     "q4": 1.0
    },
    "duration_s": {
-    "median": 24.1,
-    "min": 23.8,
-    "max": 27.7
+    "median": 10.5,
+    "min": 10.3,
+    "max": 13.6
    },
    "cost_usd": {
-    "median": 0.1241,
-    "min": 0.1219,
-    "max": 0.1331
+    "median": 0.0527,
+    "min": 0.0527,
+    "max": 0.0643
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 152996,
-    "min": 149207,
-    "max": 161950
+    "median": 72434,
+    "min": 72416,
+    "max": 75300
    },
    "tool_calls": {
-    "median": 8,
-    "min": 7,
-    "max": 8
+    "median": 3,
+    "min": 3,
+    "max": 4
    },
    "agreement": 1.0
   },
@@ -228,306 +231,6 @@
    "task": "usage",
    "harness": "claude",
    "model": "claude-sonnet-5-5",
-   "label": "Sonnet 5.5",
-   "method": "raw",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 98.2,
-    "min": 95.6,
-    "max": 220.0
-   },
-   "cost_usd": {
-    "median": 0.4398,
-    "min": 0.41,
-    "max": 0.4765
-   },
-   "cost_source": "harness",
-   "tokens": {
-    "median": 547149,
-    "min": 473099,
-    "max": 628527
-   },
-   "tool_calls": {
-    "median": 10,
-    "min": 9,
-    "max": 11
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "codex",
-   "model": "gpt-6.1-sol",
-   "label": "GPT-6.1 Sol",
-   "method": "mcp",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 37.3,
-    "min": 33.1,
-    "max": 38.8
-   },
-   "cost_usd": {
-    "median": 0.069,
-    "min": 0.0644,
-    "max": 0.0715
-   },
-   "cost_source": "estimate",
-   "tokens": {
-    "median": 134539,
-    "min": 133201,
-    "max": 137044
-   },
-   "tool_calls": {
-    "median": 7,
-    "min": 6,
-    "max": 8
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "codex",
-   "model": "gpt-6.1-sol",
-   "label": "GPT-6.1 Sol",
-   "method": "raw",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 89.2,
-    "min": 78.9,
-    "max": 94.8
-   },
-   "cost_usd": {
-    "median": 0.1358,
-    "min": 0.1107,
-    "max": 0.1471
-   },
-   "cost_source": "estimate",
-   "tokens": {
-    "median": 287952,
-    "min": 238791,
-    "max": 323470
-   },
-   "tool_calls": {
-    "median": 9,
-    "min": 9,
-    "max": 10
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "opencode",
-   "model": "anthropic/claude-sonnet-5.5",
-   "label": "Sonnet 5.5",
-   "method": "mcp",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 15.4,
-    "min": 13.6,
-    "max": 18.1
-   },
-   "cost_usd": {
-    "median": 0.0841,
-    "min": 0.0664,
-    "max": 0.0964
-   },
-   "cost_source": "estimate",
-   "tokens": {
-    "median": 119588,
-    "min": 71905,
-    "max": 125190
-   },
-   "tool_calls": {
-    "median": 5,
-    "min": 4,
-    "max": 5
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "opencode",
-   "model": "anthropic/claude-sonnet-5.5",
-   "label": "Sonnet 5.5",
-   "method": "raw",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 127.1,
-    "min": 122.5,
-    "max": 134.9
-   },
-   "cost_usd": {
-    "median": 0.4099,
-    "min": 0.3717,
-    "max": 0.4369
-   },
-   "cost_source": "estimate",
-   "tokens": {
-    "median": 895780,
-    "min": 771018,
-    "max": 947302
-   },
-   "tool_calls": {
-    "median": 21,
-    "min": 20,
-    "max": 22
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "pi",
-   "model": "anthropic/claude-sonnet-5.5",
-   "label": "Sonnet 5.5",
-   "method": "mcp",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 4,
-   "correct": {
-    "median": 4,
-    "min": 4,
-    "max": 4
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "q1": 1.0,
-    "q2": 1.0,
-    "q3": 1.0,
-    "q4": 1.0
-   },
-   "duration_s": {
-    "median": 9.0,
-    "min": 7.5,
-    "max": 9.1
-   },
-   "cost_usd": {
-    "median": 0.062,
-    "min": 0.0494,
-    "max": 0.0814
-   },
-   "cost_source": "harness",
-   "tokens": {
-    "median": 72605,
-    "min": 55256,
-    "max": 72923
-   },
-   "tool_calls": {
-    "median": 2,
-    "min": 2,
-    "max": 3
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "usage",
-   "harness": "pi",
-   "model": "anthropic/claude-sonnet-5.5",
    "label": "Sonnet 5.5",
    "method": "raw",
    "runs": 3,
@@ -552,91 +255,143 @@
     "q4": 1.0
    },
    "duration_s": {
-    "median": 104.1,
-    "min": 97.2,
-    "max": 104.1
+    "median": 79.7,
+    "min": 66.1,
+    "max": 123.8
    },
    "cost_usd": {
-    "median": 0.3122,
-    "min": 0.2821,
-    "max": 0.3564
+    "median": 0.3293,
+    "min": 0.268,
+    "max": 0.4073
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 682188,
-    "min": 541768,
-    "max": 851040
+    "median": 655897,
+    "min": 496603,
+    "max": 1027841
    },
    "tool_calls": {
-    "median": 19,
-    "min": 17,
-    "max": 21
+    "median": 13,
+    "min": 11,
+    "max": 20
    },
    "agreement": 0.33
   },
   {
-   "task": "update",
-   "harness": "claude",
-   "model": "claude-sonnet-5-5",
+   "task": "usage",
+   "harness": "codex",
+   "model": "gpt-6.1-sol",
+   "label": "GPT-6.1 Sol",
+   "method": "mcp",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 4,
+   "correct": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "q1": 1.0,
+    "q2": 1.0,
+    "q3": 1.0,
+    "q4": 1.0
+   },
+   "duration_s": {
+    "median": 33.9,
+    "min": 32.5,
+    "max": 42.4
+   },
+   "cost_usd": {
+    "median": 0.0587,
+    "min": 0.0507,
+    "max": 0.1016
+   },
+   "cost_source": "estimate",
+   "tokens": {
+    "median": 102608,
+    "min": 94736,
+    "max": 187873
+   },
+   "tool_calls": {
+    "median": 4,
+    "min": 4,
+    "max": 5
+   },
+   "agreement": 1.0
+  },
+  {
+   "task": "usage",
+   "harness": "codex",
+   "model": "gpt-6.1-sol",
+   "label": "GPT-6.1 Sol",
+   "method": "raw",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 4,
+   "correct": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "q1": 1.0,
+    "q2": 1.0,
+    "q3": 1.0,
+    "q4": 1.0
+   },
+   "duration_s": {
+    "median": 124.4,
+    "min": 98.5,
+    "max": 134.8
+   },
+   "cost_usd": {
+    "median": 0.1365,
+    "min": 0.1352,
+    "max": 0.2158
+   },
+   "cost_source": "estimate",
+   "tokens": {
+    "median": 289133,
+    "min": 275787,
+    "max": 431729
+   },
+   "tool_calls": {
+    "median": 10,
+    "min": 7,
+    "max": 12
+   },
+   "agreement": 1.0
+  },
+  {
+   "task": "usage",
+   "harness": "opencode",
+   "model": "anthropic/claude-sonnet-5.5",
    "label": "Sonnet 5.5",
    "method": "mcp",
    "runs": 3,
    "errors": 0,
    "fixture_changed": 0,
    "scored": 3,
-   "questions": 2,
+   "questions": 4,
    "correct": {
-    "median": 2,
-    "min": 2,
-    "max": 2
-   },
-   "correct_share": {
-    "median": 1.0,
-    "min": 1.0,
-    "max": 1.0
-   },
-   "per_question": {
-    "u1": 1.0,
-    "u2": 1.0
-   },
-   "duration_s": {
-    "median": 25.2,
-    "min": 24.0,
-    "max": 36.6
-   },
-   "cost_usd": {
-    "median": 0.1755,
-    "min": 0.1724,
-    "max": 0.2104
-   },
-   "cost_source": "harness",
-   "tokens": {
-    "median": 148399,
-    "min": 146523,
-    "max": 249736
-   },
-   "tool_calls": {
-    "median": 5,
+    "median": 4,
     "min": 4,
-    "max": 7
-   },
-   "agreement": 1.0
-  },
-  {
-   "task": "update",
-   "harness": "claude",
-   "model": "claude-sonnet-5-5",
-   "label": "Sonnet 5.5",
-   "method": "raw",
-   "runs": 3,
-   "errors": 0,
-   "fixture_changed": 0,
-   "scored": 3,
-   "questions": 2,
-   "correct": {
-    "median": 2,
-    "min": 2,
-    "max": 2
+    "max": 4
    },
    "correct_share": {
     "median": 1.0,
@@ -644,33 +399,281 @@
     "max": 1.0
    },
    "per_question": {
-    "u1": 1.0,
-    "u2": 1.0
+    "q1": 1.0,
+    "q2": 1.0,
+    "q3": 1.0,
+    "q4": 1.0
    },
    "duration_s": {
-    "median": 44.6,
-    "min": 37.4,
-    "max": 45.7
+    "median": 27.5,
+    "min": 16.2,
+    "max": 33.2
    },
    "cost_usd": {
-    "median": 0.1791,
-    "min": 0.17,
-    "max": 0.1957
+    "median": 0.0861,
+    "min": 0.082,
+    "max": 0.0879
    },
-   "cost_source": "harness",
+   "cost_source": "estimate",
    "tokens": {
-    "median": 221414,
-    "min": 166301,
-    "max": 224881
+    "median": 105620,
+    "min": 71285,
+    "max": 172212
    },
    "tool_calls": {
-    "median": 5,
+    "median": 4,
     "min": 4,
     "max": 6
    },
    "agreement": 1.0
   },
   {
+   "task": "usage",
+   "harness": "opencode",
+   "model": "anthropic/claude-sonnet-5.5",
+   "label": "Sonnet 5.5",
+   "method": "raw",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 4,
+   "correct": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "q1": 1.0,
+    "q2": 1.0,
+    "q3": 1.0,
+    "q4": 1.0
+   },
+   "duration_s": {
+    "median": 159.3,
+    "min": 143.7,
+    "max": 165.7
+   },
+   "cost_usd": {
+    "median": 0.4865,
+    "min": 0.4737,
+    "max": 0.5016
+   },
+   "cost_source": "estimate",
+   "tokens": {
+    "median": 1210367,
+    "min": 1206706,
+    "max": 1221721
+   },
+   "tool_calls": {
+    "median": 24,
+    "min": 21,
+    "max": 28
+   },
+   "agreement": 1.0
+  },
+  {
+   "task": "usage",
+   "harness": "pi",
+   "model": "anthropic/claude-sonnet-5.5",
+   "label": "Sonnet 5.5",
+   "method": "mcp",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 4,
+   "correct": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "q1": 1.0,
+    "q2": 1.0,
+    "q3": 1.0,
+    "q4": 1.0
+   },
+   "duration_s": {
+    "median": 12.5,
+    "min": 9.2,
+    "max": 27.2
+   },
+   "cost_usd": {
+    "median": 0.0539,
+    "min": 0.0428,
+    "max": 0.0786
+   },
+   "cost_source": "harness",
+   "tokens": {
+    "median": 72229,
+    "min": 72207,
+    "max": 101641
+   },
+   "tool_calls": {
+    "median": 2,
+    "min": 2,
+    "max": 4
+   },
+   "agreement": 1.0
+  },
+  {
+   "task": "usage",
+   "harness": "pi",
+   "model": "anthropic/claude-sonnet-5.5",
+   "label": "Sonnet 5.5",
+   "method": "raw",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 4,
+   "correct": {
+    "median": 4,
+    "min": 2,
+    "max": 4
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 0.5,
+    "max": 1.0
+   },
+   "per_question": {
+    "q1": 1.0,
+    "q2": 0.67,
+    "q3": 0.67,
+    "q4": 1.0
+   },
+   "duration_s": {
+    "median": 131.5,
+    "min": 112.5,
+    "max": 143.6
+   },
+   "cost_usd": {
+    "median": 0.3701,
+    "min": 0.359,
+    "max": 0.3928
+   },
+   "cost_source": "harness",
+   "tokens": {
+    "median": 920684,
+    "min": 913473,
+    "max": 942878
+   },
+   "tool_calls": {
+    "median": 22,
+    "min": 19,
+    "max": 28
+   },
+   "agreement": 0.67
+  },
+  {
+   "task": "update",
+   "harness": "claude",
+   "model": "claude-sonnet-5-5",
+   "label": "Sonnet 5.5",
+   "method": "mcp",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 2,
+   "correct": {
+    "median": 2,
+    "min": 2,
+    "max": 2
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "u1": 1.0,
+    "u2": 1.0
+   },
+   "duration_s": {
+    "median": 28.5,
+    "min": 26.8,
+    "max": 43.7
+   },
+   "cost_usd": {
+    "median": 0.1691,
+    "min": 0.1465,
+    "max": 0.226
+   },
+   "cost_source": "harness",
+   "tokens": {
+    "median": 267182,
+    "min": 186105,
+    "max": 272754
+   },
+   "tool_calls": {
+    "median": 6,
+    "min": 6,
+    "max": 8
+   },
+   "agreement": 1.0
+  },
+  {
+   "task": "update",
+   "harness": "claude",
+   "model": "claude-sonnet-5-5",
+   "label": "Sonnet 5.5",
+   "method": "raw",
+   "runs": 3,
+   "errors": 0,
+   "fixture_changed": 0,
+   "scored": 3,
+   "questions": 2,
+   "correct": {
+    "median": 2,
+    "min": 2,
+    "max": 2
+   },
+   "correct_share": {
+    "median": 1.0,
+    "min": 1.0,
+    "max": 1.0
+   },
+   "per_question": {
+    "u1": 1.0,
+    "u2": 1.0
+   },
+   "duration_s": {
+    "median": 30.1,
+    "min": 30.0,
+    "max": 31.6
+   },
+   "cost_usd": {
+    "median": 0.1779,
+    "min": 0.1251,
+    "max": 0.1981
+   },
+   "cost_source": "harness",
+   "tokens": {
+    "median": 221627,
+    "min": 176170,
+    "max": 244298
+   },
+   "tool_calls": {
+    "median": 5,
+    "min": 5,
+    "max": 5
+   },
+   "agreement": 1.0
+  },
+  {
    "task": "update",
    "harness": "codex",
    "model": "gpt-6.1-sol",
@@ -696,25 +699,25 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 31.8,
-    "min": 30.3,
-    "max": 35.8
+    "median": 35.1,
+    "min": 32.6,
+    "max": 40.1
    },
    "cost_usd": {
-    "median": 0.0666,
-    "min": 0.0614,
-    "max": 0.0669
+    "median": 0.0656,
+    "min": 0.0635,
+    "max": 0.0698
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 109118,
-    "min": 109065,
-    "max": 128986
+    "median": 107827,
+    "min": 107575,
+    "max": 107830
    },
    "tool_calls": {
     "median": 2,
     "min": 2,
-    "max": 3
+    "max": 2
    },
    "agreement": 1.0
   },
@@ -744,25 +747,25 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 55.0,
-    "min": 54.7,
-    "max": 60.0
+    "median": 74.2,
+    "min": 59.2,
+    "max": 80.5
    },
    "cost_usd": {
-    "median": 0.0967,
-    "min": 0.0954,
-    "max": 0.131
+    "median": 0.1228,
+    "min": 0.1002,
+    "max": 0.1238
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 167253,
-    "min": 166410,
-    "max": 256664
+    "median": 264233,
+    "min": 169537,
+    "max": 282906
    },
    "tool_calls": {
-    "median": 6,
-    "min": 6,
-    "max": 7
+    "median": 7,
+    "min": 5,
+    "max": 8
    },
    "agreement": 1.0
   },
@@ -792,24 +795,24 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 36.8,
-    "min": 29.0,
-    "max": 81.1
+    "median": 63.4,
+    "min": 57.1,
+    "max": 65.0
    },
    "cost_usd": {
-    "median": 0.1785,
-    "min": 0.1782,
-    "max": 0.1913
+    "median": 0.1938,
+    "min": 0.1568,
+    "max": 0.2069
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 414636,
-    "min": 252465,
-    "max": 425292
+    "median": 381834,
+    "min": 315233,
+    "max": 455475
    },
    "tool_calls": {
     "median": 8,
-    "min": 5,
+    "min": 7,
     "max": 9
    },
    "agreement": 1.0
@@ -840,24 +843,24 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 46.8,
-    "min": 35.4,
-    "max": 54.0
+    "median": 55.4,
+    "min": 43.8,
+    "max": 65.4
    },
    "cost_usd": {
-    "median": 0.1378,
-    "min": 0.1148,
-    "max": 0.1505
+    "median": 0.1714,
+    "min": 0.1481,
+    "max": 0.1776
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 180412,
-    "min": 158581,
-    "max": 232815
+    "median": 271083,
+    "min": 230665,
+    "max": 300755
    },
    "tool_calls": {
-    "median": 8,
-    "min": 7,
+    "median": 9,
+    "min": 8,
     "max": 9
    },
    "agreement": 1.0
@@ -888,24 +891,24 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 35.6,
-    "min": 26.5,
-    "max": 36.0
+    "median": 33.9,
+    "min": 24.3,
+    "max": 33.9
    },
    "cost_usd": {
-    "median": 0.1237,
-    "min": 0.1003,
-    "max": 0.1431
+    "median": 0.1142,
+    "min": 0.0995,
+    "max": 0.133
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 236228,
-    "min": 206124,
-    "max": 302163
+    "median": 156603,
+    "min": 119616,
+    "max": 240815
    },
    "tool_calls": {
-    "median": 8,
-    "min": 7,
+    "median": 6,
+    "min": 4,
     "max": 8
    },
    "agreement": 1.0
@@ -936,25 +939,25 @@
     "u2": 1.0
    },
    "duration_s": {
-    "median": 34.9,
-    "min": 33.6,
-    "max": 42.2
+    "median": 36.6,
+    "min": 29.0,
+    "max": 38.3
    },
    "cost_usd": {
-    "median": 0.0984,
-    "min": 0.097,
-    "max": 0.1336
+    "median": 0.1131,
+    "min": 0.0958,
+    "max": 0.1295
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 98134,
-    "min": 90774,
-    "max": 174128
+    "median": 144500,
+    "min": 107766,
+    "max": 148205
    },
    "tool_calls": {
     "median": 6,
-    "min": 6,
-    "max": 9
+    "min": 5,
+    "max": 6
    },
    "agreement": 1.0
   },
@@ -984,25 +987,25 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 19.8,
-    "min": 19.4,
-    "max": 26.2
+    "median": 15.8,
+    "min": 13.2,
+    "max": 17.7
    },
    "cost_usd": {
-    "median": 0.0812,
-    "min": 0.0788,
-    "max": 0.1185
+    "median": 0.0509,
+    "min": 0.0503,
+    "max": 0.0512
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 103904,
-    "min": 103611,
-    "max": 141441
+    "median": 91380,
+    "min": 91321,
+    "max": 91421
    },
    "tool_calls": {
-    "median": 4,
+    "median": 3,
     "min": 3,
-    "max": 6
+    "max": 3
    },
    "agreement": 1.0
   },
@@ -1032,25 +1035,25 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 35.7,
-    "min": 35.6,
-    "max": 38.4
+    "median": 40.5,
+    "min": 34.7,
+    "max": 52.4
    },
    "cost_usd": {
-    "median": 0.1679,
-    "min": 0.1561,
-    "max": 0.2212
+    "median": 0.2181,
+    "min": 0.1641,
+    "max": 0.2393
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 190217,
-    "min": 188726,
-    "max": 199848
+    "median": 403815,
+    "min": 292443,
+    "max": 426442
    },
    "tool_calls": {
-    "median": 5,
-    "min": 5,
-    "max": 6
+    "median": 9,
+    "min": 7,
+    "max": 9
    },
    "agreement": 1.0
   },
@@ -1080,23 +1083,23 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 19.6,
-    "min": 19.2,
-    "max": 20.5
+    "median": 26.8,
+    "min": 23.7,
+    "max": 27.4
    },
    "cost_usd": {
-    "median": 0.0515,
-    "min": 0.0425,
-    "max": 0.0516
+    "median": 0.0566,
+    "min": 0.0508,
+    "max": 0.0582
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 71617,
-    "min": 67054,
-    "max": 71625
+    "median": 77243,
+    "min": 70830,
+    "max": 103365
    },
    "tool_calls": {
-    "median": 1,
+    "median": 2,
     "min": 1,
     "max": 2
    },
@@ -1128,25 +1131,25 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 43.7,
-    "min": 43.3,
-    "max": 54.3
+    "median": 55.4,
+    "min": 51.2,
+    "max": 57.9
    },
    "cost_usd": {
-    "median": 0.1179,
-    "min": 0.0933,
-    "max": 0.1641
+    "median": 0.129,
+    "min": 0.1043,
+    "max": 0.1307
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 240103,
-    "min": 202831,
-    "max": 247879
+    "median": 272924,
+    "min": 265918,
+    "max": 280368
    },
    "tool_calls": {
-    "median": 7,
-    "min": 6,
-    "max": 9
+    "median": 8,
+    "min": 7,
+    "max": 8
    },
    "agreement": 1.0
   },
@@ -1176,25 +1179,25 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 16.7,
-    "min": 13.4,
-    "max": 23.5
+    "median": 24.5,
+    "min": 15.4,
+    "max": 29.5
    },
    "cost_usd": {
-    "median": 0.0694,
-    "min": 0.0504,
-    "max": 0.0988
+    "median": 0.0615,
+    "min": 0.0542,
+    "max": 0.093
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 108374,
-    "min": 79284,
-    "max": 137185
+    "median": 111116,
+    "min": 102660,
+    "max": 131819
    },
    "tool_calls": {
     "median": 3,
-    "min": 2,
-    "max": 5
+    "min": 3,
+    "max": 4
    },
    "agreement": 1.0
   },
@@ -1224,24 +1227,24 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 58.7,
-    "min": 54.6,
-    "max": 60.5
+    "median": 80.3,
+    "min": 46.6,
+    "max": 82.2
    },
    "cost_usd": {
-    "median": 0.1911,
-    "min": 0.1501,
-    "max": 0.216
+    "median": 0.2064,
+    "min": 0.1305,
+    "max": 0.219
    },
    "cost_source": "estimate",
    "tokens": {
-    "median": 335749,
-    "min": 253638,
-    "max": 407075
+    "median": 448057,
+    "min": 202128,
+    "max": 503306
    },
    "tool_calls": {
     "median": 12,
-    "min": 10,
+    "min": 8,
     "max": 13
    },
    "agreement": 1.0
@@ -1272,24 +1275,24 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 15.7,
-    "min": 11.4,
-    "max": 29.9
+    "median": 13.1,
+    "min": 12.3,
+    "max": 15.7
    },
    "cost_usd": {
-    "median": 0.0405,
-    "min": 0.0373,
-    "max": 0.085
+    "median": 0.0337,
+    "min": 0.0336,
+    "max": 0.0445
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 63570,
-    "min": 62380,
-    "max": 87120
+    "median": 39961,
+    "min": 39937,
+    "max": 86825
    },
    "tool_calls": {
-    "median": 3,
-    "min": 2,
+    "median": 1,
+    "min": 1,
     "max": 4
    },
    "agreement": 1.0
@@ -1320,27 +1323,28 @@
     "s2": 1.0
    },
    "duration_s": {
-    "median": 35.2,
-    "min": 34.5,
-    "max": 48.7
+    "median": 58.4,
+    "min": 30.3,
+    "max": 70.3
    },
    "cost_usd": {
-    "median": 0.1086,
-    "min": 0.0724,
-    "max": 0.1232
+    "median": 0.1109,
+    "min": 0.0822,
+    "max": 0.116
    },
    "cost_source": "harness",
    "tokens": {
-    "median": 153286,
-    "min": 68499,
-    "max": 186907
+    "median": 159941,
+    "min": 91687,
+    "max": 203851
    },
    "tool_calls": {
-    "median": 9,
-    "min": 7,
-    "max": 9
+    "median": 10,
+    "min": 5,
+    "max": 12
    },
    "agreement": 1.0
   }
- ]
+ ],
+ "timing_outliers": []
 }
