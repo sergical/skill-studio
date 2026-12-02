@@ -4,7 +4,7 @@
 // surface so the desktop app never needs its own key (skills.sh keys aren't
 // per-account). `src/server.ts` (Node, `@hono/node-server`) and
 // `src/worker.ts` (Cloudflare Workers) both build this app and differ only in
-// how they start listening and which `limiter`/`cache` they inject - the
+// how they start listening and which `rateLimits`/`cache` they inject - the
 // Worker's is public, so it rate-limits and edge-caches; the Node dev server
 // passes neither and keeps today's unrestricted local behaviour.
 // ============================================================================
@@ -12,18 +12,41 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 
-import type { ContentfulStatusCode } from "hono/utils/http-status";
-
 const UPSTREAM_BASE = "https://skills.sh/api/v1";
 
 const UPSTREAM_TIMEOUT_MS = 8000;
+
+/** The most bytes of one skills.sh answer the proxy reads. The largest
+ * detail answer measured on 2026-12-01 was 1.29 MB (`anthropics/skills/pptx`,
+ * every file's contents inline), so 8 MiB leaves room for 6x that. */
+const MAX_UPSTREAM_BODY_BYTES = 8 * 1024 * 1024;
+
+/** Any value `JSON.parse` can return. */
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+
+interface JsonObject {
+  [key: string]: JsonValue;
+}
+
+function isJsonObject(value: JsonValue): value is JsonObject {
+  return value !== null && !Array.isArray(value) && value instanceof Object;
+}
+
+/** `text` as JSON, or `undefined` when it is not JSON. */
+function parseJson(text: string): JsonValue | undefined {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
 
 /** One proxied GET's outcome: the upstream's own status and JSON body when
  * it responded at all (any status, not just 2xx), or a synthetic `{ error }`
  * body when the request to skills.sh itself couldn't be made. */
 interface ProxyResult {
   status: number;
-  body: unknown;
+  body: JsonValue;
 }
 
 /** The exact skills.sh URL for `path` (e.g. `"/skills/search"`) and a
@@ -33,12 +56,39 @@ function upstreamUrl(path: string, search: string): string {
   return `${UPSTREAM_BASE}${path}${search}`;
 }
 
+/** Reads `response`'s body as text, stopping as soon as it passes
+ * `maxBytes` - `null` then, so a huge or endless answer never sits in memory
+ * whole. A declared `Content-Length` over the limit is refused unread. */
+async function readTextUpTo(response: Response, maxBytes: number): Promise<string | null> {
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(decoder.decode(value, { stream: true }));
+  }
+  parts.push(decoder.decode());
+  return parts.join("");
+}
+
 /** Proxies one GET request to skills.sh with `apiKey` as a bearer token,
  * relaying the upstream's status and JSON body verbatim - a non-2xx upstream
  * response is still relayed as-is. A failure to reach skills.sh at all (network
  * error, DNS, etc.) maps to a `{ error }` body, and the call is bounded by
  * [`UPSTREAM_TIMEOUT_MS`] so a stalled connection cannot hold the request open -
- * the timeout abort is such a failure. */
+ * the timeout abort is such a failure. A body over `maxBodyBytes` is a 502. */
 export async function proxyGet(
   apiKey: string,
   path: string,
@@ -46,6 +96,7 @@ export async function proxyGet(
   fetchImpl: typeof fetch = fetch,
   reportServerError?: (cause: unknown, context: { kind: "upstream" | "unhandled" }) => void,
   timeoutMs = UPSTREAM_TIMEOUT_MS,
+  maxBodyBytes = MAX_UPSTREAM_BODY_BYTES,
 ): Promise<ProxyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -61,18 +112,33 @@ export async function proxyGet(
       });
       return { status: 502, body: { error: "skills.sh redirected the request" } };
     }
-    const body = await response.json().catch((error) => {
+    let text: string | null;
+    try {
+      text = await readTextUpTo(response, maxBodyBytes);
+    } catch (error) {
       if (controller.signal.aborted) throw error;
+      text = "";
+    }
+    if (text === null) {
+      reportServerError?.(
+        new Error(`skills.sh answered ${response.status} with a body over ${maxBodyBytes} bytes`),
+        { kind: "upstream" },
+      );
+      return {
+        status: 502,
+        body: { error: `skills.sh answer is larger than the ${maxBodyBytes}-byte limit` },
+      };
+    }
+    let body = parseJson(text);
+    if (body === undefined) {
       if (response.status < 500) {
         reportServerError?.(
           new Error(`skills.sh answered ${response.status} with a non-JSON body`),
-          {
-            kind: "upstream",
-          },
+          { kind: "upstream" },
         );
       }
-      return { error: "skills.sh returned a non-JSON response" };
-    });
+      body = { error: "skills.sh returned a non-JSON response" };
+    }
     if (response.status >= 500) {
       reportServerError?.(new Error(`skills.sh answered ${response.status}`), { kind: "upstream" });
     }
@@ -179,6 +245,22 @@ export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/** One rate limit: the Workers binding that counts, and the numbers it was
+ * declared with in `wrangler.jsonc`. The binding answers only pass or fail,
+ * so the numbers are what `X-RateLimit-Limit` and `X-RateLimit-Reset` report. */
+export interface RateLimitRule {
+  limiter: RateLimiter;
+  limit: number;
+  periodSeconds: number;
+}
+
+/** The skill detail route answers with every file's contents, so it has its
+ * own, tighter limit; list and search share the other. */
+export interface RateLimitRules {
+  listAndSearch: RateLimitRule;
+  detail: RateLimitRule;
+}
+
 /** A response cache, matching the shape of the Workers Cache API
  * (`caches.default`) closely enough that tests can fake it in-memory. */
 export interface ResponseCache {
@@ -191,7 +273,7 @@ interface CreateSkillsProxyAppOptions {
   /** Defaults to the global `fetch` - overridable so tests never hit the network. */
   fetch?: typeof fetch;
   /** Only set on the public Worker entry; the Node dev server leaves this unset. */
-  limiter?: RateLimiter;
+  rateLimits?: RateLimitRules;
   /** Only set on the public Worker entry; the Node dev server leaves this unset. */
   cache?: ResponseCache;
   /** Schedules work past the response, e.g. Workers' `ExecutionContext.waitUntil` -
@@ -227,8 +309,6 @@ export function proxyRouteFor(path: string): ProxyRoute {
   return "other";
 }
 
-const RATE_LIMIT_WINDOW_SECONDS = 60;
-
 /** Edge-cache lifetime per route family, in seconds - list/search results
  * churn faster than a single skill's detail page. */
 function cacheTtlSecondsFor(path: string): number {
@@ -249,20 +329,63 @@ function hasAllowedQueryParams(path: string): path is keyof typeof ALLOWED_QUERY
   return Object.prototype.hasOwnProperty.call(ALLOWED_QUERY_PARAMS, path);
 }
 
+/** The whole-number params and the values the proxy accepts. A value outside
+ * the range, or not written as plain digits, is refused with a 400 that names
+ * the range - never clamped, so a caller is not handed a page it did not ask
+ * for. The desktop sends `limit=50`, `per_page=50` and pages from 0. skills.sh
+ * itself takes `per_page` up to 500 and cuts `limit` to 200 without saying so. */
+const INTEGER_QUERY_RANGES = {
+  page: { min: 0, max: 10_000 },
+  per_page: { min: 1, max: 100 },
+  limit: { min: 1, max: 100 },
+} satisfies Record<string, { min: number; max: number }>;
+
+function isIntegerQueryParam(key: string): key is keyof typeof INTEGER_QUERY_RANGES {
+  return Object.prototype.hasOwnProperty.call(INTEGER_QUERY_RANGES, key);
+}
+
+/** The first problem with `url`'s query for `path`, as the 400 body's text,
+ * or `null` when every checked param is valid. Only the first value of each
+ * param is checked, since only that one is forwarded. */
+function queryProblem(path: string, url: string): string | null {
+  const params = new URL(url).searchParams;
+  const allowed: readonly string[] = hasAllowedQueryParams(path) ? ALLOWED_QUERY_PARAMS[path] : [];
+  for (const key of allowed) {
+    const value = params.get(key);
+    if (!isIntegerQueryParam(key) || value === null) continue;
+    const range = INTEGER_QUERY_RANGES[key];
+    const number = /^[0-9]{1,6}$/.test(value) ? Number(value) : Number.NaN;
+    if (!(number >= range.min && number <= range.max)) {
+      return `${key} must be a whole number from ${range.min} to ${range.max}`;
+    }
+  }
+  if (proxyRouteFor(path) === "detail") {
+    const contents = params.get("contents");
+    if (contents !== null && contents !== "true" && contents !== "false") {
+      return "contents must be true or false";
+    }
+  }
+  return null;
+}
+
 /** Rebuilds `url`'s query string using only `path`'s allowed params, in
- * sorted order - used for both the upstream request and the cache key so the
- * two always agree. */
+ * sorted order and whole numbers written plainly - used for both the upstream
+ * request and the cache key so the two always agree. */
 function normalizedSearch(path: string, url: string): string {
   const allowed = hasAllowedQueryParams(path) ? ALLOWED_QUERY_PARAMS[path] : [];
   const params = new URL(url).searchParams;
   const kept = new URLSearchParams();
   for (const key of allowed) {
     const value = params.get(key);
-    if (value !== null) kept.set(key, value);
+    if (value === null) continue;
+    // `page=007` and `page=7` are one page: one cache entry, one upstream call.
+    kept.set(key, isIntegerQueryParam(key) ? String(Number(value)) : value);
   }
   const search = kept.toString();
   return search ? `?${search}` : "";
 }
+
+const RATE_LIMIT_HEADERS = ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"];
 
 /** Builds the Hono app for `apiKey` - split out from each runtime's entry so
  * tests can exercise routes without starting a real listener, and so the
@@ -270,7 +393,7 @@ function normalizedSearch(path: string, url: string): string {
 export function createSkillsProxyApp({
   apiKey,
   fetch: fetchImpl = fetch,
-  limiter,
+  rateLimits,
   cache,
   waitUntil,
   reportServerError,
@@ -325,20 +448,37 @@ export function createSkillsProxyApp({
     return next();
   });
 
-  // Only the public Worker entry passes `limiter`/`cache`; the Node dev
-  // server's routes fall straight through to `next()` on both.
+  // A bad value is refused before the cache and the limiter, so it costs no
+  // quota and never reaches skills.sh.
   app.use("/api/v1/*", async (c, next) => {
-    if (!limiter) return next();
-    const key = c.req.header("CF-Connecting-IP") ?? "unknown";
-    const { success } = await limiter.limit({ key });
-    if (!success) {
-      return c.json({ error: "Too many requests" }, 429, {
-        "Retry-After": String(RATE_LIMIT_WINDOW_SECONDS),
-      });
-    }
+    const problem = queryProblem(c.req.path, c.req.url);
+    if (problem) return c.json({ error: problem }, 400);
     return next();
   });
 
+  // `?contents=false` on the detail route drops each file's `contents` and
+  // keeps its `path`. It runs outside the cache, which keeps one full copy
+  // per skill: a light request after a full one (or before) is a cache hit.
+  app.use("/api/v1/*", async (c, next) => {
+    await next();
+    if (proxyRouteFor(c.req.path) !== "detail" || c.req.query("contents") !== "false") return;
+    if (c.res.status !== 200) return;
+    const body = parseJson(await c.res.clone().text());
+    if (body === undefined || !isJsonObject(body) || !Array.isArray(body.files)) return;
+    const files = body.files.map((file) => {
+      if (!isJsonObject(file)) return file;
+      const { contents: _contents, ...rest } = file;
+      return rest;
+    });
+    const headers = new Headers(c.res.headers);
+    headers.delete("content-length");
+    c.res = new Response(JSON.stringify({ ...body, files }), { status: 200, headers });
+  });
+
+  // The cache runs before the limiter, so a cache hit costs no quota: the
+  // limit protects the shared skills.sh key, and a hit never reaches it.
+  // Only the public Worker entry passes `cache`/`rateLimits`; the Node dev
+  // server's routes fall straight through to `next()` on both.
   app.use("/api/v1/*", async (c, next) => {
     if (!cache) return next();
     // The cache key is the request's origin/path plus its normalized query -
@@ -360,6 +500,8 @@ export function createSkillsProxyApp({
       // reads first (here, `cache.put`) leaves the other's body consumed.
       const cacheable = c.res.clone();
       cacheable.headers.set("Cache-Control", `public, max-age=${ttl}`);
+      // The quota headers describe this caller's request, not the answer.
+      for (const name of RATE_LIMIT_HEADERS) cacheable.headers.delete(name);
       const putPromise = cache.put(cacheKey, cacheable);
       if (waitUntil) {
         waitUntil(putPromise);
@@ -367,6 +509,29 @@ export function createSkillsProxyApp({
         await putPromise;
       }
     }
+  });
+
+  app.use("/api/v1/*", async (c, next) => {
+    if (!rateLimits) return next();
+    const rule =
+      proxyRouteFor(c.req.path) === "detail" ? rateLimits.detail : rateLimits.listAndSearch;
+    const key = c.req.header("CF-Connecting-IP") ?? "unknown";
+    const { success } = await rule.limiter.limit({ key });
+    // The binding says only pass or fail, so `Reset` is the latest the
+    // current window can end, and `Remaining` is sent only when it is known: 0.
+    const quota = {
+      "X-RateLimit-Limit": String(rule.limit),
+      "X-RateLimit-Reset": String(Math.ceil(Date.now() / 1000) + rule.periodSeconds),
+    };
+    if (!success) {
+      return c.json({ error: "Too many requests" }, 429, {
+        ...quota,
+        "X-RateLimit-Remaining": "0",
+        "Retry-After": String(rule.periodSeconds),
+      });
+    }
+    await next();
+    for (const [name, value] of Object.entries(quota)) c.res.headers.set(name, value);
   });
 
   app.get("/api/v1/skills", async (c) => {
@@ -377,10 +542,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    // SAFETY: `status` is skills.sh's own response status, always a valid
-    // HTTP status code - Hono's `ContentfulStatusCode` union just doesn't
-    // widen back to `number`.
-    return c.json(body, status as ContentfulStatusCode);
+    return Response.json(body, { status });
   });
 
   app.get("/api/v1/skills/search", async (c) => {
@@ -391,8 +553,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    // SAFETY: see the /api/v1/skills handler above.
-    return c.json(body, status as ContentfulStatusCode);
+    return Response.json(body, { status });
   });
 
   app.get("/api/v1/skills/:owner/:repo/:slug", async (c) => {
@@ -404,14 +565,13 @@ export function createSkillsProxyApp({
     const { status, body } = await proxyGet(
       apiKey,
       `/skills/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`,
-      // The detail route takes no query params - not just for the cache key,
-      // but forwarded to skills.sh too.
+      // The detail route forwards no query params to skills.sh; `contents`
+      // is applied by the proxy itself.
       normalizedSearch(c.req.path, c.req.url),
       fetchImpl,
       reportServerError,
     );
-    // SAFETY: see the /api/v1/skills handler above.
-    return c.json(body, status as ContentfulStatusCode);
+    return Response.json(body, { status });
   });
 
   app.get("/api/v1/*", (c) => c.json({ error: "Invalid skill detail path" }, 400));

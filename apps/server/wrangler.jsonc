@@ -19,5 +19,13 @@
         "period": 60,
       },
     },
+    {
+      "name": "DETAIL_RATE_LIMITER",
+      "namespace_id": "2",
+      "simple": {
+        "limit": 30,
+        "period": 60,
+      },
+    },
   ],
 }

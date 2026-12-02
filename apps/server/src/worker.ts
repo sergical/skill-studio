@@ -22,11 +22,12 @@ import type { CloudflareOptions } from "@sentry/cloudflare";
 
 /** The subset of Workers' `Fetcher.env` this proxy reads: the skills.sh key
  * (set once with `wrangler secret put SKILLS_SH_API_KEY`), the rate limit
- * binding declared in `wrangler.jsonc`, and the optional Sentry DSN (`wrangler
+ * bindings declared in `wrangler.jsonc`, and the optional Sentry DSN (`wrangler
  * secret put SENTRY_DSN`). */
 export interface Env {
   SKILLS_SH_API_KEY: string;
   RATE_LIMITER: RateLimiter;
+  DETAIL_RATE_LIMITER: RateLimiter;
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
 }
@@ -45,6 +46,14 @@ interface ExecutionContext {
 // tsconfig - declared narrowly here instead of pulling in the full
 // `@cloudflare/workers-types` package just for one global.
 declare const caches: { default: ResponseCache };
+
+/** Each rate limit binding's numbers, as declared under `ratelimits` in
+ * `wrangler.jsonc` - the binding cannot report them, and the answer's
+ * `X-RateLimit-*` headers need them. A test keeps the two in step. */
+export const RATE_LIMITS = {
+  RATE_LIMITER: { limit: 60, periodSeconds: 60 },
+  DETAIL_RATE_LIMITER: { limit: 30, periodSeconds: 60 },
+} as const;
 
 const PROXY_REQUEST_DURATION = "skill_studio.proxy.request.duration";
 const PROXY_REQUEST_FAILED = "Skills proxy request failed";
@@ -76,7 +85,10 @@ const handler = {
     nameRequestSpanByRoute(request);
     const app = createSkillsProxyApp({
       apiKey: env.SKILLS_SH_API_KEY,
-      limiter: env.RATE_LIMITER,
+      rateLimits: {
+        listAndSearch: { limiter: env.RATE_LIMITER, ...RATE_LIMITS.RATE_LIMITER },
+        detail: { limiter: env.DETAIL_RATE_LIMITER, ...RATE_LIMITS.DETAIL_RATE_LIMITER },
+      },
       cache: caches.default,
       waitUntil: (promise) => ctx.waitUntil(promise),
       reportServerError: (error, { kind }) =>

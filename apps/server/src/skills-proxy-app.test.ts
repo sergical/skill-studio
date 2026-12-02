@@ -1,8 +1,9 @@
 // ============================================================================
 // Skill Studio - Skills Proxy App tests
 // Covers the runtime-neutral app factory: proxy path/query building, unsafe
-// path rejection, and the rate-limit/cache middleware the public Worker
-// entry injects. Loopback servers exercise stalled upstream connections.
+// path rejection, query range checks, the detail route's `contents=false`,
+// and the rate-limit/cache middleware the public Worker entry injects.
+// Loopback servers exercise stalled and oversized upstream answers.
 // ============================================================================
 
 import { createServer } from "node:http";
@@ -15,6 +16,7 @@ import {
   createSkillsProxyApp,
   proxyGet,
   type RateLimiter,
+  type RateLimitRules,
   type ResponseCache,
 } from "./skills-proxy-app";
 
@@ -66,6 +68,39 @@ describe("proxyGet", () => {
       }
     },
   );
+
+  // Flow: skills.sh streams an answer far larger than any real skill.
+  // Expectation: the proxy stops reading at the limit and answers 502 at once.
+  // Failure: the Worker buffers the whole body, or waits out the 8 s timeout.
+  it("stops reading an upstream body at the byte limit and answers with a clear 502", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      const chunk = `"${"x".repeat(1024)}",`;
+      response.write('{"data":[');
+      const timer = setInterval(() => response.write(chunk), 1);
+      response.on("close", () => clearInterval(timer));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    // SAFETY: listening on a TCP host and port always returns AddressInfo.
+    const address = server.address() as AddressInfo;
+    const localFetch: typeof fetch = (_url, init) =>
+      fetch(`http://127.0.0.1:${address.port}`, init);
+    const report = vi.fn();
+    try {
+      const result = await proxyGet("fixture", "/skills", "", localFetch, report, 5000, 64 * 1024);
+      expect(result).toEqual({
+        status: 502,
+        body: { error: "skills.sh answer is larger than the 65536-byte limit" },
+      });
+      expect(report).toHaveBeenCalledWith(expect.any(Error), { kind: "upstream" });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
 
   it("a completed upstream request clears its deadline so success leaves no timer", async () => {
     vi.useFakeTimers();
@@ -158,6 +193,95 @@ describe("GET /api/v1/skills/:owner/:repo/:slug", () => {
   });
 });
 
+describe("GET /api/v1/skills/:owner/:repo/:slug?contents=false", () => {
+  const detail = {
+    id: "obra/tdd/tdd",
+    installs: 7,
+    hash: "abc",
+    files: [
+      { path: "SKILL.md", contents: "Write the test first." },
+      { path: "scripts/run.sh", contents: "echo run" },
+    ],
+  };
+
+  // Flow: a caller wants a skill's install count and file list, not its text.
+  // Expectation: the same answer with each file's contents left out, while a
+  // plain request still gets the contents; both come from one upstream call.
+  // Failure: the light answer still carries every file, or costs another fetch.
+  it("leaves out file contents on request and shares one cached copy with the full answer", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json(detail));
+    const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, cache: fakeCache() });
+
+    const light = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd?contents=false");
+    const full = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd");
+
+    expect(light.status).toBe(200);
+    expect(await light.json()).toEqual({
+      id: "obra/tdd/tdd",
+      installs: 7,
+      hash: "abc",
+      files: [{ path: "SKILL.md" }, { path: "scripts/run.sh" }],
+    });
+    expect(await full.json()).toEqual(detail);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://skills.sh/api/v1/skills/obra/tdd/tdd",
+      expect.anything(),
+    );
+  });
+});
+
+describe("query value checks", () => {
+  // Flow: a caller sends a page, page size or result limit the proxy does not
+  // take, or a `contents` flag that is neither true nor false.
+  // Expectation: a 400 naming the accepted values, before the cache, the
+  // limiter or skills.sh sees it.
+  // Failure: junk values reach skills.sh on the shared key or spend quota.
+  it.each([
+    ["/api/v1/skills?page=-1", "page must be a whole number from 0 to 10000"],
+    ["/api/v1/skills?page=1.5", "page must be a whole number from 0 to 10000"],
+    ["/api/v1/skills?page=10001", "page must be a whole number from 0 to 10000"],
+    ["/api/v1/skills?per_page=0", "per_page must be a whole number from 1 to 100"],
+    ["/api/v1/skills?per_page=500", "per_page must be a whole number from 1 to 100"],
+    ["/api/v1/skills/search?q=x&limit=abc", "limit must be a whole number from 1 to 100"],
+    ["/api/v1/skills/search?q=x&limit=1e3", "limit must be a whole number from 1 to 100"],
+    ["/api/v1/skills/obra/tdd/tdd?contents=no", "contents must be true or false"],
+  ])("refuses %s", async (path, error) => {
+    const fetchMock = vi.fn();
+    const limit = vi.fn();
+    const match = vi.fn();
+    const response = await createSkillsProxyApp({
+      apiKey: "sk-secret",
+      fetch: fetchMock,
+      rateLimits: limits({ limit }, { limit }),
+      cache: { match, put: vi.fn() },
+    }).request(`http://localhost${path}`);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+    expect(match).not.toHaveBeenCalled();
+  });
+
+  it("sends the desktop's own values on unchanged and treats a padded number as the same page", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
+    const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, cache: fakeCache() });
+
+    const response = await app.request(
+      "http://localhost/api/v1/skills?view=all-time&page=3&per_page=50",
+    );
+    await app.request("http://localhost/api/v1/skills?view=all-time&page=003&per_page=50");
+    await app.request("http://localhost/api/v1/skills/search?q=tdd&limit=50");
+
+    expect(response.status).toBe(200);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://skills.sh/api/v1/skills?page=3&per_page=50&view=all-time",
+      "https://skills.sh/api/v1/skills/search?limit=50&q=tdd",
+    ]);
+  });
+});
+
 /** An in-memory `RateLimiter` fake: `refuseAfter` requests succeed, then
  * every later `limit()` call for any key refuses - enough to prove the
  * middleware wiring without a real Workers Rate Limiting binding. */
@@ -171,6 +295,18 @@ function fakeLimiter(refuseAfter: number): RateLimiter & { calls: number } {
       state.calls += 1;
       return { success: state.calls <= refuseAfter };
     },
+  };
+}
+
+/** The Worker's two limits around fakes: list and search share 60 a minute,
+ * the detail route gets 30. */
+function limits(
+  listAndSearch: RateLimiter,
+  detail: RateLimiter = fakeLimiter(Infinity),
+): RateLimitRules {
+  return {
+    listAndSearch: { limiter: listAndSearch, limit: 60, periodSeconds: 60 },
+    detail: { limiter: detail, limit: 30, periodSeconds: 60 },
   };
 }
 
@@ -199,28 +335,59 @@ function fakeCache(): ResponseCache & { size: number } {
 }
 
 describe("rate limit middleware", () => {
-  it("returns 429 with Retry-After when the limiter refuses, without calling upstream", async () => {
+  it("returns 429 with Retry-After and the quota headers when the limiter refuses, without calling upstream", async () => {
     const fetchMock = vi.fn();
-    const limiter = fakeLimiter(0);
+    const before = Math.ceil(Date.now() / 1000);
 
     const response = await createSkillsProxyApp({
       apiKey: "sk-secret",
       fetch: fetchMock,
-      limiter,
+      rateLimits: limits(fakeLimiter(0)),
     }).request("http://localhost/api/v1/skills");
 
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("60");
+    expect(response.headers.get("X-RateLimit-Limit")).toBe("60");
+    expect(response.headers.get("X-RateLimit-Remaining")).toBe("0");
+    const reset = Number(response.headers.get("X-RateLimit-Reset"));
+    expect(reset).toBeGreaterThanOrEqual(before + 60);
+    expect(reset).toBeLessThanOrEqual(Math.ceil(Date.now() / 1000) + 60);
     expect(await response.json()).toEqual({ error: "Too many requests" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Flow: the install-count scheduler fetches skill detail pages while the
+  // Skill Store lists and searches.
+  // Expectation: detail pages count against their own limit of 30 a minute,
+  // list and search against 60, and each answer names its own limit.
+  // Failure: detail pages drain the list quota, or the header names the wrong limit.
+  it("counts the detail route against its own tighter limit", async () => {
+    const listAndSearch = fakeLimiter(Infinity);
+    const detail = fakeLimiter(0);
+    const app = createSkillsProxyApp({
+      apiKey: "sk-secret",
+      fetch: async () => Response.json({ data: [] }),
+      rateLimits: limits(listAndSearch, detail),
+    });
+
+    const refused = await app.request("http://localhost/api/v1/skills/obra/tdd/tdd");
+    const listed = await app.request("http://localhost/api/v1/skills/search?q=tdd");
+
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("X-RateLimit-Limit")).toBe("30");
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get("X-RateLimit-Limit")).toBe("60");
+    expect(listed.headers.get("X-RateLimit-Reset")).toMatch(/^[0-9]+$/);
+    expect([detail.calls, listAndSearch.calls]).toEqual([1, 1]);
   });
 
   it("does not rate limit /health, answering even when the limiter would refuse", async () => {
     const limiter = fakeLimiter(0);
 
-    const response = await createSkillsProxyApp({ apiKey: "sk-secret", limiter }).request(
-      "http://localhost/health",
-    );
+    const response = await createSkillsProxyApp({
+      apiKey: "sk-secret",
+      rateLimits: limits(limiter, limiter),
+    }).request("http://localhost/health");
 
     expect(response.status).toBe(200);
     expect(limiter.calls).toBe(0);
@@ -244,20 +411,37 @@ describe("edge cache middleware", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("refuses a request over the limit even when its response is cached, so the cache cannot bypass the limiter", async () => {
+  // Flow: the desktop asks again for a page the edge already has.
+  // Expectation: the cached answer comes back without spending the caller's
+  // quota, and carries no stored quota headers; a request the cache cannot
+  // answer is still limited. The limit guards the shared skills.sh key, and
+  // a cache hit never reaches it.
+  // Failure: repeat views of cached pages lock a user out for a minute.
+  it("serves a cached answer without spending quota and still limits a request that would reach skills.sh", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({ data: ["one"] }), { status: 200 }));
     const limiter = fakeLimiter(1);
     const cache = fakeCache();
-    const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, limiter, cache });
+    const app = createSkillsProxyApp({
+      apiKey: "sk-secret",
+      fetch: fetchMock,
+      rateLimits: limits(limiter),
+      cache,
+    });
 
     const first = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
     expect(first.status).toBe(200);
-    expect(cache.size).toBe(1);
+    expect(first.headers.get("X-RateLimit-Limit")).toBe("60");
 
-    const second = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
-    expect(second.status).toBe(429);
+    const cached = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
+    expect(cached.status).toBe(200);
+    expect(await cached.json()).toEqual({ data: ["one"] });
+    expect(cached.headers.get("X-RateLimit-Limit")).toBeNull();
+
+    const uncached = await app.request("http://localhost/api/v1/skills?view=all-time&page=1");
+    expect(uncached.status).toBe(429);
+    expect(limiter.calls).toBe(2);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -502,7 +686,7 @@ describe("proxy hardening", () => {
     const app = createSkillsProxyApp({
       apiKey: "fixture",
       fetch: fetchMock,
-      limiter: { limit },
+      rateLimits: limits({ limit }, { limit }),
       cache: { match, put: vi.fn() },
     });
     const response = await app.request("http://localhost/api/v1/skills/search?q=%E0%A4%A");
@@ -514,7 +698,7 @@ describe("proxy hardening", () => {
 
   it("a caller without an edge IP shares the unknown bucket instead of bypassing the limiter", async () => {
     const limit = vi.fn().mockResolvedValue({ success: false });
-    const app = createSkillsProxyApp({ apiKey: "fixture", limiter: { limit } });
+    const app = createSkillsProxyApp({ apiKey: "fixture", rateLimits: limits({ limit }) });
     const response = await app.request("http://localhost/api/v1/skills");
     expect(response.status).toBe(429);
     expect(limit).toHaveBeenCalledWith({ key: "unknown" });

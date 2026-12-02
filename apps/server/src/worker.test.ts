@@ -7,9 +7,11 @@
 // skills.sh key may be in them.
 // ============================================================================
 
+import { readFileSync } from "node:fs";
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import worker from "./worker";
+import worker, { RATE_LIMITS } from "./worker";
 
 import type { Env } from "./worker";
 
@@ -70,6 +72,7 @@ async function callWorker({
     SKILLS_SH_API_KEY: API_KEY,
     SENTRY_ENVIRONMENT: "staging",
     RATE_LIMITER: { limit: async () => ({ success: true }) },
+    DETAIL_RATE_LIMITER: { limit: async () => ({ success: true }) },
     SENTRY_DSN: "https://examplePublicKey@o0.ingest.sentry.io/0",
   };
   const ctx = {
@@ -149,5 +152,27 @@ describe("Worker tracing", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(upstreamCalls[0].headers.has("sentry-trace")).toBe(false);
     expect(upstreamCalls[0].headers.has("baggage")).toBe(false);
+  });
+});
+
+describe("rate limit numbers", () => {
+  // Flow: someone changes a limit in wrangler.jsonc and deploys.
+  // Expectation: the X-RateLimit-* headers still report the limits the
+  // bindings enforce, since the bindings cannot say what they are.
+  // Failure: clients pace themselves on a limit the Worker no longer has.
+  it("match the ratelimits bindings declared in wrangler.jsonc", () => {
+    const jsonc = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+    const config: {
+      ratelimits: { name: string; simple: { limit: number; period: number } }[];
+    } = JSON.parse(jsonc.replace(/,(\s*[}\]])/g, "$1"));
+
+    const declared = Object.fromEntries(
+      config.ratelimits.map(({ name, simple }) => [
+        name,
+        { limit: simple.limit, periodSeconds: simple.period },
+      ]),
+    );
+
+    expect(declared).toEqual(RATE_LIMITS);
   });
 });
