@@ -302,8 +302,8 @@ set +e
 first="$(npx_start)"
 status=$?
 set -e
-if [[ $status -eq 0 || "$first" == *'"name":"skill-studio"'* ]]; then
-  echo "FAIL: npx started skill-studio mcp while the registry served no binary package" >&2
+if [[ $status -ne 69 || -n "$first" ]]; then
+  echo "FAIL: a missing platform package must exit 69 with no MCP reply (exit $status)" >&2
   exit 1
 fi
 if ! grep -q "could not install @skill-studio/$platform@$version" "$work/npx.stderr"; then
