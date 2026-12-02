@@ -38,6 +38,23 @@ pub struct LockedSkill {
     #[serde(rename = "ref")]
     pin: Option<String>,
     version: Option<String>,
+    via: Option<String>,
+    skill_path: Option<String>,
+}
+
+impl LockedSkill {
+    /// Whether this is the installed file and package release named by the lock.
+    pub fn is_bundled(&self, package: &str, version: Option<&str>, file: &str) -> bool {
+        self.source_type.as_deref() == Some("node_modules")
+            && self.source == package
+            && self.version.as_deref() == version
+            && self.skill_path.as_deref() == Some(file)
+    }
+
+    /// Whether an explicit package declaration already has this source and pin.
+    pub fn is_declared_by(&self, package: &str, source: &str, pin: Option<&str>) -> bool {
+        self.via.as_deref() == Some(package) && self.source == source && self.pin.as_deref() == pin
+    }
 }
 
 struct Restoration {
@@ -74,7 +91,7 @@ fn plan(
                 || locked.computed_hash != entry.computed_hash
                 || locked.version != entry.version
             {
-                let reason = format!("The dependency version of {name} differs from the project lock. Check the project’s package versions before restoring.");
+                let reason = format!("The dependency supplies a different copy of {name} from the project lock. Check the project’s package versions before restoring.");
                 return Err(CoreError::new(ErrorCode::DriftConflict, reason));
             }
         } else {
@@ -202,42 +219,44 @@ fn project_scope(rt: &Runtime, req: &PackRestoreRequest) -> Result<RootScope, Co
     Ok(scope)
 }
 
-fn read_plan(
-    rt: &Runtime,
-    req: &PackRestoreRequest,
-    scope: &RootScope,
-    dependencies: &BTreeMap<String, LockedSkill>,
-) -> Result<Vec<Restoration>, CoreError> {
-    let lock = crate::lock_file::project_lock_file_path(&req.project_path);
-    let entries = crate::lock_file::read_project_lock_entries(rt.ports.fs.as_ref(), &lock)?;
-    if entries.is_empty() && dependencies.is_empty() {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "The project has no locked skills or installed pack dependencies",
-        )
-        .at(lock));
-    }
-    plan(rt, req, scope, entries, dependencies)
-}
-
 /// Preview or restore the skills and pins recorded in a project, keeping existing edits safe.
 pub fn pack_restore(
     rt: &Runtime,
     ctx: &OpContext,
     req: &PackRestoreRequest,
-    discover: impl Fn(&Path) -> Result<BTreeMap<String, LockedSkill>, CoreError>,
+    discover: impl Fn(
+        &Path,
+        &BTreeMap<String, LockedSkill>,
+    ) -> Result<BTreeMap<String, LockedSkill>, CoreError>,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackRestore, ctx, || {
         let scope = project_scope(rt, req)?;
-        let dependencies = discover(&req.project_path)?;
-        let mut rows = read_plan(rt, req, &scope, &dependencies)?;
+        let lock = crate::lock_file::project_lock_file_path(&req.project_path);
+        let entries = crate::lock_file::read_project_lock_entries(rt.ports.fs.as_ref(), &lock)?;
+        let dependencies = discover(&req.project_path, &entries)?;
+        if entries.is_empty() && dependencies.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "The project has no locked skills or installed pack dependencies",
+            )
+            .at(&lock));
+        }
+        let mut rows = plan(rt, req, &scope, entries.clone(), &dependencies)?;
         if !req.dry_run && rows.iter().any(|r| !r.missing.is_empty()) {
             let names: Vec<_> = rows
                 .iter()
                 .map(|r| SkillName(r.step.skill.clone()))
                 .collect();
             let mut session = MutationSession::begin_for(rt, ctx, &names)?;
-            rows = read_plan(rt, req, &scope, &dependencies)?;
+            if entries != crate::lock_file::read_project_lock_entries(rt.ports.fs.as_ref(), &lock)?
+            {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "The project lock changed while planning the restore. Preview it again.",
+                )
+                .at(&lock));
+            }
+            rows = plan(rt, req, &scope, entries, &dependencies)?;
             run_restore(rt, ctx, req, &mut session, &mut rows)?;
             session.finish(rt, ctx);
         }

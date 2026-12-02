@@ -144,7 +144,7 @@ fn restore_npm_pack(f: &Fixture) {
         &bundled,
     )
     .unwrap();
-    let row = json!({"source":"team-pack","sourceType":"node_modules","version":"1.0.0","computedHash":hash});
+    let row = json!({"source":"team-pack","sourceType":"node_modules","version":"1.0.0","skillPath":"skills/bundled/SKILL.md","computedHash":hash});
     std::fs::write(
         home.join("owner-lock"),
         json!({"version":2,"skills":{"bundled":row}}).to_string(),
@@ -198,6 +198,19 @@ cp "$HOME/owner-lock" skills-lock.json
         serde_json::from_slice::<Value>(&std::fs::read(&lock).unwrap()).unwrap()["skills"]
             ["bundled"],
         row
+    );
+    // A fully restored dependency can be checked again even when npx is unavailable.
+    std::fs::write(bin.join("npx"), "#!/bin/sh\nexit 1\n").unwrap();
+    let repeat = f.raw_with_env(
+        &args,
+        "pack_restore",
+        "pack_restore",
+        &json!({"project_path":project}),
+        &env,
+    );
+    assert_eq!(
+        repeat["data"]["steps"][0]["state"]["state"], "skipped",
+        "{repeat}"
     );
     let event = result["data"]["steps"][0]["state"]["event_id"]
         .as_str()

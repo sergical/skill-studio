@@ -26,7 +26,7 @@ fn scoped_existing(rt: &Runtime, path: &Path) -> Result<Option<PathBuf>, CoreErr
             "The dependency path points outside this scope",
         )
         .at(path)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(CoreError::io(path, e)),
     }
 }
@@ -53,10 +53,69 @@ fn read_package(
     Ok(Some((bytes, manifest)))
 }
 
+type LockEntries = BTreeMap<String, LockedSkill>;
+
+/// Only skip the owner when every explicitly named skill already has its lock row.
+/// Package references, shorthand sources and open-ended selections go to the owner.
+fn declarations_locked(package: &str, manifest: &serde_json::Value, lock: &LockEntries) -> bool {
+    let Some(field) = manifest.get("skills") else {
+        return true;
+    };
+    let Some(entries) = field.as_array() else {
+        return false;
+    };
+    entries.iter().all(|spec| {
+        let Some(source) = spec["source"].as_str() else {
+            return false;
+        };
+        let Some(names) = spec["skills"].as_array() else {
+            return false;
+        };
+        let pin = spec.get("ref").and_then(serde_json::Value::as_str);
+        !names.is_empty()
+            && names.iter().all(|name| {
+                name.as_str()
+                    .and_then(|name| lock.get(name))
+                    .is_some_and(|row| row.is_declared_by(package, source, pin))
+            })
+    })
+}
+
+fn bundled_files_locked(
+    rt: &Runtime,
+    dir: &Path,
+    name: &str,
+    version: Option<&str>,
+    lock: &LockEntries,
+) -> Result<bool, CoreError> {
+    let covered = |file: &str| lock.values().any(|e| e.is_bundled(name, version, file));
+    if scoped_existing(rt, &dir.join("SKILL.md"))?.is_some() {
+        return Ok(covered("SKILL.md"));
+    }
+    for layout in ["skills", "dist/skills"] {
+        let Some(root) = scoped_existing(rt, &dir.join(layout))? else {
+            continue;
+        };
+        for child in rt
+            .ports
+            .fs
+            .read_dir(&root)
+            .map_err(|e| CoreError::io(&root, e))?
+        {
+            let relative = format!("{layout}/{}/SKILL.md", child.name);
+            if scoped_existing(rt, &dir.join(&relative))?.is_some() && !covered(&relative) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn dependency_entries(
     rt: &Runtime,
     ctx: &OpContext,
     project: &Path,
+    lock: &LockEntries,
 ) -> Result<BTreeMap<String, LockedSkill>, CoreError> {
     let Some((bytes, package)) = read_package(rt, &project.join("package.json"))? else {
         return Ok(BTreeMap::new());
@@ -79,7 +138,7 @@ fn dependency_entries(
     }
     // Ordinary JS projects need no installer. Only recognize the owner's entry
     // points here; the owner itself resolves every skill name, hash and pin.
-    let mut has_skills = package.get("skills").is_some();
+    let mut needs_discovery = !declarations_locked(".", &package, lock);
     for name in dependencies {
         if name.contains('\\') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Err(CoreError::new(
@@ -93,14 +152,13 @@ fn dependency_entries(
             let Some((_, manifest)) = read_package(rt, &dir.join("package.json"))? else {
                 continue;
             };
-            has_skills |= manifest.get("skills").is_some();
-            for entry in ["SKILL.md", "skills", "dist/skills"] {
-                has_skills |= scoped_existing(rt, &dir.join(entry))?.is_some();
-            }
+            let version = manifest.get("version").and_then(serde_json::Value::as_str);
+            needs_discovery |= !declarations_locked(name, &manifest, lock)
+                || !bundled_files_locked(rt, &dir, name, version, lock)?;
             break;
         }
     }
-    if !has_skills {
+    if !needs_discovery {
         return Ok(BTreeMap::new());
     }
     let root =
@@ -134,5 +192,7 @@ pub fn pack_restore(
     ctx: &OpContext,
     req: &PackRestoreRequest,
 ) -> Result<PackActionReport, CoreError> {
-    pack_restore::pack_restore(rt, ctx, req, |project| dependency_entries(rt, ctx, project))
+    pack_restore::pack_restore(rt, ctx, req, |project, lock| {
+        dependency_entries(rt, ctx, project, lock)
+    })
 }
