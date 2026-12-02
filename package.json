@@ -26,6 +26,8 @@
     "knip": "knip",
     "version:set": "node scripts/release/set-version.mjs",
     "versions:check": "node scripts/release/check-versions.mjs",
+    "regen": "sh scripts/generated-contracts.sh write",
+    "prepush": "pnpm run format:check && cargo fmt --all --check && pnpm run lint && pnpm run typecheck && sh scripts/generated-contracts.sh check",
     "clean:target": "tools/cargo-build-gc.pl",
     "check": "pnpm run check:fast && cargo test --workspace --all-features",
     "check:fast": "pnpm run versions:check && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run doctor && pnpm run knip && pnpm run test && pnpm --filter skill-studio run types:check && cargo fmt --all -- --check && cargo clippy --workspace --all-features --all-targets -- -D warnings",

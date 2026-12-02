@@ -57,6 +57,10 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.write('contracts/api.json', '{"new":true}')
         with self.assertRaisesRegex(ValueError, 'Stale contract'):
             gate.snapshots(cfg)
+        self.write('contracts/new.json', '{"generated":true}')
+        Path('contracts/api.json').unlink()
+        gate.snapshots(cfg, True)
+        self.assertEqual(json.loads(Path('snapshot.json').read_text()), {'contracts/new.json': {'generated': True}})
 
     def test_cargo_table_patch_and_version_only(self):
         self.cfg['dependency_files'] = ['Cargo.toml']
