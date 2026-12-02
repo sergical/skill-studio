@@ -42,6 +42,7 @@ import {
   skillListing,
   skillSessions,
   packRemove,
+  packRestore,
   packUpdate,
 } from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
@@ -117,6 +118,7 @@ export function shownAgentIds(detection: HarnessDetectionState): string[] | unde
 }
 
 export type PackIntent =
+  | { kind: "restore"; project: string }
   | { kind: "update"; source: string | null }
   | { kind: "remove"; source: string }
   | { kind: "add"; source: string; skills: string[]; refPin: string | null };
@@ -130,6 +132,14 @@ async function packActionCall(
   shown: readonly string[] | undefined,
 ): Promise<PackActionReport> {
   switch (intent.kind) {
+    case "restore": {
+      const defaults = await getAddMethodDefaults(intent.project);
+      return packRestore({
+        project_path: intent.project,
+        agents: defaultSharedInstallAgents(defaults.installed_harnesses, shown),
+        dry_run: dryRun,
+      });
+    }
     case "update":
       return packUpdate({
         source: intent.source,

@@ -52,7 +52,7 @@ import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockSkillSessionsReport } from "./mock-sessions";
-import { mockPackAdd, mockPackChange, mockPackReport } from "./mock-packs";
+import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
 
 /** Mirrors the core's `split_target_root` with default `CODEX_HOME` and OpenCode config root. */
@@ -1280,6 +1280,18 @@ export function installMockTauri(
           const { remote } = z.object({ remote: z.boolean() }).parse(payload.request);
           return mockPackReport(currentSnapshot, remote);
         }
+        case "pack_restore": {
+          const request = z
+            .object({ project_path: z.string(), dry_run: z.boolean() })
+            .parse(payload.request);
+          const { report, next } = mockPackRestore(
+            currentSnapshot,
+            request.project_path,
+            request.dry_run,
+          );
+          if (!request.dry_run) await publish(next);
+          return report;
+        }
         case "pack_add": {
           const request = z
             .object({
@@ -1969,6 +1981,18 @@ export function installMockTauri(
         case "plugin:dialog|save":
           return `${HARNESS_HOME}/my-skills`;
         case "plugin:dialog|open": {
+          if (
+            z
+              .object({
+                options: z.object({
+                  directory: z.literal(true),
+                  title: z.literal("Restore project packs"),
+                }),
+              })
+              .safeParse(payload).success
+          ) {
+            return HARNESS_HOME + "/work/teammate";
+          }
           const parsedFilters = z
             .object({ filters: z.array(z.object({ extensions: z.array(z.string()) })).optional() })
             .safeParse(payload);

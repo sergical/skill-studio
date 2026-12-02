@@ -870,6 +870,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("pack_report", || {
             schemars::schema_for!(skill_studio_core::pack::PackReport)
         }),
+        ("pack_restore_request", || {
+            schemars::schema_for!(skill_studio_core::pack_restore::PackRestoreRequest)
+        }),
         ("pack_add_request", || {
             schemars::schema_for!(skill_studio_core::pack_action::PackAddRequest)
         }),

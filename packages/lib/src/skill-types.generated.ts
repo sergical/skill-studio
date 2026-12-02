@@ -2070,6 +2070,23 @@ export interface PackOriginal {
   not_in_source: string[];
 }
 /**
+ * Restore the project copy of a pack without changing global installations.
+ */
+export interface PackRestoreRequest {
+  /**
+   * A project in the runtime scope.
+   */
+  project_path: string;
+  /**
+   * Agent folders to link. Empty selects the shared folder used by Universal agents.
+   */
+  agents: AgentIdentity[];
+  /**
+   * Preview without calling an installer or recording an event.
+   */
+  dry_run: boolean;
+}
+/**
  * Input for `pack_add`.
  */
 export interface PackAddRequest {

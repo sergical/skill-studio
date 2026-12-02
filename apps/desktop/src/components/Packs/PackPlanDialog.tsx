@@ -35,11 +35,13 @@ function after(event: PackPlanEvent) {
 
 const VERB = {
   update: "Update",
+  restore: "Restore",
   remove: "Remove",
   add: "Add",
 } satisfies Record<PackIntent["kind"], string>;
 
 function title(intent: PackIntent): string {
+  if (intent.kind === "restore") return `Restore packs in ${intent.project.split(/[\\/]/).pop()}?`;
   if (intent.kind === "update" && intent.source === null) return "Update every pack?";
   if (intent.kind === "add") return `Add skills from ${intent.source}?`;
   return `${VERB[intent.kind]} ${intent.source}?`;

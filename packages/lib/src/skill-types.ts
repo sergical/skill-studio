@@ -69,6 +69,7 @@ export type {
   PackExportSkill,
   PackListRequest,
   PackRemoveRequest,
+  PackRestoreRequest,
   PackReport,
   PackSkill,
   PackStep,

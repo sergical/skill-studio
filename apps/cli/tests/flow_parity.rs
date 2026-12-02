@@ -118,8 +118,99 @@ impl Fixture {
     }
 }
 
+fn restore_project_packs(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = f.home.path();
+    let project = home.join("teammate");
+    let source = f.source("team-onboarding", "Team instructions");
+    let bin = home.join("bin");
+    for path in [&bin, &project] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let hash =
+        skill_studio_core::pack::skills_cli_folder_hash(&skill_studio_host::RealFs::new(), &source)
+            .unwrap();
+    let lock = json!({"version":2,"skills":{"team-onboarding":{
+        "source":"acme/team","sourceType":"github","ref":"team-v1","computedHash":hash
+    }}})
+    .to_string();
+    let lock_path = project.join("skills-lock.json");
+    std::fs::write(&lock_path, &lock).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+case " $* " in *" install --frozen-lockfile "*) ;; *) exit 3 ;; esac
+mkdir -p .agents/skills .claude/skills
+cp -R "$HOME/sources/team-onboarding" .agents/skills/
+ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
+"#;
+    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\nexit 0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = [
+        "pack",
+        "restore",
+        "--project-path",
+        project.to_str().unwrap(),
+        "--agent",
+        "claude-code",
+    ];
+    let request =
+        |dry_run| json!({"project_path":project,"agents":["claude-code"],"dry_run":dry_run});
+    let mut preview_args = args.to_vec();
+    preview_args.push("--dry-run");
+    let preview = f.raw_with_env(
+        &preview_args,
+        "pack_restore",
+        "pack_restore",
+        &request(true),
+        &env,
+    );
+    let live = project.join(".agents/skills/team-onboarding");
+    let link = project.join(".claude/skills/team-onboarding");
+    assert_eq!(
+        preview["data"]["steps"][0]["state"]["state"], "planned",
+        "{preview}"
+    );
+    assert!(!live.exists() && !link.is_symlink());
+    let installed = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(
+        installed["data"]["steps"][0]["state"]["state"], "done",
+        "{installed}"
+    );
+    assert_eq!(
+        std::fs::read(link.join("SKILL.md")).unwrap(),
+        std::fs::read(source.join("SKILL.md")).unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+    let event = installed["data"]["steps"][0]["state"]["event_id"]
+        .as_str()
+        .unwrap();
+    let restored = f.raw_with_env(
+        &[
+            "restore",
+            "--event-id",
+            event,
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event,"project_path":project}),
+        &env,
+    );
+    assert_eq!(restored["status"], "ok", "{restored}");
+    assert!(!live.exists() && !link.is_symlink());
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+}
+
 fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
+    if flow == "Restore project packs" {
+        return restore_project_packs(&f);
+    }
     let installed = f.install("gamma");
     assert_eq!(
         std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -549,6 +640,7 @@ macro_rules! executable_coverage {
 // Usage history must preserve uses and their triggers on both surfaces.
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
+    "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),
     "Missing locked skills" => (cli_reports_missing_locked_skills, mcp_reports_missing_locked_skills),
