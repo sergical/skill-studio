@@ -14,7 +14,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, ProjectRef, RootScope};
 use crate::listing_cost::{
     claude_budget, claude_settings, codex_budget, codex_listing_settings, listed_skills,
-    CodexLimit, ListedSkill,
+    ClaudeBudget, ClaudeListingSettings, CodexLimit, ListedSkill,
 };
 use crate::ops::Operation;
 use crate::ports::{OpContext, Runtime};
@@ -872,25 +872,24 @@ fn read_claude_history(
     Ok(history)
 }
 
-fn claude_listing(
+struct ClaudeEntries {
+    lines: Vec<ClaudeLine>,
+    listed: Vec<ListingEntry>,
+    hidden: Vec<ListingEntry>,
+    unscanned_count: usize,
+}
+
+fn claude_entries(
     rt: &Runtime,
     inventory: &crate::dto::Inventory,
     facts: &crate::harness::HarnessFacts,
     scope: &RootScope,
-    req: &ListingRequest,
+    settings: &ClaudeListingSettings,
     history: &[RecordedListing],
-) -> Result<HarnessListing, CoreError> {
-    let settings = claude_settings(rt, scope)?;
+) -> Result<ClaudeEntries, CoreError> {
     let recorded = history.first();
-    let budget = claude_budget(
-        rt,
-        &settings,
-        recorded.and_then(|r| r.session.model.as_deref()),
-        req.claude_budget_fraction,
-        req.claude_context_window_tokens,
-    );
     let scores = claude_scores(rt);
-    let skills = listed_skills(rt, inventory, facts, scope, Some(&settings))?;
+    let skills = listed_skills(rt, inventory, facts, scope, Some(settings))?;
     let mut hidden = Vec::new();
     // Claude Code lists one entry per name (`fi(..., "name")`): the first wins.
     let mut by_name: BTreeMap<String, ListedSkill> = BTreeMap::new();
@@ -1060,6 +1059,64 @@ fn claude_listing(
             });
         }
     }
+    Ok(ClaudeEntries {
+        lines,
+        listed: entries,
+        hidden,
+        unscanned_count: unscanned.len(),
+    })
+}
+
+pub(crate) struct ClaudeListingCost {
+    pub budget: ClaudeBudget,
+    pub entries: Vec<(String, u64)>,
+}
+
+/// Use the same visible names and pre-budget line widths as the listing preview.
+/// Doctor already has an inventory of the configured projects from its diagnosis.
+pub(crate) fn claude_listing_cost(
+    rt: &Runtime,
+    inventory: &crate::dto::Inventory,
+    facts: &crate::harness::HarnessFacts,
+    scope: &RootScope,
+) -> Result<ClaudeListingCost, CoreError> {
+    let history = recorded_listings(rt, scope);
+    let settings = claude_settings(rt, scope)?;
+    let observed_model = history.first().and_then(|r| r.session.model.as_deref());
+    let budget = claude_budget(rt, &settings, observed_model, None, None);
+    let plan = claude_entries(rt, inventory, facts, scope, &settings, &history)?;
+    let entries = plan
+        .listed
+        .into_iter()
+        .zip(plan.lines)
+        .map(|(entry, line)| (entry.name, line.full_width))
+        .collect();
+    Ok(ClaudeListingCost { budget, entries })
+}
+
+fn claude_listing(
+    rt: &Runtime,
+    inventory: &crate::dto::Inventory,
+    facts: &crate::harness::HarnessFacts,
+    scope: &RootScope,
+    req: &ListingRequest,
+    history: &[RecordedListing],
+) -> Result<HarnessListing, CoreError> {
+    let settings = claude_settings(rt, scope)?;
+    let recorded = history.first();
+    let budget = claude_budget(
+        rt,
+        &settings,
+        recorded.and_then(|r| r.session.model.as_deref()),
+        req.claude_budget_fraction,
+        req.claude_context_window_tokens,
+    );
+    let ClaudeEntries {
+        lines,
+        listed: mut entries,
+        mut hidden,
+        unscanned_count,
+    } = claude_entries(rt, inventory, facts, scope, &settings, history)?;
     let kept = claude_allocate(&lines, budget.chars);
     for ((entry, kept), line) in entries.iter_mut().zip(&kept).zip(&lines) {
         if !kept || line.full_width == line.name_width {
@@ -1088,10 +1145,10 @@ fn claude_listing(
         "Claude Code drops descriptions of the least-used skills first: uses in ~/.claude.json skillUsage, halved every 7 days, never below 10%.".to_string(),
         "Skills with the same score keep listing order. The order comes from the last recorded session; skills it did not list are placed by name, which is inferred.".to_string(),
     ];
-    if !unscanned.is_empty() {
+    if unscanned_count > 0 {
         notes.push(format!(
             "{} entries that Skill Studio does not scan (bundled skills, plugin commands, MCP prompts) are sized from the last 20 recorded sessions. One never seen with a description stays a name.",
-            unscanned.len()
+            unscanned_count
         ));
     }
     if recorded.is_none() {

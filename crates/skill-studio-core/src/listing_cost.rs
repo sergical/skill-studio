@@ -991,33 +991,35 @@ pub(crate) fn listing_cost(
             let mut source = "no known limit".to_string();
             let mut context = None;
             let mut fallback = false;
-            let mut claude = None;
-            if harness == AgentId::CLAUDE_CODE {
-                let settings = claude_settings(rt, &scope)?;
-                let budget = claude_budget(rt, &settings, None, None, None);
-                cap = settings.max_desc_chars;
-                source = if settings.fraction.is_some() {
-                    budget.fraction_source
-                } else {
-                    "Claude Code 2.1.327 default (1%)".into()
-                };
+            let mut chars_per_token = 4;
+            let mut total_join_chars = 0;
+            let entries: Vec<(String, u64)> = if harness == AgentId::CLAUDE_CODE {
+                let listing =
+                    crate::listing_visibility::claude_listing_cost(rt, inventory, facts, &scope)?;
+                let budget = listing.budget;
+                source = format!(
+                    "{} at {} characters per token, fraction from {}",
+                    budget.context_source, budget.chars_per_token, budget.fraction_source
+                );
                 context = Some(budget.context_tokens);
                 fallback = budget.default_context;
-                limit = Some(budget.chars.div_ceil(4).max(1));
-                claude = Some(settings);
-            } else if harness == AgentId::CODEX {
-                let budget = codex_budget(rt, &codex_listing_settings(rt, &scope)?, None, None);
-                cap = 1024;
-                source = budget.source;
-                context = budget.context_tokens;
-                fallback = budget.default_context;
-                limit = Some(match budget.limit {
-                    CodexLimit::Tokens(tokens) => tokens,
-                    CodexLimit::Chars(chars) => chars / 4,
-                });
-            }
-            let entries: BTreeMap<_, _> =
-                listed_skills(rt, inventory, facts, &scope, claude.as_ref())?
+                chars_per_token = budget.chars_per_token;
+                limit = Some(budget.chars.div_ceil(chars_per_token));
+                total_join_chars = listing.entries.len().saturating_sub(1) as u64;
+                listing.entries
+            } else {
+                if harness == AgentId::CODEX {
+                    let budget = codex_budget(rt, &codex_listing_settings(rt, &scope)?, None, None);
+                    cap = 1024;
+                    source = budget.source;
+                    context = budget.context_tokens;
+                    fallback = budget.default_context;
+                    limit = Some(match budget.limit {
+                        CodexLimit::Tokens(tokens) => tokens,
+                        CodexLimit::Chars(chars) => chars / 4,
+                    });
+                }
+                listed_skills(rt, inventory, facts, &scope, None)?
                     .into_values()
                     .filter(|e| e.hidden.is_none())
                     .map(|e| {
@@ -1030,15 +1032,20 @@ pub(crate) fn listing_cost(
                         } else {
                             e.name.encode_utf16().count() + description.encode_utf16().count() + 5
                         };
-                        (e.path.clone(), (e.name, chars as u64))
+                        (e.name, chars as u64)
                     })
-                    .collect();
-            let total_chars: u64 = entries.values().map(|(_, chars)| chars).sum();
+                    .collect()
+            };
+            let total_chars =
+                entries.iter().map(|(_, chars)| chars).sum::<u64>() + total_join_chars;
             let estimated = total_chars.div_ceil(4);
+            let model_tokens = total_chars.div_ceil(chars_per_token);
             let warning = limit.and_then(|max| {
-                if estimated > max {
+                if model_tokens > max {
                     Some("over_limit".into())
-                } else if estimated > 0 && estimated.saturating_mul(5) >= max.saturating_mul(4) {
+                } else if model_tokens > 0
+                    && model_tokens.saturating_mul(5) >= max.saturating_mul(4)
+                {
                     Some("near_limit".into())
                 } else {
                     None
@@ -1046,7 +1053,7 @@ pub(crate) fn listing_cost(
             });
             let count = entries.len();
             let mut top: Vec<_> = entries
-                .into_values()
+                .into_iter()
                 .map(|(name, chars)| ListingSkillCost {
                     name,
                     estimated_tokens_chars_div_4: chars.div_ceil(4),
