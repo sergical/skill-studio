@@ -308,10 +308,9 @@ The CLI `library` command and MCP `library` tool return one table of sources, wi
 
 ## Read a served catalog
 
-| Entry point | Action                                                                                      | Verification                                                        |
-| ----------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Settings    | Enter a server name and loopback HTTP URL and choose **List skills** (`list_served_skills`) | [Desktop catalog journey](../apps/desktop/e2e/served-skills.e2e.ts) |
-| CLI         | `served-skills --server <name> --url <loopback-http-url>`                                   | [CLI catalog journey](../apps/cli/tests/served_skills.rs)           |
+| Desktop entry                                     | CLI                                                       | MCP tool    | Verification                                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Settings → **List skills** (`list_served_skills`) | `served-skills --server <name> --url <loopback-http-url>` | Unavailable | [Desktop catalog journey](../apps/desktop/e2e/served-skills.e2e.ts), [CLI catalog journey](../apps/cli/tests/served_skills.rs) |
 
 Each request reads one server chosen by the user. A catalog entry carries its
 opaque URI, name and description. It has no local deployment.
