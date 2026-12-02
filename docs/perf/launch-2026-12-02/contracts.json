@@ -1,0 +1,807 @@
+{
+  "byte_budget": 2048,
+  "duration_s": 1109.834,
+  "results": [
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 558,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1492,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 558,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--days", "30", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1492,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 668,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--days",
+        "30",
+        "--top",
+        "5",
+        "--fields",
+        "name,uses"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1738,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "top": 5,
+          "fields": ["name", "uses"]
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 555,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--mode",
+        "claude-code=manual",
+        "--mode",
+        "codex=auto",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1486,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "modes": {
+            "claude-code": "manual",
+            "codex": "auto"
+          },
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 576,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1530,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 1162,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--fields",
+        "name,copies"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": false,
+      "bytes": 2822,
+      "reason": "answer correct; over budget: 2.8 KB",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "fields": ["name", "copies"]
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 663,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--count-by", "source", "--limit", "0"]
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1712,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "count_by": "source",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 729,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--source", "manual", "--fields", "name"]
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 40,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1866,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "manual",
+          "fields": ["name"]
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 561,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1498,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 561,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--days", "30", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1498,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 675,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--days",
+        "30",
+        "--top",
+        "5",
+        "--fields",
+        "name,uses"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1752,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "top": 5,
+          "fields": ["name", "uses"]
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 558,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--mode",
+        "claude-code=manual",
+        "--mode",
+        "codex=auto",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1492,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "modes": {
+            "claude-code": "manual",
+            "codex": "auto"
+          },
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 579,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1536,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": false,
+      "bytes": 7556,
+      "reason": "answer correct; over budget: 7.4 KB",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--fields",
+        "name,copies"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": false,
+      "bytes": 16870,
+      "reason": "answer correct; over budget: 16.5 KB",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "fields": ["name", "copies"]
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 670,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--count-by", "source", "--limit", "0"]
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1726,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "count_by": "source",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": false,
+      "bytes": 2983,
+      "reason": "answer correct; over budget: 2.9 KB",
+      "call": ["library", "--home", "<fixture>", "--json", "--source", "manual", "--fields", "name"]
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 400,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": false,
+      "bytes": 6734,
+      "reason": "answer correct; over budget: 6.6 KB",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "manual",
+          "fields": ["name"]
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 564,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1504,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 564,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--days", "30", "--limit", "0"]
+    },
+    {
+      "task": "usage",
+      "question": "q2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1504,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 682,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--days",
+        "30",
+        "--top",
+        "5",
+        "--fields",
+        "name,uses"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q3",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1766,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "days": 30,
+          "top": 5,
+          "fields": ["name", "uses"]
+        }
+      }
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 561,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--mode",
+        "claude-code=manual",
+        "--mode",
+        "codex=auto",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "usage",
+      "question": "q4",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1498,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "modes": {
+            "claude-code": "manual",
+            "codex": "auto"
+          },
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 582,
+      "reason": "answer correct",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--limit",
+        "0"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1542,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": false,
+      "bytes": 32755,
+      "reason": "answer spans more than one page; over budget: 32.0 KB",
+      "call": [
+        "library",
+        "--home",
+        "<fixture>",
+        "--json",
+        "--source",
+        "acme-labs/review-skills",
+        "--fields",
+        "name,copies"
+      ]
+    },
+    {
+      "task": "update",
+      "question": "u2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": false,
+      "bytes": 71916,
+      "reason": "answer spans more than one page; over budget: 70.2 KB",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "acme-labs/review-skills",
+          "fields": ["name", "copies"]
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": true,
+      "bytes": 677,
+      "reason": "answer correct",
+      "call": ["library", "--home", "<fixture>", "--json", "--count-by", "source", "--limit", "0"]
+    },
+    {
+      "task": "share",
+      "question": "s1",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": true,
+      "bytes": 1740,
+      "reason": "answer correct",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "count_by": "source",
+          "limit": 0
+        }
+      }
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "cli",
+      "pass": false,
+      "bytes": 25487,
+      "reason": "answer correct; over budget: 24.9 KB",
+      "call": ["library", "--home", "<fixture>", "--json", "--source", "manual", "--fields", "name"]
+    },
+    {
+      "task": "share",
+      "question": "s2",
+      "size": 4000,
+      "seed": 20261114,
+      "transport": "mcp",
+      "pass": false,
+      "bytes": 55342,
+      "reason": "answer correct; over budget: 54.0 KB",
+      "call": {
+        "tool": "library",
+        "arguments": {
+          "source": "manual",
+          "fields": ["name"]
+        }
+      }
+    }
+  ]
+}

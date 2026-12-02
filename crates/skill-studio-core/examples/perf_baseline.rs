@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use skill_studio_core::bench_estate::estate;
-use skill_studio_core::dto::ScanRequest;
+use skill_studio_core::dto::{Completeness, Inventory, ScanRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::ops::scan;
 use skill_studio_core::ports::Runtime;
@@ -26,6 +26,25 @@ fn runtime(home: &Path, projects: &[PathBuf]) -> Runtime {
         ),
     )
     .expect("fixture runtime")
+}
+
+fn measured_scan(rt: &Runtime, count: usize, samples: &mut Vec<f64>) -> Inventory {
+    let start = Instant::now();
+    let inventory = scan(rt, &ctx(), &ScanRequest::default()).expect("fixture scan");
+    samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    assert_eq!(
+        inventory.completeness,
+        Completeness::Complete,
+        "{:?}",
+        inventory.observations
+    );
+    assert!(
+        inventory.unread_roots.is_empty(),
+        "{:?}",
+        inventory.unread_roots
+    );
+    assert_eq!(inventory.skills.len(), count, "fixture scan count");
+    inventory
 }
 
 fn main() {
@@ -98,13 +117,8 @@ fn main() {
     let mut inventory = None;
     for _ in 0..runs {
         let cold_rt = runtime(&home, &projects);
-        let start = Instant::now();
-        let result = scan(&cold_rt, &ctx(), &ScanRequest::default()).expect("fresh scan");
-        fresh.push(start.elapsed().as_secs_f64() * 1000.0);
-        assert_eq!(result.skills.len(), count, "fixture scan count");
-        let start = Instant::now();
-        inventory = Some(scan(&rt, &ctx(), &ScanRequest::default()).expect("warm scan"));
-        warm.push(start.elapsed().as_secs_f64() * 1000.0);
+        measured_scan(&cold_rt, count, &mut fresh);
+        inventory = Some(measured_scan(&rt, count, &mut warm));
     }
     std::fs::write(
         home.join("inventory.json"),

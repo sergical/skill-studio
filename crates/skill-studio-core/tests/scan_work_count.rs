@@ -3,9 +3,9 @@
 // the same allow needs to be declared here too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Given a 400-skill estate across the harness roots with 20% linked from
-//! the shared root, when the app rescans, the scan reads each `SKILL.md`
-//! once and lists each directory once; fails if either count grows with
+//! Given 400- and 4,000-skill estates across the harness roots with 20% linked from
+//! the shared root, full and usage scans read each `SKILL.md`
+//! once and list each directory once. The counts must not grow with
 //! links or harnesses. With a scan memo, a rescan reads only the
 //! `SKILL.md` files that changed.
 
@@ -15,10 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::bench_estate::estate;
-use skill_studio_core::dto::ScanRequest;
+use skill_studio_core::dto::{Completeness, ScanRequest};
 use skill_studio_core::harness::{HarnessCatalog, RootRole, ScopeLevel};
 use skill_studio_core::identity::{MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE};
-use skill_studio_core::ops::scan;
+use skill_studio_core::ops::{scan, scan_for_usage};
 use skill_studio_core::ports::{
     DirEntryFacts, ExclusiveGuard, FileFacts, Ports, Runtime, ScopeFs, ScopedPath,
 };
@@ -27,13 +27,11 @@ use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, materialized_ports, unique_temp_dir};
 use skill_studio_core::testing::FakeClock;
 
-use skill_studio_host::{FileLease, RealFs};
+use skill_studio_host::{default_ports_for_scope, FileLease, RealFs};
 
-/// Wraps another [`ScopeFs`], counting every call per method so a test can
-/// assert on the number of filesystem operations a scan performed, not just
-/// its result. `skill_md_reads` counts only `read_capped`/`read_prefix`
-/// calls whose path ends in `SKILL.md`. `read_dir` calls are recorded in
-/// full, not just counted, so a test can assert no path was listed twice.
+/// Records directory listings and counts successful content reads, including
+/// repeated reads of the same file. Byte counts use the actual payload. The
+/// memo tests also track reads of `SKILL.md` separately from supporting files.
 #[derive(Default)]
 struct CountingFs {
     inner: Option<Arc<dyn ScopeFs>>,
@@ -42,8 +40,8 @@ struct CountingFs {
     read_link: AtomicU64,
     read_dir_calls: Mutex<Vec<PathBuf>>,
     ancestor_holds: AtomicU64,
-    read_capped: AtomicU64,
-    read_prefix: AtomicU64,
+    files_read: AtomicU64,
+    bytes_read: AtomicU64,
     write_atomic: AtomicU64,
     rename: AtomicU64,
     skill_md_reads: AtomicU64,
@@ -77,6 +75,14 @@ impl CountingFs {
 
     fn get(counter: &AtomicU64) -> u64 {
         counter.load(Ordering::SeqCst)
+    }
+
+    fn record_read(&self, path: &Path, len: usize) {
+        Self::count(&self.files_read);
+        self.bytes_read.fetch_add(len as u64, Ordering::SeqCst);
+        if path.ends_with("SKILL.md") {
+            Self::count(&self.skill_md_reads);
+        }
     }
 
     fn fail_call(&self, method: &'static str, path: &Path) -> std::io::Result<()> {
@@ -123,19 +129,15 @@ impl ScopeFs for CountingFs {
         self.inner().ancestor_holds(start, name)
     }
     fn read_capped(&self, path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
-        Self::count(&self.read_capped);
         self.fail_call("read_capped", path)?;
-        if path.ends_with("SKILL.md") {
-            Self::count(&self.skill_md_reads);
-        }
-        self.inner().read_capped(path, max_bytes)
+        let bytes = self.inner().read_capped(path, max_bytes)?;
+        self.record_read(path, bytes.len());
+        Ok(bytes)
     }
     fn read_prefix(&self, path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
-        Self::count(&self.read_prefix);
-        if path.ends_with("SKILL.md") {
-            Self::count(&self.skill_md_reads);
-        }
-        self.inner().read_prefix(path, limit)
+        let result = self.inner().read_prefix(path, limit)?;
+        self.record_read(path, result.0.len());
+        Ok(result)
     }
     fn write_atomic(
         &self,
@@ -299,76 +301,79 @@ fn expected_dirs(home: &Path, project_dirs: &[PathBuf]) -> BTreeSet<PathBuf> {
     expected
 }
 
-/// Given a 400-skill estate (63% global, 20% universal/linked, four
-/// harnesses), when `ops::scan` runs once, it reads each skill's `SKILL.md`
-/// exactly once (a linked skill included, since it has exactly one real
-/// directory) and calls `read_dir` on exactly the set of directories the
-/// fixture itself holds, each exactly once.
+/// The full scan and the inventory behind library and usage reports take
+/// different paths through project roots. Both must cover the whole home.
 #[test]
+#[allow(clippy::print_stderr)]
 fn scan_reads_each_skill_md_once_and_lists_each_directory_once() {
-    let generated = estate(400, 1);
-    let dir = unique_temp_dir("scan-work-count");
-    std::fs::create_dir_all(&dir).expect("create scan-work-count home");
-    let home = dir.canonicalize().expect("canonicalize home");
-    generated
-        .builder
-        .materialize(&home)
-        .expect("materialize 400-skill estate");
+    for count in [400, 4_000] {
+        let generated = estate(count, 1);
+        let dir = tempfile::tempdir().expect("create scan-work-count home");
+        let home = dir.path().canonicalize().expect("canonicalize home");
+        generated
+            .builder
+            .materialize(&home)
+            .expect("materialize estate");
+        let scope = scope_for(&home, &generated.project_dirs);
+        let dirs = expected_dirs(&home, &generated.project_dirs);
+        // Only real skill folders contribute bytes. A shared skill's links
+        // resolve to one directory in this set.
+        let mut expected_names = BTreeSet::new();
+        let mut expected_bytes = 0;
+        for dir in &dirs {
+            let file = dir.join("SKILL.md");
+            if file.is_file() {
+                expected_names.insert(dir.file_name().unwrap().to_str().unwrap());
+                expected_bytes += file.metadata().unwrap().len();
+            }
+        }
+        assert_eq!(expected_names.len(), count);
 
-    let counting_fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
-    let ports: Ports = materialized_ports(
-        counting_fs.clone(),
-        Arc::new(FileLease::new(home.join(".leases"))),
-    );
-    let scope = scope_for(&home, &generated.project_dirs);
-    let rt = Runtime::new(&scope, ports).expect("runtime");
+        for query in ["scan", "scan_for_usage"] {
+            let ports = default_ports_for_scope(
+                home.join(".leases"),
+                Arc::new(HarnessCatalog::builtin()),
+                &scope,
+            );
+            let mut rt = Runtime::new(&scope, ports).expect("runtime");
+            let fs = Arc::new(CountingFs::wrap(rt.ports.fs));
+            rt.ports.fs = fs.clone();
+            let inventory = if query == "scan" {
+                scan(&rt, &ctx(), &ScanRequest::default())
+            } else {
+                scan_for_usage(&rt, &ctx())
+            }
+            .expect("scan");
+            assert_eq!(
+                inventory.completeness,
+                Completeness::Complete,
+                "{query}: {:?}",
+                inventory.observations
+            );
+            assert!(inventory.unread_roots.is_empty());
+            assert_eq!(inventory.skills.len(), count);
+            let names: BTreeSet<_> = inventory.skills.iter().map(|s| s.name.0.as_str()).collect();
+            assert_eq!(names, expected_names, "{query} missed fixture skills");
 
-    scan(&rt, &ctx(), &ScanRequest::default()).expect("scan");
+            let files = CountingFs::get(&fs.files_read);
+            let bytes = CountingFs::get(&fs.bytes_read);
+            eprintln!("{query}: {count} skills, {files} file reads, {bytes} bytes");
+            assert_eq!((files, bytes), (count as u64, expected_bytes), "{query}");
 
-    let skill_md_reads = CountingFs::get(&counting_fs.skill_md_reads);
-    assert_eq!(
-        skill_md_reads, generated.stats.skill_count as u64,
-        "expected one SKILL.md read per distinct skill folder ({}); a linked \
-         skill must be read once, not once per link",
-        generated.stats.skill_count
-    );
-
-    let read_dir_calls = counting_fs
-        .read_dir_calls
-        .lock()
-        .expect("read_dir_calls lock")
-        .clone();
-
-    let mut seen: BTreeSet<&PathBuf> = BTreeSet::new();
-    for path in &read_dir_calls {
-        assert!(
-            seen.insert(path),
-            "expected every directory to be listed once; {} was listed twice",
-            path.display()
-        );
+            let calls = fs.read_dir_calls.lock().expect("read_dir_calls lock");
+            // A linked directory may be listed via any of its aliases.
+            let listed: BTreeSet<_> = calls.iter().map(|p| p.canonicalize().unwrap()).collect();
+            assert_eq!(
+                calls.len(),
+                listed.len(),
+                "{query} listed a directory twice"
+            );
+            assert_eq!(
+                listed, dirs,
+                "{query} listed different directories from the fixture"
+            );
+        }
     }
-
-    // Compare by canonical identity: a deduplicated symlinked skill is
-    // listed through whichever root's literal entry path the scan reaches
-    // it by first, which `expected_dirs` cannot predict, but both sides
-    // must still resolve to the same real directories.
-    let read_dir_paths: BTreeSet<PathBuf> = read_dir_calls
-        .iter()
-        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
-        .collect();
-
-    let expected = expected_dirs(&home, &generated.project_dirs);
-    if read_dir_paths != expected {
-        let missing: Vec<&PathBuf> = expected.difference(&read_dir_paths).collect();
-        let extra: Vec<&PathBuf> = read_dir_paths.difference(&expected).collect();
-        panic!(
-            "scan's read_dir calls don't match the fixture's directories: \
-             missing (expected but not listed) = {missing:#?}, \
-             extra (listed but not expected) = {extra:#?}"
-        );
-    }
-
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Given the same 400-skill estate and a [`ScanMemo`], when the app rescans

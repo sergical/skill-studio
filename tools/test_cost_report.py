@@ -13,6 +13,7 @@ spec.loader.exec_module(cost_report)
 
 def flows(fix_ms=100.0):
     return {
+        "machine": "Linux x86_64",
         "deterministic": {"cli.fix.answer_bytes": 600, "mcp.fix.answer_bytes": 1900,
                           "cli.fix.npx_calls": 0},
         "timings": {"cli.fix": {"median_ms": fix_ms, "p95_ms": fix_ms}},
@@ -36,6 +37,20 @@ class WeeklyPick(unittest.TestCase):
         text = cost_report.report(flows(), flows(), None, {"browsers": {}}, "run 1", "run 2")
         self.assertIn("Compared with run 1.", text)
         self.assertNotIn("run 2", text)
+
+    def test_a_run_on_another_platform_compares_answer_sizes_but_not_time(self):
+        later = flows(3000)
+        later["machine"] = "Darwin arm64"
+        later["deterministic"]["cli.fix.answer_bytes"] = 660
+        report = cost_report.report(later, flows(), None, None)
+        self.assertIn("cli.fix.answer_bytes", report)
+        self.assertNotIn("100 → 3,000 ms", report)
+        self.assertIn("machine descriptions differ", report)
+
+    def test_kernel_updates_keep_the_weekly_timing_comparison(self):
+        previous, current = flows(100), flows(200)
+        previous["machine"], current["machine"] = "Linux 6.1 x86_64", "Linux 6.2 x86_64"
+        self.assertIn("100 → 200 ms", cost_report.report(current, previous, None, None))
 
     def test_a_bigger_answer_is_the_pick(self):
         bigger = flows()

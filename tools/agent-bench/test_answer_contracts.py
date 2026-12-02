@@ -49,7 +49,7 @@ class AnswerContractsTest(unittest.TestCase):
                 path.touch()
             baseline = root / "baseline.json"
             baseline.write_text(json.dumps(["usage/q1/40/7/cli"]))
-            args = SimpleNamespace(size=[40], seed=7, json_out=root / "result.json", check=True, update_baseline=False)
+            args = SimpleNamespace(profile="debug", size=[40], seed=7, json_out=root / "result.json", check=True, update_baseline=False)
             truth = {"q1": 40, "q2": 1, "q3": [{"skill": "invented", "uses": 1}], "q4": 0}
             with patch.object(contracts, "BASELINE", baseline), patch.object(fixture, "build", return_value=truth), \
                  patch.object(contracts.subprocess, "run", return_value=SimpleNamespace(stdout=b'{"skills":[]}', returncode=0)), \

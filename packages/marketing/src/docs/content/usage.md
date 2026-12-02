@@ -13,8 +13,8 @@ Open **Home**. **This week** shows the uses of the last seven days and the skill
 | Claude Code | Project transcripts and supported subagent transcripts. Can show use and a listing when the transcript includes it. |
 | Codex       | Session and archived-session rollouts. Can show use and a listing when the rollout includes it.                     |
 | Cursor      | Agent transcripts for local projects. Use evidence only.                                                            |
-| OpenCode    | Its local SQLite database. Use evidence only.                                                                       |
-| pi          | Local session transcripts. Use evidence only.                                                                       |
+| OpenCode    | Local SQLite sessions can include uses and saved skill guidance.                                                    |
+| pi          | Local session transcripts can include uses and a saved skills section.                                              |
 | Grok Build  | Completed sessions with an update log and a summary. Use evidence only.                                             |
 
 ## CLI
@@ -23,14 +23,10 @@ Open **Home**. **This week** shows the uses of the last seven days and the skill
 npx -y skill-studio@latest usage
 ```
 
-A fixture with two skills and no session history reported:
-
-```text
-2 of 2 skills not used in 30 days
-```
+Read the used and unused groups in the output. The final line gives the unused count and the total for the selected window.
 
 ## MCP
 
-Call `skill_usage` for the same usage window, or `skill_sessions` to inspect recent sessions. The fixture tool call returned `data.days: 30` and listed three fixture skill names under `data.unused`. Look for partial results if a history source couldn't be read.
+Call `library` with `{"days":30,"fields":["name","uses"]}` for counts per skill, or `skill_sessions` for recent sessions. The report includes the window and whether the data is partial.
 
 These reports leave skills and sessions alone. If you expected a use that isn't shown, check that the agent is enabled in Skill Studio and that its session file still exists. Claude Code deletes transcripts after 30 days by default. [Claude Code settings](https://code.claude.com/docs/en/settings)

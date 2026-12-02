@@ -128,7 +128,8 @@ def extract(question: str, envelope: dict):
 
 
 def run(args, score, questions, repo: Path) -> int:
-    binaries = {"cli": repo / "target/debug/skill-studio", "mcp": repo / "target/debug/skill-studio-mcp"}
+    target = repo / "target" / args.profile
+    binaries = {"cli": target / "skill-studio", "mcp": target / "skill-studio-mcp"}
     for binary in binaries.values():
         if not binary.is_file():
             raise SystemExit("Build first: cargo build --workspace --all-features")
@@ -140,7 +141,7 @@ def run(args, score, questions, repo: Path) -> int:
             # The answers repeat the home path, so a fixed root keeps byte counts
             # the same on every machine ($TMPDIR differs between macOS and Linux).
             with tempfile.TemporaryDirectory(prefix="answer-contract-", dir="/tmp") as temp:
-                now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+                now = datetime.now(timezone.utc)
                 truth = fixture.build(Path(temp) / "fixture", now, task, size, args.seed)
                 home = Path(temp) / "fixture/home"
                 for question in keys:

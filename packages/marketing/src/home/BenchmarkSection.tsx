@@ -10,7 +10,7 @@ import { ChevronDown } from "lucide-react";
 
 import rawData from "../data/agent-benchmark.json";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
-import { MCP_DOCS_URL } from "../site-links";
+import { GITHUB_REPOSITORY_URL, MCP_DOCS_URL } from "../site-links";
 import { chartTokens } from "./BenchmarkChart.stylex";
 import { closeDisclosureWithMotion } from "./disclosure-close";
 import {
@@ -43,7 +43,12 @@ const TASKS: ReadonlyArray<{ id: BenchTask; label: string; question: string }> =
   {
     id: "share",
     label: "Share a setup",
-    question: "Which repos did my skills come from, and which did I write myself?",
+    question: "Which repos did my skills come from, and which do I need to send as files?",
+  },
+  {
+    id: "update",
+    label: "Check an update",
+    question: "How many skills came from the updated pack, and which agent copies are stale?",
   },
 ];
 
@@ -148,7 +153,7 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
 
 const SUMMARIES = TASKS.flatMap((task) => {
   const summary = benchSummary(data, task.id);
-  return summary ? [{ ...task, pairs: summary.pairs, measures: measuresFor(summary) }] : [];
+  return summary ? [{ ...task, ...summary, measures: measuresFor(summary) }] : [];
 });
 
 const TASK_OPTIONS = SUMMARIES.map(({ id, label }) => ({ value: id, label }));
@@ -334,6 +339,7 @@ export function BenchmarkSection() {
   // One model can have a different id in each agent, so count the names people read.
   const models = new Set(data.cells.map((c) => c.label)).size;
   const shownRuns = SUMMARIES.reduce((runs, item) => runs + (data.tasks[item.id]?.runs ?? 0), 0);
+  const revision = rawData.build_id.split(":")[0];
   const runDate = new Date(data.generated).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "long",
@@ -354,7 +360,16 @@ export function BenchmarkSection() {
   return (
     <div {...stylex.props(homeSectionStyles.cardColumns, styles.layout)}>
       <div>
-        <h2 {...stylex.props(homeSectionStyles.title)}>The trust me bro benchmark.</h2>
+        <h2 {...stylex.props(homeSectionStyles.title)}>
+          {secondsText(summary.byHand.seconds)} by hand, {secondsText(summary.studio.seconds)} with
+          MCP
+        </h2>
+        <p {...stylex.props(homeSectionStyles.intro)}>
+          {summary.label} had {summary.byHand.wrong} wrong answers by hand and{" "}
+          {summary.studio.wrong} with MCP, out of {summary.byHand.answers} answers each.{" "}
+          {data.tasks[task]?.runs} of the {shownRuns} scored runs tested this task on{" "}
+          <a href={`${GITHUB_REPOSITORY_URL}/commit/${revision}`}>commit {revision.slice(0, 8)}</a>.
+        </p>
         <div {...stylex.props(styles.taskPicker)}>
           {SUMMARIES.length > 1 && (
             <Segmented label="Task" options={TASK_OPTIONS} value={task} onChange={pick} sliding />
@@ -392,8 +407,8 @@ export function BenchmarkSection() {
           </ul>
 
           <p {...stylex.props(styles.note)}>
-            {summary.pairs} agent and model pairs, three runs per method. Time and tool calls are
-            medians.
+            On the {data.size}-skill fixture, {summary.pairs} agent and model pairs ran each method
+            three times. Times and tool calls are medians.
             {summary.measures.some((measure) => measure.id === "wrong") &&
               " Wrong answers are totals."}
           </p>
@@ -411,13 +426,35 @@ export function BenchmarkSection() {
             <div {...stylex.props(homeSectionStyles.disclosureClip)}>
               <p {...stylex.props(styles.methodText)}>
                 Across these tasks, we ran {harnesses} agents and {models} models for a total of{" "}
-                {shownRuns} runs on {runDate}. Each run started with a fresh copy of the same
-                made-up home folder with {data.size} skills, in a sandbox that blocked the real one.
-                By hand, agents searched skill files and session logs. With Skill Studio, they
-                queried the same data through its MCP server. We scored the answers against their
-                known contents. Model listing and Sessions were outside the benchmark.
+                {shownRuns} scored runs. The last run started on {runDate}. Each run started with a
+                fresh copy of the same synthetic home with {data.size} library skills and short
+                session logs, inside a macOS sandbox. By hand, agents searched skill files and
+                session logs. With Skill Studio, they queried the same data through its MCP server.
+                We scored the answers against their known contents. The table gives each group’s
+                median and full range. Codex and OpenCode costs use list prices.
               </p>
+              {rawData.load_1m && (
+                <p {...stylex.props(styles.methodText)}>
+                  The Mac was under heavy load. Its one-minute load average ranged from{" "}
+                  {rawData.load_1m.min.toFixed(1)} to {rawData.load_1m.max.toFixed(1)} at trial
+                  boundaries. Machine load and model response times can affect these speed ratios.
+                </p>
+              )}
               <ResultsTable task={task} />
+              <div {...stylex.props(styles.links)}>
+                <a
+                  href={`${GITHUB_REPOSITORY_URL}/tree/main/tools/agent-bench`}
+                  {...stylex.props(homeSectionStyles.textLink)}
+                >
+                  Read the methodology and raw runs
+                </a>
+                <a
+                  href={`${GITHUB_REPOSITORY_URL}/blob/main/docs/perf/launch-2026-12-02/README.md`}
+                  {...stylex.props(homeSectionStyles.textLink)}
+                >
+                  See machine load and timing limits
+                </a>
+              </div>
             </div>
           </details>
         </div>

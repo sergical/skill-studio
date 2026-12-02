@@ -17,42 +17,40 @@ scoring and the limits.
 
 You need:
 
-- A debug build from this checkout:
-  `cargo build --workspace --all-features`.
-- The agent CLIs you want to test, signed in: `claude`, `codex`, `opencode`
-  (with an OpenRouter key), `pi` (with an OpenRouter key).
-- Python 3.11 or later. The scripts use only the standard library.
+- A release build. Stamp the binaries once so the run records the product revision.
+- Signed-in Claude Code, Codex, OpenCode and pi. OpenCode and pi use OpenRouter.
+- macOS and Python 3.11 or later.
 
 ```bash
-# Run the full matrix (3 runs per cell). Runs already in the results file are skipped.
-# Its report step replaces the homepage data with this run's results.
+df -h /
+SKILL_STUDIO_PERF_BUILD="$(git rev-parse HEAD):launch" cargo build --workspace --all-features --release --bin skill-studio --bin skill-studio-mcp --example perf_baseline --example perf_snapshot
+python3 tools/agent-bench/bench.py prices
 pnpm run bench:agents
-
-# Or pick cells
-python3 tools/agent-bench/bench.py run --harness claude --method mcp --runs 1
-
-# Show what would run
-python3 tools/agent-bench/bench.py run --dry-run
-
-# Write results/results.json and the homepage data file from the published run
-# (200 skills, seed 20261129; see METHODOLOGY.md). Other flags report other runs.
-python3 tools/agent-bench/bench.py report --matrix tools/agent-bench/matrix-boxed.json \
-  --size 200 --seed 20261129 --out tools/agent-bench/results/runs-boxed.jsonl
 ```
 
-A run takes `--size`, `--seed`, `--jobs` (agents at once, default 2) and
-`--max-spend` (stop starting runs once this command has spent this many dollars). Each agent runs in a
-macOS sandbox that blocks the real home except its own program and sign-in;
-`--no-sandbox` turns it off.
+The default is the homepage matrix: three tasks, four agent/model pairs, two
+methods, three repetitions, 200 synthetic library skills and seed 20261129.
+Up to two agents run at once, with each harness running its own trials in order. At $30 in model use, including attempts already in
+the selected raw file, the scheduler stops starting trials. The November 29
+run used $10.77. Codex and OpenCode costs are API equivalents from the dated
+price table. Claude Code and pi report model cost; this is not a billing receipt.
+
+`run` and `report` default to `results/runs-boxed-<revision>.jsonl`. Use the
+same `--out` on both to select a different campaign. A fresh binary needs
+its own raw file. The homepage only updates from a complete sandboxed
+published matrix. Partial and custom reports go alongside their raw file.
+`run --dry-run` lists pending trials and `--retry-errors` retries failed or
+changed fixtures. The earlier 36-skill experiment used `matrix.json` and
+seed 20261114; its raw records remain in `results/runs.jsonl`.
 
 If a CLI is not on `PATH`, set `BENCH_<NAME>_BIN`, for example
 `BENCH_CODEX_BIN=/path/to/native/codex`.
 
-Each run writes its fixture, its runtime home and the agent's raw output to
-`/tmp/skill-studio-bench/<run>/` (change with `--workdir`). Nothing goes to
-your real home folder: the fixture is read-only and its hash is checked after
-each run. A fresh home is not a sandbox, so a run whose output names a path in
+Each run uses a private fixture and runtime home. Its raw output is in
+a fresh folder under `/tmp` printed at startup (change with `--workdir`). The runner deletes each trial’s home, scratch files and credential links after saving its result. The JSONL holds answers, scores, timing, tokens, costs and provenance. Each fixture is read-only and its hash is checked after the run. A fresh home is not a sandbox, so a run whose output names a path in
 your real home is marked as an error and left out of the scores.
+
+The [launch run notes](../../docs/perf/launch-2026-12-02/README.md) link the 73 raw attempts and explain the heavy host load recorded with their timings.
 
 ## Files
 
@@ -67,8 +65,12 @@ your real home is marked as an error and left out of the scores.
 | `results/results.json` | Median and spread per cell, and per method.                               |
 | `results/prices.json`  | OpenRouter list prices used to estimate cost when a CLI does not give it. |
 
-The homepage reads `packages/marketing/src/data/agent-benchmark.json`, which
-`bench.py report` writes.
+`bench.py report` writes `packages/marketing/src/data/agent-benchmark.json`.
+Generate the CLI, MCP and budget examples with `python3 tools/agent-bench/homepage_examples.py`.
+Both generators and the paid runner verify the CLI’s release stamp against HEAD.
+When using an analysis branch with an earlier release, pass the same explicit
+`--revision <product commit>` to all three commands. Start from clean native
+sources when compiling the stamped release.
 
 ## Check the fixture by hand
 
@@ -89,13 +91,13 @@ python3 tools/agent-bench/bench.py contract --size 4000
 ```
 
 Each question gets one CLI call and one MCP tool call. The runner extracts an
-answer from that output and uses the existing scorer. A pass needs a correct
+answer from that output and uses the existing scorer. Use `--profile release` to reuse the release binaries. A pass needs a correct
 answer and at most 2,048 output bytes. The table
 shows missing answers, wrong counts and output over the limit. MCP bytes count
 the complete tool result, including text and structured content, without the
 JSON-RPC envelope or handshake. CLI bytes count stdout, including its newline.
-Both include the temporary home path, so the runner always makes it under
-`/tmp`: the same answer has the same byte count on macOS and Linux.
+Both include the temporary home path. The runner uses a fixed-length path under
+`/tmp` to reduce differences between runs.
 
 The JSON report goes to `results/contracts.json`. Use `--json-out PATH` to
 change it. It records calls, byte counts, reasons and total run time, including

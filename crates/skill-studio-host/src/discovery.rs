@@ -12,6 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -338,9 +339,14 @@ impl TranscriptScanLimits {
 /// the per-line cap abandons the whole file rather than draining and
 /// continuing, so a single pathological line can't be used to keep reading
 /// past the file's budget one bounded chunk at a time.
-fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option<PathBuf> {
-    let mut budget = limits.begin_transcript_attempt()?;
-    let file = fs::File::open(path).ok()?;
+fn cwd_from_transcript(
+    path: &Path,
+    limits: &mut TranscriptScanLimits,
+) -> std::io::Result<Option<PathBuf>> {
+    let Some(mut budget) = limits.begin_transcript_attempt() else {
+        return Ok(None);
+    };
+    let file = fs::File::open(path)?;
     let mut reader = BufReader::new(file);
     // Reused across iterations and cleared each time, so memory use is
     // bounded by one line's worth of bytes rather than growing with the
@@ -357,9 +363,9 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
         // the file's remaining byte budget.
         let line_cap = (MAX_TRANSCRIPT_LINE_BYTES as u64 + 1).min(budget);
         let read = reader.by_ref().take(line_cap).read_until(b'\n', &mut buf);
-        match read {
-            Ok(0) | Err(_) => break, // EOF, or a read error treated the same way
-            Ok(n) => {
+        match read? {
+            0 => break,
+            n => {
                 budget = budget.saturating_sub(n as u64);
                 limits.consume_bytes(n as u64);
             }
@@ -370,7 +376,7 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
             // No newline within the limit: abandon this file entirely rather
             // than draining the rest of the offending line, so a
             // pathological line can't be used to keep reading past budget.
-            return None;
+            return Ok(None);
         }
         let Ok(trimmed) = std::str::from_utf8(&buf) else {
             continue;
@@ -387,10 +393,10 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
             continue;
         };
         if path.is_absolute() {
-            return Some(path);
+            return Ok(Some(path));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The distinct `cwd` values recorded in the transcripts under `root`, which
@@ -398,16 +404,65 @@ fn cwd_from_transcript(path: &Path, limits: &mut TranscriptScanLimits) -> Option
 /// directory can represent more than one real path, so every `*.jsonl` file
 /// is scanned newest-first within the total byte budget.
 fn transcript_cwds(root: &Path) -> Vec<PathBuf> {
-    transcript_cwds_within(
+    // One Claude root and one pi root per home. Keep a bounded set across
+    // changes of home in a long-lived process.
+    static ROOTS: LazyLock<Mutex<HashMap<PathBuf, TranscriptHeaders>>> =
+        LazyLock::new(Default::default);
+    let mut headers = ROOTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(root)
+        .unwrap_or_default();
+    let result = transcript_cwds_within(
         root,
         TranscriptScanLimits::new(MAX_TRANSCRIPT_TOTAL_BYTES, MAX_TRANSCRIPT_ATTEMPTS),
-    )
+        &mut headers,
+        cwd_from_transcript,
+    );
+    let mut roots = ROOTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if roots.len() >= 8 {
+        roots.clear();
+    }
+    if !headers.is_empty() {
+        roots.insert(root.to_path_buf(), headers);
+    }
+    result
 }
 
-/// `transcript_cwds` with explicit limits. Stops scanning and returns what it
-/// found when either limit is spent.
-fn transcript_cwds_within(root: &Path, mut limits: TranscriptScanLimits) -> Vec<PathBuf> {
+type TranscriptHeaders = HashMap<PathBuf, TranscriptHeader>;
+
+struct TranscriptHeader {
+    device: u64,
+    inode: u64,
+    len: u64,
+    modified: Option<SystemTime>,
+    bytes_read: u64,
+    cwd: Option<PathBuf>,
+}
+
+impl TranscriptHeader {
+    fn matches(&self, metadata: &fs::Metadata) -> bool {
+        self.device == metadata.dev()
+            && self.inode == metadata.ino()
+            && metadata.len() == self.len
+            && self.modified.is_some()
+            && metadata.modified().ok() == self.modified
+    }
+}
+
+/// Read the bounded header again when a session changes: growth can be an
+/// append or an in-place rewrite. A failed read is always retried.
+/// Reuse consumes the same byte and attempt budget as the original read.
+fn transcript_cwds_within(
+    root: &Path,
+    mut limits: TranscriptScanLimits,
+    headers: &mut TranscriptHeaders,
+    mut read_cwd: impl FnMut(&Path, &mut TranscriptScanLimits) -> std::io::Result<Option<PathBuf>>,
+) -> Vec<PathBuf> {
     let mut out = BTreeSet::new();
+    let mut previous = std::mem::take(headers);
 
     let Ok(project_dirs) = fs::read_dir(root) else {
         return Vec::new();
@@ -427,30 +482,57 @@ fn transcript_cwds_within(root: &Path, mut limits: TranscriptScanLimits) -> Vec<
         };
         let mut transcripts: Vec<_> = entries
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|ext| ext == "jsonl"))
-            .filter(|e| is_regular_file(&e.path()))
+            .filter_map(|entry| {
+                let path = entry.path();
+                if path.extension()? != "jsonl" {
+                    return None;
+                }
+                let meta = fs::symlink_metadata(&path).ok()?;
+                meta.is_file().then_some((path, meta))
+            })
             .collect();
-        transcripts.sort_by(|left, right| {
-            let left_modified = left
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            let right_modified = right
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            right_modified
-                .cmp(&left_modified)
-                .then_with(|| left.path().cmp(&right.path()))
+        transcripts.sort_by_cached_key(|(path, meta)| {
+            (
+                std::cmp::Reverse(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
+                path.clone(),
+            )
         });
-
-        for transcript in transcripts {
+        for (path, meta) in transcripts {
             if !limits.can_attempt_transcript() {
                 break;
             }
-            if let Some(cwd) = cwd_from_transcript(&transcript.path(), &mut limits) {
-                out.insert(cwd);
-            }
+            let header = if let Some(prior) = previous
+                .remove(&path)
+                .filter(|h| h.matches(&meta) && h.bytes_read <= limits.remaining_bytes)
+            {
+                limits.remaining_attempts -= 1;
+                limits.consume_bytes(prior.bytes_read);
+                prior
+            } else {
+                let before = limits.remaining_bytes;
+                let Ok(cwd) = read_cwd(&path, &mut limits) else {
+                    continue;
+                };
+                // A later pass may have enough budget to find a cwd beyond
+                // the prefix this pass was able to read.
+                if cwd.is_none()
+                    && limits.remaining_bytes == 0
+                    && before < MAX_TRANSCRIPT_FILE_BYTES
+                    && before < meta.len()
+                {
+                    continue;
+                }
+                TranscriptHeader {
+                    device: meta.dev(),
+                    inode: meta.ino(),
+                    len: meta.len(),
+                    modified: meta.modified().ok(),
+                    bytes_read: before - limits.remaining_bytes,
+                    cwd,
+                }
+            };
+            out.extend(header.cwd.iter().cloned());
+            headers.insert(path, header);
         }
     }
     out.into_iter().collect()
@@ -835,6 +917,77 @@ mod tests {
     }
 
     #[test]
+    fn project_discovery_reuses_unchanged_headers_and_tracks_changed_sessions() {
+        use std::cell::RefCell;
+        use std::io::Write;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let sessions = tmp.path().join("project");
+        fs::create_dir(&sessions).unwrap();
+        let first = sessions.join("a.jsonl");
+        let next = sessions.join("b.jsonl");
+        fs::write(&first, "{\"cwd\":\"/first\"}\n").unwrap();
+        let mut headers = TranscriptHeaders::new();
+        let opened = RefCell::new(Vec::new());
+        let mut discover = || {
+            transcript_cwds_within(
+                tmp.path(),
+                TranscriptScanLimits::new(MAX_TRANSCRIPT_TOTAL_BYTES, MAX_TRANSCRIPT_ATTEMPTS),
+                &mut headers,
+                |p, limits| {
+                    opened.borrow_mut().push(p.to_path_buf());
+                    cwd_from_transcript(p, limits)
+                },
+            )
+        };
+        assert_eq!(discover(), vec![PathBuf::from("/first")]);
+        assert_eq!(opened.take(), vec![first.clone()]);
+
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&first)
+            .unwrap()
+            .write_all(b"{}\n")
+            .unwrap();
+        assert_eq!(discover(), vec![PathBuf::from("/first")]);
+        assert_eq!(opened.take(), vec![first.clone()]);
+
+        fs::write(&next, "{\"cwd\":\"/next\"}\n").unwrap();
+        assert_eq!(
+            discover(),
+            vec![PathBuf::from("/first"), PathBuf::from("/next")]
+        );
+        assert_eq!(opened.take(), vec![next]);
+
+        fs::write(&first, "{\"cwd\":\"/restored-project\"}\n").unwrap();
+        assert_eq!(
+            discover(),
+            vec![PathBuf::from("/next"), PathBuf::from("/restored-project")]
+        );
+        assert_eq!(opened.take(), vec![first.clone()]);
+
+        fs::remove_file(first).unwrap();
+        let summary = sessions.join("summary.jsonl");
+        fs::write(&summary, "{}\n").unwrap();
+        assert_eq!(discover(), vec![PathBuf::from("/next")]);
+        assert_eq!(opened.take(), vec![summary.clone()]);
+        assert_eq!(discover(), vec![PathBuf::from("/next")]);
+        assert!(opened.take().is_empty());
+
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&summary)
+            .unwrap()
+            .write_all(b"{\"cwd\":\"/new\"}\n")
+            .unwrap();
+        assert_eq!(
+            discover(),
+            vec![PathBuf::from("/new"), PathBuf::from("/next")]
+        );
+        assert_eq!(opened.take(), vec![summary]);
+    }
+
+    #[test]
     fn operation_wide_byte_budget_stops_transcript_scanning() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
@@ -856,12 +1009,16 @@ mod tests {
         let unbounded = transcript_cwds_within(
             &home.join(CLAUDE_TRANSCRIPT_ROOT),
             TranscriptScanLimits::new(u64::MAX, usize::MAX),
+            &mut TranscriptHeaders::new(),
+            cwd_from_transcript,
         );
         assert_eq!(unbounded.len(), 10);
 
         let bounded = transcript_cwds_within(
             &home.join(CLAUDE_TRANSCRIPT_ROOT),
             TranscriptScanLimits::new(2_500, usize::MAX),
+            &mut TranscriptHeaders::new(),
+            cwd_from_transcript,
         );
         assert!(
             bounded.len() <= 3,
@@ -901,7 +1058,12 @@ mod tests {
         fs::File::open(&empty).unwrap().set_modified(now).unwrap();
 
         let limits = TranscriptScanLimits::new(u64::MAX, 2);
-        let found = transcript_cwds_within(&home.join(CLAUDE_TRANSCRIPT_ROOT), limits);
+        let found = transcript_cwds_within(
+            &home.join(CLAUDE_TRANSCRIPT_ROOT),
+            limits,
+            &mut TranscriptHeaders::new(),
+            cwd_from_transcript,
+        );
 
         assert!(found.is_empty());
     }

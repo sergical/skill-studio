@@ -103,9 +103,7 @@ function StageViewContent({
               <ArrowRight size={15} />
             </span>
           </button>
-          <span {...stylex.props(styles.solveHint)}>
-            See how Skill Studio handles this in 1 click
-          </span>
+          <span {...stylex.props(styles.solveHint)}>Explore the example</span>
         </div>
       </div>
     );
@@ -123,11 +121,11 @@ function StageViewContent({
       </div>
 
       <div data-anim="surface">
-        <LiveScenarioPreview id={scenario.id} resolved />
+        <LiveScenarioPreview scenario={scenario} resolved />
       </div>
 
       <div data-anim="foot" {...stylex.props(styles.solvedFoot)}>
-        <CopyCliButton command={scenario.command} />
+        {scenario.id !== "share" && <CopyCliButton command={scenario.command} />}
         <div {...stylex.props(styles.footerLinks)}>
           <a href="#download" {...stylex.props(homeSectionStyles.textLink, styles.ctaLink)}>
             Get the Mac app <span aria-hidden="true">→</span>
@@ -445,7 +443,7 @@ export function JobsSection() {
       <div {...stylex.props(styles.headerRow)}>
         <div>
           <h2 {...stylex.props(homeSectionStyles.title, styles.title)}>
-            Stop hunting through skill folders.
+            Try five example skill problems.
           </h2>
         </div>
 

@@ -18,9 +18,7 @@ npx -y skill-studio@latest pack add sergical/skill-studio-fixtures --ref v1.0.0 
 npx -y skill-studio@latest pack list
 ```
 
-```text
-Installed 3 skills; 0 skipped; 0 failed.
-```
+The install summary counts installed, skipped and failed skills.
 
 ## MCP
 

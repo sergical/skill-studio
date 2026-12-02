@@ -119,3 +119,9 @@ describe("agent benchmark summary", () => {
     ).toBeNull();
   });
 });
+
+it("publishes the command examples and paid results from the same release", async () => {
+  const { default: examples } = await import("../data/homepage-examples.json");
+  const { default: benchmark } = await import("../data/agent-benchmark.json");
+  expect(examples.binary_sha256).toBe(benchmark.binary_sha256);
+});
