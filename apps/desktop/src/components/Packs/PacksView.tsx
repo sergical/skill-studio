@@ -229,6 +229,16 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
       </ClippedTooltip>
       <PackDetails pack={pack} />
       <span className="flex items-center justify-end gap-1.5">
+        {pack.install_command && (
+          <span className={REVEAL}>
+            <CopyTextButton
+              text={pack.install_command}
+              label="Copy install command"
+              variant="ghost"
+              className="rounded-sm px-2 text-text-secondary"
+            />
+          </span>
+        )}
         <PackActions pack={pack} onAct={onAct} />
       </span>
       {subagents.length > 0 && (
