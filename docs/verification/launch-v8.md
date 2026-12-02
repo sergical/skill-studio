@@ -23,7 +23,7 @@ The [fact sheet](../../packages/marketing/src/launch/FACTS.md) gives the sources
 
 ![Caption hold times in v7 and v8, in seconds](./launch-v8-timing.png)
 
-Seconds run from the first word appearing to the start of its exit, rounded to a tenth. The guide allows 1 second plus 0.3 seconds per word and another 0.5 seconds for either side of the listing comparison. The website gets 1.5 seconds. The product name also stays visible on the end card.
+Seconds run from the first word appearing until the caption or its scene begins to exit, whichever comes first, rounded to a tenth. The guide allows 1 second plus 0.3 seconds per word and another 0.5 seconds for either side of the listing comparison. The website gets 1.5 seconds. The product name also stays visible on the end card.
 
 | Beat                  | v7 caption                                        | v7 hold | v8 caption                                     | v8 hold | v8 guide |
 | --------------------- | ------------------------------------------------- | ------: | ---------------------------------------------- | ------: | -------: |
@@ -37,14 +37,14 @@ Seconds run from the first word appearing to the start of its exit, rounded to a
 | App, CLI and MCP      | For you and your agents.                          |     2.5 | For you and your agents.                       |     2.7 |      2.5 |
 | Four broken skills    | Home names the 4 broken skills.                   |     2.3 | Home names the 4 broken skills.                |     2.8 |      2.8 |
 | Relink action         | Relink one.                                       |     1.4 | Relink one.                                    |     1.9 |      1.6 |
-| Relink result         | Fixed. The link works again.                      |     1.8 | Fixed. release-notes loads again.              |     2.3 |      2.2 |
+| Relink result         | Fixed. The link works again.                      |     1.7 | Fixed. release-notes loads again.              |     2.1 |      2.2 |
 | Pack source           | 79 came from that one npx command.                |     3.3 | 79 came from that one npx command.             |     3.3 |      3.1 |
-| Removal result        | Remove the pack: 79 skills gone.                  |     2.3 | 79 skills gone.                                |     2.8 |      1.9 |
+| Removal result        | Remove the pack: 79 skills gone.                  |     2.1 | 79 skills gone.                                |     2.6 |      1.9 |
 | Park selection        | 317 more, unused for 30 days. Park them.          |     3.4 | 317 more, unused for 30 days. Park them.       |     3.9 |      3.4 |
-| Park result           | Parked. Undo brings them back.                    |     2.2 | Hidden from agents. Undo any time.             |     2.7 |      2.8 |
+| Park result           | Parked. Undo brings them back.                    |     2.1 | Hidden from agents. Undo any time.             |     2.6 |      2.8 |
 | Listing before        | Before: 165 of 427 described.                     |     1.8 | Claude Code saw 165 of 427 descriptions.       |     3.8 |      3.6 |
-| Listing after         | Now: 80 of 80.                                    |     1.9 | Now it sees all 80.                            |     2.8 |      3.0 |
+| Listing after         | Now: 80 of 80.                                    |     1.8 | Now it sees all 80.                            |     2.7 |      3.0 |
 | Agent request         | Or ask your agent to clean up.                    |     2.0 | Your agent can bring one back.                 |     3.0 |      2.8 |
-| Six agent icons       | In every agent you use.                           |     1.9 | In any of these 6 agents.                      |     2.9 |      2.8 |
+| Six agent icons       | In every agent you use.                           |     1.7 | In any of these 6 agents.                      |     2.6 |      2.8 |
 | End card              | Free and open source. App, CLI and MCP server.    |     4.7 | Free and open source. App, CLI and MCP server. |     4.2 |      3.7 |
 | Website               | useskillstudio.com (URL)                          |     2.8 | useskillstudio.com (URL)                       |     2.8 |      1.5 |
