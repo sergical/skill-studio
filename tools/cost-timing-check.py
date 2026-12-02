@@ -14,7 +14,7 @@ docs/perf/timing-thresholds.json. Exit 1 when a step fails, or when this run
 has no timings for a group (a measuring job failed). No main run yet passes.
 
 Re-tune the thresholds:
-  tools/cost-timing-check.py tune <dir> [<dir> ...]
+  tools/cost-timing-check.py tune <dir> [<dir> ...] --main <push dir> [<push dir> ...]
 
 Orders the runs by run id and compares each with the median of the 5 pushes
 to main before it (`--main` names them), as `check` judges a pull request,
@@ -125,9 +125,9 @@ def main():
     tune_cmd = sub.add_parser("tune")
     tune_cmd.add_argument("runs", nargs="+",
                           help="run folders named by their numeric run id: every run to judge")
-    tune_cmd.add_argument("--main", nargs="+",
+    tune_cmd.add_argument("--main", nargs="+", required=True,
                           help="the folders among them that are pushes to main, the only runs "
-                               "the gate compares with (default: all)")
+                               "the gate compares with")
     args = parser.parse_args()
 
     if args.command == "tune":
@@ -136,8 +136,7 @@ def main():
                       for d in folders)
             return [(run_id, t) for run_id, t in loaded if t]
         try:
-            print(json.dumps(tune(load(args.runs), load(args.main) if args.main else None),
-                             indent=2))
+            print(json.dumps(tune(load(args.runs), load(args.main)), indent=2))
         except ValueError as error:
             print(f"Cannot tune: {error}.", file=sys.stderr)
             return 2

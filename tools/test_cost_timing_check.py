@@ -60,13 +60,15 @@ class TimingGate(unittest.TestCase):
             self.assertEqual(gate.failures(run, gate.baseline(runs[max(0, i - 5):i]), tuned), [])
 
     def test_tune_compares_only_with_earlier_pushes_to_main(self):
-        # A slow pull request run must not become the baseline the next run is judged by.
-        main = [(1, {("cli_mcp", "cli.remove"): 700, ("desktop", "webkit:app-open"): 500}),
-                (3, {("cli_mcp", "cli.remove"): 710, ("desktop", "webkit:app-open"): 505})]
-        pr = [(2, {("cli_mcp", "cli.remove"): 2_000, ("desktop", "webkit:app-open"): 510}),
-              (4, {("cli_mcp", "cli.remove"): 720, ("desktop", "webkit:app-open"): 500})]
-        tuned = gate.tune(main + pr, main)
-        self.assertGreater(tuned["cli_mcp"]["worst_ratio"], 2.8)
+        # A slow pull request run must not become the baseline a later run is
+        # judged by: against the 700 ms push, the 3,000 ms run is 4.29x; with
+        # the 2,000 ms PR run in the baseline it would be only 2.86x.
+        def run(remove):
+            return {("cli_mcp", "cli.remove"): remove, ("desktop", "webkit:app-open"): 500}
+        main = [(1, run(700))]
+        prs = [(2, run(2_000)), (3, run(3_000))]
+        tuned = gate.tune(main + prs, main)
+        self.assertGreater(tuned["cli_mcp"]["worst_ratio"], 4)
 
     def test_tune_refuses_when_a_group_has_nothing_to_compare(self):
         with self.assertRaises(ValueError):

@@ -287,16 +287,26 @@ and Mondays:
 
 ### Re-tuning the timing limits
 
-Run `tools/cost-timing-check.py tune <run folders> --main <push folders>`
-over the last 30 Cost runs, naming the pushes to main with `--main` (download `cost-flows` and `cost-ui` from each with
-`tools/cost-earlier-results.sh main <artifact> <folder> 30`) and commit what
-it prints to `timing-thresholds.json`, with the date and run count. Do this
-when the gate fails a change that did not touch a flow, or when the runner
-image changes. The rule, in code: in the order the runs ran, compare each
-with the median of the up to 5 pushes to main before it (as the gate judges
-a pull request), find the smallest ratio (steps of 0.25) and floor (steps of 50 ms)
-under which no run fails, choosing the pair that catches the smallest
-slowdown of a typical step, then add one step of each as margin.
+Re-tune over the last 30 Cost runs of every kind (pull request, push,
+manual), with only the pushes to main as baselines, and commit what `tune`
+prints to `timing-thresholds.json` with the date and run count. In bash:
+
+```bash
+gh run list --workflow cost.yml --status completed --limit 30 \
+  --json databaseId,event --jq '.[] | "\(.databaseId) \(.event)"' > runs.txt
+while read -r id event; do
+  for a in cost-flows cost-ui; do gh run download "$id" -n "$a" -D "runs/$id/$a" || true; done
+done < runs.txt
+tools/cost-timing-check.py tune runs/*/ --main $(awk '$2 == "push" {print "runs/" $1}' runs.txt)
+```
+
+Do this when the gate fails a change that did not touch a flow, or when the
+runner image changes. The rule, in code: in the order the runs ran, compare
+each with the median of the up to 5 pushes to main before it (as the gate
+judges a pull request), find the smallest ratio (steps of 0.25) and floor
+(steps of 50 ms) under which no run fails, choosing the pair that catches
+the smallest slowdown of a typical step, then add one step of each as
+margin.
 
 - **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
   the previous Monday's run and comments on the open issue labelled
