@@ -49,8 +49,6 @@ const SCENES: readonly Scene[] = [
 interface CaptureControl {
   setScene: (scene: Scene) => void;
   snapshot: () => SkillSnapshot;
-  /** The listing the Agents page shows, for the launch video's CLI panel. */
-  listing: () => Promise<ListingReport>;
 }
 
 declare global {
@@ -231,15 +229,6 @@ setScene(initialScene);
 window.__capture = {
   setScene,
   snapshot: () => control.snapshot(),
-  listing: () =>
-    useAppStore.getState().readListing({
-      project_path: null,
-      claude_budget_fraction: null,
-      claude_context_window_tokens: null,
-      codex_max_context_tokens: null,
-      claude_transcript: null,
-      codex_transcript: null,
-    }),
 };
 createRoot(document.getElementById("root")!).render(<App />);
 requestAnimationFrame(() =>
