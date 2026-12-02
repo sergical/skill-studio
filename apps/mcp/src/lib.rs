@@ -764,7 +764,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Restore the skills and pins declared by a project through npx skills. Supply the project folder and optionally the agents to install for. Set dry_run to preview the changes. Each restored skill has an event_id for restore_event.",
+        description = "Restore the skills and pins declared by a project through npx skills. Supply the project folder and optionally the agents to install for. Set dry_run to preview the changes. Undo each restored skill with restore_event and its event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pack_restore(
