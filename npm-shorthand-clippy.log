@@ -1,0 +1,9 @@
+Filesystem        Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s3s1   926Gi    15Gi    49Gi    24%    459k  514M    0%   /
+       0
+    Checking skill-studio-core v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/crates/skill-studio-core)
+    Checking skill-studio-host v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/crates/skill-studio-host)
+    Checking skill-studio-mcp v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/apps/mcp)
+    Checking skill-studio v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/apps/desktop/src-tauri)
+    Checking skill-studio-cli v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/apps/cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.07s

@@ -1,0 +1,22 @@
+cli 1 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 2 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 3 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 4 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 5 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 1 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 2 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 3 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 4 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 5 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli preview median ms, npx calls, events, bytes 1482 1 0 1191
+cli confirm median ms, npx calls, events, bytes 2497 2 2 1272
+cli repeat median ms, npx calls, events, bytes 15 0 0 1292
+cli repeat shorthand median ms, npx calls, events, bytes 14 0 0 1292
+cli undo median ms, npx calls, events, bytes 81.0 0.0 1.0 892.5
+cli confirm from lock median ms, npx calls, events, bytes 1263 1 2 1272
+mcp preview median ms, npx calls, events, bytes 1329 1 0 2982
+mcp confirm median ms, npx calls, events, bytes 2389 2 2 3152
+mcp repeat median ms, npx calls, events, bytes 61 0 0 3192
+mcp repeat shorthand median ms, npx calls, events, bytes 62 0 0 3192
+mcp undo median ms, npx calls, events, bytes 92.5 0.0 1.0 1959.0
+mcp confirm from lock median ms, npx calls, events, bytes 1223 1 2 3152
