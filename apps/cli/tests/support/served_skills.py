@@ -1,5 +1,6 @@
 """Drive the CLI against real HTTP, including the request-wide limits."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -55,3 +56,31 @@ with tempfile.TemporaryDirectory() as home, server() as fixture:
     fixture.shutdown()
     fixture.server_close()
     assert run("/mcp", False)["error"]["code"] == "io"
+
+# Replay the recorded remote use beside a locally installed skill of the same name.
+with tempfile.TemporaryDirectory() as home:
+    root = Path(__file__).resolve().parents[4]
+    recording = root / "docs/verification/pi-served-skill.jsonl"
+    subprocess.run([sys.executable, root / ".agents/skills/verify-skill-studio/scripts/check_pi_served_skill.py",
+                    "--check", recording], check=True)
+    local = Path(home) / ".pi/agent/skills/served-check"
+    local.mkdir(parents=True)
+    (local / "SKILL.md").write_text("---\nname: served-check\ndescription: Local control.\n---\n")
+    sessions = Path(home) / ".pi/agent/sessions/control"
+    sessions.mkdir(parents=True)
+    now = datetime.now(timezone.utc).isoformat()
+    session = sessions / "recording.jsonl"
+    records = [json.loads(line) for line in recording.read_text().splitlines()]
+    session.write_text("".join(json.dumps({**row, "timestamp": now}) + "\n" for row in records))
+
+    def local_uses():
+        result = subprocess.check_output([sys.argv[1], "usage", "--harness", "pi", "--home", home, "--json"],
+                                         env={"HOME": home, "PATH": os.defpath, "SKILL_STUDIO_TELEMETRY": "0"})
+        return [(row["skill"], row["recent_uses"]) for row in json.loads(result)["data"]["rows"]]
+
+    assert local_uses() == [("served-check", 0)]
+    with session.open("a") as out:
+        call = {"type": "toolCall", "name": "read", "arguments": {"path": str(local / "SKILL.md")}}
+        print(json.dumps({"type": "message", "timestamp": now, "message": {"role": "assistant", "content": [call]}}),
+              file=out)
+    assert local_uses() == [("served-check", 1)]
