@@ -45,6 +45,7 @@ function parseJson(text: string): JsonValue | undefined {
  * it responded at all (any status, not just 2xx), or a synthetic `{ error }`
  * body when the request to skills.sh itself couldn't be made. */
 interface ProxyResult {
+  headers?: Record<string, string>;
   status: number;
   body: JsonValue;
 }
@@ -141,7 +142,12 @@ export async function proxyGet(
     if (upstreamFailure) {
       reportServerError?.(new Error(`skills.sh answered ${response.status}`), { kind: "upstream" });
     }
-    return { status: response.status, body };
+    const retryAfter = response.status === 429 ? response.headers.get("Retry-After") : null;
+    return {
+      status: response.status,
+      body,
+      headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+    };
   } catch (error) {
     reportServerError?.(error, { kind: "upstream" });
     return {
@@ -149,9 +155,7 @@ export async function proxyGet(
       body: {
         error: controller.signal.aborted
           ? "skills.sh request timed out"
-          : error instanceof Error
-            ? error.message
-            : "Failed to reach skills.sh",
+          : "Failed to reach skills.sh",
       },
     };
   } finally {
@@ -544,25 +548,25 @@ export function createSkillsProxyApp({
   });
 
   app.get("/api/v1/skills", async (c) => {
-    const { status, body } = await proxyGet(
+    const { status, body, headers } = await proxyGet(
       apiKey,
       "/skills",
       normalizedSearch(c.req.path, c.req.url),
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status });
+    return Response.json(body, { status, headers });
   });
 
   app.get("/api/v1/skills/search", async (c) => {
-    const { status, body } = await proxyGet(
+    const { status, body, headers } = await proxyGet(
       apiKey,
       "/skills/search",
       normalizedSearch(c.req.path, c.req.url),
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status });
+    return Response.json(body, { status, headers });
   });
 
   app.get("/api/v1/skills/:owner/:repo/:slug", async (c) => {
@@ -571,7 +575,7 @@ export function createSkillsProxyApp({
     if (hasMalformedSkillDetailEncoding(c.req.url) || !segments.every(decodesToSafePathSegment)) {
       return c.json({ error: "Invalid skill detail path" }, 400);
     }
-    const { status, body } = await proxyGet(
+    const { status, body, headers } = await proxyGet(
       apiKey,
       `/skills/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`,
       // The detail route forwards no query params to skills.sh; `contents`
@@ -580,7 +584,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status });
+    return Response.json(body, { status, headers });
   });
 
   app.get("/api/v1/*", (c) => c.json({ error: "Invalid skill detail path" }, 400));

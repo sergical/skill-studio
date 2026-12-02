@@ -38,7 +38,11 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   const body = JSON.stringify({ skills: [] });
   return new Response(body, {
     status: upstreamStatus,
-    headers: { "content-type": "application/json", "content-length": String(body.length) },
+    headers: {
+      "content-type": "application/json",
+      "content-length": String(body.length),
+      "Retry-After": "120",
+    },
   });
 }
 
@@ -138,6 +142,7 @@ describe("Worker tracing", () => {
     const { payload, response } = await callWorker();
 
     expect(response.status).toBe(status);
+    expect(response.headers.get("Retry-After")).toBe(status === 429 ? "120" : null);
     expect(payload).toContain(`skills.sh answered ${status}`);
     expect(payload).not.toContain(API_KEY);
   });

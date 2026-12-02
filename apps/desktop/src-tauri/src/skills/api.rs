@@ -180,15 +180,62 @@ pub fn pick_skill_md(files: &[SkillFileEntry]) -> Option<String> {
         .map(|f| f.contents.clone())
 }
 
-/// Maps a non-success response status to this module's error strings: 401 is
-/// called out specifically since it means the configured key itself is bad,
-/// everything else just reports the status code.
-fn status_error(status: reqwest::StatusCode) -> String {
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        "skills.sh API key is invalid or expired".to_string()
+/// Status failures share one path across search, lists and detail lookups.
+async fn status_error(access: &SkillsShAccess, mut response: reqwest::Response) -> DetailsFailure {
+    let status = response.status();
+    let through_proxy = matches!(access, SkillsShAccess::Server { .. });
+    let rate_limit_wait = (status == reqwest::StatusCode::TOO_MANY_REQUESTS).then(|| {
+        let fallback = if through_proxy {
+            Duration::from_secs(60)
+        } else {
+            DEFAULT_RATE_LIMIT_WAIT
+        };
+        rate_limit_wait_or(response.headers(), fallback)
+    });
+    let message = if status == reqwest::StatusCode::UNAUTHORIZED {
+        if through_proxy {
+            "The Skill Studio catalog could not authenticate with skills.sh. Try again later."
+                .into()
+        } else {
+            "skills.sh API key is invalid or expired".into()
+        }
     } else {
-        format!("Skills API returned status: {status}")
+        let reason = if through_proxy {
+            proxy_error_text(&mut response).await
+        } else {
+            None
+        };
+        let mut message = reason.unwrap_or_else(|| format!("Skills API returned status: {status}"));
+        if let Some(wait) = rate_limit_wait {
+            if !message.ends_with(['.', '!', '?']) {
+                message.push('.');
+            }
+            message.push_str(&format!(" Try again in {} seconds.", wait.as_secs()));
+        }
+        message
+    };
+    DetailsFailure {
+        message,
+        rate_limit_wait,
     }
+}
+
+async fn proxy_error_text(response: &mut reqwest::Response) -> Option<String> {
+    // Some upstream errors are HTML pages; keep the UI to one short JSON reason.
+    const MAX_BYTES: usize = 4096;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > MAX_BYTES - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let message = body.get("error")?.as_str()?.trim();
+    if message.is_empty() || message.chars().any(char::is_control) {
+        return None;
+    }
+    Some(message.chars().take(240).collect())
 }
 
 /// Matches the background install-count lookup's eight-second deadline.
@@ -225,7 +272,7 @@ fn body_error(what: &str, e: &reqwest::Error) -> String {
     if e.is_timeout() {
         REQUEST_TIMED_OUT.to_string()
     } else {
-        format!("Failed to parse {what}: {e}")
+        format!("Could not read {what}. Try again.")
     }
 }
 
@@ -240,7 +287,9 @@ fn connection_error(access: &SkillsShAccess, e: &reqwest::Error) -> String {
     }
     match access {
         SkillsShAccess::Server { .. } => server_unreachable_message(access.server_root()),
-        SkillsShAccess::Direct { .. } => format!("Failed to reach skills.sh: {e}"),
+        SkillsShAccess::Direct { .. } => {
+            "Could not reach skills.sh. Check your network connection.".into()
+        }
     }
 }
 
@@ -304,7 +353,7 @@ pub async fn search_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(response.status()));
+        return Err(status_error(access, response).await.message);
     }
 
     let data: SkillsSearchResponse = response
@@ -346,7 +395,7 @@ pub async fn get_popular_skills(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        return Err(status_error(response.status()));
+        return Err(status_error(access, response).await.message);
     }
 
     let data: SkillsListResponse = response
@@ -453,6 +502,10 @@ impl From<String> for DetailsFailure {
 /// `X-RateLimit-Reset` (epoch seconds) when `X-RateLimit-Remaining` is 0,
 /// else 15 minutes.
 pub fn rate_limit_wait(headers: &reqwest::header::HeaderMap) -> Duration {
+    rate_limit_wait_or(headers, DEFAULT_RATE_LIMIT_WAIT)
+}
+
+fn rate_limit_wait_or(headers: &reqwest::header::HeaderMap, fallback: Duration) -> Duration {
     let number =
         |name: &str| -> Option<u64> { headers.get(name)?.to_str().ok()?.trim().parse().ok() };
     if let Some(seconds) = number("retry-after") {
@@ -466,7 +519,7 @@ pub fn rate_limit_wait(headers: &reqwest::header::HeaderMap) -> Duration {
             return Duration::from_secs(reset.saturating_sub(now));
         }
     }
-    DEFAULT_RATE_LIMIT_WAIT
+    fallback
 }
 
 const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_mins(15);
@@ -488,12 +541,7 @@ async fn send_skill_details(
         .map_err(|e| connection_error(access, &e))?;
 
     if !response.status().is_success() {
-        let rate_limit_wait = (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS)
-            .then(|| rate_limit_wait(response.headers()));
-        return Err(DetailsFailure {
-            message: status_error(response.status()),
-            rate_limit_wait,
-        });
+        return Err(status_error(access, response).await);
     }
 
     let data: SkillDetailsResponse = response
@@ -578,27 +626,37 @@ mod tests {
         assert_eq!(response.skills[0].top_source.as_deref(), Some("obra/tdd"));
     }
 
-    /// Flow: a search where the proxy refuses the query (an empty `q` gets a
-    /// 400) or fails (500, 401).
-    /// Expectation: an error naming the status, never an empty result list.
-    /// A failure here means the store shows "no results" for a broken search.
+    /// A failed search shows the proxy’s reason, who owns the credential, or when to retry.
     #[tokio::test]
     async fn search_skills_returns_an_error_not_an_empty_list_for_an_http_error() {
-        for (status_line, expected) in [
+        for (status_line, body, expected) in [
             (
                 "400 Bad Request",
-                "Skills API returned status: 400 Bad Request",
+                r#"{"error":"Enter a search term"}"#,
+                "Enter a search term",
             ),
             (
-                "500 Internal Server Error",
-                "Skills API returned status: 500 Internal Server Error",
+                "503 Service Unavailable",
+                r#"{"error":"Skill browsing is temporarily paused"}"#,
+                "Skill browsing is temporarily paused",
             ),
             (
                 "401 Unauthorized",
-                "skills.sh API key is invalid or expired",
+                r#"{"error":"Invalid API key"}"#,
+                "The Skill Studio catalog could not authenticate with skills.sh. Try again later.",
+            ),
+            (
+                "429 Too Many Requests\r\nRetry-After: 12",
+                r#"{"error":"Too many requests"}"#,
+                "Too many requests. Try again in 12 seconds.",
+            ),
+            (
+                "429 Too Many Requests",
+                r#"{"error":"Too many requests"}"#,
+                "Too many requests. Try again in 60 seconds.",
             ),
         ] {
-            let (access, _request) = fake_skills_server(status_line, r#"{"error":"nope"}"#).await;
+            let (access, _request) = fake_skills_server(status_line, body).await;
             let err = search_skills(&access, "", None).await.unwrap_err();
             assert_eq!(err, expected);
         }
