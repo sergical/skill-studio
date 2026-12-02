@@ -190,7 +190,7 @@ pub(crate) fn normalize_path(path: &str) -> String {
 }
 
 /// Whether a wildcard path covers a locked skill, including legacy lock rows without a path.
-pub(crate) fn wildcard_covers_path(wildcard: Option<&str>, resolved: Option<&str>) -> bool {
+fn wildcard_covers_path(wildcard: Option<&str>, resolved: Option<&str>) -> bool {
     let (Some(wildcard), Some(resolved)) = (
         wildcard.filter(|p| !p.is_empty()),
         resolved.filter(|p| !p.is_empty()),
@@ -199,6 +199,53 @@ pub(crate) fn wildcard_covers_path(wildcard: Option<&str>, resolved: Option<&str
     };
     let path = normalize_path(wildcard);
     path == "." || resolved == path || resolved.starts_with(&format!("{path}/"))
+}
+
+/// Match the owning tool's source, selected folder and exclusions for a wildcard.
+pub(crate) fn wildcard_selects(
+    source: &str,
+    path: Option<&str>,
+    excluded: bool,
+    locked_source: &str,
+    locked_path: Option<&str>,
+) -> bool {
+    !excluded && sources_match(source, locked_source) && wildcard_covers_path(path, locked_path)
+}
+
+impl ManifestSkill {
+    fn selects(&self, name: &str, source: &str, path: Option<&str>) -> bool {
+        self.name == "*"
+            && wildcard_selects(
+                &self.source,
+                self.path.as_deref(),
+                self.exclude.iter().any(|item| item == name),
+                source,
+                path,
+            )
+    }
+}
+
+/// Check what a new install would do, even if remove already deleted the original lock row.
+pub fn verify_detached(
+    fs: &dyn ScopeFs,
+    agents_dir: &Path,
+    name: &str,
+    source: &str,
+    path: &str,
+) -> Result<(), CoreError> {
+    let manifest =
+        read_toml::<AgentsManifest>(fs, &agents_dir.join("agents.toml"))?.unwrap_or_default();
+    let lock = read_toml::<AgentsLock>(fs, &agents_dir.join("agents.lock"))?.unwrap_or_default();
+    if lock.skills.contains_key(name)
+        || manifest
+            .skills
+            .iter()
+            .any(|row| row.name == name || row.selects(name, source, Some(path)))
+    {
+        return Err(CoreError::new(ErrorCode::InvalidRequest,
+            format!("dotagents still manages {name}. Check its named entry and wildcard exclusions in agents.toml before retrying Fork.")));
+    }
+    Ok(())
 }
 
 /// True for a `path:` source, the one `dotagents sync` gives an undeclared
@@ -288,8 +335,7 @@ pub fn read_dotagents_ledger(
                 .filter(|row| sources_match(&row.source, &locked.source));
             let first = same_source.next();
             let supplies = |row: &ManifestSkill| {
-                !row.exclude.contains(&name)
-                    && wildcard_covers_path(row.path.as_deref(), locked.resolved_path.as_deref())
+                row.selects(&name, &locked.source, locked.resolved_path.as_deref())
             };
             let first_supplier = first.filter(|row| supplies(row));
             let later_supplier = same_source.find(|row| supplies(row));
@@ -425,7 +471,7 @@ path = "skills/find-bugs"
     }
 
     #[test]
-    fn wildcard_entry_has_no_manifest_row() {
+    fn a_lock_entry_without_a_manifest_has_no_declaration() {
         let fs = FixtureBuilder::new()
             .dir("/home/.agents")
             .file(
@@ -437,14 +483,14 @@ resolved_path = "skills/some-wildcard-skill"
 resolved_commit = "3333333333333333333333333333333333cccc"
 "#,
             )
-            // No agents.toml at all - the wildcard case.
+            // The lock can survive a deleted manifest.
             .build_fs();
         let skills = read_dotagents_ledger(&fs, Path::new("/home/.agents")).unwrap();
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].declared_ref, None);
         assert!(
             !skills[0].has_manifest_row,
-            "no agents.toml row, so the skill is owned by a wildcard entry (WildcardDotagents)"
+            "the missing manifest has no named declaration"
         );
     }
 }

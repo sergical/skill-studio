@@ -291,9 +291,10 @@ user meant to edit. "Fork" (`src-tauri/src/skills/skill_fork.rs`) detaches a
 skill from its owning ledger so edits stick: it snapshots the current folder,
 removes the skill from its ledger (`npx @sentry/dotagents remove` or
 `npx skills remove`), restores the folder if the removal deleted it, and
-records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row, dotagents puts the skill in the wildcard's
-exclude list when it removes it. Un-fork adds a named declaration with the
-same source and pin. The wildcard continues to supply the other skills.
+records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row,
+dotagents adds the skill to its exclusions. Fork checks the manifest and lock
+before it reports success. Un-fork adds a named declaration with the saved
+source and pin. Later changes to the wildcard's pin affect its other skills.
 
 "Pull upstream" never merges automatically: it compares the skill's
 last-synced snapshot (`base`), its current on-disk copy (`mine`), and a
@@ -330,7 +331,9 @@ Global Universal deployment. They do not move Project deployments or Per harness
 copies.
 
 Skill Studio can change deployments owned by skills.sh, dotagents, Copy, or a fork.
-A wildcard-dotagents deployment can be forked. Other direct writes to it and all direct writes to plugin, in-repo, manual and ambiguous deployments are refused.
+A wildcard-dotagents deployment can be forked. Other direct writes to it
+and all direct writes to plugin, in-repo, manual and ambiguous deployments
+are refused.
 Lifecycle commands reject read-only deployments. They do not guess an owner or
 delete a path found during discovery. Source reads, update checks, plugin-cache
 enumeration, and GitHub fetches do not write to those sources. Managed updates and

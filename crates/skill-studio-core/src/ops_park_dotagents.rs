@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::dotagents_ledger::{normalize_path, sources_match, wildcard_covers_path};
+use crate::dotagents_ledger::{normalize_path, sources_match, wildcard_selects};
 use crate::dto::DeploymentDto;
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{LifecycleOwnerKind, RootScope, SkillName};
@@ -434,16 +434,16 @@ fn lists_explicitly(doc: &toml_edit::DocumentMut, name: &str) -> bool {
 /// `row` supplies the locked skill `name`. Lock rows without a
 /// `resolved_path` count as supplied until `install` refreshes them.
 fn wildcard_contains(row: &toml_edit::Table, name: &str, locked: &Locked) -> bool {
-    if row_name(row) != Some("*") || excludes(row, name) {
-        return false;
-    }
-    let Some(source) = row_str(row, "source") else {
-        return false;
-    };
-    if !sources_match(source, &locked.source) {
-        return false;
-    }
-    wildcard_covers_path(row_str(row, "path"), locked.resolved_path.as_deref())
+    row_name(row) == Some("*")
+        && row_str(row, "source").is_some_and(|source| {
+            wildcard_selects(
+                source,
+                row_str(row, "path"),
+                excludes(row, name),
+                &locked.source,
+                locked.resolved_path.as_deref(),
+            )
+        })
 }
 
 /// A wildcard entry's `path` as dotagents compares it; no path equals `.`.

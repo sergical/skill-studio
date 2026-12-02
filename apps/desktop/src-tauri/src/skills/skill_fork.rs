@@ -47,7 +47,7 @@ use skill_studio_core::lock_file;
 /// builders) - `ops::update`'s own dotagents argv now lives in
 /// `ops_update::update_cli_args_and_cwd` instead.
 pub trait LedgerTool {
-    fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String>;
+    fn remove(&self, tool: OriginTool, name: &str, agents_dir: &Path) -> Result<(), String>;
     fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String>;
 }
 
@@ -206,7 +206,7 @@ fn run_npx_with_spawner(
 }
 
 impl LedgerTool for RealLedgerTool {
-    fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String> {
+    fn remove(&self, tool: OriginTool, name: &str, _agents_dir: &Path) -> Result<(), String> {
         let args = match tool {
             OriginTool::Dotagents => dotagents_remove_args(name, InstallScope::Global),
             // Fork only ever applies to a global-scope skill (see
@@ -612,7 +612,7 @@ fn resolve_fork_origin(
     if let Some(entry) = dotagents_skills.into_iter().find(|s| s.name == name) {
         if !entry.can_detach {
             return Err(format!(
-                "`{name}` cannot be detached from `{}` with dotagents remove. Fork needs a named entry or a wildcard the owner can exclude it from.",
+                "`{name}` cannot be detached from `{}`. Check which entries in agents.toml supply this name. Fork needs one named entry or one wildcard that dotagents remove can exclude it from.",
                 entry.source
             ));
         }
@@ -1124,7 +1124,27 @@ fn fork_skill_with_storage(
         quarantine_dir: None,
         ..rollback_paths
     };
-    if let Err(error) = ledger.remove(origin.tool, name) {
+    let detached = ledger
+        .remove(origin.tool, name, &agents_dir)
+        .and_then(|()| {
+            if matches!(origin.tool, OriginTool::Dotagents) {
+                dotagents_ledger::verify_detached(
+                    &skill_studio_host::RealFs::new(),
+                    &agents_dir,
+                    name,
+                    &record.origin_source,
+                    &record.path,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+    if let Err(mut error) = detached {
+        if !skill_dir.exists() {
+            if let Err(restore) = copy_dir_all(&recovery_dir, &skill_dir) {
+                error.push_str(&format!(" Could not restore the live folder: {restore}."));
+            }
+        }
         return Err(rollback_fork_before_detach(
             storage,
             guard,
@@ -1751,12 +1771,28 @@ mod tests {
     }
 
     impl LedgerTool for FakeLedger {
-        fn remove(&self, tool: OriginTool, name: &str) -> Result<(), String> {
+        fn remove(&self, tool: OriginTool, name: &str, agents_dir: &Path) -> Result<(), String> {
             self.remove_calls
                 .lock()
                 .unwrap()
                 .push((tool, name.to_string()));
-            self.remove_result.lock().unwrap().take().unwrap_or(Ok(()))
+            self.remove_result
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or(Ok(()))?;
+            if matches!(tool, OriginTool::Dotagents) {
+                fs::write(agents_dir.join("agents.lock"), "").unwrap();
+                let path = agents_dir.join("agents.toml");
+                let text = fs::read_to_string(&path).unwrap();
+                if text.contains("name = \"*\"") {
+                    fs::write(path, format!("{text}exclude = [\"{name}\"]\n")).unwrap();
+                } else {
+                    fs::write(path, "").unwrap();
+                }
+                fs::remove_dir_all(agents_dir.join("skills").join(name)).unwrap();
+            }
+            Ok(())
         }
         fn reinstall(&self, rec: &ForkRecord, name: &str) -> Result<(), String> {
             self.reinstall_calls
@@ -2384,7 +2420,7 @@ mod tests {
         write_file(&copy.join("SKILL.md"), "independent Codex edit");
         struct RemovingBoth(Vec<PathBuf>);
         impl LedgerTool for RemovingBoth {
-            fn remove(&self, _: OriginTool, _: &str) -> Result<(), String> {
+            fn remove(&self, _: OriginTool, _: &str, _: &Path) -> Result<(), String> {
                 for path in &self.0 {
                     fs::remove_dir_all(path).unwrap();
                 }
@@ -2423,28 +2459,29 @@ mod tests {
     }
 
     #[test]
-    fn fork_restores_the_folder_when_removal_deleted_it() {
+    fn fork_keeps_edits_and_withdraws_the_record_if_dotagents_leaves_a_wildcard_active() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("data");
-        seed_dotagents_ledger(
-            &home,
-            "find-bugs",
-            "getsentry/find-bugs",
-            "skills/find-bugs",
-            &"a".repeat(40),
-        );
+        seed_dotagents_lock_without_manifest(&home, "find-bugs", "getsentry/find-bugs");
+        write_file(&home.join(".agents/agents.toml"),
+            "[[skills]]\nname = \"*\"\nsource = \"getsentry/find-bugs\"\nexclude = [\n  \"other\",\n]\n");
         let skill_md = home.join(".agents/skills/find-bugs/SKILL.md");
         write_file(&skill_md, "original body");
 
-        // A ledger tool whose `remove` actually deletes the directory, like
-        // a real `dotagents remove` / `npx skills remove` would.
+        // dotagents can remove the lock row and folder while leaving a multiline exclusion unchanged.
         struct DeletingLedger {
             skill_dir: PathBuf,
         }
         impl LedgerTool for DeletingLedger {
-            fn remove(&self, _tool: OriginTool, _name: &str) -> Result<(), String> {
+            fn remove(
+                &self,
+                _tool: OriginTool,
+                _name: &str,
+                agents_dir: &Path,
+            ) -> Result<(), String> {
                 fs::remove_dir_all(&self.skill_dir).unwrap();
+                fs::write(agents_dir.join("agents.lock"), "").unwrap();
                 Ok(())
             }
             fn reinstall(&self, _rec: &ForkRecord, _name: &str) -> Result<(), String> {
@@ -2458,7 +2495,7 @@ mod tests {
         let fetch = FakeFetch {
             files: vec![("SKILL.md", "upstream body")],
         };
-        fork_skill_with(
+        let error = fork_skill_with(
             &test_guard(&home),
             &home,
             &app_data,
@@ -2468,8 +2505,9 @@ mod tests {
             &fetch,
             &NeverCalledLookup,
         )
-        .unwrap();
-        // Restored from the live-tree recovery copy, not the upstream base.
+        .unwrap_err();
+        assert!(error.contains("dotagents still manages find-bugs"));
+        assert!(read_fork_registry(&home).unwrap().forks.is_empty());
         assert_eq!(fs::read_to_string(&skill_md).unwrap(), "original body");
     }
 
