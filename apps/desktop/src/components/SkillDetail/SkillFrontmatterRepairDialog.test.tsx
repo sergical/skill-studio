@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 
 import { useState } from "react";
-import { disposeHighlighter, preloadHighlighter } from "@pierre/diffs";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import type { FrontmatterRepairPreview } from "@skill-studio/lib";
-import { diffTheme } from "../../lib/theme";
-import { useAppStore } from "../../store/appStore";
+import { setupMarkdownDiffTests } from "./markdown-diff-test-setup";
 import { SkillFrontmatterRepairDialog } from "./SkillFrontmatterRepairDialog";
 
 const original =
@@ -46,15 +44,7 @@ function Repair() {
   );
 }
 
-// Applying a repair closes the preview while its renderer can still be loading
-// Markdown. Let those module imports finish while this test file is active.
-beforeAll(() =>
-  preloadHighlighter({
-    langs: ["markdown"],
-    themes: [diffTheme(useAppStore.getState().resolvedTheme)],
-  }),
-);
-afterAll(() => disposeHighlighter());
+setupMarkdownDiffTests();
 
 afterEach(() => {
   cleanup();
