@@ -109,6 +109,15 @@ impl CommandSpan {
         CURRENT.with(Cell::get)
     }
 
+    /// Capture the calling thread's trace for work scheduled on another thread.
+    pub fn bind_current<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let parent = Self::current();
+        move || match parent {
+            Some(span) => span.enter(work),
+            None => work(),
+        }
+    }
+
     /// Runs `f` with `self` as this thread's current span, and puts the
     /// previous span back afterwards, also when `f` panics.
     pub fn enter<T>(self, f: impl FnOnce() -> T) -> T {

@@ -24,6 +24,8 @@ Preconditions: baseline; `url` is the run's `pack-url`.
 - **Second view.** Run `control-skill-studio state`. Both folders exist under `home/.agents/skills`, and the journal has two `install` rows.
 - **Skip installed.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-02`. `bench-skill-00` is `skipped` ("already installed here"), `bench-skill-02` is `done`, 1 `npx` call naming only `bench-skill-02`.
 
+- **Subagents.** Include `agents/reviewer.md` in the served pack before adding it. A whole-pack add reports one subagent to install separately. Run `track`, then `cli -- pack list --remote` and `mcp pack_list '{"remote":true}'`. Both return `subagents_not_installed: ["reviewer"]`. Check that the install created only the skills.
+
 ## Gotchas
 
 - `npx skills@1.8.1` writes no lock row for a loopback git URL (127.0.0.1 or localhost). After an add, `pack list` shows no pack until you run `control-skill-studio track`. A GitHub source does get lock rows.

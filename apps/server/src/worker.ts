@@ -30,6 +30,7 @@ export interface Env {
   RATE_LIMITER: RateLimiter;
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
 }
 
 /** The Workers fetch handler's third argument - its `waitUntil` schedules the
@@ -101,17 +102,19 @@ const handler = {
 /** Without `SENTRY_DSN` the SDK still initializes on every request but has no
  * transport, so it captures locally and sends nothing.
  *
- * Tracing stays off; error reporting remains enabled.
+ * Production samples one request in ten. Staging keeps all traces.
  * SDK v11 streams spans, so `beforeSendTransaction` never runs. `dataCollection`
  * keeps the search text, client IP, cookies, headers and bodies off spans and
- * events at the source, and `beforeSendSpan` drops the two request details it
- * does not cover. `tracePropagationTargets: []` keeps `sentry-trace` and
+ * events at the source. `beforeSendSpan` keeps only the route, release,
+ * environment and status. `tracePropagationTargets: []` keeps `sentry-trace` and
  * `baggage` headers off the outgoing skills.sh requests. */
 function sentryOptionsFor(env: Env): CloudflareOptions {
   return {
     dsn: env.SENTRY_DSN,
     environment: env.SENTRY_ENVIRONMENT || "production",
-    tracesSampleRate: 0,
+    release: env.CF_VERSION_METADATA?.id,
+    initialScope: { tags: { surface: "proxy" } },
+    tracesSampleRate: env.SENTRY_ENVIRONMENT === "staging" ? 1 : 0.1,
     dataCollection: {
       userInfo: false,
       cookies: false,
@@ -130,6 +133,15 @@ function sentryOptionsFor(env: Env): CloudflareOptions {
 const sentryHandler = Sentry.withSentry(sentryOptionsFor, handler);
 
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
-    sentryHandler.fetch(withoutCallerTrace(request), env, ctx),
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (request.headers.get("dnt") === "1" || request.headers.get("sec-gpc") === "1") {
+      return createSkillsProxyApp({
+        apiKey: env.SKILLS_SH_API_KEY,
+        limiter: env.RATE_LIMITER,
+        cache: caches.default,
+        waitUntil: (promise) => ctx.waitUntil(promise),
+      }).fetch(request);
+    }
+    return sentryHandler.fetch(withoutCallerTrace(request), env, ctx);
+  },
 };

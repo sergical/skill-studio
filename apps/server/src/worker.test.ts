@@ -2,7 +2,7 @@
 // Skill Studio - Worker tests
 // Runs the deployed Worker export and records what its Sentry transport posts
 // to the ingest URL, so a test reads exactly what would reach Sentry: request
-// traces stay off, and no caller detail (search text, IP, user agent,
+// traces use fixed route names, and no caller detail (search text, IP, user agent,
 // cookie, timezone, trace headers, body sizes, made-up methods) or the
 // skills.sh key may be in them.
 // ============================================================================
@@ -120,11 +120,12 @@ it("pauses catalog requests until the operator resumes the proxy", async () => {
 });
 
 describe("Worker tracing", () => {
-  it("does not send request spans when tracing is off", async () => {
+  it("sends the request trace using its route template", async () => {
     const { payload } = await callWorker();
 
     expect(payload).toContain("skill_studio.proxy.request.duration");
-    expect(payload).not.toMatch(/"type":"(?:span|transaction|log)"/);
+    expect(payload).toContain('"type":"span"');
+    expect(payload).toContain("GET /api/v1/skills/search");
     for (const detail of [...CALLER_DETAILS, API_KEY]) expect(payload).not.toContain(detail);
   });
 
@@ -141,7 +142,7 @@ describe("Worker tracing", () => {
     }
   });
 
-  it("does not accept caller sampling or baggage when tracing is off", async () => {
+  it("does not accept caller sampling or baggage", async () => {
     const { payload } = await callWorker({
       headers: {
         "sentry-trace": `${CALLER_TRACE_ID}-c0ffee00c0ffee00-1`,
@@ -149,16 +150,21 @@ describe("Worker tracing", () => {
       },
     });
 
-    expect(payload).not.toMatch(/"type":"(?:span|transaction)"/);
+    expect(payload).toContain('"type":"span"');
     expect(payload).not.toContain(CALLER_TRACE_ID);
     expect(payload).not.toContain(SEARCH_TEXT);
   });
 
-  it("does not send spans for a made-up method", async () => {
+  it("hides a made-up method in request spans", async () => {
     const { payload } = await callWorker({ method: CALLER_METHOD, path: "/api/v1/skills" });
 
-    expect(payload).not.toMatch(/"type":"(?:span|transaction)"/);
+    expect(payload).toContain('"type":"span"');
     expect(payload).not.toContain(CALLER_METHOD);
+  });
+
+  it("sends no Sentry envelope when the app opted out", async () => {
+    upstreamStatus = 503;
+    expect((await callWorker({ headers: { dnt: "1" } })).payload).toBe("");
   });
 
   it("adds no sentry-trace or baggage header to the skills.sh request", async () => {
