@@ -4,7 +4,7 @@
 //! Success: `untrusted` first, then the result's own fields, `page` only
 //! when a list was cut, and `partial` and `notes` only when some of the
 //! disk or history could not be read. Error: `untrusted` and
-//! `error: {code, message, fix?}`. `_meta` holds the schema version, the
+//! `error: {code, message, busy?, fix?}`. `_meta` holds the schema version, the
 //! correlation id and the scope's id, kind and home; never the project
 //! list.
 //!
@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::untrusted_paths::{untrusted_paths_with_values, untrusted_schema_paths_of};
-use crate::error::{CoreError, ErrorCode, FixCall};
-use crate::scope::{EffectiveScope, NormalizedScope, ScopeId, ScopeKind};
+use crate::error::{CoreError, ErrorCode, FixCall, LeaseBusy};
+use crate::scope::{EffectiveScope, ScopeId, ScopeKind, ScopePathDisplay};
 use crate::view::{fit_agent_payload, ViewList, ViewRequest};
 
 /// The answer schema this module writes, in `_meta["skill-studio/schema"]`.
@@ -129,6 +129,9 @@ pub struct AgentErrorBody {
     /// What went wrong, for a person. It can quote names and paths.
     #[schemars(extend("x-untrusted" = true))]
     pub message: String,
+    /// Current lease holder, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy: Option<LeaseBusy>,
     /// A call that would work, when Skill Studio knows one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<FixCall>,
@@ -170,7 +173,7 @@ pub fn agent_answer<T: AnswerPayload>(
 
 /// Folds the error's path into its message, shown relative to the home,
 /// since a schema 2 error has no separate path field.
-pub fn fold_error_path(mut error: CoreError, scope: &NormalizedScope) -> CoreError {
+pub fn fold_error_path(mut error: CoreError, scope: &impl ScopePathDisplay) -> CoreError {
     if let Some(path) = error.path.take() {
         error.message = format!("{} ({})", error.message, scope.display_path(&path));
     }
@@ -183,6 +186,7 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail) -> Value {
         error: AgentErrorBody {
             code: error.code,
             message: error.text(),
+            busy: error.busy,
             fix: error.fix.as_deref().cloned(),
         },
     };

@@ -2797,6 +2797,10 @@ export interface BatchFailure {
  */
 export interface ErrorEntry {
   /**
+   * Current lease holder, when known. Its age is a duration in seconds and nanoseconds.
+   */
+  busy?: LeaseBusy | null;
+  /**
    * Stable code.
    */
   code:
@@ -2827,6 +2831,27 @@ export interface ErrorEntry {
    * Third-party text behind the error, such as child process stderr.
    */
   detail?: string | null;
+}
+/**
+ * Who holds a lease a [`ErrorCode::ScopeBusy`] error bounced off.
+ *
+ * A [`LeaseProvider`](crate::ports::LeaseProvider) fills this in when it
+ * finds the lease already held; a caller decides whether to retry or
+ * surface the holder to a person.
+ */
+export interface LeaseBusy {
+  /**
+   * Process id of the current holder.
+   */
+  pid: number;
+  age: Duration;
+}
+/**
+ * How long the holder has held the lease so far.
+ */
+export interface Duration {
+  secs: number;
+  nanos: number;
 }
 /**
  * Results of turning a batch of parked skills on.

@@ -47,7 +47,7 @@ pub fn print_json<T: Serialize + Outcome>(
     }
 }
 
-fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
+pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
     for error in &envelope.errors {
         let path = error
             .path
