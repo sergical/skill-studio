@@ -1454,6 +1454,9 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
                 skill_studio_core::identity::RootScope::Project(p) => p.0.display().to_string(),
             };
             let mut flags = Vec::new();
+            if skill.forked {
+                flags.push("fork");
+            }
             if skill.edited == Some(true) {
                 flags.push("edited");
             }

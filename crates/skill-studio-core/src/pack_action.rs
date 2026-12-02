@@ -364,7 +364,7 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
             match pull.event_id {
                 Some(event_id) => PackStepState::Done { event_id },
                 None => PackStepState::Skipped {
-                    reason: "The fork already has the latest upstream".into(),
+                    reason: "the fork already has the latest upstream".into(),
                 },
             }
         }

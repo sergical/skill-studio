@@ -177,11 +177,13 @@ fn install_command(
     }
     let names: BTreeSet<&str> = entries
         .iter()
+        .filter(|entry| !entry.forked)
         .map(|e| e.plugin_name.as_deref().unwrap_or(&e.name))
         .collect();
-    if names
-        .iter()
-        .any(|name| name.is_empty() || name.starts_with('-'))
+    if names.is_empty()
+        || names
+            .iter()
+            .any(|name| name.is_empty() || name.starts_with('-'))
     {
         return None;
     }

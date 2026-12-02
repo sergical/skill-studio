@@ -481,6 +481,16 @@ esac
                 .success());
         }
         if flow == "Update a pack with a local fork" {
+            let shown = f.raw_with_env(
+                &["pack", "show", source],
+                "pack_show",
+                "pack_show",
+                &json!({"source":source}),
+                &env,
+            );
+            let pack = &shown["data"]["packs"][0];
+            assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
+            assert!(pack["install_command"].is_null(), "{shown}");
             let args = ["pack", "update", source];
             let request = json!({"source":source});
             let plan = f.raw_with_env(
