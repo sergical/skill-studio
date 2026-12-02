@@ -15,7 +15,13 @@ import {
 import { installMockTauri } from "../../../apps/desktop/src/dev/harness/mock-tauri.ts";
 import { setMockPackCatalog } from "../../../apps/desktop/src/dev/harness/mock-packs.ts";
 import { buildLaunchSnapshot } from "./launch-fixture.ts";
-import { buildTeamSnapshot, EDITED_TEAM_SKILL, teamUpstreamOnly } from "./team-fixture.ts";
+import {
+  buildTeamSnapshot,
+  EDITED_TEAM_SKILL,
+  TEAM_PACK,
+  TEAM_SKILLS,
+  teamUpstreamOnly,
+} from "./team-fixture.ts";
 
 type Scene =
   | "map"
@@ -78,6 +84,9 @@ const control = installMockTauri(
     : fixture === "launch"
       ? buildLaunchSnapshot()
       : buildHarnessSnapshot(),
+  fixture === "team-first" || teamLater
+    ? { githubSkills: new Map([[TEAM_PACK, new Map(TEAM_SKILLS)]]) }
+    : {},
 );
 
 // The dev fixture names its sessions "Session 1". A video shows prompts a person would type.

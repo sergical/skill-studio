@@ -35,6 +35,7 @@ import {
 } from "./launch-engine";
 import type { Cue, Grid, Lift } from "./launch-engine";
 import { color, sans } from "./launch-theme";
+import { TEAM_INSTALL_CLICKS, TeamInstallScene } from "./TeamInstallScene";
 import type { ChatMessage } from "./team-pieces";
 import {
   ChatThread,
@@ -60,7 +61,7 @@ const QUESTIONS: ChatMessage[] = [
     who: "Maya",
     role: "Marketing",
     text: "can you send me brand-voice again? 🙏",
-    answer: "Packs → Add pack",
+    answer: "Packs → Add from a repo",
   },
   {
     at: beatAt(G, -13),
@@ -101,7 +102,7 @@ function ColdOpen() {
         end={G.drop - 10}
         cues={[
           { at: -40, line: "Your team wants your *skills.*" },
-          { at: beatAt(G, -4), line: "There's a better way than a !zip! file." },
+          { at: beatAt(G, -5), line: "Skip the !zip! file." },
         ]}
       />
     </AbsoluteFill>
@@ -171,16 +172,16 @@ function RepoScene() {
           gap: 22,
         }}
       >
-        <Kinetic line="That repo *is* the pack." at={b(7)} size={58} />
+        <Kinetic line="That repo *is* the pack." at={b(1)} size={58} />
         <Kinetic
           line="Private is fine."
-          at={b(8)}
+          at={b(2)}
           size={38}
           style={{ fontWeight: 500, color: color.muted }}
         />
         <Kinetic
-          line="Each person uses their own GitHub sign-in."
-          at={b(9)}
+          line="Use your own GitHub sign-in."
+          at={b(3)}
           size={38}
           style={{ fontWeight: 500, color: color.muted }}
         />
@@ -207,7 +208,7 @@ function SendScene() {
             who: "You",
             mine: true,
             text: null,
-            typed: { text: "Skill Studio → Packs → paste acme/team-skills", at: b(1) + 6 },
+            typed: { text: "Our pack: acme/team-skills", at: b(1) + 6 },
           },
           { at: b(5), who: "Maya", role: "Marketing", text: "that's it?? 🙌" },
         ]}
@@ -218,73 +219,6 @@ function SendScene() {
 }
 
 const ADD_START = B(7) - HALF;
-function AddScene() {
-  const b = local(7, ADD_START);
-  const input = center(rectOf("team-packs-before", "Pack source"));
-  const addPack = center(rectOf("team-packs-typed", "Add pack"));
-  const addEight = center(rectOf("team-add-plan", "Add 8 skills"));
-  const dur = B(13) + HALF - ADD_START;
-  return (
-    <AbsoluteFill>
-      <AppStage
-        dur={dur}
-        enter={-240}
-        stills={[
-          { at: 0, shot: "team-packs-before" },
-          { at: b(4), shot: "team-packs-typed" },
-          { at: b(6) + 4, shot: "team-add-plan" },
-          { at: b(12) + 3, shot: "team-add-done" },
-          { at: b(16), shot: "team-packs-after" },
-          { at: b(19), shot: "team-skills-after" },
-        ]}
-        cams={[
-          { at: 0, x: 720, y: 450, zoom: 1 },
-          { at: b(1), x: 520, y: 160, zoom: 1.85 },
-          { at: b(6) + 4, x: 720, y: 440, zoom: 1.55 },
-          { at: b(16) - 6, x: 833, y: 183, zoom: 1.2 },
-          { at: b(19) - 6, x: 640, y: 360, zoom: 1.3 },
-        ]}
-        lifts={[
-          {
-            shot: "team-packs-after",
-            rect: rectOf("team-packs-after", "acme/team-skills"),
-            at: b(17),
-            out: b(19) - 8,
-            scale: 1.3,
-            to: { x: 960, y: 560 },
-            tone: color.good,
-            pad: 2,
-          },
-        ]}
-        overlay={(toScreen) => (
-          <Cursor
-            toScreen={toScreen}
-            show={b(1)}
-            hide={b(13)}
-            clicks={[b(3), b(6), b(12)]}
-            stops={[
-              { at: b(1), x: 700, y: 300 },
-              { at: b(3), x: input.x, y: input.y },
-              { at: b(6), x: addPack.x, y: addPack.y },
-              { at: b(11), x: 860, y: 520 },
-              { at: b(12), x: addEight.x, y: addEight.y },
-            ]}
-          />
-        )}
-      />
-      <Headline
-        end={dur - HALF}
-        cues={[
-          { at: 10, line: "*3.* They open Packs and paste it." },
-          { at: b(7), line: "Skill Studio shows the *plan* first." },
-          { at: b(13), line: "+8+ skills, installed. _No_ _folders._" },
-          { at: b(19), line: "The team's skills, next to their own." },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-}
-
 const PUSH_START = B(13) - HALF;
 function PushScene() {
   const b = local(13, PUSH_START);
@@ -344,7 +278,7 @@ function UpdateScene() {
           UPDATE_ROW,
           {
             shot: "later-update-plan",
-            rect: rectOf("later-update-plan", "plan-first-step"),
+            rect: rectOf("later-update-plan", "skipped-step"),
             at: b(9),
             out: b(14),
             scale: 1.7,
@@ -374,10 +308,10 @@ function UpdateScene() {
       <Headline
         end={dur - HALF}
         cues={[
-          { at: 10, line: "Later, they click *Check* *upstream.*" },
-          { at: b(4), line: "*2* behind, *1* new. One click." },
-          { at: b(8) + 4, line: "Jo's edited skill is +skipped.+ _Her_ _edits_ _stay._" },
-          { at: b(18), line: "New skills arrive as *Add* *1* *new.*" },
+          { at: 10, line: "*Check* *upstream.*" },
+          { at: b(4.5), line: "*2* behind. *1* new." },
+          { at: b(10), line: "Edited skills are +skipped.+" },
+          { at: b(18), line: "Add the new skill." },
         ]}
       />
     </AbsoluteFill>
@@ -417,12 +351,12 @@ export function PackAuthorVideo() {
     })),
     { at: SEND_START + local(5, SEND_START)(1), sfx: "pop", volume: 0.3 },
     { at: SEND_START + local(5, SEND_START)(5), sfx: "pop", volume: 0.3 },
-    ...[3, 6, 12].map((n) => ({
+    ...Object.values(TEAM_INSTALL_CLICKS).map((n) => ({
       at: ADD_START + local(7, ADD_START)(n),
       sfx: "click" as const,
       volume: 0.75,
     })),
-    { at: ADD_START + local(7, ADD_START)(13), sfx: "chime", volume: 0.45 },
+    { at: ADD_START + local(7, ADD_START)(20) + 5, sfx: "chime", volume: 0.45 },
     ...[1, 3, 5].map((n) => ({
       at: PUSH_START + local(13, PUSH_START)(n),
       sfx: "tick" as const,
@@ -459,7 +393,7 @@ export function PackAuthorVideo() {
         <SendScene />
       </Scene>
       <Scene id="add" from={B(7)} to={B(13)}>
-        <AddScene />
+        <TeamInstallScene beat={local(7, ADD_START)} duration={B(13) + HALF - ADD_START} />
       </Scene>
       <Scene id="push" from={B(13)} to={B(15)}>
         <PushScene />
@@ -475,14 +409,14 @@ export function PackAuthorVideo() {
           title="Before you send the link"
           at={[c(1), c(2.5), c(4)]}
           items={[
-            "Each coworker installs Skill Studio (free, macOS 13+).",
-            "Node.js 18 or later. Skill Studio runs npx skills.",
-            "Read access to the repo, with their own GitHub sign-in.",
+            "Skill Studio on macOS 13+.",
+            "Node.js 18+ and npx.",
+            "GitHub access to the repo.",
           ]}
         />
       </Scene>
       <Scene id="end" from={END_START + HALF} to={PACK_AUTHOR_FRAMES} outEdge="none">
-        <EndCard line="Packs → acme/team-skills → Add" lineAt={40} hit={120} />
+        <EndCard line="Packs → Add from a repo" lineAt={40} hit={120} />
       </Scene>
       <Soundtrack
         music="author-music.mp3"

@@ -6,7 +6,7 @@
 // one beat = 30 frames, one bar = 120 frames.
 //   bars -6..0  title, what a skill is, one card per team in two rows
 //   bars 0-2    "No more": zip files, wrong folders, old versions
-//   bars 2-9    three clicks in Skill Studio
+//   bars 2-9    install and trust the team repository
 //   bars 9-11   ask your assistant to use one
 //   bars 11-15  updates arrive; your own edits stay
 //   bars 15-17  what to ask for the first time
@@ -34,6 +34,7 @@ import {
 } from "./launch-engine";
 import type { Cue, Grid, Lift } from "./launch-engine";
 import { color, sans } from "./launch-theme";
+import { TEAM_INSTALL_CLICKS, TeamInstallScene } from "./TeamInstallScene";
 import { ChatThread, Checklist, Drift, EndCard, RoleCard, TitleCard } from "./team-pieces";
 
 export const TEAM_PACK_FRAMES = 3200;
@@ -172,83 +173,6 @@ function NoMoreScene() {
 }
 
 const STEPS_START = B(2) - HALF;
-function StepsScene({ pack }: { pack: string }) {
-  const b = local(2, STEPS_START);
-  const packsNav = center(rectOf("team-packs-before", "Packs"));
-  const input = center(rectOf("team-packs-before", "Pack source"));
-  const addPack = center(rectOf("team-packs-typed", "Add pack"));
-  const addEight = center(rectOf("team-add-plan", "Add 8 skills"));
-  const dur = B(9) + HALF - STEPS_START;
-  return (
-    <AbsoluteFill>
-      <AppStage
-        dur={dur}
-        enter={-240}
-        stills={[
-          { at: 0, shot: "team-packs-before" },
-          { at: b(9), shot: "team-packs-typed" },
-          { at: b(11) + 4, shot: "team-add-plan" },
-          { at: b(17) + 3, shot: "team-add-done" },
-          { at: b(22), shot: "team-skills-after" },
-        ]}
-        cams={[
-          { at: 0, x: 720, y: 450, zoom: 1 },
-          { at: b(1), x: 420, y: 220, zoom: 1.6 },
-          { at: b(6), x: 520, y: 160, zoom: 1.85 },
-          { at: b(11) + 4, x: 720, y: 440, zoom: 1.55 },
-          { at: b(22) - 6, x: 560, y: 300, zoom: 1.7 },
-        ]}
-        lifts={[
-          {
-            shot: "team-packs-before",
-            rect: rectOf("team-packs-before", "Packs"),
-            at: b(3) + 6,
-            out: b(5) + 10,
-            scale: 1.7,
-            tone: color.accent,
-          },
-          {
-            shot: "team-add-plan",
-            rect: { x: 464, y: 246, w: 512, h: 408 },
-            at: b(13),
-            out: b(16) - 6,
-            scale: 1.2,
-            to: { x: 960, y: 620 },
-            tone: color.accent,
-            pad: 0,
-          },
-        ]}
-        overlay={(toScreen) => (
-          <Cursor
-            toScreen={toScreen}
-            show={b(1)}
-            hide={b(18)}
-            clicks={[b(3), b(8), b(11), b(17)]}
-            stops={[
-              { at: b(1), x: 420, y: 400 },
-              { at: b(3), x: packsNav.x, y: packsNav.y },
-              { at: b(8), x: input.x, y: input.y },
-              { at: b(11), x: addPack.x, y: addPack.y },
-              { at: b(16), x: 860, y: 540 },
-              { at: b(17), x: addEight.x, y: addEight.y },
-            ]}
-          />
-        )}
-      />
-      <Headline
-        end={dur - HALF}
-        cues={[
-          { at: 10, line: "*1.* Open Skill Studio. Click Packs." },
-          { at: b(6), line: `*2.* Paste ${pack}. Click Add pack.` },
-          { at: b(13), line: "*3.* Read the list. Click Add." },
-          { at: b(18), line: "+Done.+ _That's_ _it._" },
-          { at: b(22), line: "Your team's skills are ready." },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-}
-
 const USE_START = B(9) - HALF;
 function UseScene() {
   const b = local(9, USE_START);
@@ -258,17 +182,11 @@ function UseScene() {
         top={330}
         size={44}
         messages={[
-          { at: b(1), who: "You", mine: true, text: "Rewrite this launch email with brand-voice." },
-          { at: b(3), who: "AI assistant", text: "Done, with brand-voice. Plain and warm." },
+          { at: b(1), who: "You", mine: true, text: "Use brand-voice on this email." },
+          { at: b(3), who: "AI assistant", text: "Here’s a warmer draft." },
         ]}
       />
-      <Headline
-        end={b(8) + HALF}
-        cues={[
-          { at: 10, line: "Ask your assistant to use one." },
-          { at: b(5), line: "Or let it pick the right skill _on_ _its_ _own._" },
-        ]}
-      />
+      <Headline end={b(8) + HALF} cues={[{ at: 10, line: "Ask for *brand-voice.*" }]} />
     </AbsoluteFill>
   );
 }
@@ -307,7 +225,7 @@ function UpdatesScene() {
           UPDATE_ROW,
           {
             shot: "later-update-plan",
-            rect: rectOf("later-update-plan", "plan-first-step"),
+            rect: rectOf("later-update-plan", "skipped-step"),
             at: b(8),
             scale: 1.7,
             to: { x: 960, y: 620 },
@@ -359,12 +277,12 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
       sfx: "whoosh" as const,
       volume: 0.35,
     })),
-    ...[3, 8, 11, 17].map((n) => ({
+    ...Object.values(TEAM_INSTALL_CLICKS).map((n) => ({
       at: STEPS_START + local(2, STEPS_START)(n),
       sfx: "click" as const,
       volume: 0.7,
     })),
-    { at: STEPS_START + local(2, STEPS_START)(18), sfx: "chime", volume: 0.45 },
+    { at: STEPS_START + local(2, STEPS_START)(20) + 5, sfx: "chime", volume: 0.45 },
     ...[1, 3].map((n) => ({
       at: USE_START + local(9, USE_START)(n),
       sfx: "pop" as const,
@@ -393,7 +311,7 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
         <NoMoreScene />
       </Scene>
       <Scene id="steps" from={B(2)} to={B(9)}>
-        <StepsScene pack={pack} />
+        <TeamInstallScene beat={local(2, STEPS_START)} duration={B(9) + HALF - STEPS_START} />
       </Scene>
       <Scene id="use" from={B(9)} to={B(11)}>
         <UseScene />
@@ -405,14 +323,11 @@ export function TeamPackVideo({ owner, pack }: TeamPackProps) {
         <Checklist
           title="First time? Ask for two things"
           at={[c(1), c(2.5)]}
-          items={[
-            "Node.js on your Mac. Skill Studio uses it to install.",
-            `Access to the team's GitHub repo. Ask ${owner}.`,
-          ]}
+          items={["Node.js and npx on your Mac.", `GitHub repo access from ${owner}.`]}
         />
       </Scene>
       <Scene id="end" from={END_FROM} to={TEAM_PACK_FRAMES} outEdge="none">
-        <EndCard line={`Packs → ${pack} → Add`} lineAt={40} hit={B(19) - (END_FROM - HALF)} />
+        <EndCard line={`Add from a repo → ${pack}`} lineAt={40} hit={B(19) - (END_FROM - HALF)} />
       </Scene>
       <Soundtrack
         music="team-music.mp3"

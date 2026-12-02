@@ -229,7 +229,11 @@ const DISCOVERY_HARNESSES = HARNESS_CATALOG.flatMap((row) =>
  * capture page) drives it with. */
 export function installMockTauri(
   initial: SkillSnapshot,
-  setup: { agents?: string[]; claudeFraction?: number } = {},
+  setup: {
+    agents?: string[];
+    claudeFraction?: number;
+    githubSkills?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  } = {},
 ): HarnessControl {
   let currentSnapshot = initial;
   const originalPackSources = new Map<string, string>();
@@ -802,8 +806,13 @@ export function installMockTauri(
     const names = request.skills?.map((entry) => entry.name) ?? [
       request.source.skillName ?? request.source.repo?.split("/").pop() ?? "added-skill",
     ];
+    const descriptions = setup.githubSkills?.get(request.source.repo ?? "");
     const added = names.map((skillName) =>
-      buildAddedSkill(request, skillName, "A skill added through the harness fixture."),
+      buildAddedSkill(
+        request,
+        skillName,
+        descriptions?.get(skillName) ?? "A skill added through the harness fixture.",
+      ),
     );
     await publish({ ...currentSnapshot, skills: [...currentSnapshot.skills, ...added] });
     return added.map((each) => ({
@@ -1203,15 +1212,20 @@ export function installMockTauri(
             installed_harnesses: detectedAgents(),
             claude_reads_shared_folder: false,
           };
-        case "list_github_skills":
+        case "list_github_skills": {
           // `getsentry/skills` holds `sentry-triage`, already installed in the
           // fixture, beside two that are not.
-          if (payload.repo === "getsentry/skills") {
+          const repo = String(payload.repo);
+          const catalog = setup.githubSkills?.get(repo);
+          if (catalog || repo === "getsentry/skills") {
+            const names = catalog
+              ? [...catalog.keys()]
+              : ["sentry-triage", "sentry-setup", "sentry-review"];
             return {
-              repo: "getsentry/skills",
+              repo,
               git_ref: "main",
               commit: "fixture",
-              skills: ["sentry-triage", "sentry-setup", "sentry-review"].map((name) => ({
+              skills: names.map((name) => ({
                 name,
                 path: `skills/${name}`,
               })),
@@ -1225,6 +1239,7 @@ export function installMockTauri(
             skills: [{ name: "frontend-design", path: "frontend-design" }],
             truncated: false,
           };
+        }
         case "update_plugin": {
           // Clears this install's update from every skill the plugin ships, as the next scan does.
           const request = z
