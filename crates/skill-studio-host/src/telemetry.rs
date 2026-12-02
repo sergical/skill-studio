@@ -75,12 +75,9 @@ impl Consent {
     }
 
     /// MCP outlives the desktop switch. Check the shared setting again before sending.
-    pub fn for_server(home: std::path::PathBuf) -> Self {
+    pub fn for_server(home: std::path::PathBuf, env_override: Option<String>) -> Self {
         Self(
-            Arc::new(AtomicBool::new(resolve_consent(
-                std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-                true,
-            ))),
+            Arc::new(AtomicBool::new(resolve_consent(env_override, true))),
             Some(Arc::new(home)),
         )
     }
@@ -97,7 +94,18 @@ impl Consent {
     /// Flips the flag. Takes effect on the next envelope [`ConsentTransport`]
     /// is asked to send.
     pub fn set(&self, enabled: bool) {
-        self.0.store(enabled, Ordering::Relaxed);
+        let previous = self.0.swap(enabled, Ordering::Relaxed);
+        if previous != enabled
+            && PROCESS
+                .get()
+                .is_some_and(|(surface, _)| *surface == Surface::Desktop)
+        {
+            if enabled {
+                Hub::main().start_session();
+            } else {
+                Hub::main().end_session();
+            }
+        }
     }
 }
 
@@ -1644,6 +1652,19 @@ mod tests {
             consent_from_registry(dir.path()),
             "a true switch alongside other keys must resolve to true"
         );
+    }
+
+    #[test]
+    fn running_mcp_observes_the_desktop_switch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        let registry = agents.join("skill-studio.json");
+        let consent = Consent::for_server(dir.path().to_owned(), None);
+        std::fs::write(&registry, r#"{"telemetry_enabled":true}"#).expect("opt in");
+        assert!(consent.enabled());
+        std::fs::write(&registry, r#"{"telemetry_enabled":false}"#).expect("opt out");
+        assert!(!consent.enabled());
     }
 
     /// guards: the rc-era `error_reporting_enabled` key silently losing an

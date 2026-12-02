@@ -75,7 +75,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, Implementation, ProgressNotificationParam, ServerCapabilities, ServerConfig,
+    CallToolResponse, CallToolResult, Implementation, ProgressNotificationParam,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::stdio;
@@ -306,7 +307,10 @@ pub fn run_stdio() -> anyhow::Result<()> {
     // Consent lives on the real machine, same as the CLI's own startup
     // resolution; there is no scope flag here to point it anywhere else.
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let consent = skill_studio_host::telemetry::Consent::for_server(home);
+    let consent = skill_studio_host::telemetry::Consent::for_server(
+        home,
+        std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+    );
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Mcp,
         env!("CARGO_PKG_VERSION"),
@@ -1564,7 +1568,7 @@ impl ServerHandler for SkillStudioServer {
         &self,
         request: rmcp::model::CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let timing = skill_studio_host::telemetry::Invocation::start();
         // The router owns these names. Unknown caller-supplied names stay private.
         let name = self
@@ -1581,20 +1585,18 @@ impl ServerHandler for SkillStudioServer {
             return call.await;
         };
         let result = timing.run(call).await;
-        if let Ok(answer) = &result {
-            // Count all serialized result fields, including structured and text content.
-            let mut bytes = AnswerBytes::default();
-            if serde_json::to_writer(&mut bytes, answer).is_ok() {
-                timing.answer_bytes(name, bytes.0);
+        let ok = match &result {
+            Ok(CallToolResponse::Complete(answer)) => {
+                let mut bytes = AnswerBytes::default();
+                if serde_json::to_writer(&mut bytes, answer).is_ok() {
+                    timing.answer_bytes(name, bytes.0);
+                }
+                !answer.is_error.unwrap_or(false)
             }
-        }
-        timing.finish(
-            "mcp.tool",
-            name,
-            result
-                .as_ref()
-                .is_ok_and(|answer| !answer.is_error.unwrap_or(false)),
-        );
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        timing.finish("mcp.tool", name, ok);
         result
     }
 

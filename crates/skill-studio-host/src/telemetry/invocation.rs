@@ -14,11 +14,15 @@ pub struct Invocation {
 
 impl Invocation {
     pub fn start() -> Option<Self> {
+        Self::with_parent(CommandSpan::current())
+    }
+
+    fn with_parent(parent: Option<CommandSpan>) -> Option<Self> {
         let (surface, consent) = PROCESS.get()?;
         if !consent.enabled() {
             return None;
         }
-        let parent = CommandSpan::current().map(|span| TraceParent {
+        let parent = parent.map(|span| TraceParent {
             trace_id: span.trace_id,
             span_id: span.span_id,
             sampled: Some(span.sampled),
@@ -86,6 +90,15 @@ pub struct ProcessTiming {
 
 impl ProcessTiming {
     pub fn start(program: &Path, args: &[String]) -> Self {
+        Self::with_parent(program, args, None)
+    }
+
+    pub(crate) fn with_parent(
+        program: &Path,
+        args: &[String],
+        parent: Option<CommandSpan>,
+    ) -> Self {
+        let parent = CommandSpan::current().or(parent);
         let label = match program.file_name().and_then(|name| name.to_str()) {
             Some("git") => Some("git"),
             Some("gh") => Some("gh"),
@@ -107,7 +120,12 @@ impl ProcessTiming {
             _ => None,
         };
         Self {
-            timing: label.and_then(|name| Some((Invocation::start()?, name))),
+            timing: label.and_then(|name| {
+                let mut invocation = Invocation::with_parent(parent)?;
+                // Only an enclosing operation can decide to sample a child process.
+                invocation.span.sampled &= parent.is_some();
+                Some((invocation, name))
+            }),
             succeeded: false,
         }
     }

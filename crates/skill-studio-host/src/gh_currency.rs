@@ -25,12 +25,28 @@ pub trait GhRunner: Send + Sync {
 /// [`GhRunner`] backed by a real `gh` binary on disk.
 pub struct RealGhRunner {
     pub gh_bin: PathBuf,
+    #[cfg(feature = "telemetry")]
+    parent: Option<crate::telemetry::CommandSpan>,
+}
+
+impl RealGhRunner {
+    fn new(gh_bin: PathBuf) -> Self {
+        Self {
+            gh_bin,
+            #[cfg(feature = "telemetry")]
+            parent: crate::telemetry::CommandSpan::current(),
+        }
+    }
 }
 
 impl GhRunner for RealGhRunner {
     fn run(&self, args: &[&str]) -> std::io::Result<Output> {
         #[cfg(feature = "telemetry")]
-        let mut timing = crate::telemetry::ProcessTiming::start(std::path::Path::new("gh"), &[]);
+        let mut timing = crate::telemetry::ProcessTiming::with_parent(
+            std::path::Path::new("gh"),
+            &[],
+            self.parent,
+        );
         let output = Command::new(&self.gh_bin).args(args).output()?;
         #[cfg(feature = "telemetry")]
         {
@@ -71,7 +87,7 @@ impl GhSourceTreeLookup {
     /// A `GhSourceTreeLookup` that shells the real `gh` binary at `gh_bin`.
     pub fn new(gh_bin: PathBuf) -> Self {
         Self {
-            runner: Arc::new(RealGhRunner { gh_bin }),
+            runner: Arc::new(RealGhRunner::new(gh_bin)),
         }
     }
 
@@ -144,7 +160,7 @@ impl GhCommitLookup {
     /// A `GhCommitLookup` that shells the real `gh` binary at `gh_bin`.
     pub fn new(gh_bin: PathBuf) -> Self {
         Self {
-            runner: Arc::new(RealGhRunner { gh_bin }),
+            runner: Arc::new(RealGhRunner::new(gh_bin)),
         }
     }
 

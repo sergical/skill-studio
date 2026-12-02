@@ -100,8 +100,8 @@ const handler = {
  * Production samples one request in ten. Staging keeps all traces.
  * SDK v11 streams spans, so `beforeSendTransaction` never runs. `dataCollection`
  * keeps the search text, client IP, cookies, headers and bodies off spans and
- * events at the source, and `beforeSendSpan` drops the two request details it
- * does not cover. `tracePropagationTargets: []` keeps `sentry-trace` and
+ * events at the source. `beforeSendSpan` keeps only the route, release,
+ * environment and status. `tracePropagationTargets: []` keeps `sentry-trace` and
  * `baggage` headers off the outgoing skills.sh requests. */
 function sentryOptionsFor(env: Env): CloudflareOptions {
   return {

@@ -1562,7 +1562,10 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
 
 /// Runs one refresh step as a sampled background root, so the core ops it
 /// runs join that root's trace and share its sampling decision.
-fn in_background_span<T, E>(name: &'static str, step: impl FnOnce() -> Result<T, E>) -> Result<T, E>
+pub(super) fn in_background_span<T, E>(
+    name: &'static str,
+    step: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E>
 where
     E: std::fmt::Display + 'static,
 {
