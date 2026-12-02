@@ -2070,6 +2070,23 @@ export interface PackOriginal {
   not_in_source: string[];
 }
 /**
+ * Restore the project copy of a pack without changing global installations.
+ */
+export interface PackRestoreRequest {
+  /**
+   * A project in the runtime scope.
+   */
+  project_path: string;
+  /**
+   * Agent folders to link. Empty selects the shared folder used by Universal agents.
+   */
+  agents: AgentIdentity[];
+  /**
+   * Preview without calling an installer or recording an event.
+   */
+  dry_run: boolean;
+}
+/**
  * Input for `pack_add`.
  */
 export interface PackAddRequest {
@@ -3141,13 +3158,30 @@ export interface ListingCost {
    */
   estimated_tokens_chars_div_4: number;
   /**
-   * Budget in estimated tokens, or null when not verified.
+   * Estimated tokens in the model's units when its conversion differs from four characters per token.
+   */
+  estimated_model_tokens?: number | null;
+  /**
+   * Budget in the same units as `estimated_model_tokens` (or `estimated_tokens_chars_div_4` when absent).
+   * Null when the budget is unknown.
    */
   limit_tokens: number | null;
+  /**
+   * Budget in the legacy four-character units when the model uses a different conversion.
+   */
+  limit_tokens_chars_div_4?: number | null;
+  /**
+   * Model and catalog path, or the reason for the default context window.
+   */
+  context_window_source?: string | null;
   /**
    * Setting file path, default, or reason the limit is unknown.
    */
   limit_source: string;
+  /**
+   * Known limits on which listing entries were counted.
+   */
+  coverage_note?: string | null;
   /**
    * Context size used for a fractional budget.
    */
@@ -3177,6 +3211,10 @@ export interface ListingSkillCost {
    * UTF-16 characters (UTF-8 bytes for Codex), divided by four and rounded up.
    */
   estimated_tokens_chars_div_4: number;
+  /**
+   * Estimated tokens in the model's units when its conversion differs from four characters per token.
+   */
+  estimated_model_tokens?: number | null;
 }
 /**
  * One violation of a [`crate::doctor::DoctorInvariant`] found by `doctor`,

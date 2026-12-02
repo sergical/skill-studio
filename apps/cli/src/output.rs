@@ -367,11 +367,12 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
     println!("{COVERS_ESTIMATE}");
     for row in &report.listing_cost {
         println!(
-            "{} {:?}: {} skills, ~{} tokens (chars/4), limit {} [{}]{}",
+            "{} {:?}: {} skills, ~{} tokens, limit {} [{}]{}",
             row.harness,
             row.scope,
             row.listed_skills,
-            row.estimated_tokens_chars_div_4,
+            row.estimated_model_tokens
+                .unwrap_or(row.estimated_tokens_chars_div_4),
             row.limit_tokens
                 .map_or_else(|| "no known limit".into(), |n| n.to_string()),
             row.limit_source,
@@ -381,13 +382,22 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
                 ""
             }
         );
+        if let Some(source) = &row.context_window_source {
+            println!("Context window: {source}");
+        }
+        if let Some(note) = &row.coverage_note {
+            println!("{note}");
+        }
         if let Some(warning) = &row.warning {
             println!("warning: {warning}");
         }
         for skill in &row.top_skills {
             println!(
                 "  {}: ~{} tokens",
-                skill.name, skill.estimated_tokens_chars_div_4
+                skill.name,
+                skill
+                    .estimated_model_tokens
+                    .unwrap_or(skill.estimated_tokens_chars_div_4)
             );
         }
     }
@@ -869,6 +879,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         }),
         ("pack_report", || {
             schemars::schema_for!(skill_studio_core::pack::PackReport)
+        }),
+        ("pack_restore_request", || {
+            schemars::schema_for!(skill_studio_core::pack_restore::PackRestoreRequest)
         }),
         ("pack_add_request", || {
             schemars::schema_for!(skill_studio_core::pack_action::PackAddRequest)

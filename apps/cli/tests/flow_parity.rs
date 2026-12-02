@@ -118,8 +118,109 @@ impl Fixture {
     }
 }
 
+fn restore_project_packs(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = f.home.path();
+    let project = home.join("teammate");
+    let source = f.source("team-onboarding", "Team instructions");
+    let bin = home.join("bin");
+    for path in [&bin, &project] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let hash =
+        skill_studio_core::pack::skills_cli_folder_hash(&skill_studio_host::RealFs::new(), &source)
+            .unwrap();
+    let lock = json!({"version":2,"skills":{"team-onboarding":{
+        "source":"acme/team","sourceType":"github","ref":"team-v1","computedHash":hash
+    }}})
+    .to_string();
+    let lock_path = project.join("skills-lock.json");
+    std::fs::write(&lock_path, &lock).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+case " $* " in *" install --frozen-lockfile "*) ;; *) exit 3 ;; esac
+mkdir -p .agents/skills .claude/skills
+cp -R "$HOME/sources/team-onboarding" .agents/skills/
+ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
+"#;
+    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\nexit 0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = [
+        "pack",
+        "restore",
+        "--project-path",
+        project.to_str().unwrap(),
+        "--agent",
+        "claude-code",
+    ];
+    let request =
+        |dry_run| json!({"project_path":project,"agents":["claude-code"],"dry_run":dry_run});
+    let mut preview_args = args.to_vec();
+    preview_args.push("--dry-run");
+    let preview = f.raw_with_env(
+        &preview_args,
+        "pack_restore",
+        "pack_restore",
+        &request(true),
+        &env,
+    );
+    let live = project.join(".agents/skills/team-onboarding");
+    let link = project.join(".claude/skills/team-onboarding");
+    assert_eq!(
+        preview["data"]["steps"][0]["state"]["state"], "planned",
+        "{preview}"
+    );
+    assert!(!live.exists() && !link.is_symlink());
+    let installed = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(
+        installed["data"]["steps"][0]["state"]["state"], "done",
+        "{installed}"
+    );
+    assert_eq!(
+        std::fs::read(link.join("SKILL.md")).unwrap(),
+        std::fs::read(source.join("SKILL.md")).unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+    let event = installed["data"]["steps"][0]["state"]["event_id"]
+        .as_str()
+        .unwrap();
+    let restored = f.raw_with_env(
+        &[
+            "restore",
+            "--event-id",
+            event,
+            "--project",
+            project.to_str().unwrap(),
+        ],
+        "restore_event",
+        "restore_event",
+        &json!({"event_id":event,"project_path":project}),
+        &env,
+    );
+    assert_eq!(restored["status"], "ok", "{restored}");
+    assert!(!live.exists() && !link.is_symlink());
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock);
+
+    f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    let skill_file = live.join("SKILL.md");
+    let edits = Fixture::md("team-onboarding", "Our local instructions");
+    std::fs::write(&skill_file, &edits).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    let refused = f.raw_with_env(&args, "pack_restore", "pack_restore", &request(false), &env);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert_eq!(std::fs::read_to_string(skill_file).unwrap(), edits);
+    assert!(!link.is_symlink());
+}
+
 fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
+    if flow == "Restore project packs" {
+        return restore_project_packs(&f);
+    }
     let installed = f.install("gamma");
     assert_eq!(
         std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -549,6 +650,7 @@ macro_rules! executable_coverage {
 // Usage history must preserve uses and their triggers on both surfaces.
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
+    "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),
     "Missing locked skills" => (cli_reports_missing_locked_skills, mcp_reports_missing_locked_skills),
@@ -614,4 +716,88 @@ fn every_desktop_flow_has_named_executable_cli_and_mcp_coverage_or_an_explicit_g
         COVERAGE.len(),
         "an executable flow disappeared from the docs"
     );
+}
+
+/// The CLI help and MCP tool snapshots are generated from the binaries. Match
+/// their names only in the corresponding columns of the flow tables, so a
+/// passing reference in some other flow's explanation cannot cover a command.
+#[test]
+fn every_cli_command_and_mcp_tool_has_a_documented_flow() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let help: BTreeMap<&str, String> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/cli.snap")).unwrap();
+    let mut commands: BTreeSet<_> = help.keys().copied().collect();
+    commands.remove("<root>");
+    let tools: Vec<Value> =
+        serde_json::from_str(include_str!("../../../.gate/snapshots/mcp.snap")).unwrap();
+    let mut missing_tools: BTreeSet<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .chain(skill_studio_mcp::DEV_TOOLS.iter().copied())
+        .collect();
+    let mut covered = BTreeSet::new();
+    let mut columns = None;
+    for row in include_str!("../../../docs/flows.md").lines() {
+        if !row.starts_with('|') {
+            columns = None;
+            continue;
+        }
+        // A literal pipe in an example is escaped in Markdown.
+        let row = row.replace(r"\|", " or ");
+        let cells: Vec<_> = row.split('|').map(str::trim).collect();
+        if let Some(cli) = cells.iter().position(|cell| *cell == "CLI") {
+            columns = cells
+                .iter()
+                .position(|cell| matches!(*cell, "MCP" | "MCP tool"))
+                .map(|mcp| (cli, mcp));
+            continue;
+        }
+        let Some((cli, mcp)) = columns else { continue };
+        for tool in cells[mcp].split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
+            missing_tools.remove(tool);
+        }
+        let cli = cells[cli];
+        let fragments: Vec<_> = if cli.contains('`') {
+            cli.split('`').skip(1).step_by(2).collect()
+        } else {
+            vec![cli]
+        };
+        for command in fragments
+            .into_iter()
+            .flat_map(|s| s.split(" / "))
+            .flat_map(|s| s.split(", "))
+        {
+            let command = command.strip_prefix("skill-studio ").unwrap_or(command);
+            for name in &commands {
+                if command
+                    .strip_prefix(*name)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+                {
+                    covered.insert(*name);
+                }
+            }
+        }
+    }
+    let missing_commands: Vec<_> = commands.difference(&covered).collect();
+    assert!(
+        missing_commands.is_empty() && missing_tools.is_empty(),
+        "flows.md needs rows for CLI {missing_commands:?} and MCP {missing_tools:?}"
+    );
+}
+
+#[test]
+fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".agents/skills");
+    let installed = root.join("gamma");
+    let expired = root.join(".skill-studio-quarantine/gamma-00000000000000000000000000");
+    for dir in [&installed, &expired] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), Fixture::md("gamma", "Sweep test")).unwrap();
+    }
+    let result = headless::cli(home.path(), &["sweep-quarantine"]);
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(!expired.exists());
+    assert!(installed.join("SKILL.md").is_file());
 }

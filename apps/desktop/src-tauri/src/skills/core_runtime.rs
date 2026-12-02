@@ -124,11 +124,34 @@ pub fn build_runtime_write_at_with_search_dirs(
     data_root: &Path,
     search_dirs: Vec<PathBuf>,
 ) -> Result<Runtime, String> {
+    build_runtime_for_project_at(home, data_root, search_dirs, None)
+}
+
+/// An explicitly selected folder may belong to a teammate who has never opened it in an agent.
+pub(super) fn build_runtime_write_in_project(project: &Path) -> Result<Runtime, String> {
+    let home = dirs::home_dir().ok_or("Could not find home directory")?;
+    let dirs = skill_studio_host::LoginShellToolLookup::new()
+        .dirs()
+        .to_vec();
+    build_runtime_for_project_at(&home, &data_root(), dirs, Some(project))
+}
+
+fn build_runtime_for_project_at(
+    home: &Path,
+    data_root: &Path,
+    search_dirs: Vec<PathBuf>,
+    project: Option<&Path>,
+) -> Result<Runtime, String> {
     let history_root = data_root.join("history");
     let codex_home = skill_studio_host::codex_home(home);
     let mut scope = skill_studio_host::resolve_agent_homes(
         RuntimeScope::live(home.to_path_buf(), history_root).with_codex_home(codex_home),
     );
+    if let Some(project) = project {
+        scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+            paths: vec![project.to_owned()],
+        };
+    }
     scope.opencode_config_root = Some(skill_studio_host::opencode_config_dir(home));
     let catalog = Arc::new(HarnessCatalog::builtin());
     scope.data_root = Some(data_root.to_path_buf());

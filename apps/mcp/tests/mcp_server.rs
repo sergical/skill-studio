@@ -817,18 +817,42 @@ async fn deployment_id_via_mcp(
         .to_string()
 }
 
-/// Flow: on one server process, park `gamma` by its universal id, then
-/// unpark it by the parked id `scan` reports next.
-/// Expectation: after park, `gamma` is under `.agents/skills-parked` and its
-/// Claude Code link is gone; after unpark, the folder and the link are back.
-/// A failure here means the documented undo for park (unpark) does not
-/// bring a skill back, so an agent that parks over MCP strands it.
+/// Follow the server's cleanup instructions on its default tool surface.
 #[tokio::test]
 async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
     let (_home_dir, home) = live_home();
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
-    let universal_id = deployment_id_via_mcp(&client, "gamma", "universal").await;
+    let library = call_tool(&client, "library", serde_json::json!({})).await;
+    let unused = library["data"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["uses"] == 0)
+        .expect("an unused library skill")["name"]
+        .as_str()
+        .unwrap();
+    assert_eq!(unused, "gamma");
+    let usage = call_tool(&client, "skill_usage", serde_json::json!({})).await;
+    assert!(usage["data"]["unused"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(unused)));
+    let diagnosis = call_tool(&client, "diagnose", serde_json::json!({})).await;
+    let skill = diagnosis["data"]["inventory"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == unused)
+        .unwrap();
+    let universal_id = skill["deployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["root"]["kind"]["kind"] == "universal")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
     let park = call_tool(
         &client,
         "park",
@@ -866,6 +890,25 @@ async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
         home.join(".claude/skills/gamma").symlink_metadata().is_ok(),
         "unpark did not recreate the Claude Code link: {unpark:?}"
     );
+}
+
+#[tokio::test]
+async fn quarantine_sweep_removes_an_expired_copy_and_keeps_the_installed_skill() {
+    let (_dir, home) = live_home();
+    let expired =
+        home.join(".agents/skills/.skill-studio-quarantine/gamma-00000000000000000000000000");
+    std::fs::create_dir_all(&expired).unwrap();
+    std::fs::write(expired.join("SKILL.md"), "Old copy").unwrap();
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
+    ])
+    .await;
+    let result = call_tool(&client, "sweep_quarantine", serde_json::json!({})).await;
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(!expired.exists());
+    assert!(home.join(".agents/skills/gamma/SKILL.md").is_file());
+    client.cancel().await.unwrap();
 }
 
 /// Flow: park `gamma` over MCP after git tracks its folder.
@@ -1139,6 +1182,7 @@ const WRITE_TOOLS: &[&str] = &[
     "pack_update",
     "pack_remove",
     "pack_switch_source",
+    "pack_restore",
     "pack_export",
     "recovery_drop",
 ];
