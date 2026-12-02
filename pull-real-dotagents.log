@@ -1,0 +1,14 @@
+cli 1 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+cli 2 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+cli 3 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+cli 4 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+cli 5 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+mcp 1 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+mcp 2 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+mcp 3 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+mcp 4 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+mcp 5 pull dotagents original 875bd415 new upstream 5ae02678 edits preserved
+cli pull_upstream median [ms, npx calls, journal events, bytes] [993, 0, 1, 831]
+cli restore_event median [ms, npx calls, journal events, bytes] [239, 0, 1, 839]
+mcp pull_upstream median [ms, npx calls, journal events, bytes] [1157, 0, 1, 2144]
+mcp restore_event median [ms, npx calls, journal events, bytes] [290, 0, 1, 2064]

@@ -1,0 +1,35 @@
+[WebServer] (node:54343) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 5 tests using 1 worker
+
+(node:54405) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:25:32 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 96652817. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pull latest 63
+  ✓  1 [chromium] › e2e/measure-launch-actions.e2e.ts:5:3 › Pull latest (1.5s)
+(node:54417) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:25:34 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1276805907. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pull latest 73
+  ✓  2 [chromium] › e2e/measure-launch-actions.e2e.ts:5:3 › Pull latest (1.5s)
+(node:54430) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:25:35 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3678079763. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pull latest 69
+  ✓  3 [chromium] › e2e/measure-launch-actions.e2e.ts:5:3 › Pull latest (1.4s)
+(node:54446) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:25:37 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1199856084. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pull latest 71
+  ✓  4 [chromium] › e2e/measure-launch-actions.e2e.ts:5:3 › Pull latest (1.4s)
+(node:54477) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 12:25:39 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2232756100. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pull latest 67
+  ✓  5 [chromium] › e2e/measure-launch-actions.e2e.ts:5:3 › Pull latest (1.5s)
+
+  5 passed (15.0s)

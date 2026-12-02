@@ -1,0 +1,14 @@
+cli 1 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+cli 2 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+cli 3 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+cli 4 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+cli 5 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+mcp 1 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+mcp 2 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+mcp 3 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+mcp 4 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+mcp 5 pull skills original f0235af2 new upstream 03ae2b67 edits preserved
+cli pull_upstream median [ms, npx calls, journal events, bytes] [966, 0, 1, 831]
+cli restore_event median [ms, npx calls, journal events, bytes] [225, 0, 1, 848]
+mcp pull_upstream median [ms, npx calls, journal events, bytes] [1031, 0, 1, 2144]
+mcp restore_event median [ms, npx calls, journal events, bytes] [296, 0, 1, 2082]
