@@ -218,7 +218,7 @@ ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
 
 /// The fake install tool owns the manifest and can delete the entire live folder, as
 /// dotagents does. The Git remote, disk, registry, journal and surface calls are real.
-fn fork_and_restore(f: &Fixture, wildcard: bool) {
+fn fork_and_restore(f: &Fixture, flow: &str) {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     let home = f.home.path();
@@ -259,7 +259,11 @@ fn fork_and_restore(f: &Fixture, wildcard: bool) {
         .output()
         .unwrap();
     let sha = String::from_utf8(commit.stdout).unwrap();
-    let declaration = if wildcard { "*" } else { "editable" };
+    let declaration = if flow == "Fork a wildcard skill" {
+        "*"
+    } else {
+        "editable"
+    };
     let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
@@ -332,6 +336,60 @@ esac
             .unwrap()
             .success());
     }
+    if flow == "Pull fork upstream" {
+        let theirs = Fixture::md("editable", "New upstream instructions");
+        std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
+        std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
+        for args in [
+            &["add", "."][..],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "Update the guide",
+            ],
+        ] {
+            assert!(Command::new("git")
+                .current_dir(&upstream)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let pulled = f.raw_with_env(
+            &["fork", "pull", "editable"],
+            "pull_upstream",
+            "pull_upstream",
+            &json!({"skill":"editable"}),
+            &env,
+        );
+        assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
+        let markers = std::fs::read_to_string(f.path("editable")).unwrap();
+        assert!(
+            markers.contains(&edits) && markers.contains(&theirs),
+            "{markers}"
+        );
+        let guide = agents.join("skills/editable/guide.md");
+        assert_eq!(
+            std::fs::read_to_string(&guide).unwrap(),
+            "A new upstream guide"
+        );
+        let undo = pulled["event_id"].as_str().unwrap();
+        let reverted = f.raw_with_env(
+            &["restore", "--event-id", undo],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":undo}),
+            &env,
+        );
+        assert_eq!(reverted["status"], "ok", "{reverted}");
+        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert!(!guide.exists());
+        return;
+    }
     let event = fork["event_id"].as_str().unwrap();
     let restored = f.raw_with_env(
         &["restore", "--event-id", event],
@@ -377,8 +435,11 @@ fn share_installed_pack(f: &Fixture) {
 
 fn exercise(flow: &str, surface: Surface) {
     let f = Fixture::new(surface);
-    if matches!(flow, "Fork" | "Fork a wildcard skill") {
-        return fork_and_restore(&f, flow == "Fork a wildcard skill");
+    if matches!(
+        flow,
+        "Fork" | "Fork a wildcard skill" | "Pull fork upstream"
+    ) {
+        return fork_and_restore(&f, flow);
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
@@ -815,6 +876,7 @@ macro_rules! executable_coverage {
 // Usage history must preserve uses and their triggers on both surfaces.
 // Failure means a headless adapter loses evidence from the shared report.
 executable_coverage! {
+    "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),

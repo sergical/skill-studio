@@ -239,12 +239,15 @@ enum Command {
         json: bool,
     },
     /// Keep a local copy of an installed skill and record its upstream for later pulls.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Fork {
         /// Installed skill in the global shared folder.
-        skill: String,
+        #[arg(required = true)]
+        skill: Option<String>,
+        #[command(subcommand)]
+        action: Option<ForkCommand>,
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Print the result as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -793,6 +796,22 @@ enum RecoveryCommand {
 }
 
 #[derive(clap::Subcommand)]
+enum ForkCommand {
+    /// Pull upstream changes into a local fork and list files that need resolution.
+    Pull(ForkActionArgs),
+}
+
+#[derive(clap::Args)]
+struct ForkActionArgs {
+    /// Name of the local fork.
+    skill: String,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Subcommand)]
 enum PackCommand {
     /// List every installed pack. Reads local files only unless --remote is given.
     List {
@@ -1102,7 +1121,34 @@ fn dispatch(cli: Cli) -> ExitCode {
             };
             run_library(&scope, &request, &view.into(), json, time)
         }
-        Command::Fork { skill, scope, json } => run_fork(skill, &scope, json, time),
+        Command::Fork {
+            skill,
+            action,
+            scope,
+            json,
+        } => match action {
+            Some(ForkCommand::Pull(args)) => run_fork_job(
+                args.skill,
+                &args.scope,
+                args.json,
+                time,
+                Operation::PullUpstream,
+                skill_studio_core::ops_fork::pull_upstream,
+                output::print_pull_upstream,
+            ),
+            None => match skill {
+                Some(skill) => run_fork_job(
+                    skill,
+                    &scope,
+                    json,
+                    time,
+                    Operation::Fork,
+                    skill_studio_host::fork,
+                    output::print_fork,
+                ),
+                None => ExitCode::from(2),
+            },
+        },
         Command::Pack { action } => run_pack(action, time),
         Command::Recovery { action } => run_recovery(action, time),
         Command::Usage {
@@ -3235,20 +3281,31 @@ fn run_invocation_mismatches(
     )
 }
 
-fn run_fork(skill: String, scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
-    use skill_studio_core::ops_fork::{ForkOutcome, ForkRequest};
-    let rt = match build_runtime_write::<ForkOutcome>(scope, Operation::Fork, json) {
+fn run_fork_job<T: ops::Outcome + serde::Serialize>(
+    skill: String,
+    scope: &ScopeArgs,
+    json: bool,
+    time: bool,
+    operation: Operation,
+    run: impl FnOnce(
+        &Runtime,
+        &OpContext,
+        &skill_studio_core::ops_fork::ForkRequest,
+    ) -> Result<T, skill_studio_core::error::CoreError>,
+    print: impl FnOnce(&ResultEnvelope<T>),
+) -> ExitCode {
+    let rt = match build_runtime_write::<T>(scope, operation, json) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let request = ForkRequest {
+    let request = skill_studio_core::ops_fork::ForkRequest {
         skill: SkillName(skill),
         deployment_id: None,
     };
-    let result = skill_studio_host::fork(&rt, &ctx, &request);
-    let envelope = ResultEnvelope::from_result(Operation::Fork, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_fork)
+    let result = run(&rt, &ctx, &request);
+    let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, print)
 }
 
 fn run_pack(action: PackCommand, time: bool) -> ExitCode {

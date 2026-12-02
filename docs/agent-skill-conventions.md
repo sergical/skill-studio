@@ -301,20 +301,15 @@ Undo pins the install to the saved commit and reports the pin in Activity and th
 CLI/MCP result. An unrelated upstream change keeps the original branch or tag. It then puts
 back the local edits. The owner needs access to its source to reinstall.
 
-"Pull upstream" never merges automatically: it compares the skill's
-last-synced snapshot (`base`), its current on-disk copy (`mine`), and a
-freshly fetched upstream copy at the latest commit (`theirs`), file by file:
-unchanged-in-mine takes theirs; unchanged-in-theirs keeps mine; a text file
-that differs on all three sides gets git-style conflict markers written into
-it, and the file is opened in the user's editor for manual resolution; a
-binary file that differs on all three sides keeps mine and is flagged. Files
-added or removed upstream are added or removed locally when the local copy
-hadn't diverged.
-The snapshot always advances to the new upstream commit afterward, even when
-there were conflicts, so the fork's `base_commit` stays a true "last pulled"
-marker. The upstream copy is fetched read-only via
-`gh api repos/{owner}/{repo}/tarball/<sha>`, extracted with `tar`, and never
-writes back to GitHub or to the owning CLI's own files.
+Pull compares the saved upstream folder, the local copy and the latest version
+at the fork's declared Git ref. Files changed on just one side keep those changes.
+When both sides change the same text file, Pull writes conflict markers. A binary
+conflict keeps the local file. A deletion conflicting with an edit keeps the edited
+file. The CLI and MCP list conflict paths. The desktop also opens them in the editor.
+
+The saved upstream folder advances to the pulled commit, including when a file
+needs resolution. Activity Undo restores the local edits and the preceding
+upstream folder and commit. An already-current pull writes no event.
 
 "Un-fork" discards local edits and reinstalls the skill from its recorded
 origin (`declared_ref`, if any, for a dotagents fork), then drops the fork
