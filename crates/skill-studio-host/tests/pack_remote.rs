@@ -98,6 +98,30 @@ fn pack_list_remote_finds_a_changed_and_a_new_upstream_skill_or_hides_updates() 
     );
 }
 
+/// pstack-skills ships `agents/*.md` next to its skills; `npx skills`
+/// installs only the skills, so the check names the subagents it leaves out.
+#[test]
+fn pack_list_remote_names_the_subagents_npx_skills_leaves_out_or_drops_them_silently() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    let pack = GitPack::new(&temp.path().join("git"));
+    let agents = pack.work.join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("reviewer.md"), "---\nname: reviewer\n---\n").unwrap();
+    std::fs::write(agents.join("planner.md"), "---\nname: planner\n---\n").unwrap();
+    pack.publish("v1-agents");
+    install(&home, &pack, &["a"]);
+
+    let checked = list(&home, true);
+
+    assert_eq!(checked.subagents_not_installed, ["planner", "reviewer"]);
+    assert!(
+        checked.summary.contains("ships 2 subagents"),
+        "{}",
+        checked.summary
+    );
+}
+
 #[test]
 fn pack_list_remote_reports_an_unreachable_source_as_failed_or_drops_the_pack() {
     let temp = tempfile::tempdir().unwrap();

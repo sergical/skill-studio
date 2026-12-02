@@ -205,10 +205,10 @@ pub fn pack_add(
             Some(path) => pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
         };
-        let names = if req.skills.is_empty() {
+        let (names, subagents) = if req.skills.is_empty() {
             upstream_skills(req, remote, ctx)?
         } else {
-            req.skills.iter().cloned().collect()
+            (req.skills.iter().cloned().collect(), Vec::new())
         };
         let inventory = pack::scan(rt, ctx)?;
         let mut steps: Vec<PackStep> = names
@@ -238,7 +238,11 @@ pub fn pack_add(
         if !req.dry_run {
             install_planned(rt, ctx, &mut steps, &harnesses, &source);
         }
-        Ok(action_report(req.dry_run, PackStepAction::Install, steps))
+        let mut report = action_report(req.dry_run, PackStepAction::Install, steps);
+        if let Some(note) = pack::subagents_note(&subagents) {
+            report.summary = format!("{} The pack {note}.", report.summary);
+        }
+        Ok(report)
     })
 }
 
@@ -538,7 +542,7 @@ fn upstream_skills(
     req: &PackAddRequest,
     remote: Option<&dyn PackRemote>,
     ctx: &OpContext,
-) -> Result<BTreeSet<String>, CoreError> {
+) -> Result<(BTreeSet<String>, Vec<String>), CoreError> {
     let remote = remote.ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
@@ -567,11 +571,12 @@ fn upstream_skills(
             format!("{} has no SKILL.md at {}", req.source, upstream.commit),
         ));
     }
-    Ok(upstream
+    let names = upstream
         .skills
         .into_iter()
         .map(|skill| skill.name)
-        .collect())
+        .collect();
+    Ok((names, upstream.subagents))
 }
 
 fn removable(inventory: &Inventory, skill: &PackSkill) -> Option<DeploymentId> {

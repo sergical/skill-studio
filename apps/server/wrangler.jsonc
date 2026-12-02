@@ -5,6 +5,7 @@
   "compatibility_date": "2026-09-18",
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "a6221d3398c2e695ab8e1a2f1237bd1b",
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "workers_dev": true,
   "routes": [{ "pattern": "api.useskillstudio.com", "custom_domain": true }],
   "observability": {

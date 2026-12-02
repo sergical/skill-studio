@@ -1437,6 +1437,9 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
                 flags.join(",")
             );
         }
+        for name in &pack.subagents_not_installed {
+            println!("  subagent: {name}");
+        }
         for command in &pack.update_commands {
             println!("  update with: {command}");
         }
@@ -1552,5 +1555,47 @@ pub fn print_library(envelope: &ResultEnvelope<skill_studio_core::library::Libra
     }
     if report.partial {
         println!("Partial: some skills or history could not be read.");
+    }
+}
+
+/// Render server-provided text on one terminal line, including protocol errors.
+fn catalog_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+pub fn served_skills(server: &str, url: &str, json: bool) -> ExitCode {
+    use skill_studio_host::served_skills::{list, Catalog};
+    let result = list(url);
+    if json {
+        let body = match &result {
+            Ok(catalog) => serde_json::json!({"server": server, "catalog": catalog}),
+            Err(error) => {
+                serde_json::json!({"server": server, "error": {"code": error.code, "message": error.message}})
+            }
+        };
+        println!("{body}");
+    } else {
+        println!("{}", catalog_text(server));
+        match &result {
+            Ok(Catalog::Listed { skills }) if skills.is_empty() => println!("No skills returned"),
+            Ok(Catalog::Listed { skills }) => {
+                for skill in skills {
+                    println!(
+                        "{}  {}  {}",
+                        catalog_text(&skill.name),
+                        catalog_text(&skill.description),
+                        catalog_text(&skill.uri)
+                    );
+                }
+            }
+            Ok(Catalog::Unsupported) => println!("Server does not advertise MCP Skills"),
+            Err(error) => eprintln!("{}", catalog_text(&error.message)),
+        }
+    }
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => crate::exit_code(error.code.exit_status()),
     }
 }

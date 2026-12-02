@@ -12,6 +12,8 @@ import type * as Sentry from "@sentry/browser";
 export type SiteSentrySdk = Pick<
   typeof Sentry,
   | "init"
+  | "logger"
+  | "metrics"
   | "captureException"
   | "browserTracingIntegration"
   | "addIntegration"
@@ -58,7 +60,10 @@ export function siteSentryEnvironment({ branch, mode }: Pick<SiteSentryEnv, "bra
 }
 
 function withoutUrlQueries(json: string): string {
-  return json.replace(URL_QUERY_OR_FRAGMENT_IN_JSON, "$1");
+  return json
+    .replace(URL_QUERY_OR_FRAGMENT_IN_JSON, "$1")
+    .replace(/\/(?:Users|home)\/[^/\s"\\]+/g, "/~")
+    .replace(/[A-Za-z]:(?:\\)+Users(?:\\)+[^\\/\s"]+/gi, "~");
 }
 
 function scrubEnvelopeItem(item: SentryEnvelopeItem): SentryEnvelopeItem {
@@ -93,6 +98,7 @@ export function siteSentryInitOptions(env: SiteSentryEnv, sdk: SiteSentrySdk) {
     tunnel: env.mode === "development" ? undefined : SITE_SENTRY_TUNNEL_PATH,
     release: env.release || undefined,
     environment: siteSentryEnvironment(env),
+    initialScope: { tags: { surface: "marketing" } },
     sendDefaultPii: false,
     dataCollection: {
       userInfo: false,
@@ -182,7 +188,11 @@ export async function startSiteSentry(
   loadReplay: () => Promise<SiteSentryReplay> = () => import("./site-sentry-replay"),
   whenLoaded: (run: () => void) => void = afterPageLoad,
 ): Promise<void> {
-  if (!env.dsn?.trim()) {
+  if (
+    !env.dsn?.trim() ||
+    navigator.doNotTrack === "1" ||
+    ("globalPrivacyControl" in navigator && navigator.globalPrivacyControl === true)
+  ) {
     earlyErrors.stop();
     return;
   }
@@ -192,7 +202,23 @@ export async function startSiteSentry(
     for (const { exception, mechanism } of earlyErrors.stop()) {
       sdk.captureException(exception, { mechanism: { type: mechanism, handled: false } });
     }
-    whenLoaded(() => void addReplay(sdk, loadReplay));
+    whenLoaded(() => {
+      sdk.logger.info("Marketing page loaded", { surface: "marketing" });
+      // SAFETY: the navigation entry type contains only PerformanceNavigationTiming entries.
+      const [navigation] = (performance.getEntriesByType?.("navigation") ??
+        []) as PerformanceNavigationTiming[];
+      if (navigation?.domContentLoadedEventEnd > 0) {
+        sdk.metrics.distribution(
+          "skill_studio.site.dom_ready",
+          navigation.domContentLoadedEventEnd,
+          {
+            unit: "millisecond",
+            attributes: { surface: "marketing" },
+          },
+        );
+      }
+      void addReplay(sdk, loadReplay);
+    });
   } catch {
     // Monitoring must never break the page, for example when an ad blocker stops the chunk.
     earlyErrors.stop();

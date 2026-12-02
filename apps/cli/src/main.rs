@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
@@ -504,6 +504,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List skills advertised by one running loopback MCP server, without loading them.
+    ServedSkills {
+        /// Display name for this server.
+        #[arg(long)]
+        server: String,
+        /// Direct HTTP address with a literal loopback IP.
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// List hook events, MCP server names, and instruction file paths. Writes nothing.
     Extras {
         #[command(flatten)]
@@ -934,7 +945,9 @@ fn main() -> ExitCode {
     }
     // Parse before telemetry starts: `mcp` reports as its own surface, and
     // `run_stdio` sets that up itself.
-    let cli = Cli::parse();
+    let mut matches = Cli::command().get_matches();
+    let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
             Ok(()) => ExitCode::SUCCESS,
@@ -962,6 +975,15 @@ fn main() -> ExitCode {
         consent,
     );
 
+    let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
+        return dispatch(cli);
+    };
+    let status = timing.span.enter(|| dispatch(cli));
+    timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
+    status
+}
+
+fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
         Command::Scan {
@@ -1125,6 +1147,7 @@ fn main() -> ExitCode {
         Command::Conflicts { scope, view, json } => {
             run_diagnose_conflict(&scope, &view.into(), json, time)
         }
+        Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
         Command::Extras { scope, view, json } => run_extras(&scope, &view.into(), json, time),
         Command::Links {
             skill,
