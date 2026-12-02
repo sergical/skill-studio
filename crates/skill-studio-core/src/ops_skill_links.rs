@@ -111,195 +111,288 @@ pub fn skill_links(
 ) -> Result<SkillLinksReport, CoreError> {
     rt.run(Operation::SkillLinks, ctx, || {
         let inventory = crate::ops::scan(rt, ctx, &ScanRequest::default())?;
-        let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
-        // Every skill the scan saw, parked ones included, so a target that is
-        // parked or gone from one root is still recognized by name.
-        let records = crate::pack::link_records(rt, &fs)?;
-        let mut names = records.names.clone();
-        names.extend(inventory.skills.iter().map(|s| s.name.0.clone()));
-        names.extend(inventory.lock_only.iter().map(|s| s.name.0.clone()));
-        let mut not_known = BTreeSet::new();
-        let mut texts = BTreeMap::new();
-        for skill in &inventory.skills {
-            ctx.checkpoint()?;
-            for copy in skill.deployments.iter().filter(|d| readable(d)) {
-                let real = fs
-                    .canonicalize(&copy.path)
-                    .unwrap_or_else(|_| copy.path.clone());
-                let key = (skill.name.0.clone(), real.clone());
-                if texts.contains_key(&key) {
-                    continue;
-                }
-                if !rt.scope.contains(&real) {
-                    not_known.insert(skill.name.0.clone());
-                    continue;
-                }
-                let Some((files, complete)) = read_markdown(&fs, &copy.path) else {
-                    not_known.insert(skill.name.0.clone());
-                    continue;
-                };
-                if !complete {
-                    not_known.insert(skill.name.0.clone());
-                }
-                let text = SkillText {
-                    name: skill.name.0.clone(),
-                    folder: folder_name(&copy.path),
-                    pack: pack_of(skill),
-                    files,
-                };
-                texts.insert(key, text);
+        skill_links_in_inventory(rt, ctx, &inventory, req)
+    })
+}
+
+/// What each skill's text says about other skills, before checking which
+/// agents can follow each link.
+struct DetectedLinks {
+    records: LinkRecords,
+    /// Skills whose text could not be read in full.
+    not_known: BTreeSet<String>,
+    indexes: BTreeSet<String>,
+    /// Links per copy, keyed by skill name and real folder; `true` marks an
+    /// unverified link.
+    by_copy: BTreeMap<(String, PathBuf), Vec<(bool, SkillLink)>>,
+}
+
+/// Reads each skill folder's Markdown once and detects the links in it.
+fn detect_links_in_inventory(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &crate::dto::Inventory,
+    fs: &ScopedReads<'_>,
+) -> Result<DetectedLinks, CoreError> {
+    // Every skill the scan saw, parked ones included, so a target that is
+    // parked or gone from one root is still recognized by name.
+    let records = crate::pack::link_records(rt, fs)?;
+    let mut names = records.names.clone();
+    names.extend(inventory.skills.iter().map(|s| s.name.0.clone()));
+    names.extend(inventory.lock_only.iter().map(|s| s.name.0.clone()));
+    let mut not_known = BTreeSet::new();
+    let mut texts = BTreeMap::new();
+    for skill in &inventory.skills {
+        ctx.checkpoint()?;
+        for copy in skill.deployments.iter().filter(|d| readable(d)) {
+            let real = fs
+                .canonicalize(&copy.path)
+                .unwrap_or_else(|_| copy.path.clone());
+            let key = (skill.name.0.clone(), real.clone());
+            if texts.contains_key(&key) {
+                continue;
             }
+            if !rt.scope.contains(&real) {
+                not_known.insert(skill.name.0.clone());
+                continue;
+            }
+            let Some((files, complete)) = read_markdown(fs, &real) else {
+                not_known.insert(skill.name.0.clone());
+                continue;
+            };
+            if !complete {
+                not_known.insert(skill.name.0.clone());
+            }
+            let text = SkillText {
+                name: skill.name.0.clone(),
+                folder: folder_name(&copy.path),
+                pack: pack_of(skill),
+                files,
+            };
+            texts.insert(key, text);
         }
-        let vocabulary = LinkVocabulary::new(texts.values(), &names);
-        let mut indexes = BTreeSet::new();
-        let mut by_copy = BTreeMap::new();
-        for (path, text) in &texts {
-            let detected = vocabulary.detect(text);
-            indexes.extend(detected.indexes);
-            let refs = detected
-                .links
-                .into_iter()
-                .map(|l| (false, l))
-                .chain(detected.unverified.into_iter().map(|l| (true, l)))
-                .collect::<Vec<_>>();
-            by_copy.insert(path, refs);
-        }
-        let agents: Vec<&HarnessFacts> = rt
-            .ports
-            .catalog
-            .facts
-            .iter()
-            .filter(|facts| req.agent.as_ref().is_none_or(|agent| agent == &facts.id))
-            .collect();
-        // One row per distinct way a copy names the target, so an agent whose
-        // copy runs it is not hidden behind another copy that only mentions it.
-        let scopes: Vec<_> = std::iter::once(RootScope::Global)
-            .chain(
-                inventory
-                    .projects
+    }
+    let vocabulary = LinkVocabulary::new(texts.values(), &names);
+    let mut indexes = BTreeSet::new();
+    let mut by_copy = BTreeMap::new();
+    for (path, text) in &texts {
+        let detected = vocabulary.detect(text);
+        indexes.extend(detected.indexes);
+        let refs = detected
+            .links
+            .into_iter()
+            .map(|l| (false, l))
+            .chain(detected.unverified.into_iter().map(|l| (true, l)))
+            .collect::<Vec<_>>();
+        by_copy.insert(path.clone(), refs);
+    }
+    Ok(DetectedLinks {
+        records,
+        not_known,
+        indexes,
+        by_copy,
+    })
+}
+
+/// One link a skill's text makes to another skill, by name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NamedSkillLink {
+    /// The skill whose text names the other.
+    pub from: String,
+    /// The skill it names.
+    pub to: String,
+    /// The strongest way `from` names `to`.
+    pub strength: LinkStrength,
+}
+
+/// Skill mentions and the skills whose Markdown could not be read in full.
+#[derive(Default)]
+pub struct NamedSkillLinks {
+    /// One verified relationship per source and target.
+    pub links: Vec<NamedSkillLink>,
+    /// A missing edge for one of these names is inconclusive.
+    pub unreadable: BTreeSet<String>,
+}
+
+/// The verified links between skills that their text makes, by name and
+/// strongest first, without checking which agents can follow each one:
+/// what a read needs to name a skill's dependents. It reads each skill
+/// folder once; [`skill_links_in_inventory`] also resolves every link per
+/// agent and project, which costs far more on a home with many projects.
+pub fn skill_links_by_name(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &crate::dto::Inventory,
+) -> Result<NamedSkillLinks, CoreError> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let detected = detect_links_in_inventory(rt, ctx, inventory, &fs)?;
+    let mut links: Vec<NamedSkillLink> = detected
+        .by_copy
+        .into_values()
+        .flatten()
+        .filter(|(unverified, _)| !unverified)
+        .map(|(_, link)| NamedSkillLink {
+            from: link.from,
+            to: link.to,
+            strength: link.strength,
+        })
+        .collect();
+    links.sort_by(|a, b| (&a.from, &a.to, a.strength).cmp(&(&b.from, &b.to, b.strength)));
+    links.dedup_by(|later, kept| later.from == kept.from && later.to == kept.to);
+    Ok(NamedSkillLinks {
+        links,
+        unreadable: detected.not_known,
+    })
+}
+
+/// [`skill_links`] over an inventory the caller already scanned.
+fn skill_links_in_inventory(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &crate::dto::Inventory,
+    req: &SkillLinksRequest,
+) -> Result<SkillLinksReport, CoreError> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let DetectedLinks {
+        records,
+        not_known,
+        indexes,
+        by_copy,
+    } = detect_links_in_inventory(rt, ctx, inventory, &fs)?;
+    let agents: Vec<&HarnessFacts> = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| req.agent.as_ref().is_none_or(|agent| agent == &facts.id))
+        .collect();
+    // One row per distinct way a copy names the target, so an agent whose
+    // copy runs it is not hidden behind another copy that only mentions it.
+    let scopes: Vec<_> = std::iter::once(RootScope::Global)
+        .chain(
+            inventory
+                .projects
+                .iter()
+                .map(|p| RootScope::Project(ProjectRef(p.clone()))),
+        )
+        .collect();
+    let mut grouped = BTreeMap::new();
+    for from in &inventory.skills {
+        for facts in &agents {
+            for scope in &scopes {
+                let copies: Vec<_> = from
+                    .deployments
                     .iter()
-                    .map(|p| RootScope::Project(ProjectRef(p.clone()))),
-            )
-            .collect();
-        let mut grouped = BTreeMap::new();
-        for from in &inventory.skills {
-            for facts in &agents {
-                for scope in &scopes {
-                    let copies: Vec<_> = from
-                        .deployments
-                        .iter()
-                        .filter(|d| same_scope(&d.root.scope, scope) && loads(d, facts))
-                        .collect();
-                    let files: BTreeSet<_> = copies
-                        .iter()
-                        .map(|d| d.resolved_path.as_ref().unwrap_or(&d.path))
-                        .collect();
-                    for copy in &copies {
-                        let real = copy.resolved_path.as_ref().unwrap_or(&copy.path);
-                        let real = fs.canonicalize(real).unwrap_or_else(|_| real.clone());
-                        for (unverified, link) in by_copy
-                            .get(&(from.name.0.clone(), real))
-                            .into_iter()
-                            .flatten()
+                    .filter(|d| same_scope(&d.root.scope, scope) && agent_loads_copy(d, facts))
+                    .collect();
+                let files: BTreeSet<_> = copies
+                    .iter()
+                    .map(|d| d.resolved_path.as_ref().unwrap_or(&d.path))
+                    .collect();
+                for copy in &copies {
+                    let real = copy.resolved_path.as_ref().unwrap_or(&copy.path);
+                    let real = fs.canonicalize(real).unwrap_or_else(|_| real.clone());
+                    for (unverified, link) in by_copy
+                        .get(&(from.name.0.clone(), real))
+                        .into_iter()
+                        .flatten()
+                    {
+                        let wanted = req
+                            .skill
+                            .as_ref()
+                            .is_none_or(|s| *s == link.from || *s == link.to);
+                        if !wanted {
+                            continue;
+                        }
+                        let state = if *unverified || files.len() > 1 {
+                            LinkState::NotKnown
+                        } else {
+                            resolve(&fs, copy, link, &inventory.skills, facts, &records, scope)
+                        };
+                        let state = if inventory.completeness == Completeness::Partial
+                            && state != LinkState::Ok
                         {
-                            let wanted = req
-                                .skill
-                                .as_ref()
-                                .is_none_or(|s| *s == link.from || *s == link.to);
-                            if !wanted {
-                                continue;
+                            LinkState::NotKnown
+                        } else {
+                            state
+                        };
+                        let row = grouped
+                            .entry((
+                                *unverified,
+                                link.from.clone(),
+                                link.to.clone(),
+                                link.strength,
+                                link.evidence.file.clone(),
+                                link.evidence.line,
+                                link.evidence.text.clone(),
+                                link.path.clone(),
+                            ))
+                            .or_insert_with(|| ResolvedLink {
+                                from: link.from.clone(),
+                                to: link.to.clone(),
+                                strength: link.strength,
+                                path: link.path.clone(),
+                                evidence: link.evidence.clone(),
+                                agents: Vec::new(),
+                            });
+                        if let Some(previous) = row
+                            .agents
+                            .iter_mut()
+                            .find(|a| a.agent == facts.id && a.scope == *scope)
+                        {
+                            if previous.state != state {
+                                previous.state = LinkState::NotKnown;
                             }
-                            let state = if *unverified || files.len() > 1 {
-                                LinkState::NotKnown
-                            } else {
-                                resolve(&fs, copy, link, &inventory.skills, facts, &records, scope)
-                            };
-                            let state = if inventory.completeness == Completeness::Partial
-                                && state != LinkState::Ok
-                            {
-                                LinkState::NotKnown
-                            } else {
-                                state
-                            };
-                            let row = grouped
-                                .entry((
-                                    *unverified,
-                                    link.from.clone(),
-                                    link.to.clone(),
-                                    link.strength,
-                                    link.evidence.file.clone(),
-                                    link.evidence.line,
-                                    link.evidence.text.clone(),
-                                    link.path.clone(),
-                                ))
-                                .or_insert_with(|| ResolvedLink {
-                                    from: link.from.clone(),
-                                    to: link.to.clone(),
-                                    strength: link.strength,
-                                    path: link.path.clone(),
-                                    evidence: link.evidence.clone(),
-                                    agents: Vec::new(),
-                                });
-                            if let Some(previous) = row
-                                .agents
-                                .iter_mut()
-                                .find(|a| a.agent == facts.id && a.scope == *scope)
-                            {
-                                if previous.state != state {
-                                    previous.state = LinkState::NotKnown;
-                                }
-                            } else {
-                                row.agents.push(AgentLinkState {
-                                    agent: facts.id.clone(),
-                                    scope: scope.clone(),
-                                    state,
-                                });
-                            }
+                        } else {
+                            row.agents.push(AgentLinkState {
+                                agent: facts.id.clone(),
+                                scope: scope.clone(),
+                                state,
+                            });
                         }
                     }
                 }
             }
         }
-        let mut report = SkillLinksReport {
-            scopes,
-            indexes: indexes.into_iter().collect(),
-            not_known: not_known.into_iter().collect(),
-            ..SkillLinksReport::default()
-        };
-        for ((unverified, ..), mut link) in grouped {
-            let global: BTreeMap<_, _> = link
-                .agents
-                .iter()
-                .filter(|a| a.scope == RootScope::Global)
-                .map(|a| (a.agent.clone(), a.state))
-                .collect();
-            link.agents
-                .retain(|a| a.scope == RootScope::Global || global.get(&a.agent) != Some(&a.state));
-            if unverified {
-                if !req.missing_only
-                    && (req.include_unverified || req.skill.as_ref() == Some(&link.to))
-                {
-                    report.unverified.push(link);
-                }
-                continue;
+    }
+    let mut report = SkillLinksReport {
+        scopes,
+        indexes: indexes.into_iter().collect(),
+        not_known: not_known.into_iter().collect(),
+        ..SkillLinksReport::default()
+    };
+    for ((unverified, ..), mut link) in grouped {
+        let global: BTreeMap<_, _> = link
+            .agents
+            .iter()
+            .filter(|a| a.scope == RootScope::Global)
+            .map(|a| (a.agent.clone(), a.state))
+            .collect();
+        link.agents
+            .retain(|a| a.scope == RootScope::Global || global.get(&a.agent) != Some(&a.state));
+        if unverified {
+            if !req.missing_only && (req.include_unverified || req.skill.as_ref() == Some(&link.to))
+            {
+                report.unverified.push(link);
             }
-            let strong = matches!(link.strength, LinkStrength::Needs | LinkStrength::HandsOff);
-            let broken = link
-                .agents
-                .iter()
-                .filter(|a| !matches!(a.state, LinkState::Ok | LinkState::NotKnown))
-                .map(|a| &a.agent)
-                .collect::<BTreeSet<_>>()
-                .len();
-            if strong {
-                report.broken += broken;
-            }
-            if !req.missing_only || (strong && broken > 0) {
-                report.links.push(link);
-            }
+            continue;
         }
-        Ok(report)
-    })
+        let strong = matches!(link.strength, LinkStrength::Needs | LinkStrength::HandsOff);
+        let broken = link
+            .agents
+            .iter()
+            .filter(|a| !matches!(a.state, LinkState::Ok | LinkState::NotKnown))
+            .map(|a| &a.agent)
+            .collect::<BTreeSet<_>>()
+            .len();
+        if strong {
+            report.broken += broken;
+        }
+        if !req.missing_only || (strong && broken > 0) {
+            report.links.push(link);
+        }
+    }
+    Ok(report)
 }
 
 /// The pack a skill came from, for the index rule. Skills with no known
@@ -315,7 +408,7 @@ fn readable(d: &DeploymentDto) -> bool {
 
 /// The agent loads this copy: it reads its root, and the copy is neither
 /// parked nor turned off for it.
-fn loads(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
+pub(crate) fn agent_loads_copy(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
     readable(d) && deployment_visible_to(d, facts) && !off_for(d, facts)
 }
 
@@ -379,7 +472,7 @@ fn resolve(
             .deployments
             .iter()
             .filter(scoped)
-            .any(|d| loads(d, facts))
+            .any(|d| agent_loads_copy(d, facts))
     };
     let target = skills.iter().find(|s| s.name.0 == link.to);
     if link.path.is_none() {
@@ -396,7 +489,7 @@ fn resolve(
                     s.name.0 == name
                         && s.deployments
                             .iter()
-                            .any(|d| &d.root.scope == scope && loads(d, facts))
+                            .any(|d| &d.root.scope == scope && agent_loads_copy(d, facts))
                 })
             },
         ) {
@@ -427,7 +520,7 @@ fn folder_name(path: &Path) -> String {
 /// The `.md` files of one skill folder, as `(path with /, text)`, and
 /// whether every file was read in full. `None` when the folder itself cannot
 /// be read.
-fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>, bool)> {
+fn read_markdown(fs: &ScopedReads<'_>, root: &Path) -> Option<(Vec<(String, String)>, bool)> {
     let mut out = Vec::new();
     let mut complete = true;
     let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
@@ -452,7 +545,26 @@ fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>
             } else {
                 format!("{rel}/{}", entry.name)
             };
-            match entry.kind {
+            let (path, kind) = if entry.kind == FileKind::Symlink {
+                // ScopedReads checks the resolved path before inspecting its type.
+                let Ok((target, kind)) = fs.canonicalize(&path).and_then(|target| {
+                    fs.symlink_metadata(&target)
+                        .map(|facts| (target, facts.kind))
+                }) else {
+                    complete = false;
+                    continue;
+                };
+                // A linked directory can contain Markdown or lead back to this folder.
+                // Keep the evidence incomplete without traversing another directory tree.
+                if kind == FileKind::Dir {
+                    complete = false;
+                    continue;
+                }
+                (target, kind)
+            } else {
+                (path, entry.kind)
+            };
+            match kind {
                 FileKind::Dir if depth < MAX_DEPTH => stack.push((path, name, depth + 1)),
                 FileKind::Dir => complete = false,
                 FileKind::File if is_markdown(&entry.name) => {
@@ -467,6 +579,7 @@ fn read_markdown(fs: &dyn ScopeFs, root: &Path) -> Option<(Vec<(String, String)>
                         _ => complete = false,
                     }
                 }
+                _ if is_markdown(&entry.name) => complete = false,
                 _ => {}
             }
         }

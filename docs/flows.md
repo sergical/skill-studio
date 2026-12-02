@@ -322,3 +322,22 @@ The CLI `library` command and MCP `library` tool return one table of sources, wi
 
 Each request reads one server chosen by the user. A catalog entry carries its
 opaque URI, name and description. It has no local deployment.
+
+## Agent reads, schema 2 (MCP-only for now)
+
+| Flow                                                                 | Desktop entry | CLI                    | MCP tool   | Flow tests                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------- | ------------- | ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start a job: counts, needs attention, candidates and the call to act | Home          | Later slice (`--json`) | `overview` | `crates/skill-studio-host/src/agent_reads.rs::overview_counts_like_home_and_names_each_job_with_its_call`; `with_no_readable_history_no_skill_is_unused`; `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes` |
+| List skills by unused days, agent, source, status or mode            | Skills        | Later slice (`--json`) | `skills`   | `crates/skill-studio-host/src/agent_reads.rs::skills_filters_by_unused_status_and_agent`; `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes`                                                                 |
+| Read one skill by name or copy ref: copies, problems, links, changes | Skill page    | Later slice (`--json`) | `skill`    | `crates/skill-studio-host/src/agent_reads.rs::skill_reads_by_name_or_ref_with_unambiguous_places`; `unknown_or_ambiguous_names_and_refs_say_how_to_fix_the_call`                                                                                              |
+
+These three tools answer in schema 2 ([docs/spec-agent-surface.md](spec-agent-surface.md)):
+`untrusted` first, the result's fields, `page` only when a list was cut, and
+errors as `{error: {code, message, fix}}`, within 4 KB unless `detail` is
+`full`. The host gathers one scan, history, links and review dates
+(`skill_studio_host::agent_reads`); the pure builders in
+`skill_studio_core::agent` build the answer. "Unused" follows the desktop's
+rule: an agent that reads a copy has readable history and the skill has no
+use in the window; otherwise `no_history`. Counts are Home's: own skills,
+parked skills apart, each skill once. The schema 1 tools keep their answers
+until later slices retire them.

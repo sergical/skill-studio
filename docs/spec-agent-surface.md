@@ -1,0 +1,209 @@
+# Agent surface (MCP and CLI `--json`, schema 2)
+
+What an agent gets from Skill Studio: the MCP tools and the JSON the CLI
+prints. Design note and measurements:
+[#833](https://github.com/sergical/skill-studio/issues/833). The desktop app
+calls the core directly and is not covered here.
+
+Two versions are separate: the answer **schema** (2, this document) and the
+MCP **protocol revision** the server speaks (2025-11-25 today; 2026-07-28
+once `server/discover` and list cache hints ship).
+
+## Who it is for
+
+An agent working for one person on their own computer. The person asks for
+a job: "tidy up my skills", "turn pdf off for Codex", "why is this one
+broken?", "undo that", "what changed this week?". The agent should finish
+the job in a few calls, read only what the next decision needs, and never
+change more than the person asked for.
+
+## Rules
+
+1. **The answer is the payload.** `structuredContent` holds only what helps
+   the agent decide. Claude Code, VS Code and Codex direct calls show the
+   model only `structuredContent`. Gemini CLI shows only the text block.
+   Codex code mode and ChatGPT can show both (measured: see
+   [apps/mcp/README.md](../apps/mcp/README.md)). So the text block is the same
+   compact JSON, and the fix for size is a small payload, never a dropped
+   copy.
+2. **Summary first, with candidates.** A read answers with counts and the
+   items worth acting on, ranked, each with what the agent needs to act:
+   uses in the window, what depends on it, where it is, and anything that
+   would block the change. Warnings that need no action are a count, not
+   rows, unless asked for.
+3. **Names first, refs for copies.** Skills are addressed by name. A copy is
+   addressed by its `ref` (8 hex characters) or by name plus `where`. A ref
+   names a place, not its contents, so any write that was previewed checks
+   the copy's full id and content again before it changes anything.
+4. **One tool per kind of effect.** A tool reads or writes. A tool never
+   widens what it changes: turning a skill off for one agent is its own tool
+   with a required `agent`, and refuses when it cannot keep the other agents
+   as they are.
+5. **Narrow writes apply at once; broad or destructive writes need a plan.**
+   - A write that names its targets and can be undone applies in one call
+     and returns its undo handle (`park`, `unpark`, `turn_off`, `turn_on`,
+     `set_mode`, `fix`, `split`, `set_review`).
+   - `remove`, `remove_pack`, `install` and `update` first return a plan:
+     the exact targets, their state, and for a source the revision and the
+     agents that will read the result. The agent shows it to the person and
+     applies it with `plan` set to the plan's token. The token binds the
+     targets, their content and the revision; if anything changed, the call
+     refuses and returns a fresh plan.
+   - MCP clients may auto-approve tools, and the CLI has no client, so
+     Skill Studio never relies on a client prompt for safety.
+6. **Undo is exact.** Every write returns `undo`: one handle that reverses
+   everything the call changed, also when a batch finished only part of its
+   items (the answer then lists what changed and what did not).
+   `undo {handle}` takes it. A tool that cannot be undone says so in its
+   description and answer (`export_pack` writes a new folder; delete the
+   folder to undo it).
+7. **Errors say how to fix the call.** Every error has a stable `code`, a
+   `message` and, when one exists, a `fix`: a call that would work. A `fix`
+   is offered only for problems Skill Studio can repair.
+8. **Untrusted text is marked per answer.** `untrusted` lists the JSON paths
+   in this answer that hold text from disk or from other tools, including
+   inside `error`, `notes` and `fix.args`. A path is listed only when the
+   answer has a value there. `[]` is each item of a list, `*` each value of
+   a map.
+9. **The product's words.** agent (never harness or client), use and used,
+   Global and Project, Broken, Warnings and Updates, park, turn off, fix,
+   remove, pack, skill list. See [DESIGN.md](../apps/desktop/DESIGN.md#words).
+
+## Answer shape
+
+Success:
+
+```json
+{
+  "untrusted": ["skills[].name"],
+  "skills": [{ "name": "pdf", "uses": 4 }],
+  "page": { "total": 40, "next": "…" }
+}
+```
+
+A write adds `undo` (a handle) and `changed` (what it did). In `overview`,
+each job is `{total, skills: [...], call}`: `call` acts on the listed
+candidates that nothing blocks, so the agent can show it and make it. `page` appears
+only when a list was cut. `partial: true` and `notes` appear only when some
+of the disk or history could not be read.
+
+Error (`isError: true`):
+
+```json
+{
+  "untrusted": ["error.message"],
+  "error": {
+    "code": "invalid_request",
+    "message": "No skill named pdff.",
+    "fix": { "tool": "skills", "args": { "query": "pdf" } }
+  }
+}
+```
+
+`_meta` holds `skill-studio/schema` (2), `skill-studio/correlation_id` and
+`skill-studio/scope` (scope id, kind and home only; the project list stays
+out of every answer). `where` values in the payload are unambiguous on
+their own (below), so the model never needs `_meta`.
+
+**Size.** The default limit is 4 KB of `structuredContent` as compact UTF-8
+JSON. `detail: "full"` raises it to 32 KB and adds every field. `limit`,
+`cursor` and `fields` page lists as before; a cursor always advances. A
+write's answer is never cut below its outcome, `undo` and `changed` counts.
+A row that alone is over the limit is shortened to its name and status, with
+`detail: "full"` named in `notes`.
+
+### Refs and `where`
+
+- A `ref` is the first 8 hex characters of the SHA-256 of a copy's full id.
+  Inputs accept a ref or a full id. A ref that matches no copy is
+  `invalid_request`; one that matches several is `ambiguous_target`, with the matching full ids in
+  `fix.matches`. Use `fix.tool` and `fix.args` for the suggested read.
+- `where` is a place, then optionally `/` and an agent for that agent's own
+  folder there: `global` (the shared `~/.agents/skills`), `global/codex`
+  (Codex's own folder), `project:app` or `project:app/codex`. A project is
+  named by its folder name, or by its path when two projects share a folder
+  name. Two places sit outside a home or project: `parked` (or
+  `parked/codex` for a copy parked from Codex's folder) and
+  `plugin/claude-code` (an agent's plugin cache). Omitted on an input means
+  every place the skill is installed.
+
+## Tools
+
+Annotations follow the MCP definitions: moving, replacing or clearing
+existing state is destructive even when it can be undone. Every tool has a
+`title` and an `outputSchema`. `openWorldHint` is true only for tools that
+run `npx`, `git` or `gh`. `overview` sets `_meta["anthropic/alwaysLoad"]`.
+
+**Reads** (`readOnlyHint: true`):
+
+| Tool            | Does                                                                                                                                                                                                                                                                                                                                               | Replaces                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `overview`      | Counts (skills, used and unused in 30 days, parked, per agent); Needs attention (Broken, Warnings, Updates found by the last update check, with its date); skill lists that cut skills, per agent; and up to 10 candidates per job (unused, duplicate, broken), each with uses, `where`, dependents and blockers, plus the call that acts on them. | start of `library`, `diagnose`, `listing`                                  |
+| `skills`        | Filtered list. Filters: `query`, `unused` (days), `agent`, `source`, `status` (`broken`, `warning`, `update`, `duplicate`, `parked`, `turned_off`, `old_copy`, `changed_copy`, `mode_mismatch`, `review_due`, `missing`), `mode`. Sort by `uses` or `name`. Row: name, uses, agents, source, status, copies.                                       | `library`, `diagnose`, `scan`, `invocation_mismatches`, `review_due`       |
+| `skill`         | One skill: description, source, uses by agent, each copy (`ref`, `where`, link or real copy, which agents read it and in which mode, status), problems (with a `fix` call when Skill Studio can repair them), skills it mentions and skills that mention it, review date, last 3 changes.                                                          | `skill_links`, `diagnose_conflict`, `invocation` (check), `turn_off_check` |
+| `skill_lists`   | What each agent's skill list holds: the budget, and which skills are listed in full, shortened, by name only or left out.                                                                                                                                                                                                                          | `listing`, `doctor` (listing cost)                                         |
+| `extras`        | Hooks, MCP servers and instruction files each agent loads besides skills.                                                                                                                                                                                                                                                                          | `extras`                                                                   |
+| `usage`         | Uses by skill, agent or project in a window; `sessions: true` adds the sessions.                                                                                                                                                                                                                                                                   | `skill_usage`, `skill_sessions`                                            |
+| `history`       | Changes between `since` and `until` (default: the last 7 days), with what changed and their undo handles, plus any interrupted change that needs attention.                                                                                                                                                                                        | `list_events`, `recovery_list`                                             |
+| `packs`         | Installed packs and their skills. Local only.                                                                                                                                                                                                                                                                                                      | `pack_list`, `pack_show`                                                   |
+| `check_updates` | Skills and packs with a newer version at their source, and locked skills missing from disk. `openWorldHint: true`.                                                                                                                                                                                                                                 | `outdated`, `pack_list remote`                                             |
+
+**Writes** (`readOnlyHint: false`):
+
+| Tool          | Does                                                                                                                                                                                                                    | Destructive                 | Open world | Replaces                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------- | --------------------------------------------------------------- |
+| `park`        | Park skills (up to 100) for every agent.                                                                                                                                                                                | yes                         | no         | `park`                                                          |
+| `unpark`      | Bring parked skills back for every agent.                                                                                                                                                                               | yes                         | no         | `unpark`                                                        |
+| `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                        | yes                         | no         | `turn_off_check`, `turn_off_for_agent`                          |
+| `turn_on`     | Turn skills back on for one `agent`.                                                                                                                                                                                    | yes                         | no         | `unpark` of an agent copy                                       |
+| `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                      | yes                         | no         | `invocation` (set)                                              |
+| `fix`         | Fix a skill or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                             | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
+| `split`       | Give named agents their own real copy of a shared skill.                                                                                                                                                                | yes                         | no         | `split`                                                         |
+| `remove`      | Remove copies (refs) or skills with `where`. Plan first. The copy goes to quarantine; `undo` brings it back.                                                                                                            | yes                         | no         | `remove`                                                        |
+| `undo`        | Reverse a change by its undo handle.                                                                                                                                                                                    | yes                         | no         | `restore_event`                                                 |
+| `install`     | Install skills or a pack from a source, for chosen agents. Plan first: source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the plan says so. | yes                         | yes        | `add`, `pack_add`                                               |
+| `update`      | Update skills or packs to their source's latest. Plan first.                                                                                                                                                            | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
+| `remove_pack` | Remove a pack and its skills. Plan first.                                                                                                                                                                               | yes                         | yes        | `pack_remove`                                                   |
+| `export_pack` | Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                                    | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
+| `set_review`  | Set or clear a skill's review date.                                                                                                                                                                                     | yes                         | no         | `review_set`, `review_clear`                                    |
+
+Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1`: `doctor`, `scan`,
+`recovery_drop`, `pack_switch_source`, `capabilities`, `harnesses`,
+`sweep_quarantine`, `install_preferences`.
+
+## Jobs, in calls
+
+| Job                                        | Calls                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Tidy up my skills                          | `overview` → `park` the unused candidates the person agrees to → `remove` duplicates (plan, then apply) |
+| Turn pdf off for Codex only                | `turn_off {skills:["pdf"], agent:"codex"}`                                                              |
+| Why is X broken, and fix it                | `fix {skills:["X"]}`                                                                                    |
+| Undo what you just did                     | `undo {handle}`                                                                                         |
+| Install the acme pack for Claude Code only | `install` (plan) → `install {plan}`                                                                     |
+| What changed this week                     | `history`                                                                                               |
+
+agent-bench measures each of these on Claude Code and Codex.
+
+## Instructions and the usage skill
+
+The server instructions are under 1 KB, and the first 512 characters stand
+alone: what Skill Studio is, to start with `overview`, that writes return an
+undo handle, and the untrusted-text rule. The server implements the Skills
+extension (SEP-2640: `skills/list`, `skills/get`, and the skill's files as
+resources) and serves one `skill-studio` usage skill: the jobs above, when
+to page, and how to read Needs attention. The same skill ships in the Claude
+Code and Codex plugins.
+
+## CLI
+
+`--json` prints the same answer object as the tool's `structuredContent`,
+with `_meta` under a `meta` key. `--json=full` prints the schema 1 envelope.
+
+## Measured by
+
+- Cost CI: `model_bytes` per step and `mcp.connect.*` bytes
+  ([docs/perf/README.md](perf/README.md)).
+- agent-bench jobs: success, calls and tokens per job on Claude Code and
+  Codex ([tools/agent-bench](../tools/agent-bench/README.md)). Each client
+  observation (which channel the model reads, `_meta` visibility,
+  `alwaysLoad`) is recorded with the client version and call mode.

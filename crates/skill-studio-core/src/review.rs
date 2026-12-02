@@ -101,6 +101,14 @@ pub fn review(
         })
     })
 }
+/// Every saved review date, past or not, by skill name.
+pub fn review_dates(
+    rt: &Runtime,
+    ctx: &OpContext,
+) -> Result<BTreeMap<String, NaiveDate>, CoreError> {
+    rt.run(Operation::ReviewDue, ctx, || Ok(load(rt)?.dates))
+}
+
 /// Saved dates strictly before today's UTC date from the runtime clock.
 pub fn review_due(rt: &Runtime, ctx: &OpContext) -> Result<BTreeMap<String, NaiveDate>, CoreError> {
     rt.run(Operation::ReviewDue, ctx, || {
