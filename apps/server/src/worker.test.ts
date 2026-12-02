@@ -108,6 +108,7 @@ it("pauses catalog requests until the operator resumes the proxy", async () => {
   const env = { SKILL_STUDIO_PROXY_PAUSED: "1" };
   const paused = await callWorker({ env });
   expect(paused.response.status).toBe(503);
+  expect(paused.payload).not.toContain("Skills proxy request failed");
   expect(await paused.response.json()).toEqual({ error: "Skill browsing is temporarily paused" });
   const health = await callWorker({ env, path: "/health" });
   expect(health.response.status).toBe(200);

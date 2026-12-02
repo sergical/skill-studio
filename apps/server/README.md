@@ -58,11 +58,12 @@ for release builds. Set it only after the first deploy answers on `/health`.
 
 ### Pause catalog requests
 
-Set the Worker's environment variable `SKILL_STUDIO_PROXY_PAUSED` to `1` and
-deploy the new Worker configuration. Catalog routes immediately return HTTP 503
-and skip both the cache and skills.sh. The health check stays available. Remove
-the variable and deploy the configuration again to resume service. Both changes
-take effect for installed desktop versions.
+From `apps/server`, run `npx wrangler secret put SKILL_STUDIO_PROXY_PAUSED` and
+enter `1`. Catalog requests return HTTP 503 without reading the cache or
+contacting skills.sh. The health check stays available. Resume traffic with
+`npx wrangler secret delete SKILL_STUDIO_PROXY_PAUSED`. Both commands take
+effect immediately for installed desktop versions. The switch survives Worker
+code deployments. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ### Abuse control
 

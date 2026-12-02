@@ -75,9 +75,10 @@ function withoutCallerTrace(request: Request): Request {
 const handler = {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
     nameRequestSpanByRoute(request);
+    const paused = env.SKILL_STUDIO_PROXY_PAUSED === "1";
     const app = createSkillsProxyApp({
       apiKey: env.SKILLS_SH_API_KEY,
-      paused: env.SKILL_STUDIO_PROXY_PAUSED === "1",
+      paused,
       limiter: env.RATE_LIMITER,
       cache: caches.default,
       waitUntil: (promise) => ctx.waitUntil(promise),
@@ -88,7 +89,9 @@ const handler = {
           unit: "millisecond",
           attributes: { route, status },
         });
-        if (status >= 500) Sentry.logger.error(PROXY_REQUEST_FAILED, { route, status, durationMs });
+        if (status >= 500 && !(paused && status === 503)) {
+          Sentry.logger.error(PROXY_REQUEST_FAILED, { route, status, durationMs });
+        }
       },
     });
     return app.fetch(request);
