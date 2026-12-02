@@ -228,17 +228,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        // Pin the agent roots while constructing the runtime. Concurrent tests
-        // set CODEX_HOME to a different temporary directory.
-        let rt = {
-            let _env = super::super::test_support::LiveCodexHomeGuard::new(&home.join(".codex"));
-            super::super::core_runtime::build_runtime_write_at_with_search_dirs(
-                home,
-                &home.join("data"),
-                Vec::new(),
-            )
-            .unwrap()
-        };
+        let rt = super::super::test_support::fixture_runtime(home);
         let id = ops::scan(&rt, &ctx(), &ScanRequest::default())
             .unwrap()
             .skills
