@@ -258,3 +258,21 @@ run: 1 for `app-open`, `skills-open`, `skills-search` and `selection-park`,
 0 for the rest. That holds for one machine only: on a slower CI runner, Fix's
 45 to 53 ms would put a 30 to 40 ms task over 50 ms. So the count does not
 fail the check either, until runs on the CI runner show it holds there too.
+
+## In CI
+
+`.github/workflows/cost.yml` runs on every pull request, every push to main,
+and Mondays:
+
+- **`flows`** runs `tools/perf-flows.py --runs 3` on the CLI and MCP server
+  and fails when an `npx` call count, journal event count or answer size is
+  above `docs/perf/flows-baseline.json`. A PR that raises one on purpose runs
+  `--update-baseline` and says why. It is a required check.
+- **`ui`** runs `perf:ui` on the dev harness and uploads the result.
+- **`compare`** (pull requests) prints both runs' timings against the latest
+  main run. It never fails: timings are reported until a threshold is chosen
+  from two weeks of main runs ([#826](https://github.com/sergical/skill-studio/issues/826)).
+- **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
+  the previous Monday's run and comments on the open issue labelled
+  `cost-report`: every cost that rose, and a pick to make cheaper next.
+  `tools/cost-earlier-results.sh` finds the earlier run's results.
