@@ -666,6 +666,21 @@ fn live_home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
+fn record_claude_skill_use(home: &Path, skill: &str) {
+    let transcripts = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":yesterday,"cwd":"/work",
+                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":skill}}]}})
+        ),
+    )
+    .unwrap();
+}
+
 /// Calls one tool by name and returns its envelope, the way `call_scan`
 /// does for `scan`.
 async fn call_tool(
@@ -822,6 +837,7 @@ async fn deployment_id_via_mcp(
 #[tokio::test]
 async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
     let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "manual-only");
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
     let library = call_tool(&client, "library", serde_json::json!({})).await;
@@ -2167,18 +2183,7 @@ fn schema_2_answer(result: &rmcp::model::CallToolResult) -> serde_json::Value {
 #[tokio::test]
 async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     let (_home_dir, home) = live_home();
-    let transcripts = home.join(".claude/projects/-work");
-    std::fs::create_dir_all(&transcripts).unwrap();
-    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
-    std::fs::write(
-        transcripts.join("session.jsonl"),
-        format!(
-            "{}\n",
-            serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":yesterday,"cwd":"/work",
-                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"gamma"}}]}})
-        ),
-    )
-    .unwrap();
+    record_claude_skill_use(&home, "gamma");
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
     {

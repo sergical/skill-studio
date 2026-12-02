@@ -324,7 +324,7 @@ fn read_only_cli_and_mcp_preserve_absent_and_unversioned_history_or_name_the_wri
                     assert_eq!(data["inventory"]["skills"][0]["name"], "gamma", "{result}");
                 }
                 "diagnose_conflict" => assert_eq!(data["conflicts"], json!([]), "{result}"),
-                "skill_usage" => assert_eq!(data["unused"], json!(["gamma"]), "{result}"),
+                "skill_usage" => assert_eq!(data["rows"][0]["skill"], "gamma", "{result}"),
                 "capabilities" | "harnesses" => assert!(
                     !data["harnesses"].as_array().unwrap().is_empty(),
                     "{result}"

@@ -915,8 +915,7 @@ impl SkillStudioServer {
                 let usage = usage.get_or_insert_with(|| {
                     SkillUsage::load_read_only(scope::desktop_usage_cache().as_deref())
                 });
-                usage.set_codex_home(rt.scope.codex_home.clone());
-                Ok(usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter))
+                Ok(usage.report_for_runtime(rt, &inventory, days, now, &filter))
             },
         )
         .await
