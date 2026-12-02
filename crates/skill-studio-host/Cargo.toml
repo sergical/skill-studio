@@ -65,6 +65,15 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 percent-encoding = "2"
 toml = "1.1.4"
 url = "2"
+# One explicit CLI request to a loopback server. The host transport counts
+# response bytes before the SDK parses them, across discovery and every page.
+rmcp = { version = "3.9", default-features = false, features = [
+  "client",
+  "transport-streamable-http-client-reqwest",
+], optional = true }
+futures-util = { version = "0.3", optional = true }
+sse-stream = { version = "0.2.4", optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
 # Native telemetry for desktop, CLI and MCP. The custom panic hook keeps
 # panic payloads private. Debug images and release health are disabled.
 sentry = { version = "0.49", default-features = false, features = [
@@ -86,6 +95,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 ], optional = true }
 
 [features]
+served-skills = ["dep:rmcp", "dep:reqwest", "dep:tokio", "dep:futures-util", "dep:sse-stream"]
 telemetry = ["dep:sentry", "dep:reqwest", "dep:libc"]
 
 [target.'cfg(target_os = "macos")'.dependencies]

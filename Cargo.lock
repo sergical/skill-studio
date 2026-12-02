@@ -3847,18 +3847,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d24a7e92f4bcaa36b97fa93c4fa7ca8f3e669eced949345b3462dba333c7f909"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "chrono",
  "futures",
+ "http",
  "indexmap 2.14.2",
  "libc",
  "pastey",
  "pin-project-lite",
  "process-wrap",
+ "reqwest",
  "rmcp-macros",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sse-stream",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -4684,10 +4688,12 @@ version = "0.4.2"
 dependencies = [
  "cap-std",
  "chrono",
+ "futures-util",
  "libc",
  "memchr",
  "percent-encoding",
  "reqwest",
+ "rmcp",
  "rusqlite",
  "rustix",
  "schemars 1.2.3",
@@ -4695,8 +4701,10 @@ dependencies = [
  "serde",
  "serde_json",
  "skill-studio-core",
+ "sse-stream",
  "sysinfo",
  "tempfile",
+ "tokio",
  "toml 1.2.1+spec-1.1.0",
  "ulid",
  "url",
@@ -4798,6 +4806,19 @@ checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]

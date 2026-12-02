@@ -39,6 +39,7 @@ this index, then use the matching feature file as the recipe.
 | [split.md](split.md)                                 | Split a shared skill per agent     | `split`, MCP `split`, skill page Split                                |
 | [fix.md](fix.md)                                     | Repair a skill                     | `fix`, MCP `fix`, row and skill page Fix                              |
 | [invocation.md](invocation.md)                       | Set how agents load a skill        | `invocation`, MCP `invocation`, skill page invocation control         |
+| [served-skills.md](served-skills.md)                 | Read a served catalog              | `served-skills`                                                       |
 | [desktop-harness.md](desktop-harness.md)             | Desktop UI flows on the harness    | `pnpm --filter skill-studio run test:e2e`                             |
 
 ## Feature entry contract
