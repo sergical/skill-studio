@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { page, server, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import * as stylex from "@stylexjs/stylex";
@@ -98,7 +98,10 @@ it.each(["dark", "light"] as const)(
 );
 
 it("previews just the selected pack skills and clears copy feedback when the selection changes", async () => {
-  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  onTestFinished(() => {
+    clipboard.mockRestore();
+  });
   const share = SCENARIOS.find((scenario) => scenario.id === "share")!;
   await render(<LiveScenarioPreview scenario={share} resolved />);
   await page.getByRole("button", { name: `Copy ${share.command}`, exact: true }).click();
