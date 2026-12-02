@@ -4230,14 +4230,10 @@ mod tests {
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
-    /// and Codex copies with the real core split, seeds an update-check store
+    /// and pi copies with the real core split, seeds an update-check store
     /// that reports a newer commit, and builds the snapshot. `edit_registry`
     /// can change the registry rows the split wrote before the build.
     fn snapshot_of_split_foo(edit_registry: impl FnOnce(&mut serde_json::Value)) -> SkillSnapshot {
-        // The split resolves the Codex root from `CODEX_HOME`, which other tests set.
-        let _guard = super::super::test_support::opencode_env_lock()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("app-data");
@@ -4261,9 +4257,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let rt =
-            super::super::core_runtime::build_runtime_write_at(&home, &tmp.path().join("data"))
-                .unwrap();
+        let rt = super::super::test_support::fixture_runtime(&home);
         let ctx = skill_studio_core::ports::OpContext::uncancellable(
             skill_studio_core::identity::CorrelationId("t".to_string()),
         );
@@ -4288,7 +4282,7 @@ mod tests {
             &ctx,
             &skill_studio_core::dto::SplitRequest {
                 deployment_id: universal,
-                harnesses: ["claude-code", "codex"]
+                harnesses: ["claude-code", "pi"]
                     .iter()
                     .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
                     .collect(),

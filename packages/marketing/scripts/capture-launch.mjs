@@ -1,4 +1,4 @@
-// Captures 2x stills of the real desktop UI for the launch and team-pack
+// Captures 2x stills of the real desktop UI for the launch and pack author
 // videos (src/launch). Needs the desktop Vite dev server; see capture/README.md.
 // `node scripts/capture-launch.mjs` runs the launch flow; pass a flow name to run another.
 // Writes capture/public/launch/<shot>.png, capture/public/launch/shots.json
@@ -85,6 +85,9 @@ async function shot(page, name, { keepMouse = false } = {}) {
         return el;
       })(),
       "plan-first-step": document.querySelector('[role="alertdialog"] li'),
+      "skipped-step": [...document.querySelectorAll('[role="alertdialog"] li')].find((row) =>
+        row.textContent.includes("Skipped"),
+      ),
       "dialog-summary": document.querySelector('[role="alertdialog"] p'),
       menu: document.querySelector('[role="menu"]'),
       "first-checkbox": document.querySelector('[role="row"][aria-rowindex] [role="checkbox"]'),
@@ -278,27 +281,32 @@ const flows = {
     await page.context().close();
   },
 
-  // The two team videos. These flows drive the Packs page as it was before #691, when a pack was
-  // pasted into Packs; Packs now adds through the Add skill sheet, so they no longer run. The
-  // team stills in capture/public/launch/ are from that older app. Run one by name to retry.
-  // A coworker adds the team pack for the first time.
+  // A coworker installs all eight skills from a repository they have not trusted before.
   async teamFirst() {
     const page = await open("scene=packs&fixture=team-first");
     await shot(page, "team-packs-before");
-    await page.getByLabel("Pack source").fill("acme/team-skills");
+    await page.getByRole("button", { name: "Add from a repo" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add skill" });
+    const source = sheet.getByLabel("Source", { exact: true });
+    await source.focus();
+    await shot(page, "team-source-empty");
+    await source.fill("acme/team-skills");
+    const install = sheet.getByRole("button", { name: "Install 8 skills" });
+    await install.waitFor();
     await shot(page, "team-packs-typed");
-    await page.getByRole("button", { name: "Add pack", exact: true }).click();
-    await page.getByRole("alertdialog").waitFor();
-    await page.waitForTimeout(900);
+    await sheet
+      .getByLabel("Install method")
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
     await shot(page, "team-add-plan");
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: /^(Add|Update|Remove) \d+ skills?$/ })
-      .click();
-    await page.waitForTimeout(1500);
+    await install.click();
+    const trust = sheet.getByRole("button", { name: "Trust repository and retry" });
+    await trust.waitFor();
+    await shot(page, "team-repo-trust");
+    await trust.click();
+    await sheet.waitFor({ state: "hidden" });
+    await page.getByRole("listitem", { name: "acme/team-skills" }).waitFor();
     await shot(page, "team-add-done");
-    await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForTimeout(1000);
+    await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden", timeout: 12000 });
     await shot(page, "team-packs-after");
     await nav(page, "Skills");
     await shot(page, "team-skills-after");
@@ -311,7 +319,9 @@ const flows = {
     await shot(page, "later-packs");
     await page.getByRole("button", { name: "Check upstream" }).click();
     await page.waitForTimeout(1500);
-    await shot(page, "later-packs-checked");
+    const teamRow = page.getByRole("listitem", { name: "acme/team-skills" });
+    await teamRow.hover();
+    await shot(page, "later-packs-checked", { keepMouse: true });
     await page
       .getByRole("listitem", { name: "acme/team-skills" })
       .getByRole("button", { name: "Update", exact: true })
@@ -326,9 +336,10 @@ const flows = {
     await page.waitForTimeout(1500);
     await shot(page, "later-update-done");
     await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForTimeout(1000);
-    await page.getByRole("button", { name: "Check upstream" }).click();
-    await page.waitForTimeout(1500);
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    await teamRow.getByRole("button", { name: "Add 1 new" }).waitFor();
+    await teamRow.hover();
+    await shot(page, "later-packs-new", { keepMouse: true });
     await page.getByRole("button", { name: "Add 1 new" }).click();
     await page.getByRole("alertdialog").waitFor();
     await page.waitForTimeout(900);

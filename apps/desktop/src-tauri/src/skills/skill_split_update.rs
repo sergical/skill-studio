@@ -228,8 +228,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let rt =
-            super::super::core_runtime::build_runtime_write_at(home, &home.join("data")).unwrap();
+        let rt = super::super::test_support::fixture_runtime(home);
         let id = ops::scan(&rt, &ctx(), &ScanRequest::default())
             .unwrap()
             .skills
