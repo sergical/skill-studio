@@ -80,6 +80,8 @@ pub struct RealProcessSpawner {
     clock: Arc<dyn skill_studio_core::ports::Clock>,
     probes: Mutex<ProbeCache>,
     reader_grace: Duration,
+    #[cfg(feature = "telemetry")]
+    parent: Option<crate::telemetry::CommandSpan>,
 }
 
 impl RealProcessSpawner {
@@ -91,6 +93,8 @@ impl RealProcessSpawner {
             clock: Arc::new(crate::clock::SystemClock::new()),
             probes: Mutex::new(ProbeCache::default()),
             reader_grace: KILLED_READER_GRACE,
+            #[cfg(feature = "telemetry")]
+            parent: crate::telemetry::CommandSpan::current(),
         }
     }
 
@@ -606,6 +610,12 @@ impl ProcessSpawner for RealProcessSpawner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        #[cfg(feature = "telemetry")]
+        let mut timing = crate::telemetry::ProcessTiming::with_parent(
+            Path::new(&spec.program),
+            &spec.args,
+            self.parent,
+        );
         let start = self.clock.monotonic();
         let mut child = spawn_retrying_busy(&mut command)
             .map_err(|e| CoreError::io(Path::new(&spec.program), e))?;
@@ -657,6 +667,10 @@ impl ProcessSpawner for RealProcessSpawner {
                     timed_out: true,
                 });
             }
+        }
+        #[cfg(feature = "telemetry")]
+        {
+            timing.succeeded = status.success();
         }
         let stdout = join_killed_reader(stdout_reader, self.reader_grace);
         let stderr = join_killed_reader(stderr_reader, self.reader_grace);

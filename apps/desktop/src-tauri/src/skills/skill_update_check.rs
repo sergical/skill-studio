@@ -754,7 +754,7 @@ fn find_upstream_ahead_with_pool(
 
     std::thread::scope(|scope| {
         for _ in 0..pool_size {
-            scope.spawn(|| loop {
+            let worker = || loop {
                 if stopped.load(Ordering::Relaxed) {
                     break;
                 }
@@ -778,7 +778,10 @@ fn find_upstream_ahead_with_pool(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .insert(key, result);
-            });
+            };
+            scope.spawn(skill_studio_host::telemetry::CommandSpan::bind_current(
+                worker,
+            ));
         }
     });
 
@@ -1333,7 +1336,7 @@ fn run_update_check_impl(
 
     std::thread::scope(|scope| {
         for _ in 0..LOOKUP_POOL_SIZE {
-            scope.spawn(|| loop {
+            let worker = || loop {
                 let next = queue
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1376,7 +1379,10 @@ fn run_update_check_impl(
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .insert(candidate.owner_id.clone(), state.clone());
                 }
-            });
+            };
+            scope.spawn(skill_studio_host::telemetry::CommandSpan::bind_current(
+                worker,
+            ));
         }
     });
 
@@ -1775,7 +1781,10 @@ pub fn spawn_update_check_loop(app: AppHandle) {
         std::thread::sleep(INITIAL_DELAY);
         loop {
             let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
-            if let Err(e) = check_now(&app, &state, &refresh_state) {
+            if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
+                "check_skill_updates_now",
+                || check_now(&app, &state, &refresh_state),
+            ) {
                 eprintln!("skill update check: check failed: {e}");
             }
             std::thread::sleep(UPDATE_CHECK_INTERVAL);

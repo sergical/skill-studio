@@ -1,0 +1,274 @@
+{
+  "organization": "sergtech",
+  "workflows": {
+    "6439833": {
+      "name": "Skill Studio – new issue in the latest release",
+      "enabled": true,
+      "environment": "production",
+      "config": {
+        "frequency": 30
+      },
+      "detectorIds": ["10343704", "10343708", "10343701", "10343710"],
+      "triggers": {
+        "logicType": "any-short",
+        "conditions": [
+          {
+            "type": "first_seen_event",
+            "comparison": true,
+            "conditionResult": true
+          }
+        ],
+        "actions": []
+      },
+      "actionFilters": [
+        {
+          "logicType": "all",
+          "conditions": [
+            {
+              "type": "latest_release",
+              "comparison": true,
+              "conditionResult": true
+            }
+          ],
+          "actions": [
+            {
+              "type": "email",
+              "config": {
+                "targetType": "team",
+                "targetIdentifier": "4505994951065600"
+              },
+              "data": {}
+            }
+          ]
+        }
+      ]
+    },
+    "6439843": {
+      "name": "Skill Studio – notify on error spikes and slow scans",
+      "enabled": true,
+      "environment": "production",
+      "config": {
+        "frequency": 30
+      },
+      "detectorIds": ["11130865", "11130866", "11130867", "11130868", "11130869"],
+      "triggers": {
+        "logicType": "any",
+        "conditions": [],
+        "actions": []
+      },
+      "actionFilters": [
+        {
+          "logicType": "all",
+          "conditions": [],
+          "actions": [
+            {
+              "type": "email",
+              "config": {
+                "targetType": "team",
+                "targetIdentifier": "4505994951065600"
+              },
+              "data": {}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "detectors": {
+    "11130865": {
+      "name": "Skill Studio – production error spike",
+      "projectId": "4512090767622144",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 10,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 5,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events",
+              "query": "event.type:error",
+              "aggregate": "count()",
+              "timeWindow": 300,
+              "environment": "production",
+              "eventTypes": ["error", "default"]
+            }
+          }
+        }
+      ]
+    },
+    "11130866": {
+      "name": "Skill Studio – scan p95 above two seconds",
+      "projectId": "4512090767622144",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 2000,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 1500,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "span.op:skill.scan",
+              "aggregate": "p95(span.duration)",
+              "timeWindow": 1800,
+              "environment": "production",
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11130867": {
+      "name": "skill-studio-desktop-react – production error spike",
+      "projectId": "4512090766901248",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 10,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 5,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events",
+              "query": "event.type:error",
+              "aggregate": "count()",
+              "timeWindow": 300,
+              "environment": "production",
+              "eventTypes": ["error", "default"]
+            }
+          }
+        }
+      ]
+    },
+    "11130868": {
+      "name": "skill-studio-api – production error spike",
+      "projectId": "4512090768474112",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 10,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 5,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events",
+              "query": "event.type:error",
+              "aggregate": "count()",
+              "timeWindow": 300,
+              "environment": "production",
+              "eventTypes": ["error", "default"]
+            }
+          }
+        }
+      ]
+    },
+    "11130869": {
+      "name": "skill-studio-marketing – production error spike",
+      "projectId": "4512090769391616",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 10,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 5,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events",
+              "query": "event.type:error",
+              "aggregate": "count()",
+              "timeWindow": 300,
+              "environment": "production",
+              "eventTypes": ["default", "error"]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
