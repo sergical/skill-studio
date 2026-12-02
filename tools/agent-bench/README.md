@@ -50,6 +50,8 @@ Each run uses a private fixture and runtime home. Its raw output is in
 a fresh folder under `/tmp` printed at startup (change with `--workdir`). The runner deletes each trial’s home, scratch files and credential links after saving its result. The JSONL holds answers, scores, timing, tokens, costs and provenance. Each fixture is read-only and its hash is checked after the run. A fresh home is not a sandbox, so a run whose output names a path in
 your real home is marked as an error and left out of the scores.
 
+The [launch run notes](../../docs/perf/launch-2026-12-02/README.md) link the 73 raw attempts and explain the heavy host load recorded with their timings.
+
 ## Files
 
 | File                   | Purpose                                                                   |

@@ -527,14 +527,17 @@ def cmd_report(args) -> None:
     if publish:
         for record in records:
             require_build(record["build_id"], args.revision)
+        loads = [row[key][0] for row in attempts for key in ("load_before", "load_after")
+                 if row.get(key)]
+        summary["load_1m"] = ({"min": min(loads), "max": max(loads)} if loads else None)
         outliers = []
         for group in grouped.values():
             middle = statistics.median(r["duration_s"] for r in group)
             for r in group:
                 if r["duration_s"] > 3 * middle and r["duration_s"] > middle + 60:
                     outliers.append({"id": r["id"], "duration_s": r["duration_s"],
-                                     "cell_median_s": middle, "load_before": r["load_before"],
-                                     "load_after": r["load_after"]})
+                                     "cell_median_s": middle, "load_before": r.get("load_before"),
+                                     "load_after": r.get("load_after")})
         summary["timing_outliers"] = outliers
         for outlier in outliers:
             print(f"Repeat separately for timing: {outlier['id']} ({outlier['duration_s']} s)")

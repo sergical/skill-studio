@@ -153,7 +153,7 @@ function measuresFor({ byHand, studio }: BenchSummary): Measure[] {
 
 const SUMMARIES = TASKS.flatMap((task) => {
   const summary = benchSummary(data, task.id);
-  return summary ? [{ ...task, pairs: summary.pairs, measures: measuresFor(summary) }] : [];
+  return summary ? [{ ...task, ...summary, measures: measuresFor(summary) }] : [];
 });
 
 const TASK_OPTIONS = SUMMARIES.map(({ id, label }) => ({ value: id, label }));
@@ -339,6 +339,7 @@ export function BenchmarkSection() {
   // One model can have a different id in each agent, so count the names people read.
   const models = new Set(data.cells.map((c) => c.label)).size;
   const shownRuns = SUMMARIES.reduce((runs, item) => runs + (data.tasks[item.id]?.runs ?? 0), 0);
+  const revision = rawData.build_id.split(":")[0];
   const runDate = new Date(data.generated).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "long",
@@ -359,7 +360,16 @@ export function BenchmarkSection() {
   return (
     <div {...stylex.props(homeSectionStyles.cardColumns, styles.layout)}>
       <div>
-        <h2 {...stylex.props(homeSectionStyles.title)}>The trust me bro benchmark.</h2>
+        <h2 {...stylex.props(homeSectionStyles.title)}>
+          {secondsText(summary.byHand.seconds)} by hand, {secondsText(summary.studio.seconds)} with
+          MCP
+        </h2>
+        <p {...stylex.props(homeSectionStyles.intro)}>
+          {summary.label} had {summary.byHand.wrong} wrong answers by hand and{" "}
+          {summary.studio.wrong} with MCP, out of {summary.byHand.answers} answers each.{" "}
+          {data.tasks[task]?.runs} of the {shownRuns} scored runs tested this task on{" "}
+          <a href={`${GITHUB_REPOSITORY_URL}/commit/${revision}`}>commit {revision.slice(0, 8)}</a>.
+        </p>
         <div {...stylex.props(styles.taskPicker)}>
           {SUMMARIES.length > 1 && (
             <Segmented label="Task" options={TASK_OPTIONS} value={task} onChange={pick} sliding />
@@ -398,8 +408,7 @@ export function BenchmarkSection() {
 
           <p {...stylex.props(styles.note)}>
             On the {data.size}-skill fixture, {summary.pairs} agent and model pairs ran each method
-            three times. Times and tool calls are medians from one shared Mac. Model response times
-            vary.
+            three times. Times and tool calls are medians.
             {summary.measures.some((measure) => measure.id === "wrong") &&
               " Wrong answers are totals."}
           </p>
@@ -424,13 +433,28 @@ export function BenchmarkSection() {
                 We scored the answers against their known contents. The table gives each group’s
                 median and full range. Codex and OpenCode costs use list prices.
               </p>
+              {rawData.load_1m && (
+                <p {...stylex.props(styles.methodText)}>
+                  The Mac was under heavy load. Its one-minute load average ranged from{" "}
+                  {rawData.load_1m.min.toFixed(1)} to {rawData.load_1m.max.toFixed(1)} at trial
+                  boundaries. Machine load and model response times can affect these speed ratios.
+                </p>
+              )}
               <ResultsTable task={task} />
-              <a
-                href={`${GITHUB_REPOSITORY_URL}/tree/main/tools/agent-bench`}
-                {...stylex.props(homeSectionStyles.textLink)}
-              >
-                Read the methodology and raw runs
-              </a>
+              <div {...stylex.props(styles.links)}>
+                <a
+                  href={`${GITHUB_REPOSITORY_URL}/tree/main/tools/agent-bench`}
+                  {...stylex.props(homeSectionStyles.textLink)}
+                >
+                  Read the methodology and raw runs
+                </a>
+                <a
+                  href={`${GITHUB_REPOSITORY_URL}/blob/main/docs/perf/launch-2026-12-02/README.md`}
+                  {...stylex.props(homeSectionStyles.textLink)}
+                >
+                  See machine load and timing limits
+                </a>
+              </div>
             </div>
           </details>
         </div>

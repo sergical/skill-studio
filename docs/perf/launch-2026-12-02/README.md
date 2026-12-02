@@ -4,7 +4,7 @@ Product revision [850f9b27](https://github.com/sergical/skill-studio/commit/850f
 
 ## Paid agent benchmark
 
-73 attempts yielded 72 scored observations. All 24 cells have three scored observations. Campaign wall time was 51.6 minutes, including the sandbox sign-in retry and scheduling gaps. Agent time summed to 61.8 minutes. One-minute load ranged from 26.6 to 244.2 at trial boundaries. The raw rows include the five- and fifteen-minute load averages too.
+73 attempts yielded 72 scored observations. All 24 cells have three scored observations. Campaign wall time was 51.6 minutes, including the sandbox sign-in retry and scheduling gaps. Agent time summed to 61.8 minutes. One-minute load ranged from 26.6 to 244.2 at trial boundaries. The 14-core Mac was heavily loaded. Median one-minute load at the start of a scored trial was 102.3. Contention can add more waiting to a method that makes more local calls. The [raw trials](../../../tools/agent-bench/results/runs-boxed-850f9b27.jsonl) include the one-, five- and fifteen-minute load averages before and after every attempt.
 
 | Agent    | Attempts / scored | Summed agent time | Model use (USD) | Source                                                     |
 | -------- | ----------------: | ----------------: | --------------: | ---------------------------------------------------------- |
