@@ -1,0 +1,16 @@
+cli 1 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+cli 2 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+cli 3 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+cli 4 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+cli 5 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+mcp 1 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+mcp 2 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+mcp 3 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+mcp 4 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+mcp 5 pack-pull skills original f0235af2 new upstream b646b768 edits preserved
+cli pack_update preview median [ms, npx calls, journal events, bytes] [44, 0, 0, 779]
+cli pack_update median [ms, npx calls, journal events, bytes] [1047, 0, 1, 886]
+cli restore_event median [ms, npx calls, journal events, bytes] [231, 0, 1, 848]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [92, 0, 0, 2176]
+mcp pack_update median [ms, npx calls, journal events, bytes] [1171, 0, 1, 2398]
+mcp restore_event median [ms, npx calls, journal events, bytes] [401, 0, 1, 2082]

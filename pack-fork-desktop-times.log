@@ -1,0 +1,55 @@
+[WebServer] (node:8492) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 10 tests using 1 worker
+
+(node:8849) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:46:42 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3823181557. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:46:43 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3823181557. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack fork (preview, confirm ms) 50 249
+  ✓   1 [chromium] › e2e/measure-launch-fork.e2e.ts:3:1 › Pack update lists conflicts for a forked member (1.8s)
+[WebServer] 1:46:44 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2754890820. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack update (preview, confirm ms) 49 248
+  ✓   2 [chromium] › e2e/measure-launch-pack-update.e2e.ts:4:1 › Time previewing and updating an installed pack (1.4s)
+(node:9054) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:46:45 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 566826174. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:46:46 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 566826174. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack fork (preview, confirm ms) 63 152
+  ✓   3 [chromium] › e2e/measure-launch-fork.e2e.ts:3:1 › Pack update lists conflicts for a forked member (1.7s)
+[WebServer] 1:46:48 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2047668092. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack update (preview, confirm ms) 52 262
+  ✓   4 [chromium] › e2e/measure-launch-pack-update.e2e.ts:4:1 › Time previewing and updating an installed pack (1.4s)
+(node:9237) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:46:49 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 111909159. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:46:50 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 111909159. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack fork (preview, confirm ms) 65 247
+  ✓   5 [chromium] › e2e/measure-launch-fork.e2e.ts:3:1 › Pack update lists conflicts for a forked member (1.7s)
+[WebServer] 1:46:51 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3931946806. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack update (preview, confirm ms) 53 265
+  ✓   6 [chromium] › e2e/measure-launch-pack-update.e2e.ts:4:1 › Time previewing and updating an installed pack (1.4s)
+(node:9510) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:46:53 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2867206484. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:46:53 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2867206484. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack fork (preview, confirm ms) 65 135
+  ✓   7 [chromium] › e2e/measure-launch-fork.e2e.ts:3:1 › Pack update lists conflicts for a forked member (1.6s)
+[WebServer] 1:46:55 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3517525101. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack update (preview, confirm ms) 54 244
+  ✓   8 [chromium] › e2e/measure-launch-pack-update.e2e.ts:4:1 › Time previewing and updating an installed pack (1.4s)
+(node:9910) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:46:56 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1122021332. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:46:57 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1122021332. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack fork (preview, confirm ms) 64 131
+  ✓   9 [chromium] › e2e/measure-launch-fork.e2e.ts:3:1 › Pack update lists conflicts for a forked member (1.7s)
+[WebServer] 1:46:58 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1708427697. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Pack update (preview, confirm ms) 52 227
+  ✓  10 [chromium] › e2e/measure-launch-pack-update.e2e.ts:4:1 › Time previewing and updating an installed pack (1.4s)
+
+  10 passed (24.1s)

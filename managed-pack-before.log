@@ -1,0 +1,16 @@
+cli 1 managed pack show, preview, update passed
+cli 2 managed pack show, preview, update passed
+cli 3 managed pack show, preview, update passed
+cli 4 managed pack show, preview, update passed
+cli 5 managed pack show, preview, update passed
+mcp 1 managed pack show, preview, update passed
+mcp 2 managed pack show, preview, update passed
+mcp 3 managed pack show, preview, update passed
+mcp 4 managed pack show, preview, update passed
+mcp 5 managed pack show, preview, update passed
+cli pack_show median [ms, npx calls, journal events, bytes] [53, 0, 0, 1380]
+cli pack_update preview median [ms, npx calls, journal events, bytes] [47, 0, 0, 772]
+cli pack_update median [ms, npx calls, journal events, bytes] [1639, 1, 1, 815]
+mcp pack_show median [ms, npx calls, journal events, bytes] [108, 0, 0, 4172]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [92, 0, 0, 2110]
+mcp pack_update median [ms, npx calls, journal events, bytes] [1859, 1, 1, 2200]

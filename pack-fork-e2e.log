@@ -1,0 +1,20 @@
+[WebServer] (node:97971) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 2 tests using 1 worker
+
+(node:99467) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:44:58 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2235273147. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:44:58 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2235273147. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓  1 [webkit] › e2e/packs.e2e.ts:257:1 › Pack update lists conflicts for a forked member (2.0s)
+(node:99832) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 1:45:00 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1600430718. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+[WebServer] 1:45:01 AM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1600430718. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+  ✓  2 [chromium] › e2e/packs.e2e.ts:257:1 › Pack update lists conflicts for a forked member (1.8s)
+
+  2 passed (11.4s)

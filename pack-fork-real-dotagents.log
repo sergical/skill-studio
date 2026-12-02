@@ -1,0 +1,26 @@
+cli updated managed beta and merged forked alpha in one pack call
+cli 1 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+cli updated managed beta and merged forked alpha in one pack call
+cli 2 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+cli updated managed beta and merged forked alpha in one pack call
+cli 3 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+cli updated managed beta and merged forked alpha in one pack call
+cli 4 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+cli updated managed beta and merged forked alpha in one pack call
+cli 5 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp 1 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp 2 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp 3 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp 4 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp 5 pack-pull dotagents original 875bd415 new upstream 6de5af1c edits preserved
+cli pack_update preview median [ms, npx calls, journal events, bytes] [48, 0, 0, 872]
+cli pack_update median [ms, npx calls, journal events, bytes] [2051, 1, 2, 1016]
+cli restore_event median [ms, npx calls, journal events, bytes] [238, 0, 1, 839]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [97, 0, 0, 2386]
+mcp pack_update median [ms, npx calls, journal events, bytes] [1949, 1, 2, 2686]
+mcp restore_event median [ms, npx calls, journal events, bytes] [290, 0, 1, 2064]

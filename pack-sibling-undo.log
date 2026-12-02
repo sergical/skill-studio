@@ -1,0 +1,12 @@
+cli updated managed beta and merged forked alpha in one pack call
+cli each Undo preserved the other member and restored its own files
+cli 1 pack-pull dotagents original 875bd415 new upstream 8d536f11 edits preserved
+mcp updated managed beta and merged forked alpha in one pack call
+mcp each Undo preserved the other member and restored its own files
+mcp 1 pack-pull dotagents original 875bd415 new upstream 8d536f11 edits preserved
+cli pack_update preview median [ms, npx calls, journal events, bytes] [48, 0, 0, 872]
+cli pack_update median [ms, npx calls, journal events, bytes] [2179, 1, 2, 1016]
+cli restore_event median [ms, npx calls, journal events, bytes] [244, 0, 1, 839]
+mcp pack_update preview median [ms, npx calls, journal events, bytes] [93, 0, 0, 2386]
+mcp pack_update median [ms, npx calls, journal events, bytes] [1939, 1, 2, 2686]
+mcp restore_event median [ms, npx calls, journal events, bytes] [347, 0, 1, 2064]

@@ -1,0 +1,14 @@
+Filesystem        Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s3s1   926Gi    15Gi    49Gi    25%    459k  509M    0%   /
+       0
+   Compiling skill-studio-mcp v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/apps/mcp)
+   Compiling skill-studio-cli v0.4.2 (/Users/sergiydybskiy/.t3/worktrees/skill-studio/t3-34a3a4ae-7eeb3d3d2ec0d7d4/apps/cli)
+    Finished `test` profile [unoptimized] target(s) in 3.75s
+     Running tests/flow_parity.rs (/Users/sergiydybskiy/.cargo/build/aa/7794c056bb132d/debug/deps/flow_parity-66f31b81b4255a80)
+
+running 2 tests
+test cli_pack_update_preserves_fork_edits ... ok
+test mcp_pack_update_preserves_fork_edits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 4.49s
+
