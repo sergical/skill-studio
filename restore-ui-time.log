@@ -1,0 +1,36 @@
+$ playwright test measure-restore.e2e.ts --project chromium --repeat-each 5 --workers 1
+[WebServer] (node:65894) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+[WebServer]   - import "./webview-bundle" without a file extension (vite.config.ts:5:31). Add the file extension
+[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+Running 5 tests using 1 worker
+
+(node:66882) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 10:32:11 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1405208059. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Restore timings (preview, confirm) 52 252
+  ✓  1 [chromium] › e2e/measure-restore.e2e.ts:4:1 › Time restoring a teammate's checked-in pack (1.5s)
+(node:67042) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 10:32:13 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 3011900353. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Restore timings (preview, confirm) 56 252
+  ✓  2 [chromium] › e2e/measure-restore.e2e.ts:4:1 › Time restoring a teammate's checked-in pack (1.5s)
+(node:67148) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 10:32:15 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1102613108. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Restore timings (preview, confirm) 51 248
+  ✓  3 [chromium] › e2e/measure-restore.e2e.ts:4:1 › Time restoring a teammate's checked-in pack (1.5s)
+(node:67239) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 10:32:17 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 1252865582. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Restore timings (preview, confirm) 57 257
+  ✓  4 [chromium] › e2e/measure-restore.e2e.ts:4:1 › Time restoring a teammate's checked-in pack (1.5s)
+(node:67393) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 10:32:19 PM [vite] (client) [console.warn] [TAURI] Couldn't find callback id 2113640941. This might happen when the app is reloaded while Rust is running an asynchronous operation.
+Restore timings (preview, confirm) 55 245
+  ✓  5 [chromium] › e2e/measure-restore.e2e.ts:4:1 › Time restoring a teammate's checked-in pack (1.4s)
+
+  5 passed (14.7s)

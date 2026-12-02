@@ -1,0 +1,16 @@
+cli 1 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 2 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 3 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 4 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli 5 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 1 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 2 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 3 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 4 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+mcp 5 restored bundled and pinned Git skills from package.json and undid without touching dependencies
+cli preview median ms, npx calls, events, bytes 1713 1 0 1191
+cli confirm median ms, npx calls, events, bytes 3098 2 2 1272
+cli undo median ms, npx calls, events, bytes 80.5 0.0 1.0 892.5
+mcp preview median ms, npx calls, events, bytes 1955 1 0 2982
+mcp confirm median ms, npx calls, events, bytes 2502 2 2 3152
+mcp undo median ms, npx calls, events, bytes 102.0 0.0 1.0 1959.0

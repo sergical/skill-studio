@@ -1,0 +1,16 @@
+cli 1 restored and undid two pinned skills with byte-identical lock
+cli 2 restored and undid two pinned skills with byte-identical lock
+cli 3 restored and undid two pinned skills with byte-identical lock
+cli 4 restored and undid two pinned skills with byte-identical lock
+cli 5 restored and undid two pinned skills with byte-identical lock
+mcp 1 restored and undid two pinned skills with byte-identical lock
+mcp 2 restored and undid two pinned skills with byte-identical lock
+mcp 3 restored and undid two pinned skills with byte-identical lock
+mcp 4 restored and undid two pinned skills with byte-identical lock
+mcp 5 restored and undid two pinned skills with byte-identical lock
+cli preview median ms, npx calls, events, bytes 15 0 0 1226
+cli confirm median ms, npx calls, events, bytes 1306 1 2 1307
+cli undo median ms, npx calls, events, bytes 84.0 0.0 1.0 896.0
+mcp preview median ms, npx calls, events, bytes 60 0 0 3052
+mcp confirm median ms, npx calls, events, bytes 1195 1 2 3222
+mcp undo median ms, npx calls, events, bytes 100.5 0.0 1.0 1966.0

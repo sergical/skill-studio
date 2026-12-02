@@ -1,0 +1,25 @@
+Filesystem        Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s3s1   926Gi    15Gi    49Gi    24%    459k  515M    0%   /
+       1
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized] target(s) in 1.13s
+     Running tests/flow_parity.rs (/Users/sergiydybskiy/.cargo/build/aa/7794c056bb132d/debug/deps/flow_parity-66f31b81b4255a80)
+
+running 14 tests
+test mcp_activity_undo_restores_gamma_or_names_the_missing_bytes ... ok
+test mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path ... ok
+test mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path ... ok
+test cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path ... ok
+test cli_activity_undo_restores_gamma_or_names_the_missing_bytes ... ok
+test cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path ... ok
+test mcp_restores_npm_pack_and_undo_keeps_the_dependency ... ok
+test mcp_restores_locked_packs_and_undo_keeps_the_lock ... ok
+test cli_restores_locked_packs_and_undo_keeps_the_lock ... ok
+test cli_restores_npm_pack_and_undo_keeps_the_dependency ... ok
+test mcp_fork_wildcard_keeps_edits_and_restores_the_owner ... ok
+test cli_fork_keeps_edits_and_restores_the_owner ... ok
+test cli_fork_wildcard_keeps_edits_and_restores_the_owner ... ok
+test mcp_fork_keeps_edits_and_restores_the_owner ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 35.95s
+

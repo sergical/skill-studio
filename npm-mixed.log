@@ -1,0 +1,8 @@
+cli restored the checked-in pin, the root declaration and the hoisted package, then undid all three independently
+mcp restored the checked-in pin, the root declaration and the hoisted package, then undid all three independently
+cli preview median ms, npx calls, events, bytes 3679 1 0 1459
+cli confirm median ms, npx calls, events, bytes 3730 3 3 1577
+cli undo median ms, npx calls, events, bytes 76 0 1 896
+mcp preview median ms, npx calls, events, bytes 1341 1 0 3546
+mcp confirm median ms, npx calls, events, bytes 3914 3 3 3794
+mcp undo median ms, npx calls, events, bytes 90 0 1 1966
