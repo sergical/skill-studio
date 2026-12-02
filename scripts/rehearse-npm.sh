@@ -302,7 +302,7 @@ set +e
 first="$(npx_start)"
 status=$?
 set -e
-if [[ $status -ne 69 || "$first" == *'"name":"skill-studio"'* ]]; then
+if [[ $status -ne 69 || -n "$first" ]]; then
   echo "FAIL: a missing platform package must exit 69 with no MCP reply (exit $status)" >&2
   exit 1
 fi
