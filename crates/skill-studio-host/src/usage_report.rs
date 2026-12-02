@@ -268,6 +268,21 @@ impl SkillUsage {
         selection: &UsageFilter,
         installed: &BTreeSet<String>,
     ) -> UsageReport {
+        self.report_with_history(home, inventory, days, now, selection, installed)
+            .0
+    }
+
+    /// Tallies the requested names and records which agents have any observed
+    /// use in the retained history, including uses of skills since removed.
+    pub(crate) fn report_with_history(
+        &mut self,
+        home: &Path,
+        inventory: &Inventory,
+        days: u32,
+        now: DateTime<Utc>,
+        selection: &UsageFilter,
+        installed: &BTreeSet<String>,
+    ) -> (UsageReport, BTreeSet<String>) {
         let sources = DiscoverySources::read(&RealFs::new(), home);
         let refresh = self.index.refresh_all(home, &sources);
 
@@ -316,7 +331,9 @@ impl SkillUsage {
                     }))
             })
             .collect();
+        let mut agents_with_history = BTreeSet::new();
         for use_ in selected.iter().filter(|u| sources.is_enabled(&u.harness)) {
+            agents_with_history.insert(use_.harness.as_str());
             if let Some(tally) =
                 installed_name(&use_.skill, installed).and_then(|name| by_skill.get_mut(name))
             {
@@ -388,7 +405,7 @@ impl SkillUsage {
             rows.truncate(top);
         }
 
-        UsageReport {
+        let report = UsageReport {
             window: skill_studio_core::usage_window::UsageWindow::new(
                 days,
                 selection.since,
@@ -398,7 +415,11 @@ impl SkillUsage {
             unused,
             partial: !observations.is_empty(),
             observations,
-        }
+        };
+        (
+            report,
+            agents_with_history.into_iter().map(str::to_owned).collect(),
+        )
     }
 }
 
