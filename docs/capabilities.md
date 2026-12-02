@@ -41,6 +41,14 @@ This is how Skill Studio 0.4.1 behaves. Each requirement applies to the task in 
 
 Session and usage data is local and covers the last 30 days. A disabled discovery source is skipped. Usage reports can mark unreadable or skipped history as partial, while an absent history directory can simply produce no activity. A zero count is limited to the history Skill Studio can read. [Usage report](../crates/skill-studio-host/src/usage_report.rs#L65), [history observations](../crates/skill-studio-host/src/skill_uses.rs#L1360), [session window and readers](../crates/skill-studio-core/src/skill_sessions.rs#L295).
 
+## What the counts cover
+
+Skill Studio does not ask MCP servers for the skills they serve ([MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)). Each report says what it reads instead:
+
+- The inventory (Skills, `scan`, `library`) reads skill folders on this Mac. A skill that only a server serves is not in it.
+- The use counts read agent sessions recorded on this Mac. `usage` and `skill_usage` count only skills in those folders. Activity also keeps uses of skills whose folder is gone.
+- The skill list estimate (Agents › What it sees, `listing`, `doctor`) reads skill folders and recorded sessions. A recorded session can add entries without a folder, such as bundled skills or MCP prompts it saw. An agent that loads served skills can list more than the estimate says. [#770](https://github.com/sergical/skill-studio/issues/770)
+
 ## macOS open-file limit
 
 A Finder-launched app can inherit a soft limit of 256 open files. On the Mac where 0.4.1 was checked, `launchctl limit maxfiles` printed `256 unlimited`. With 438 skills, the shipped app logged six “Too many open files” errors in `~/Library/Application Support/com.skillstudio.app/timing.jsonl` across Model listing, Sessions and Packs. A separate fix is in progress. [Desktop command timing log](../apps/desktop/src-tauri/src/timing_log.rs), [machine requirements issue](https://github.com/sergical/skill-studio/issues/760).

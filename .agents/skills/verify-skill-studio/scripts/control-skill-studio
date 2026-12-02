@@ -176,7 +176,8 @@ cmd_cli() {
 }
 
 # One MCP tool call through `skill-studio mcp` with SKILL_STUDIO_HOME set to
-# the run's home. Saves the same evidence files as `cli`.
+# the run's home. Saves the same evidence files as `cli`, plus `.raw`: the
+# server's whole response line, whose size is the MCP answer bytes.
 cmd_mcp() {
   [[ $# -ge 1 ]] || die "usage: control-skill-studio mcp <tool> [json arguments]"
   local dir tool=$1 args=${2:-'{}'}
@@ -187,7 +188,7 @@ cmd_mcp() {
   : > "$dir/npx.log"
   printf 'SKILL_STUDIO_HOME=%s %s mcp; tools/call %s %s\n' "$dir/home" "$CLI" "$tool" "$args" > "$base.cmd"
   local code=0
-  run_env "$dir" SKILL_STUDIO_HOME="$dir/home" python3 "$SCRIPT_DIR/mcp_call.py" "$dir" "$CLI" "$tool" "$args" \
+  run_env "$dir" SKILL_STUDIO_HOME="$dir/home" python3 "$SCRIPT_DIR/mcp_call.py" "$dir" "$CLI" "$tool" "$args" "$base.raw" \
     > "$base.json" 2> "$base.stderr" || code=$?
   echo "$code" > "$base.exit"
   cp "$dir/npx.log" "$base.npx"
