@@ -45,13 +45,15 @@ interface CallOptions {
   method?: string;
   path?: string;
   headers?: Record<string, string>;
+  env?: Partial<Env>;
 }
 
 async function callWorker({
   method = "GET",
   path = `/api/v1/skills/search?q=${SEARCH_TEXT}`,
   headers = {},
-}: CallOptions = {}): Promise<string> {
+  env: overrides,
+}: CallOptions = {}) {
   const request = new Request(`https://api.example.test${path}`, {
     method,
     headers: {
@@ -71,17 +73,18 @@ async function callWorker({
     SENTRY_ENVIRONMENT: "staging",
     RATE_LIMITER: { limit: async () => ({ success: true }) },
     SENTRY_DSN: "https://examplePublicKey@o0.ingest.sentry.io/0",
+    ...overrides,
   };
   const ctx = {
     waitUntil: (promise: Promise<unknown>) => pending.push(promise),
     passThroughOnException: () => {},
   };
 
-  await worker.fetch(request, env, ctx);
+  const response = await worker.fetch(request, env, ctx);
   for (let settled = 0; settled < pending.length; settled = pending.length) {
     await Promise.all(pending);
   }
-  return sentToSentry.join("\n");
+  return { response, payload: sentToSentry.join("\n") };
 }
 
 beforeAll(() => {
@@ -101,9 +104,23 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+it("pauses catalog requests until the operator resumes the proxy", async () => {
+  const env = { SKILL_STUDIO_PROXY_PAUSED: "1" };
+  const paused = await callWorker({ env });
+  expect(paused.response.status).toBe(503);
+  expect(await paused.response.json()).toEqual({ error: "Skill browsing is temporarily paused" });
+  const health = await callWorker({ env, path: "/health" });
+  expect(health.response.status).toBe(200);
+  expect(upstreamCalls).toHaveLength(0);
+
+  const resumed = await callWorker();
+  expect(resumed.response.status).toBe(200);
+  expect(upstreamCalls).toHaveLength(1);
+});
+
 describe("Worker tracing", () => {
   it("does not send request spans when tracing is off", async () => {
-    const payload = await callWorker();
+    const { payload } = await callWorker();
 
     expect(payload).toContain("skill_studio.proxy.request.duration");
     expect(payload).not.toMatch(/"type":"(?:span|transaction|log)"/);
@@ -112,7 +129,7 @@ describe("Worker tracing", () => {
 
   it("keeps the caller's details and the skills.sh key out of the error a 5xx upstream reports", async () => {
     upstreamStatus = 503;
-    const payload = await callWorker();
+    const { payload } = await callWorker();
 
     expect(payload).toContain("skills.sh answered 503");
     expect(payload).toContain('"environment":"staging"');
@@ -124,7 +141,7 @@ describe("Worker tracing", () => {
   });
 
   it("does not accept caller sampling or baggage when tracing is off", async () => {
-    const payload = await callWorker({
+    const { payload } = await callWorker({
       headers: {
         "sentry-trace": `${CALLER_TRACE_ID}-c0ffee00c0ffee00-1`,
         baggage: `sentry-trace_id=${CALLER_TRACE_ID},sentry-public_key=examplePublicKey,sentry-sample_rate=1,sentry-sampled=true,sentry-transaction=${SEARCH_TEXT}`,
@@ -137,7 +154,7 @@ describe("Worker tracing", () => {
   });
 
   it("does not send spans for a made-up method", async () => {
-    const payload = await callWorker({ method: CALLER_METHOD, path: "/api/v1/skills" });
+    const { payload } = await callWorker({ method: CALLER_METHOD, path: "/api/v1/skills" });
 
     expect(payload).not.toMatch(/"type":"(?:span|transaction)"/);
     expect(payload).not.toContain(CALLER_METHOD);

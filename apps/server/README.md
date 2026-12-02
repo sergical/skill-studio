@@ -56,6 +56,14 @@ redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.
 
+### Pause catalog requests
+
+Set the Worker's environment variable `SKILL_STUDIO_PROXY_PAUSED` to `1` and
+deploy the new Worker configuration. Catalog routes immediately return HTTP 503
+and skip both the cache and skills.sh. The health check stays available. Remove
+the variable and deploy the configuration again to resume service. Both changes
+take effect for installed desktop versions.
+
 ### Abuse control
 
 The Worker is public, so it adds two things the Node dev server doesn't need:

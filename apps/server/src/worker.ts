@@ -26,6 +26,7 @@ import type { CloudflareOptions } from "@sentry/cloudflare";
  * secret put SENTRY_DSN`). */
 export interface Env {
   SKILLS_SH_API_KEY: string;
+  SKILL_STUDIO_PROXY_PAUSED?: string;
   RATE_LIMITER: RateLimiter;
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
@@ -76,6 +77,7 @@ const handler = {
     nameRequestSpanByRoute(request);
     const app = createSkillsProxyApp({
       apiKey: env.SKILLS_SH_API_KEY,
+      paused: env.SKILL_STUDIO_PROXY_PAUSED === "1",
       limiter: env.RATE_LIMITER,
       cache: caches.default,
       waitUntil: (promise) => ctx.waitUntil(promise),
