@@ -114,11 +114,14 @@ it("changing the Browse selection clears its old source while loading or offers 
   const user = userEvent.setup();
   const view = render(<Details selected={wellKnown} />);
   expect(await screen.findByText("First skill body")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "mintlify.com" }).getAttribute("href")).toBe(
+    "https://mintlify.com",
+  );
   view.rerender(
     <Details selected={{ ...skill, id: "second/repo/next", name: "next", top_source: null }} />,
   );
   expect(await screen.findByText("Loading content…")).toBeTruthy();
-  expect(screen.queryByText("owner/repo")).toBeNull();
+  expect(screen.queryByRole("link", { name: "mintlify.com" })).toBeNull();
   finish?.({
     id: "second/repo/next",
     slug: "next",

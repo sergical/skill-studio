@@ -44,9 +44,11 @@ function SkillDetailsContent({
   onRemoveComplete,
 }: SkillDetailPanelProps) {
   const parts = skill.id.split("/");
-  const hasRemoteSource =
-    parts.every(Boolean) &&
-    (parts.length === 3 || (parts.length === 2 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(parts[0])));
+  const catalogDomain =
+    parts.length === 2 && parts[1] && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(parts[0])
+      ? parts[0]
+      : null;
+  const hasRemoteSource = catalogDomain !== null || (parts.length === 3 && parts.every(Boolean));
   const getSkillDetails = useAppStore((state) => state.getSkillDetails);
   // One load per panel: the panel is keyed by the skill, so a new skill mounts a new one. An id
   // that only changes its letter case keeps the result it has; Retry reads with the current id.
@@ -69,7 +71,12 @@ function SkillDetailsContent({
       className="w-[min(640px,92vw)] overflow-y-scroll bg-bg-secondary"
       showCloseButton={false}
     >
-      <SkillDetailHeader skill={skill} resolvedTopSource={resolvedTopSource} onClose={onClose} />
+      <SkillDetailHeader
+        skill={skill}
+        catalogDomain={catalogDomain}
+        resolvedTopSource={resolvedTopSource}
+        onClose={onClose}
+      />
       {loadFailure !== null && (
         <div className="mx-5 mb-3 flex items-center justify-between gap-3">
           <p role="alert" className="m-0 text-small text-error">
