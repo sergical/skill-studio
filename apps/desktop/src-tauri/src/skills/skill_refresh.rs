@@ -430,7 +430,9 @@ pub async fn get_tracked_projects(
         "get_tracked_projects",
         move || {
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            Ok(super::skill_fork_registry::read_fork_registry(&home)?.projects)
+            Ok(super::skill_fork_registry::read_fork_registry(&home)?
+                .projects
+                .unwrap_or_default())
         },
     )
     .await
@@ -475,11 +477,10 @@ pub async fn register_skill_projects(
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let valid = drop_home_directory_from_batch(paths, &home);
             let to_save = validate_projects_to_save(&skill_studio_host::RealFs, &home, valid)?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.track(to_save.clone()),
-            )?;
+            let (projects, changed) =
+                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
+                    tracked.track(to_save.clone())
+                })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -506,11 +507,10 @@ pub async fn unregister_skill_project(
         move || {
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.untrack(Path::new(&path)),
-            )?;
+            let (projects, changed) =
+                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
+                    tracked.untrack(Path::new(&path))
+                })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -538,11 +538,10 @@ pub async fn remove_skill_project(
         move || {
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.forget(Path::new(&path)),
-            )?;
+            let (projects, changed) =
+                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
+                    tracked.forget(Path::new(&path))
+                })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -573,16 +572,13 @@ pub async fn import_tracked_projects(
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let added = drop_home_directory_from_batch(added, &home);
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| {
+            let (projects, changed) =
+                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
                     tracked.track(added.iter().map(|path| PathBuf::from(path.as_str())));
                     for path in &excluded {
                         tracked.untrack(Path::new(path));
                     }
-                },
-            )?;
+                })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -2706,6 +2702,7 @@ pub(crate) fn effective_project_paths(home: &Path) -> Result<Vec<PathBuf>, Strin
         .map_err(|error| format!("Could not resolve projects from lifecycle registry: {error}"))?;
     Ok(registry
         .projects
+        .unwrap_or_default()
         .resolve(
             &skill_studio_host::RealFs,
             home,
@@ -3327,8 +3324,8 @@ mod tests {
     /// command.
     fn write_tracked_projects(home: &Path, added: &[PathBuf], excluded: &[PathBuf]) {
         let mut registry = super::super::skill_fork_registry::read_fork_registry(home).unwrap();
-        registry.projects.added = added.to_vec();
-        registry.projects.excluded = excluded.to_vec();
+        registry.tracked_projects_mut().added = added.to_vec();
+        registry.tracked_projects_mut().excluded = excluded.to_vec();
         super::super::skill_fork_registry::write_fork_registry(home, &mut registry).unwrap();
     }
 
@@ -3337,7 +3334,7 @@ mod tests {
         home: &Path,
         change: impl FnMut(&mut TrackedProjects),
     ) -> Result<(TrackedProjects, bool), String> {
-        update_registry_section(home, |registry| &mut registry.projects, change)
+        update_registry_section(home, ForkRegistry::tracked_projects_mut, change)
     }
 
     #[test]
@@ -4314,7 +4311,7 @@ mod tests {
                 base_commit: "a".repeat(40),
             },
         );
-        registry.projects.added = vec![project.clone()];
+        registry.tracked_projects_mut().added = vec![project.clone()];
         super::super::skill_fork_registry::write_fork_registry(&home, &mut registry).unwrap();
 
         let mut invocation_index = SkillInvocationIndex::default();
@@ -4787,7 +4784,7 @@ mod tests {
         assert!(changed);
         assert_eq!(projects.added, vec![project.clone()]);
         let on_disk = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
-        assert_eq!(on_disk.projects.added, vec![project]);
+        assert_eq!(on_disk.projects.unwrap().added, vec![project]);
     }
 
     #[test]
@@ -4797,7 +4794,7 @@ mod tests {
         fs::create_dir_all(home.join(".agents")).unwrap();
         fs::write(
             home.join(".agents/skill-studio.json"),
-            r#"{"forks":{"foo":{"deployment_id":"d","skill_dir":"/x","forked_at":"2026-01-01T00:00:00Z","origin_tool":"dotagents","origin_source":"o/r","repo":"o/r","path":"skills/foo","declared_ref":null,"base_commit":"a"}},"preferred_editor":"vscode","from_the_future":42}"#,
+            r#"{"forks":{"foo":{"deployment_id":"d","skill_dir":"/x","forked_at":"2026-01-01T00:00:00Z","origin_tool":"dotagents","origin_source":"o/r","repo":"o/r","path":"skills/foo","declared_ref":null,"base_commit":"a"}},"preferred_editor":"vscode","from_the_future":42,"projects":{"future_roots":["os-projects"]}}"#,
         )
         .unwrap();
 
@@ -4813,6 +4810,16 @@ mod tests {
             on_disk.unknown.get("from_the_future"),
             Some(&serde_json::json!(42))
         );
+        update_tracked_projects(&home, |tracked| tracked.forget(Path::new("/tmp/a-project")))
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(home.join(".agents/skill-studio.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            saved["projects"]["future_roots"],
+            serde_json::json!(["os-projects"])
+        );
+        assert!(TrackedProjects::read(&skill_studio_host::RealFs, &home).is_empty());
     }
 
     #[test]

@@ -131,7 +131,7 @@ pub struct CopyDeploymentRecord {
     pub split_source: Option<String>,
 }
 
-/// `~/.agents/skill-studio.json`'s shape.
+/// The desktop's typed view of the shared skill registry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkRegistry {
     #[serde(default = "default_version")]
@@ -184,8 +184,10 @@ pub struct ForkRegistry {
     /// Folders the user added by hand or stopped tracking - the core's
     /// [`TrackedProjects`], saved here so the CLI, the MCP server, and every
     /// version of the desktop app discover the same projects.
-    #[serde(default, skip_serializing_if = "TrackedProjects::is_empty")]
-    pub projects: TrackedProjects,
+    /// A saved section can still contain another version's project settings
+    /// after the last tracked folder is forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<TrackedProjects>,
     /// Per-harness project discovery switches - see
     /// `skill_studio_core::discovery_sources::DiscoverySources`. Saved here so
     /// the desktop app, the CLI, and the MCP server honour the same choice.
@@ -240,6 +242,13 @@ fn default_version() -> u32 {
     CURRENT_REGISTRY_VERSION
 }
 
+impl ForkRegistry {
+    /// A project edit creates the section the first time it is needed.
+    pub(crate) fn tracked_projects_mut(&mut self) -> &mut TrackedProjects {
+        self.projects.get_or_insert_default()
+    }
+}
+
 // `#[derive(Default)]` would use `u32`/`Value`'s own `Default` (0 / Null)
 // instead of the `#[serde(default = "...")]` functions above, so a freshly
 // created registry would round-trip differently than one that was never
@@ -258,7 +267,7 @@ impl Default for ForkRegistry {
             server_url: None,
             preferred_editor: None,
             trusted_dotagents_sources: BTreeSet::new(),
-            projects: TrackedProjects::default(),
+            projects: None,
             discovery: DiscoverySources::default(),
             telemetry_enabled: false,
             harnesses: None,
@@ -841,11 +850,13 @@ mod tests {
     fn projects_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let mut reg = ForkRegistry::default();
-        reg.projects.added.push(tmp.path().join("proj"));
+        reg.tracked_projects_mut()
+            .added
+            .push(tmp.path().join("proj"));
         write_fork_registry(tmp.path(), &mut reg).unwrap();
 
         let reloaded = read_fork_registry(tmp.path()).unwrap();
-        assert_eq!(reloaded.projects.added, [tmp.path().join("proj")]);
+        assert_eq!(reloaded.projects.unwrap().added, [tmp.path().join("proj")]);
     }
 
     #[test]
