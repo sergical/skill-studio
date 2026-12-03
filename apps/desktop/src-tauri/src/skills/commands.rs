@@ -2474,19 +2474,18 @@ fn unresolved_update_target(
         }?;
         Some((skill, deployment))
     });
-    let (skill, target_path) = match copy {
-        Some((skill, deployment)) => (skill.name.clone(), Some(deployment.path.clone())),
-        None => {
-            let name = target
-                .owner_id
-                .as_deref()
-                .and_then(super::skill_ownership::parse_owner_id)
-                .map(|owner| owner.name)
-                .or_else(|| target.deployment_id.clone())
-                .or_else(|| target.owner_id.clone())
-                .unwrap_or_else(|| "unknown".to_string());
-            (name, None)
-        }
+    let (skill, target_path) = if let Some((skill, deployment)) = copy {
+        (skill.name.clone(), Some(deployment.path.clone()))
+    } else {
+        let name = target
+            .owner_id
+            .as_deref()
+            .and_then(super::skill_ownership::parse_owner_id)
+            .map(|owner| owner.name)
+            .or_else(|| target.deployment_id.clone())
+            .or_else(|| target.owner_id.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        (name, None)
     };
     UnresolvedUpdateTarget {
         skill: skill_studio_core::identity::SkillName(skill),
