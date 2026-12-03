@@ -1268,7 +1268,11 @@ impl SkillStudioServer {
         Parameters(req): Parameters<InstallRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        run_op(Operation::Install, true, &context, |rt, ctx| {
+        let project = match &req.scope {
+            skill_studio_core::identity::RootScope::Global => None,
+            skill_studio_core::identity::RootScope::Project(project) => Some(project.0.as_path()),
+        };
+        run_op_in_project(Operation::Install, true, project, &context, |rt, ctx| {
             ops::install(rt, ctx, &req)
         })
         .await

@@ -665,6 +665,40 @@ fn retrying_managed_add_preserves_a_fork_and_recognizes_its_restored_owner() {
     fork_and_restore(&Fixture::new(Surface::Cli), "Repeat Add after Fork");
 }
 
+#[test]
+fn mcp_repeated_add_in_a_new_project_returns_the_original_installation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(Surface::Mcp);
+    let project = f.home.path().join("fresh-project");
+    let bin = f.home.path().join("bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+echo add >> "$HOME/installer-calls"
+mkdir -p .agents/skills/example
+printf '%s\n' '---' 'name: example' 'description: Example' '---' > .agents/skills/example/SKILL.md
+echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":"github","skillPath":"skills/example"}}}' > skills-lock.json
+"#;
+    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.0.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = json!({"method":"skills_sh","skill":"example","source":"fixture/example","scope":{"scope":"project","project":project}});
+    let add = || f.raw_with_env(&[], "add", "install", &args, &env);
+    let first = add();
+    assert_eq!(first["data"]["kind"], "installed", "{first}");
+    let second = add();
+    assert_eq!(second["data"]["kind"], "already_installed", "{second}");
+    assert_eq!(
+        std::fs::read_to_string(f.home.path().join("installer-calls")).unwrap(),
+        "add\n"
+    );
+}
+
 fn share_installed_pack(f: &Fixture) {
     let agents = f.home.path().join(".agents");
     for name in ["triage", "review"] {
