@@ -812,6 +812,12 @@ pub trait HistoryStore: Send {
     /// `backup_dir` (an [`EventRecord::backup_dir`] value). A restore uses
     /// this to find, for the path it is putting back, whether the backup
     /// holds bytes or recorded the path as absent, and the relative name to
+    /// Selects a prior desktop backup for reading if the event has no shared
+    /// backup. Held for this restore and excluded from retention.
+    fn bind_original_backup(&mut self, _event: &EventRecord) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+
     /// pass to [`Self::read_backup_bytes`].
     fn read_manifest(&self, backup_dir: &str) -> Result<crate::events::BackupManifest, CoreError>;
     /// Reads the bytes stored at `relative` inside `backup_dir`, as named by

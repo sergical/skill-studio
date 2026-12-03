@@ -784,21 +784,35 @@ fn cli_restores_a_desktop_repair_whose_backup_still_lives_in_app_data() {
     assert!(imported.get(&event_id).unwrap().is_some());
     drop(imported);
 
-    let answer = std::process::Command::new(cli_binary::cli_binary_path())
-        .env_clear()
-        .env("HOME", &home)
-        .env("XDG_DATA_HOME", &data)
-        .env("SKILL_STUDIO_TELEMETRY", "0")
-        .current_dir(&home)
-        .args(["restore", "--event-id", &event_id, "--json"])
-        .output()
-        .unwrap();
-    assert!(
-        answer.status.success(),
-        "{}",
-        String::from_utf8_lossy(&answer.stdout)
-    );
-    assert_eq!(std::fs::read(skill_md).unwrap(), original);
+    let repaired = std::fs::read(&skill_md).unwrap();
+    let restore = |id: &str| {
+        let answer = std::process::Command::new(cli_binary::cli_binary_path())
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &data)
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .current_dir(&home)
+            .args(["restore", "--event-id", id, "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            answer.status.success(),
+            "{}",
+            String::from_utf8_lossy(&answer.stdout)
+        );
+        serde_json::from_slice::<serde_json::Value>(&answer.stdout).unwrap()
+    };
+    let undone = restore(&event_id);
+    assert_eq!(std::fs::read(&skill_md).unwrap(), original);
+    // An independent desktop upgrade cannot invalidate the shared redo backup.
+    std::fs::write(app_data.join("schema_version"), b"999\n").unwrap();
+    restore(undone["data"]["restore_event_id"].as_str().unwrap());
+    assert_eq!(std::fs::read(&skill_md).unwrap(), repaired);
+    assert!(app_data
+        .join("backups")
+        .join(event_id)
+        .join("manifest.json")
+        .is_file());
 }
 
 #[test]

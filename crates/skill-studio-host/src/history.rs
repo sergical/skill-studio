@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS materialized_disabled (
 pub struct SqliteHistoryOpener {
     db_path: PathBuf,
     backup_roots: Vec<PathBuf>,
+    original_app: Option<PathBuf>,
 }
 
 impl SqliteHistoryOpener {
@@ -146,6 +147,7 @@ impl SqliteHistoryOpener {
         SqliteHistoryOpener {
             db_path: db_path.into(),
             backup_roots: Vec::new(),
+            original_app: None,
         }
     }
 
@@ -161,24 +163,18 @@ impl SqliteHistoryOpener {
             .retain_backups(guard, now, scope)
     }
 
-    /// Adds the backup folder used by earlier desktop versions alongside the
-    /// shared event table. Explicit homes and fixtures use only their own history.
+    /// Binds the original desktop location only for a live restore.
     #[must_use]
     pub fn with_desktop_backups_for(
-        self,
+        mut self,
         operation: skill_studio_core::ops::Operation,
         platform_data: Option<PathBuf>,
     ) -> Self {
-        if operation != skill_studio_core::ops::Operation::RestoreEvent {
-            return self;
+        if operation == skill_studio_core::ops::Operation::RestoreEvent {
+            self.original_app =
+                platform_data.map(|dir| crate::usage_report::desktop_app_data_path(&dir));
         }
-        self.with_backup_roots(
-            platform_data
-                .into_iter()
-                .map(|dir| crate::usage_report::desktop_app_data_path(&dir).join("backups"))
-                .filter(|dir| dir.is_dir())
-                .collect(),
-        )
+        self
     }
 
     /// Adds host-owned legacy backup folders. Never derive these from an
@@ -188,15 +184,6 @@ impl SqliteHistoryOpener {
         self.backup_roots = roots;
         self
     }
-}
-
-fn lock_history_folders(
-    parent: &Path,
-    legacy_backups: &[PathBuf],
-) -> Result<crate::DataFolderGuard, CoreError> {
-    let mut folders = vec![parent];
-    folders.extend(legacy_backups.iter().filter_map(|backups| backups.parent()));
-    crate::lock_data_folders(&folders).map_err(|message| CoreError::new(ErrorCode::Io, message))
 }
 
 impl HistoryOpener for SqliteHistoryOpener {
@@ -209,8 +196,9 @@ impl HistoryOpener for SqliteHistoryOpener {
 
     fn guard_data_folder(&self) -> Result<Box<dyn Send>, CoreError> {
         let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
-        lock_history_folders(parent, &self.backup_roots)
+        crate::lock_data_folders(&[parent])
             .map(|guard| Box::new(guard) as Box<dyn Send>)
+            .map_err(|message| CoreError::new(ErrorCode::Io, message))
     }
 
     fn open(
@@ -279,12 +267,17 @@ impl HistoryOpener for SqliteHistoryOpener {
                         .chain(self.backup_roots.iter().cloned())
                         .collect(),
                     root,
+                    original_app: None,
+                    original_backup: None,
                     _folder_guard: None,
                 })))
             }
-            HistoryAccess::ReadWrite => Ok(Some(Box::new(
-                SqliteHistoryStore::open_with_backup_roots(&self.db_path, &self.backup_roots)?,
-            ))),
+            HistoryAccess::ReadWrite => {
+                let mut store =
+                    SqliteHistoryStore::open_with_backup_roots(&self.db_path, &self.backup_roots)?;
+                store.original_app.clone_from(&self.original_app);
+                Ok(Some(Box::new(store)))
+            }
         }
     }
 }
@@ -299,6 +292,9 @@ pub struct SqliteHistoryStore {
     backups_root: PathBuf,
     fs: Arc<dyn ScopeFs>,
     backup_roots: Vec<PathBuf>,
+    original_app: Option<PathBuf>,
+    // An original backup is readable for this restore. Retention owns only backup_roots.
+    original_backup: Option<(PathBuf, crate::DataFolderGuard)>,
     _folder_guard: Option<crate::DataFolderGuard>,
 }
 
@@ -319,6 +315,8 @@ impl SqliteHistoryStore {
             backup_roots: std::iter::once(parent.join("backups"))
                 .chain(legacy_roots.iter().cloned())
                 .collect(),
+            original_app: None,
+            original_backup: None,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -330,7 +328,8 @@ impl SqliteHistoryStore {
 
     fn open_with_backup_roots(db_path: &Path, legacy_roots: &[PathBuf]) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let folder_guard = lock_history_folders(parent, legacy_roots)?;
+        let folder_guard = crate::lock_data_folders(&[parent])
+            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
         let conn = Connection::open(db_path).map_err(sql_err)?;
         // The desktop's `EventStore` opens this same file from a second
         // connection (`core_runtime::history_db_path`); WAL lets both read
@@ -361,6 +360,8 @@ impl SqliteHistoryStore {
             backup_roots: std::iter::once(parent.join("backups"))
                 .chain(legacy_roots.iter().cloned())
                 .collect(),
+            original_app: None,
+            original_backup: None,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -476,6 +477,12 @@ impl SqliteHistoryStore {
             .and_then(|name| name.to_str())
             .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "invalid backup folder"))?;
         let directory = self.managed_backup_dir(&EventId(id.to_owned()), backup_dir)?;
+        let directory = match (&self.original_app, &self.original_backup) {
+            (Some(app), Some((relative, _))) if Path::new(backup_dir) == relative => {
+                app.join(relative)
+            }
+            _ => directory,
+        };
         let facts = self
             .fs
             .symlink_metadata(&directory)
@@ -1106,6 +1113,45 @@ impl HistoryStore for SqliteHistoryStore {
             })
             .map_err(sql_err)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
+    }
+
+    fn bind_original_backup(&mut self, event: &EventRecord) -> Result<bool, CoreError> {
+        let (Some(app), Some(stored)) = (&self.original_app, event.backup_dir.as_deref()) else {
+            return Ok(false);
+        };
+        let relative = Path::new("backups").join(&event.id.0);
+        if Path::new(stored) != relative {
+            return Ok(false);
+        }
+        let shared = self.managed_backup_dir(&event.id, stored)?;
+        match fs::symlink_metadata(&shared) {
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CoreError::io(shared, error)),
+        }
+        let original = app.join(&relative);
+        match fs::symlink_metadata(&original) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(CoreError::io(original, error)),
+        }
+        let guard = crate::data_folder_version::guard_read_data_folder(app)
+            .map_err(|message| CoreError::new(ErrorCode::Io, message).at(app))?;
+        let backups = app.join("backups");
+        match fs::symlink_metadata(&backups) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "The desktop backup root must be a directory",
+                )
+                .at(backups))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(CoreError::io(backups, error)),
+        }
+        self.original_backup = Some((relative, guard));
+        Ok(true)
     }
 
     fn read_manifest(&self, backup_dir: &str) -> Result<BackupManifest, CoreError> {
