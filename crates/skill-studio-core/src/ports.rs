@@ -808,6 +808,12 @@ pub trait HistoryStore: Send {
     /// listed. Reads only the ids and the target kind, so a row whose other
     /// columns an older build wrote still lists.
     fn held_restore_claims(&self) -> Result<Vec<HeldRestoreClaim>, CoreError>;
+    /// Selects a prior desktop backup for reading if the event has no shared
+    /// backup. Held for this restore and excluded from retention.
+    fn bind_original_backup(&mut self, _event: &EventRecord) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+
     /// Reads back the manifest a prior [`Self::backup_paths`] call wrote for
     /// `backup_dir` (an [`EventRecord::backup_dir`] value). A restore uses
     /// this to find, for the path it is putting back, whether the backup

@@ -20,6 +20,8 @@
 //! the two sides actually share one database rather than merely agreeing on
 //! a schema.
 
+mod cli_binary;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -717,30 +719,25 @@ fn startup_reconciliation_leaves_a_completed_core_event_untouched() {
 // probe which root actually has the row's manifest, not just its kind.
 // ---------------------------------------------------------------------
 
-/// Simulates exactly what `apply_skill_frontmatter_repair` writes (backup
-/// under the desktop's own `app_data`, then a `repair_skill_frontmatter`
-/// event pointing at it) without needing a `tauri::AppHandle` - the same
-/// "record the write shape directly" approach the legacy-import test above
-/// uses for a pre-migration row.
-#[test]
-fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_skill_md() {
-    let home = unique_temp_dir("undo_desktop_frontmatter_repair");
-    std::fs::create_dir_all(&home).unwrap();
-    let data_root = data_root_for(&home);
+fn write_desktop_frontmatter_repair(home: &Path, store: &EventStore) -> (String, PathBuf, Vec<u8>) {
     let skill = "kappa-repair";
-    write_manual_universal_skill(&home, skill);
+    write_manual_universal_skill(home, skill);
     let skill_md = home
         .join(UNIVERSAL_ROOT_RELATIVE)
         .join(skill)
         .join("SKILL.md");
     let original = std::fs::read(&skill_md).unwrap();
 
-    let store = desktop_store(&home, &data_root);
     let event_id = allocate_id();
     let pre_fingerprint = fingerprint_path(&skill_md);
     store
         .backup_paths(&event_id, std::slice::from_ref(&skill_md))
         .unwrap();
+    std::fs::write(
+        &skill_md,
+        b"---\nname: kappa-repair\ndescription: fixed\n---\nBody.\n",
+    )
+    .unwrap();
     store
         .record(
             &event_id,
@@ -755,7 +752,7 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
                     serde_json::to_value(InverseOp::RestoreBackup {
                         path: skill_md.clone(),
                         pre_fingerprint,
-                        post_fingerprint: None,
+                        post_fingerprint: Some(fingerprint_path(&skill_md)),
                     })
                     .unwrap(),
                 ),
@@ -766,13 +763,64 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
         .unwrap();
     store.finish(&event_id, EventStatus::Done).unwrap();
 
-    // The "repair" itself: overwrite SKILL.md, as apply_skill_frontmatter_repair
-    // would once its own record() call above lands.
-    std::fs::write(
-        &skill_md,
-        b"---\nname: kappa-repair\ndescription: fixed\n---\nBody.\n",
-    )
-    .unwrap();
+    (event_id, skill_md, original)
+}
+
+#[test]
+fn cli_restores_a_desktop_repair_whose_backup_still_lives_in_app_data() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let data = home.join(".local/share");
+    let platform = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        data.clone()
+    };
+    let app_data = platform.join("com.skillstudio.app");
+    let legacy = EventStore::open(&app_data).unwrap();
+    let (event_id, skill_md, original) = write_desktop_frontmatter_repair(&home, &legacy);
+    drop(legacy);
+    let imported = open_event_store_at(&app_data, &data.join("skill-studio")).unwrap();
+    assert!(imported.get(&event_id).unwrap().is_some());
+    drop(imported);
+
+    let repaired = std::fs::read(&skill_md).unwrap();
+    let restore = |id: &str| {
+        let answer = std::process::Command::new(cli_binary::cli_binary_path())
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &data)
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .current_dir(&home)
+            .args(["restore", "--event-id", id, "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            answer.status.success(),
+            "{}",
+            String::from_utf8_lossy(&answer.stdout)
+        );
+        serde_json::from_slice::<serde_json::Value>(&answer.stdout).unwrap()
+    };
+    let undone = restore(&event_id);
+    assert_eq!(std::fs::read(&skill_md).unwrap(), original);
+    // An independent desktop upgrade cannot invalidate the shared redo backup.
+    std::fs::write(app_data.join("schema_version"), b"999\n").unwrap();
+    restore(undone["data"]["restore_event_id"].as_str().unwrap());
+    assert_eq!(std::fs::read(&skill_md).unwrap(), repaired);
+    assert!(app_data
+        .join("backups")
+        .join(event_id)
+        .join("manifest.json")
+        .is_file());
+}
+
+#[test]
+fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_skill_md() {
+    let home = unique_temp_dir("undo_desktop_frontmatter_repair");
+    let data_root = data_root_for(&home);
+    let store = desktop_store(&home, &data_root);
+    let (event_id, skill_md, original) = write_desktop_frontmatter_repair(&home, &store);
 
     restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
     assert_eq!(

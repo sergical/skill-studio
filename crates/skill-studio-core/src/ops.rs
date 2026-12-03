@@ -2297,6 +2297,15 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
+    let mut targets = catalog_skill_targets(rt);
+    match cache {
+        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
+        None => targets.extend(parked_scan_targets(rt)),
+    }
+    targets
+}
+
+fn catalog_skill_targets(rt: &Runtime) -> Vec<ScanTarget> {
     let mut seen: HashSet<(RootScope, RootKind, PathBuf)> = HashSet::new();
     let mut targets = Vec::new();
     for facts in &rt.ports.catalog.facts {
@@ -2337,10 +2346,6 @@ fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarge
                 }
             }
         }
-    }
-    match cache {
-        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
-        None => targets.extend(parked_scan_targets(rt)),
     }
     targets
 }
@@ -5319,6 +5324,74 @@ fn restore_chain_is_split_update(
     Ok(false)
 }
 
+/// An imported repair names one skill file. Its recorded parent (or its
+/// original lexical parent) must still be the directory selected for the write.
+fn bind_repair_file(
+    rt: &Runtime,
+    path: &Path,
+    inverse: &serde_json::Value,
+) -> Result<ScopedPath, CoreError> {
+    let refused = || {
+        CoreError::new(ErrorCode::DriftConflict,
+        "The skill file now points to a different location. Return it to its original location before restoring.").at(path)
+    };
+    let parent = path.parent().ok_or_else(refused)?;
+    let recorded = inverse["repair_file_parent"]
+        .as_str()
+        .or_else(|| inverse["undo_linked_parents"].get(path.to_str()?)?.as_str());
+    let scoped = crate::ports::confine(&rt.scope, rt.ports.fs.as_ref(), path)?;
+    let bound = scoped.root().join(scoped.in_root());
+    // Resolve only configured home/project aliases when comparing the name recorded
+    // by the desktop. A link below one of those anchors is part of the skill's identity.
+    let anchored = |name: &Path| {
+        std::iter::once(&rt.scope.home)
+            .chain(&rt.scope.projects)
+            .filter_map(|root| {
+                name.strip_prefix(&root.lexical)
+                    .ok()
+                    .map(|tail| (root.lexical.components().count(), root.canonical.join(tail)))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .map_or_else(|| name.to_path_buf(), |(_, path)| path)
+    };
+    let original_parent = anchored(parent);
+    let expected = recorded.map_or(original_parent.as_path(), Path::new);
+    let roots = catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| target.path)
+        .chain(std::iter::once(
+            rt.scope.home.lexical.join(PARKED_ROOT_RELATIVE),
+        ));
+    let mut approved_destination = false;
+    let mut approved_name = false;
+    for root in roots {
+        let root = anchored(&root);
+        approved_destination |= expected.starts_with(&root);
+        if let Ok(suffix) = original_parent.strip_prefix(&root) {
+            approved_name = true;
+            approved_destination |= recorded.is_some()
+                && rt
+                    .ports
+                    .fs
+                    .canonicalize(&root)
+                    .is_ok_and(|directory| directory.join(suffix) == expected);
+        }
+    }
+    if !approved_name
+        || !approved_destination
+        || path.file_name() != Some(std::ffi::OsStr::new("SKILL.md"))
+        || bound.parent() != Some(expected)
+        || rt
+            .ports
+            .fs
+            .symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind != FileKind::File)
+    {
+        return Err(refused());
+    }
+    Ok(scoped)
+}
+
 fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -5453,6 +5526,11 @@ fn restore_event_body(
         return Err(CoreError::new(ErrorCode::Unsupported,
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
+    let original_repair = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
+        && session.store.bind_original_backup(&target)?;
+    let repair_file = (original_repair || inverse.get("repair_file_parent").is_some())
+        .then(|| bind_repair_file(rt, &path, inverse))
+        .transpose()?;
     let expected = post.as_deref().unwrap_or("absent");
     let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
     let live = live_fingerprint
@@ -5760,6 +5838,10 @@ fn restore_event_body(
         ),
         &removed_copies,
     );
+    if let Some(file) = &repair_file {
+        restore_inverse["repair_file_parent"] =
+            serde_json::json!(file.root().join(file.in_root()).parent());
+    }
     if let Some(edits) = inverse
         .get("registry_undo")
         .and_then(serde_json::Value::as_array)
@@ -5901,7 +5983,9 @@ fn restore_event_body(
     // failure here must leave the target event revertible, not stuck behind
     // a claim nothing ever undoes. A path to write back goes through a
     // linked config file; a path to remove is the link itself.
-    let scoped = if pre.is_some() {
+    let scoped = if let Some(file) = repair_file {
+        file
+    } else if pre.is_some() {
         crate::ports::confine_write_through(&rt.scope, fs, &path)?
     } else {
         crate::ports::confine(&rt.scope, fs, &path)?

@@ -30,12 +30,17 @@ use crate::skill_uses::{is_retained_usage, SkillInvocationIndex};
 /// whole history.
 pub const DEFAULT_USAGE_DAYS: u32 = HISTORY_DAYS;
 
+/// Tauri's application-data folder under the operating system's data directory.
+pub(crate) fn desktop_app_data_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("com.skillstudio.app")
+}
+
 /// The desktop app's use cache under the platform data folder (`dirs::data_dir()`,
 /// `~/Library/Application Support` on macOS): Tauri's `app_data_dir()` for
 /// the `com.skillstudio.app` identifier, joined with the file name the app
 /// writes.
 pub fn desktop_usage_cache_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("com.skillstudio.app").join("skill-uses.json")
+    desktop_app_data_path(data_dir).join("skill-uses.json")
 }
 
 /// The CLI and MCP cache beside the desktop cache. Only the desktop app writes the desktop cache.
