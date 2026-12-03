@@ -1056,6 +1056,23 @@ fn exercise(flow: &str, surface: Surface) {
                 assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
                 assert_eq!(fixed["event_id"], fixed["event_ids"][1], "{fixed}");
                 assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
+                let paths = [f.path("gamma"), copy.join("SKILL.md")];
+                for path in &paths {
+                    assert!(!std::fs::read_to_string(path)
+                        .unwrap()
+                        .contains("description: Use this:"));
+                }
+                for id in fixed["event_ids"].as_array().unwrap() {
+                    f.call(
+                        &["restore", "--event-id", id.as_str().unwrap()],
+                        "restore_event",
+                        "restore_event",
+                        &json!({"event_id":id}),
+                    );
+                }
+                for path in &paths {
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
+                }
             } else {
                 let id = f.deployment("universal");
                 let preview = f.call(
@@ -1072,10 +1089,10 @@ fn exercise(flow: &str, surface: Surface) {
                     "apply_frontmatter_repair",
                     &json!({"preview":preview["data"],"mode":"apply-fix"}),
                 );
+                let fixed = std::fs::read_to_string(f.path("gamma")).unwrap();
+                assert_ne!(fixed, malformed);
+                assert!(!fixed.contains("description: Use this:"));
             }
-            let fixed = std::fs::read_to_string(f.path("gamma")).unwrap();
-            assert_ne!(fixed, malformed);
-            assert!(!fixed.contains("description: Use this:"));
         }
         _ => panic!("flow has no executable scenario: {flow}"),
     }

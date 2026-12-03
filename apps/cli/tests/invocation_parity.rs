@@ -108,6 +108,8 @@ fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
     );
     let mcp = &rpc["result"]["structuredContent"];
     assert_eq!(mcp["status"], cli["status"], "{rpc}");
+    assert_eq!(mcp["event_ids"], mcp["data"]["event_ids"]);
+    assert_eq!(mcp["event_ids"].as_array().unwrap().len(), 2);
     assert_eq!(mcp["data"]["skills"][0]["mismatch"], false, "{rpc}");
     for root in [".claude/skills", ".codex/skills"] {
         for file in ["SKILL.md", "agents/openai.yaml"] {
@@ -118,6 +120,35 @@ fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
             );
         }
     }
+}
+
+#[test]
+fn targeted_invocation_keeps_the_undo_id_if_another_agents_settings_cannot_be_read() {
+    let home = fixture();
+    let broken = home.path().join(".codex/skills/gamma/agents/openai.yaml");
+    std::fs::write(&broken, "policy: [").unwrap();
+    let scan = headless::cli(home.path(), &["scan"]);
+    let claude = scan["data"]["skills"][0]["deployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["harness"] == "claude-code")
+        .unwrap();
+    let rpc = headless::mcp(
+        home.path(),
+        "invocation",
+        &json!({"skill":"gamma","policy":"user-only","deployment_id":claude["id"]}),
+    );
+    let error = &rpc["result"]["structuredContent"];
+    assert_eq!(error["errors"][0]["code"], "invalid_request");
+    let ids = error["event_ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 1);
+    let path = home.path().join(".claude/skills/gamma/SKILL.md");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), MD);
+    let restored = headless::mcp(home.path(), "restore_event", &json!({"event_id":ids[0]}));
+    assert_eq!(restored["result"]["structuredContent"]["status"], "ok");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MD);
+    assert_eq!(std::fs::read_to_string(broken).unwrap(), "policy: [");
 }
 
 #[test]

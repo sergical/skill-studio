@@ -380,10 +380,7 @@ impl Outcome for crate::dto::FixSkillOutcome {
     fn event_ids(&self) -> Vec<EventId> {
         self.applied
             .iter()
-            .map(|applied| {
-                let crate::dto::FixApplied::FrontmatterRepair { event_id, .. } = applied;
-                event_id.clone()
-            })
+            .map(|applied| applied.event_id().clone())
             .collect()
     }
 }
@@ -519,7 +516,7 @@ impl<T: Outcome> ResultEnvelope<T> {
         ctx: &OpContext,
         result: Result<T, CoreError>,
     ) -> Self {
-        let (status, data, errors) = match result {
+        let (status, data, errors, event_ids) = match result {
             Ok(value) => {
                 let status = value.status();
                 let reported_errors = value.errors();
@@ -536,11 +533,16 @@ impl<T: Outcome> ResultEnvelope<T> {
                 } else {
                     Vec::new()
                 };
-                (status, Some(value), errors)
+                let event_ids = value.event_ids();
+                (status, Some(value), errors, event_ids)
             }
-            Err(err) => (OpStatus::Error, None, vec![err.sanitized(scope)]),
+            Err(err) => (
+                OpStatus::Error,
+                None,
+                vec![err.sanitized(scope)],
+                err.completed_event_ids.into_vec(),
+            ),
         };
-        let event_ids = data.as_ref().map(Outcome::event_ids).unwrap_or_default();
         let event_id = event_ids
             .last()
             .cloned()
@@ -4005,7 +4007,14 @@ fn fix_skill_body(
             },
         );
         ctx.take_timing();
-        after?
+        after.map_err(|error| {
+            error.with_completed_events(
+                applied
+                    .iter()
+                    .map(|repair| repair.event_id().clone())
+                    .collect(),
+            )
+        })?
     };
     // `BrokenLink` issues are named by `check_link_resolves_in_root`
     // (invariant 1) below instead of here, so a dangling link is reported

@@ -472,6 +472,14 @@ pub enum FixApplied {
     },
 }
 
+impl FixApplied {
+    pub(crate) fn event_id(&self) -> &EventId {
+        match self {
+            Self::FrontmatterRepair { event_id, .. } => event_id,
+        }
+    }
+}
+
 /// Stable category for [`UnrepairedIssue`] so a caller can branch on
 /// structure instead of matching a substring of `message`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
