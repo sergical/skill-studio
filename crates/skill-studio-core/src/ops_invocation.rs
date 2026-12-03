@@ -1,5 +1,7 @@
 //! Invocation checks and journaled edits for all installed copies.
+use crate::dto::DriftState;
 use crate::frontmatter::InvocationPolicy;
+use crate::identity::Fingerprint;
 use crate::identity::{AgentId, DeploymentId, DeploymentMutability, EventId, PlanId, SkillName};
 use crate::ops::{Operation, Outcome};
 use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
@@ -7,7 +9,7 @@ use crate::view::ViewList;
 use crate::{CoreError, ErrorCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 /// Check a scope or set invocation for one skill.
@@ -429,4 +431,33 @@ fn codex_manual_only(rt: &Runtime, d: &crate::dto::DeploymentDto) -> Result<bool
 
 fn is_link(d: &crate::dto::DeploymentDto) -> bool {
     d.is_symlink || d.backing == crate::identity::BackingRelationship::LinkedTo
+}
+
+/// Checks the exact files a recorded invocation policy change will restore.
+pub fn invocation_file_drift(
+    rt: &Runtime,
+    inverse: &serde_json::Value,
+) -> Result<DriftState, CoreError> {
+    let (Some(path), Some(post)) = (
+        inverse["path"].as_str(),
+        inverse["post_fingerprint"].as_str(),
+    ) else {
+        return Ok(DriftState::Unchecked);
+    };
+    let matches = |path: &Path, expected: &str| -> Result<bool, CoreError> {
+        if crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path).is_err() {
+            return Ok(false);
+        }
+        let fingerprint = crate::events::fingerprint_path(rt.ports.fs.as_ref(), path)?;
+        Ok(fingerprint.as_ref().map_or("absent", Fingerprint::bare_hex) == expected)
+    };
+    if !matches(Path::new(path), post)? {
+        return Ok(DriftState::Drifted);
+    }
+    for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
+        if !matches(&other, &expected)? {
+            return Ok(DriftState::Drifted);
+        }
+    }
+    Ok(DriftState::Clean)
 }

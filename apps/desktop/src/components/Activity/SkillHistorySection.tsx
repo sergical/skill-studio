@@ -274,6 +274,9 @@ function EventRow({ event, onRestored }: { event: SkillEvent; onRestored: () => 
           {agent}
         </span>
       </div>
+      {event.drift === "drifted" && (
+        <span className="shrink-0 text-small text-warning">Files changed since this action</span>
+      )}
       <EventStatus status={event.status} />
       {canRestoreSkillEvent(event) && (
         // At rest, marks the rows that Restore can undo; the button itself shows on hover.

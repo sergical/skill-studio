@@ -5156,25 +5156,12 @@ fn list_events_body(
                 };
                 continue;
             }
-            let live = crate::events::fingerprint_path(fs, Path::new(path))?;
-            let live = live
-                .as_ref()
-                .map_or("absent", super::identity::Fingerprint::bare_hex);
-            let mut clean = live == post;
-            if inverse["invocation_files"] == true && clean {
-                clean = bind_invocation_file(rt, Path::new(path)).is_ok();
-                for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
-                    if bind_invocation_file(rt, &other).is_err()
-                        || crate::events::fingerprint_path(fs, &other)?
-                            .as_ref()
-                            .map_or("absent", Fingerprint::bare_hex)
-                            != expected
-                    {
-                        clean = false;
-                        break;
-                    }
-                }
+            if inverse["invocation_files"] == true {
+                dto.drift = crate::ops_invocation::invocation_file_drift(rt, inverse)?;
+                continue;
             }
+            let live = crate::events::fingerprint_path(fs, Path::new(path))?;
+            let clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
             dto.drift = if clean {
                 DriftState::Clean
             } else {
@@ -5195,20 +5182,7 @@ fn list_events_body(
 /// An invocation records the physical paths of the files it changed. A later
 /// directory link or linked file must never redirect Undo to a different skill.
 fn bind_invocation_file(rt: &Runtime, path: &Path) -> Result<ScopedPath, CoreError> {
-    let fs = rt.ports.fs.as_ref();
-    let bound = crate::ports::confine(&rt.scope, fs, path)?;
-    if bound.root().join(bound.in_root()) != path
-        || fs
-            .symlink_metadata(path)
-            .is_ok_and(|facts| facts.kind != FileKind::File)
-    {
-        return Err(CoreError::new(
-            ErrorCode::DriftConflict,
-            "The invocation file moved. Restore its original location before undoing this change.",
-        )
-        .at(path));
-    }
-    Ok(bound)
+    crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path)
 }
 
 fn remove_invocation_file(

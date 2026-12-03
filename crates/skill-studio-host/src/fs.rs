@@ -41,7 +41,8 @@ fn open_root(path: &ScopedPath) -> io::Result<Dir> {
 /// A directory redirected after scope validation cannot redirect the operation.
 fn open_file_parent(path: &ScopedPath) -> io::Result<(Dir, &std::ffi::OsStr)> {
     let (relative_parent, name) = split_leaf(path.in_root())?;
-    Ok((open_confined_dir(&path.root().join(relative_parent))?, name))
+    let parent = open_confined_dir_for(&path.root().join(relative_parent), true)?;
+    Ok((parent, name))
 }
 
 fn dot_if_empty(path: &Path) -> &Path {
@@ -323,6 +324,10 @@ impl ScopeFs for RealFs {
 
 /// Opens an absolute directory component by component, refusing every symlink.
 pub fn open_confined_dir(path: &Path) -> io::Result<Dir> {
+    open_confined_dir_for(path, false)
+}
+
+fn open_confined_dir_for(path: &Path, writing_file: bool) -> io::Result<Dir> {
     if !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -333,7 +338,23 @@ pub fn open_confined_dir(path: &Path) -> io::Result<Dir> {
     for component in path.components() {
         match component {
             std::path::Component::RootDir => {}
-            std::path::Component::Normal(name) => dir = open_confined_child(&dir, name)?,
+            std::path::Component::Normal(name) => {
+                dir = open_confined_child(&dir, name).map_err(|e| {
+                    if writing_file
+                        && e.kind() == io::ErrorKind::NotADirectory
+                        && dir
+                            .symlink_metadata(name)
+                            .is_ok_and(|m| m.file_type().is_symlink())
+                    {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("refusing a write through {}", name.display()),
+                        )
+                    } else {
+                        e
+                    }
+                })?;
+            }
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
