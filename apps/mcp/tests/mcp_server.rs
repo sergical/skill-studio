@@ -2287,6 +2287,25 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     assert_eq!(parked["status"], "ok", "{parked}");
     assert!(!home.join(".claude/skills/manual-only").exists());
 
+    let other = home.join("import/manual-only");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(
+        Path::new(parked["data"]["parked_path"].as_str().unwrap()).join("SKILL.md"),
+        other.join("SKILL.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
+    let overview =
+        schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
+    let candidate = &overview["unused"]["skills"][0];
+    assert_eq!(candidate["name"], "manual-only", "{overview}");
+    assert_eq!(
+        candidate["blockers"],
+        serde_json::json!(["unsupported"]),
+        "{overview}"
+    );
+    assert!(overview["unused"].get("call").is_none(), "{overview}");
+
     let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
     assert_eq!(parked["status"], "ok", "{parked}");
     let gamma = schema_2_answer(

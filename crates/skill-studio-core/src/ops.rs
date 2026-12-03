@@ -6664,6 +6664,11 @@ pub fn resolve_batch_names(
     let mut ids = Vec::new();
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let action = if unpark {
+        BatchAction::Unpark
+    } else {
+        BatchAction::Park
+    };
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
@@ -6677,7 +6682,7 @@ pub fn resolve_batch_names(
                 .iter()
                 .find(|s| s.name == *name)
                 .ok_or_else(|| inventory.missing_target(format_args!("skill named {name}")))?;
-            resolve_scanned_batch_target(rt, skill, unpark)
+            resolve_scanned_batch_target(rt, skill, action)
         })();
         match resolved {
             Ok(id) => ids.push(id),
@@ -6698,21 +6703,28 @@ pub fn resolve_batch_names(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchAction {
+    Park,
+    Unpark,
+    RecommendPark,
+}
+
 /// Checks a name against the scanned copies and the current destination before any move.
 pub(crate) fn resolve_scanned_batch_target(
     rt: &Runtime,
     skill: &InstalledSkillDto,
-    unpark: bool,
+    action: BatchAction,
 ) -> Result<DeploymentId, CoreError> {
     let name = &skill.name;
-    let copies: Vec<_> = if unpark {
+    let copies: Vec<_> = if action == BatchAction::Unpark {
         skill
             .deployments
             .iter()
             .filter(|d| d.root.kind == RootKind::Parked)
             .collect()
     } else {
-        skill.park_candidates(true)
+        skill.park_candidates(action == BatchAction::Park)
     };
     let deployment = match copies.as_slice() {
         [] => {
@@ -6745,7 +6757,7 @@ pub(crate) fn resolve_scanned_batch_target(
             }
             None => None,
         };
-        if unpark {
+        if action == BatchAction::Unpark {
             unpark_destination(rt, deployment, name, row.as_ref())?;
         } else {
             check_previous_park(row.as_ref(), deployment, name)?;
@@ -7814,32 +7826,6 @@ pub fn park_check(
         git_tracked,
         project,
     })
-}
-
-/// The warning an adapter shows before it parks `deployment_id`: git tracks
-/// the copy, so the move shows as deleted files in the repository. `None`
-/// when git does not track it. A failed check returns a warning and never blocks park.
-pub fn park_git_warning(
-    rt: &Runtime,
-    ctx: &OpContext,
-    deployment_id: &DeploymentId,
-) -> Option<String> {
-    let check = (|| {
-        let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-        park_check(
-            rt,
-            ctx,
-            &ParkCheckRequest {
-                deployment_id: deployment_id.clone(),
-            },
-        )
-    })();
-    match check {
-        Err(error) => Some(format!(
-            "Could not check whether git tracks this skill folder: {error}"
-        )),
-        Ok(check) => git_tracking_warning(check.git_tracked),
-    }
 }
 
 fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {

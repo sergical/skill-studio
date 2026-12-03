@@ -46,10 +46,9 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
         assert_ne!(items[0]["event_id"], items[1]["event_id"]);
         let repeated = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(repeated["status"], "ok", "{surface}: {repeated}");
-        for (first, retry) in items
-            .iter()
-            .zip(repeated["data"]["items"].as_array().unwrap())
-        {
+        let repeated_items = repeated["data"]["items"].as_array().unwrap();
+        assert_eq!(repeated_items.len(), items.len());
+        for (first, retry) in items.iter().zip(repeated_items) {
             assert_eq!(retry["already_parked"], true);
             assert_eq!(retry["parked_path"], first["parked_path"]);
             assert!(retry["event_id"].is_null());
