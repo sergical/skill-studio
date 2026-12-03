@@ -23,8 +23,8 @@ update  update_all
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
-details locally. For `overview`, `skills`, and `skill`, read the ID from
-`_meta["skill-studio/correlation_id"]`. The report contains the ID, binary
+details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
+and in the MCP response metadata. The report contains the ID, binary
 version, and any supplied operation and error code.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,

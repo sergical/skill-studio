@@ -74,7 +74,7 @@ fn run_agent_read<T: AnswerPayload>(
                 },
             };
             skill_studio_core::agent::AgentAnswer {
-                structured: agent_error_payload(&error, detail),
+                structured: agent_error_payload(&error, detail, &meta.correlation_id),
                 meta: meta.to_json(),
                 is_error: true,
             }

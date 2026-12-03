@@ -139,7 +139,9 @@ rows that each named agent reads in that mode.
 An error — including a scope that fails to normalize, such as
 `--fixture /nonexistent` — still prints a full envelope with
 `status: "error"` and `data: null` in JSON mode; the CLI never panics
-bare. Every invocation carries a fresh ULID `correlation_id`.
+bare. Every invocation carries a fresh ULID `correlation_id`. An error in
+human-readable output prints that ID on stderr. Pass it to
+`skill-studio report-problem <correlation-id>` to save a local report.
 
 ### Exit statuses
 

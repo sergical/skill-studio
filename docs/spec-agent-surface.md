@@ -94,6 +94,7 @@ Error (`isError: true`):
 {
   "untrusted": ["error.message"],
   "error": {
+    "correlation_id": "01HF7YAT00FM2XCD35APVAXSQ1",
     "code": "invalid_request",
     "message": "No skill named pdff.",
     "fix": { "tool": "skills", "args": { "query": "pdf" } }

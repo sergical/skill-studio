@@ -1495,7 +1495,11 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
     json: bool,
     extra_project: Option<&std::path::Path>,
 ) -> Result<Runtime, ExitCode> {
-    let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
+    let (mut runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
+    if operation == Operation::ReportProblem {
+        runtime_scope.projects =
+            skill_studio_core::scope::ProjectSelection::Explicit { paths: Vec::new() };
+    }
     let catalog = Arc::new(HarnessCatalog::builtin());
     let db_path = runtime_scope.history_root.join("events.sqlite3");
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
@@ -3050,6 +3054,7 @@ fn finish_view<T: serde::Serialize + ops::Outcome>(
     let status = if json {
         output::print_json(envelope, view, request, time)
     } else {
+        output::print_errors(envelope);
         print_table(envelope);
         envelope.exit_status()
     };
