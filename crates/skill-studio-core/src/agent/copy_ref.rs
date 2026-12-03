@@ -39,7 +39,7 @@ pub fn looks_like_copy_ref(input: &str) -> bool {
 
 /// The one copy in `inventory` that `input` (a ref or a full id) names,
 /// with its skill. A ref that matches no copy or several is an
-/// `invalid_request` or `ambiguous_target` error whose `fix.matches` lists the
+/// `not_found` or `ambiguous_target` error whose `fix.matches` lists the
 /// matches and whose `fix` reads the skill (one skill) or lists the skills
 /// (none, or several skills).
 pub fn resolve_copy<'a>(
@@ -65,11 +65,10 @@ pub fn resolve_copy<'a>(
         [] => {
             let mut fix = FixCall::new("skills", serde_json::json!({}));
             fix.matches = Some(Vec::new());
-            Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("No copy has the ref or id `{input}`. Refs change when a copy moves."),
-            )
-            .with_fix(fix))
+            Err(inventory
+                .missing_target(format_args!("copy with ref or ID `{input}`"))
+                .with_detail("Refs change when a copy moves.")
+                .with_fix(fix))
         }
         several => {
             let mut names: Vec<&str> = several.iter().map(|(s, _)| s.name.0.as_str()).collect();

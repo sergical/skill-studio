@@ -4673,10 +4673,7 @@ fn resolve_deployment<'a>(
     let mut matches = found.by_ref().filter(|(_, d)| &d.id == id);
     match (matches.next(), matches.next()) {
         (Some(one), None) => Ok(one),
-        (None, _) => Err(CoreError::new(
-            ErrorCode::AmbiguousTarget,
-            format!("no copy matches {}", id.as_str()),
-        )),
+        (None, _) => Err(inventory.missing_target(format_args!("copy with ID {}", id.as_str()))),
         (Some(_), Some(_)) => Err(CoreError::new(
             ErrorCode::AmbiguousTarget,
             format!("more than one copy matches {}", id.as_str()),
@@ -4685,7 +4682,7 @@ fn resolve_deployment<'a>(
 }
 
 /// Reads `SKILL.md` under `dir`, fails with [`ErrorCode::Io`] when absent or
-/// unreadable, and with [`ErrorCode::ExecutionFailed`] when it is not UTF-8.
+/// unreadable, and with [`ErrorCode::InvalidRequest`] when it is not UTF-8.
 fn read_skill_md_text(
     fs: &dyn ScopeFs,
     dir: &Path,
@@ -4695,7 +4692,7 @@ fn read_skill_md_text(
         .read_capped(&path, SKILL_MD_MAX_BYTES)
         .map_err(|e| CoreError::io(&path, e))?;
     let text = String::from_utf8(bytes.clone()).map_err(|_| {
-        CoreError::new(ErrorCode::ExecutionFailed, "SKILL.md is not valid UTF-8").at(&path)
+        CoreError::new(ErrorCode::InvalidRequest, "SKILL.md is not valid UTF-8").at(&path)
     })?;
     Ok((path, bytes, text))
 }
@@ -5007,8 +5004,8 @@ fn apply_frontmatter_repair_body(
     // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
     let post_fingerprint = crate::events::fingerprint_path(fs, &path)?.ok_or_else(|| {
         CoreError::new(
-            ErrorCode::ExecutionFailed,
-            "the file just written is missing on the immediate re-read",
+            ErrorCode::Io,
+            "The repaired file disappeared before its contents could be verified",
         )
         .at(&path)
     })?;
@@ -5341,7 +5338,7 @@ fn restore_event_body(
     let target = session
         .store
         .get(&req.event_id)?
-        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "event not found"))?;
+        .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
     match target.restore_capability() {
         crate::dto::RestoreCapability::BackupExpired { .. } => {
             return Err(CoreError::new(ErrorCode::BackupExpired, crate::backup_retention::BACKUP_EXPIRED_REASON));
@@ -5349,7 +5346,7 @@ fn restore_event_body(
         crate::dto::RestoreCapability::Reverted { .. } => {
             return Err(CoreError::new(
                 ErrorCode::AlreadyReverted,
-                "this event was already reverted",
+                format!("Event {} was already undone", target.id.0),
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
@@ -5358,7 +5355,7 @@ fn restore_event_body(
                 Some(crate::events::EventKind::Unpark) => "This change turned the skill on. Use park to turn it off.",
                 _ => "this event cannot be restored",
             };
-            return Err(CoreError::new(ErrorCode::Unsupported, message))
+            return Err(CoreError::new(ErrorCode::Unsupported, format!("Event {} ({}): {message}", target.id.0, target.kind)))
         }
         crate::dto::RestoreCapability::NotCompleted { status } => {
             return Err(CoreError::new(
@@ -5374,13 +5371,16 @@ fn restore_event_body(
     if restore_chain_ends_at_harness_event(&*session.store, &target)? {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            "this event cannot be restored",
+            format!("Event {} cannot undo this agent change", target.id.0),
         ));
     }
     let inverse = target.inverse.as_ref().ok_or_else(|| {
         CoreError::new(
-            ErrorCode::Unsupported,
-            "restore_capability() reported Yes but the event has no inverse",
+            ErrorCode::Internal,
+            format!(
+                "The undo instructions for event {} are missing",
+                target.id.0
+            ),
         )
     })?;
     let mut recovered_inverse = inverse.clone();
@@ -5439,7 +5439,7 @@ fn restore_event_body(
         crate::events::parse_restore_backup_inverse(inverse).ok_or_else(|| {
             CoreError::new(
                 ErrorCode::Unsupported,
-                "restore of this event kind is not implemented",
+                format!("Cannot undo event {} of kind {}", target.id.0, target.kind),
             )
         })?;
     let step_start = clock.monotonic();
@@ -5563,7 +5563,11 @@ fn restore_event_body(
     let mut write_back_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
     if !write_back.is_empty() {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
-            CoreError::new(ErrorCode::Io, "a write_back inverse implies a backup_dir").at(&path)
+            CoreError::new(
+                ErrorCode::Internal,
+                format!("Event {} has no backup for its saved copies", target.id.0),
+            )
+            .at(&path)
         })?;
         let original_manifest = session.store.read_manifest(backup_dir)?;
         for copy in &write_back {
@@ -5610,8 +5614,11 @@ fn restore_event_body(
     } else {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
             CoreError::new(
-                ErrorCode::Io,
-                "a restore_backup inverse implies a backup_dir",
+                ErrorCode::Internal,
+                format!(
+                    "Event {} has no backup for the file to restore",
+                    target.id.0
+                ),
             )
             .at(&path)
         })?;
@@ -6293,10 +6300,7 @@ pub(crate) fn resolve_skill<'a>(
         .iter()
         .find(|s| s.deployments.iter().any(|d| &d.id == deployment_id))
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", deployment_id.as_str()))
         })
 }
 
@@ -6486,19 +6490,14 @@ pub fn resolve_batch_names(
             if !seen.insert(name.0.clone()) {
                 return Err(CoreError::new(
                     ErrorCode::InvalidRequest,
-                    "Name is repeated.",
+                    format!("The skill {name} was requested twice."),
                 ));
             }
             let skill = inventory
                 .skills
                 .iter()
                 .find(|s| s.name == *name)
-                .ok_or_else(|| {
-                    CoreError::new(
-                        ErrorCode::InvalidRequest,
-                        "No skill with this name was found.",
-                    )
-                })?;
+                .ok_or_else(|| inventory.missing_target(format_args!("skill named {name}")))?;
             resolve_scanned_batch_target(rt, skill, unpark)
         })();
         match resolved {
@@ -6513,7 +6512,7 @@ pub fn resolve_batch_names(
             ErrorCode::InvalidRequest,
             errors
                 .iter()
-                .map(|(name, error)| format!("{}: {}", name.0, error.message))
+                .map(|(name, error)| format!("{name}: {}", error.sanitized(&rt.scope)))
                 .collect::<Vec<_>>()
                 .join("\n"),
         )),
@@ -6542,13 +6541,13 @@ pub(crate) fn resolve_scanned_batch_target(
         [] => {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
-                "No copy can be changed. Park needs a real folder; unpark needs a parked copy.",
+                format!("No copy of {name} can be changed. Park needs an installed folder and unpark needs a parked copy."),
             ))
         }
         [only] => *only,
         several => {
             let mut message =
-                String::from("More than one copy can be changed. Pass one of these ids:");
+                format!("More than one copy of {name} can be changed. Pass one of these ids:");
             for copy in several {
                 message.push_str("\n  ");
                 message.push_str(&copy.path.display().to_string());
@@ -7517,10 +7516,7 @@ pub fn park_check(
         .iter()
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", req.deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", req.deployment_id.as_str()))
         })?;
     let scope = deployment
         .parked_origin

@@ -19,12 +19,14 @@ with tempfile.TemporaryDirectory() as home, server() as fixture:
            "http_proxy": "http://127.0.0.1:1", "no_proxy": ""}
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
 
-    def run(path, success=True, endpoint=None):
+    def run(path, success=True, endpoint=None, expected_exit=None):
         fixture.calls.clear()
         proc = subprocess.run([sys.argv[1], "served-skills", "--server", "My server",
                                "--url", endpoint or base + path, "--json"], capture_output=True, env=env,
                               timeout=8, check=False)
         assert (proc.returncode == 0) == success, (proc.stdout, proc.stderr)
+        if expected_exit is not None:
+            assert proc.returncode == expected_exit, (proc.returncode, proc.stdout)
         data = json.loads(proc.stdout)
         assert data["server"] == "My server", data
         return data
@@ -50,12 +52,12 @@ with tempfile.TemporaryDirectory() as home, server() as fixture:
     assert run("/many", False)["error"]["code"] == "incomplete"
     assert len(fixture.calls) == 11
     assert run("/bytes", False)["error"]["code"] == "incomplete"
-    assert run("/redirect", False)["error"]["code"] == "execution_failed"
+    assert run("/redirect", False, expected_exit=5)["error"]["code"] == "execution_failed"
     assert len(fixture.calls) == 1
     assert run("/slow", False)["error"]["code"] == "incomplete"
     fixture.shutdown()
     fixture.server_close()
-    assert run("/mcp", False)["error"]["code"] == "io"
+    assert run("/mcp", False, expected_exit=74)["error"]["code"] == "io"
 
 # Replay the recorded remote use beside a locally installed skill of the same name.
 with tempfile.TemporaryDirectory() as home:

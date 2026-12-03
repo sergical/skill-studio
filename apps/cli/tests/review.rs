@@ -64,7 +64,7 @@ fn review_unknown_skill_is_refused_instead_of_storing_a_date() {
         vec!["clear", "missing"],
     ] {
         let result = run(home.path(), &args);
-        assert_eq!(result["errors"][0]["code"], "invalid_request");
+        assert_eq!(result["errors"][0]["code"], "not_found");
         assert!(result["errors"][0]["message"]
             .as_str()
             .unwrap()

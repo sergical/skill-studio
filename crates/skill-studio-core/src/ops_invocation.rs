@@ -95,10 +95,9 @@ pub fn invocation(
                 .cloned()
                 .collect();
             if targets.is_empty() {
-                return Err(CoreError::new(
-                    ErrorCode::InvalidRequest,
-                    "no installed copy matches",
-                ));
+                return Err(session
+                    .fresh
+                    .missing_target(format_args!("matching installed copy of {skill}")));
             }
             let fs = rt.ports.fs.as_ref();
             let mut edits = Vec::new();
@@ -169,8 +168,9 @@ pub fn invocation(
                         Err(e) if !is_md && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
                         Err(e) => return Err(CoreError::io(&path, e)),
                     };
-                    let text = String::from_utf8(bytes)
-                        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+                    let text = String::from_utf8(bytes).map_err(|e| {
+                        CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path)
+                    })?;
                     let updated = if is_md {
                         crate::invocation::rewrite_invocation_frontmatter(&text, policy)
                     } else {
@@ -199,9 +199,7 @@ pub fn invocation(
                     &id,
                     &crate::events::EventDraft {
                         kind: crate::events::EventKind::InvocationChange,
-                        skill: req.skill.clone().ok_or_else(|| {
-                            CoreError::new(ErrorCode::InvalidRequest, "choose a skill")
-                        })?,
+                        skill: skill.clone(),
                         harness: d.harness,
                         scope: None,
                         project_path: None,

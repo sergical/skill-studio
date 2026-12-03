@@ -2359,8 +2359,8 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
     };
     let Some(event_id) = event_id else {
         let err = skill_studio_core::CoreError::new(
-            skill_studio_core::ErrorCode::InvalidRequest,
-            "nothing to undo: no user change in this scope's history",
+            skill_studio_core::ErrorCode::NotFound,
+            "This scope has no Activity change to undo.",
         );
         let envelope = ResultEnvelope::<skill_studio_core::dto::RestoreOutcome>::from_result(
             Operation::RestoreEvent,
@@ -2448,10 +2448,7 @@ fn resolve_target(
         },
     )?;
     let Some(skill) = inventory.skills.iter().find(|skill| skill.name.0 == name) else {
-        return Err(skill_studio_core::CoreError::new(
-            skill_studio_core::ErrorCode::InvalidRequest,
-            format!("No skill named {name} was found."),
-        ));
+        return Err(inventory.missing_target(format_args!("skill named {name}")));
     };
     let matches: Vec<_> = skill
         .deployments

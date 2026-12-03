@@ -787,8 +787,8 @@ impl HistoryStore for SqliteHistoryStore {
             );
             let fingerprint = Fingerprint::parse(&hex).map_err(|_| {
                 CoreError::new(
-                    ErrorCode::ExecutionFailed,
-                    "hash_entry did not return 64 lowercase hex chars",
+                    ErrorCode::Internal,
+                    "Activity could not fingerprint the backup entry",
                 )
                 .at(path)
             })?;
@@ -887,8 +887,11 @@ impl HistoryStore for SqliteHistoryStore {
             .map_err(sql_err)?;
         let Some(current) = current else {
             return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("no event {} to finish", id.0),
+                ErrorCode::Internal,
+                format!(
+                    "Activity event {} disappeared before it could be finished",
+                    id.0
+                ),
             ));
         };
         let current = EventStatus::parse(&current).ok_or_else(|| {

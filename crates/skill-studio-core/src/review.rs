@@ -62,10 +62,7 @@ pub fn review(
         let clears_saved = req.date.is_none() && store.dates.contains_key(&req.skill);
         let inventory = crate::ops::scan_for_usage(rt, ctx)?;
         if !clears_saved && !inventory.skills.iter().any(|s| s.name.0 == req.skill) {
-            return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("skill '{}' does not exist", req.skill),
-            ));
+            return Err(inventory.missing_target(format_args!("skill named {}", req.skill)));
         }
         let date = req
             .date

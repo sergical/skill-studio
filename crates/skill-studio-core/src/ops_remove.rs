@@ -336,12 +336,8 @@ fn remove_via_cli(
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.status != Some(0) {
-        return Err(CoreError::new(
-            ErrorCode::Io,
-            format!("npx exited with {:?}", output.status),
-        )
-        .with_detail(output.stderr));
+    if output.timed_out || output.status != Some(0) {
+        return Err(crate::ops_update::cli_failure("npx", &output));
     }
     if rt.ports.fs.symlink_metadata(path).is_ok() {
         return Err(CoreError::new(
