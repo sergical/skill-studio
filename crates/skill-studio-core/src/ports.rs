@@ -1588,15 +1588,16 @@ impl Runtime {
         drop(depth_guard);
         let depth_after = ctx.depth.load(std::sync::atomic::Ordering::SeqCst);
 
-        let filed = ctx.take_timing();
-        let mut timing = filed.unwrap_or_else(|| crate::timing::OpTiming {
-            op: String::new(),
+        // A body can file steps for just its mutation. Target lookup, including
+        // any nested scans, still occupies part of this operation's interval.
+        let timing = crate::timing::OpTiming {
+            op: op_snake_case_name(operation),
             elapsed_ms: clock.monotonic().saturating_sub(start).as_millis() as u64,
-            steps: Vec::new(),
-        });
-        // The operation this `run` call was given decides the name, never
-        // whatever string a nested call (or the body itself) filed.
-        timing.op = op_snake_case_name(operation);
+            steps: ctx
+                .take_timing()
+                .map(|timing| timing.steps)
+                .unwrap_or_default(),
+        };
 
         let outcome = match &result {
             Ok(_) => OpOutcome::Ok,

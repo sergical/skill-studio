@@ -25,9 +25,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
-    InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, ParkRequest,
-    RepairApplyMode, RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest,
-    UnparkRequest, UpdateRequest,
+    InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, RepairApplyMode,
+    RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, UnparkRequest,
+    UpdateRequest,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
@@ -2286,27 +2286,26 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result =
+        ops::restore_event_with_request(&rt, &ctx, || latest_undo_request(&rt, &ctx, force));
+    let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, output::print_restore_outcome_table)
+}
+
+fn latest_undo_request(
+    rt: &Runtime,
+    ctx: &OpContext,
+    force: bool,
+) -> Result<RestoreRequest, skill_studio_core::CoreError> {
     let mut after = None;
-    let event_id = loop {
+    loop {
         let list_req = ListEventsRequest {
             skill: None,
             limit: ops::DEFAULT_EVENT_LIMIT,
             after,
             check_drift: false,
         };
-        let events = match ops::list_events(&rt, &ctx, &list_req) {
-            Ok(events) => events,
-            Err(err) => {
-                let envelope =
-                    ResultEnvelope::<skill_studio_core::dto::RestoreOutcome>::from_result(
-                        Operation::RestoreEvent,
-                        &rt.scope,
-                        &ctx,
-                        Err(err),
-                    );
-                return finish(&envelope, json, time, output::print_restore_outcome_table);
-            }
-        };
+        let events = ops::list_events(rt, ctx, &list_req)?;
         let page_len = events.len();
         let last_id = events.last().map(|event| event.id.clone());
         if let Some(found) = events.into_iter().find(|event| {
@@ -2330,30 +2329,19 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
                 )
             )
         }) {
-            break Some(found.id);
+            return Ok(RestoreRequest {
+                event_id: found.id,
+                force,
+            });
         }
         if (page_len as u32) < ops::DEFAULT_EVENT_LIMIT {
-            break None;
+            return Err(skill_studio_core::CoreError::new(
+                skill_studio_core::ErrorCode::NotFound,
+                "This scope has no Activity change to undo.",
+            ));
         }
         after = last_id;
-    };
-    let Some(event_id) = event_id else {
-        let err = skill_studio_core::CoreError::new(
-            skill_studio_core::ErrorCode::NotFound,
-            "This scope has no Activity change to undo.",
-        );
-        let envelope = ResultEnvelope::<skill_studio_core::dto::RestoreOutcome>::from_result(
-            Operation::RestoreEvent,
-            &rt.scope,
-            &ctx,
-            Err(err),
-        );
-        return finish(&envelope, json, time, output::print_restore_outcome_table);
-    };
-    let req = RestoreRequest { event_id, force };
-    let result = ops::restore_event(&rt, &ctx, &req);
-    let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_restore_outcome_table)
+    }
 }
 
 /// Which command a skill name is being matched for: each one accepts a
@@ -2539,19 +2527,14 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let mut warning = None;
-    let result = ops::park_with_request(&rt, &ctx, || {
-        let deployment_id = resolve_target(&rt, &ctx, target, TargetKind::Park)?;
-        warning = ops::park_git_warning(&rt, &ctx, &deployment_id);
-        Ok(ParkRequest { deployment_id })
-    })
-    .map(|mut outcome| {
-        if let Some(warning) = warning {
-            eprintln!("warning: {warning}");
-            outcome.warnings.push(warning);
-        }
-        outcome
+    let result = ops::park_with_git_warning(&rt, &ctx, || {
+        resolve_target(&rt, &ctx, target, TargetKind::Park)
     });
+    if let Ok(outcome) = &result {
+        for warning in &outcome.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
     let envelope = ResultEnvelope::from_result(Operation::Park, &rt.scope, &ctx, result);
     finish(&envelope, json, time, output::print_park_outcome_table)
 }

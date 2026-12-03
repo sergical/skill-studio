@@ -5264,8 +5264,17 @@ pub fn restore_event(
     ctx: &OpContext,
     req: &RestoreRequest,
 ) -> Result<RestoreOutcome, CoreError> {
+    restore_event_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes selecting the latest Activity event in the Undo operation.
+pub fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
-        restore_event_body(rt, ctx, req)
+        restore_event_body(rt, ctx, request()?.borrow())
     })
 }
 
@@ -6472,17 +6481,22 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    park_with_request(rt, ctx, || Ok(req))
+    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req))
 }
 
-/// Includes target resolution in the same trace as the requested operation.
-pub fn park_with_request<R: std::borrow::Borrow<ParkRequest>>(
+/// Resolves the caller's target and checks git before moving it. The scan,
+/// git check and move belong to the same user action.
+pub fn park_with_git_warning(
     rt: &Runtime,
     ctx: &OpContext,
-    request: impl FnOnce() -> Result<R, CoreError>,
+    target: impl FnOnce() -> Result<DeploymentId, CoreError>,
 ) -> Result<ParkOutcome, CoreError> {
     rt.run(Operation::Park, ctx, || {
-        park_body(rt, ctx, request()?.borrow())
+        let deployment_id = target()?;
+        let warning = park_git_warning(rt, ctx, &deployment_id);
+        let mut outcome = park_body(rt, ctx, &ParkRequest { deployment_id })?;
+        outcome.warnings.extend(warning);
+        Ok(outcome)
     })
 }
 
@@ -6493,17 +6507,16 @@ pub fn park_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
-    let ids = resolve_batch_names(rt, ctx, &req.skills, false)?;
-    let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
-        let warning = park_git_warning(rt, ctx, &deployment_id);
-        let mut outcome = park(rt, ctx, &ParkRequest { deployment_id })?;
-        outcome.warnings.extend(warning);
-        Ok(outcome)
-    });
-    Ok(crate::dto::BatchParkOutcome {
-        items,
-        failure,
-        not_tried,
+    rt.run(Operation::Park, ctx, || {
+        let ids = resolve_batch_names(rt, ctx, &req.skills, false)?;
+        let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
+            park_with_git_warning(rt, ctx, || Ok(deployment_id))
+        });
+        Ok(crate::dto::BatchParkOutcome {
+            items,
+            failure,
+            not_tried,
+        })
     })
 }
 
@@ -6513,14 +6526,16 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    let ids = resolve_batch_names(rt, ctx, &req.skills, true)?;
-    let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
-        unpark(rt, ctx, &UnparkRequest { deployment_id })
-    });
-    Ok(crate::dto::BatchUnparkOutcome {
-        items,
-        failure,
-        not_tried,
+    rt.run(Operation::Unpark, ctx, || {
+        let ids = resolve_batch_names(rt, ctx, &req.skills, true)?;
+        let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
+            unpark(rt, ctx, &UnparkRequest { deployment_id })
+        });
+        Ok(crate::dto::BatchUnparkOutcome {
+            items,
+            failure,
+            not_tried,
+        })
     })
 }
 
@@ -9526,6 +9541,8 @@ mod tests {
                     .any(|s| s.name == "before_nested"),
                 "the step the body filed before calling the nested op must survive it"
             );
+            let scan = &record.nested[0];
+            assert!(record.timing.elapsed_ms >= scan.offset_ms + scan.timing.elapsed_ms);
             let nested_ops: Vec<Operation> = record.nested.iter().map(|n| n.operation).collect();
             assert_eq!(nested_ops, vec![Operation::Scan]);
         }
