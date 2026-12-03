@@ -296,7 +296,7 @@ fn core_restore_event_at(
     data_root: &Path,
     event_id: &str,
     force: bool,
-) -> Result<(), crate::timing_log::CommandError> {
+) -> Result<bool, crate::timing_log::CommandError> {
     let rt = super::core_runtime::build_runtime_write_at(home, data_root)?;
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
@@ -315,7 +315,7 @@ fn core_restore_event_at(
         &ctx,
         result,
     )
-    .map(|_| ())
+    .map(|outcome| !outcome.already_restored)
 }
 
 /// Undoes one event against `store`, rooted at `home`/`data_root`. Dispatches
@@ -346,15 +346,35 @@ pub fn restore_event_with_runtime(
         restore_desktop_event(store, home, data_root, event_id, force, &mutation)
             .map_err(crate::timing_log::CommandError::into_ipc_rejection)?;
     drop(mutation);
-    if desktop_restored {
-        return Ok(());
-    }
-    core_restore_event_at(home, data_root, event_id, force)
+    desktop_restored
+        .finish(home, data_root, event_id, force)
+        .map(|_| ())
         .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
-// Returns false for a core-owned event. The caller releases both desktop
-// locks before calling core, which acquires its own write lease.
+enum DesktopRestore {
+    CoreOwned,
+    Changed,
+    Unchanged,
+}
+
+impl DesktopRestore {
+    /// Runs core-owned restores after the desktop releases its lease.
+    fn finish(
+        self,
+        home: &Path,
+        data_root: &Path,
+        event_id: &str,
+        force: bool,
+    ) -> Result<bool, crate::timing_log::CommandError> {
+        match self {
+            Self::CoreOwned => core_restore_event_at(home, data_root, event_id, force),
+            Self::Changed => Ok(true),
+            Self::Unchanged => Ok(false),
+        }
+    }
+}
+
 fn restore_desktop_event(
     store: &EventStore,
     home: &Path,
@@ -362,10 +382,13 @@ fn restore_desktop_event(
     event_id: &str,
     force: bool,
     mutation: &WriteLeaseGuard,
-) -> Result<bool, crate::timing_log::CommandError> {
+) -> Result<DesktopRestore, crate::timing_log::CommandError> {
     let target = store
         .get(event_id)?
         .ok_or_else(|| skill_studio_core::error::CoreError::missing_event(event_id))?;
+    if store.completed_restore(&target)?.is_some() {
+        return finish_conversion_undo(store, &target, mutation).map_err(Into::into);
+    }
     if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
         return Err(crate::timing_log::CommandError::with_code(
             skill_studio_core::error::ErrorCode::BackupExpired,
@@ -382,7 +405,7 @@ fn restore_desktop_event(
         }
         super::skill_independent_copy::restore_independent_copy(store, home, &target, mutation)?;
         store.retain_backups(mutation.as_exclusive_guard());
-        return Ok(true);
+        return Ok(DesktopRestore::Changed);
     }
 
     // A row with a `backup_dir` is dispatched by which root actually has its
@@ -398,17 +421,40 @@ fn restore_desktop_event(
         None => DESKTOP_OWNED_KINDS.contains(&owning_restore_kind(store, &target).as_str()),
     };
     if !desktop_owns {
-        return Ok(false);
+        return Ok(DesktopRestore::CoreOwned);
     }
 
     store.restore_command(mutation, home, event_id, force)?;
     store.retain_backups(mutation.as_exclusive_guard());
+    finish_conversion_undo(store, &target, mutation)?;
+    Ok(DesktopRestore::Changed)
+}
+
+fn finish_conversion_undo(
+    store: &EventStore,
+    target: &EventRow,
+    _mutation: &WriteLeaseGuard,
+) -> Result<DesktopRestore, String> {
     if target.kind == "explode_shared_dir" {
-        if let Some(root) = target.payload.get("root").and_then(|v| v.as_str()) {
-            store.unregister_materialized_root(Path::new(root))?;
+        if let Some(root) = target
+            .payload
+            .get("root")
+            .and_then(|v| v.as_str())
+            .map(Path::new)
+        {
+            // A later conversion can have registered the same folder since this Undo.
+            if store
+                .materialized_root(root)?
+                .and_then(|row| row.created_by)
+                .as_deref()
+                == Some(target.id.as_str())
+            {
+                store.unregister_materialized_root(root)?;
+                return Ok(DesktopRestore::Changed);
+            }
         }
     }
-    Ok(true)
+    Ok(DesktopRestore::Unchanged)
 }
 
 fn restore_event_with_state(
@@ -418,7 +464,7 @@ fn restore_event_with_state(
     event_id: &str,
     force: bool,
     acquire_lease: impl FnOnce() -> Result<WriteLeaseGuard, String>,
-) -> Result<(), crate::timing_log::CommandError> {
+) -> Result<bool, crate::timing_log::CommandError> {
     // Match materialize, link repair and frontmatter repair: lease first.
     let desktop_restored = {
         let mutation = acquire_lease()?;
@@ -426,10 +472,7 @@ fn restore_event_with_state(
         let store = guard.as_ref().ok_or("Event store is unavailable")?;
         restore_desktop_event(store, home, data_root, event_id, force, &mutation)?
     };
-    if desktop_restored {
-        return Ok(());
-    }
-    core_restore_event_at(home, data_root, event_id, force)
+    desktop_restored.finish(home, data_root, event_id, force)
 }
 
 /// See [`restore_event_with_runtime`] for the dispatch this wraps.
@@ -449,11 +492,17 @@ pub async fn restore_skill_event(
             let event_store = app.state::<EventStoreState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let data_root = super::core_runtime::data_root();
-            restore_event_with_state(&event_store, &home, &data_root, &event_id, force, || {
-                WriteLease::for_data_root(&data_root).try_acquire(&home)
-            })?;
-
-            skill_refresh::request_snapshot_rebuild(&app);
+            let changed = restore_event_with_state(
+                &event_store,
+                &home,
+                &data_root,
+                &event_id,
+                force,
+                || WriteLease::for_data_root(&data_root).try_acquire(&home),
+            )?;
+            if changed {
+                skill_refresh::request_snapshot_rebuild(&app);
+            }
             Ok(())
         },
     )
@@ -1079,11 +1128,19 @@ mod tests {
             undo_at_lease.recv().unwrap();
             materialize_root_under_lease(state, &root, "claude-code", &materialize_lease).unwrap();
             drop(materialize_lease);
-            undo.join()
+            assert!(undo
+                .join()
                 .unwrap()
-                .expect("Undo must finish after materialize");
+                .expect("Undo must finish after materialize"));
         });
 
+        assert!(
+            !restore_event_with_state(&state, home, &data_root, &event_id, false, || {
+                WriteLease::for_data_root(&data_root).try_acquire(home)
+            })
+            .unwrap(),
+            "a completed retry must not schedule a library refresh"
+        );
         let phases: Vec<_> = history.try_iter().collect();
         assert_eq!(phases.first().map(String::as_str), Some("read"));
         assert_eq!(phases.last().map(String::as_str), Some("finish"));
@@ -1683,6 +1740,19 @@ mod tests {
         );
 
         restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
+        let receipt = store.get(&event_id).unwrap().unwrap().reverted_by.unwrap();
+        let count = store.list(20, None).unwrap().len();
+        restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
+        assert_eq!(
+            store
+                .get(&event_id)
+                .unwrap()
+                .unwrap()
+                .reverted_by
+                .as_deref(),
+            Some(receipt.as_str())
+        );
+        assert_eq!(store.list(20, None).unwrap().len(), count);
 
         assert_eq!(
             fs::read_link(&link).unwrap(),

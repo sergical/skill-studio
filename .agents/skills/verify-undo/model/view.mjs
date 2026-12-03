@@ -33,10 +33,11 @@ export const group = (v) => {
 export const colors = { "at rest": "teal", "undo running": "blue", "cut off": "yellow" };
 
 const press = (_, to) => (to.force ? "you press Undo with Force" : "you press Undo");
-const refusal = (from) =>
-  marked(from)
-    ? "Undo is refused: already undone"
-    : "Undo is refused: files changed since, it asks for Force";
+const checkResult = (from) => {
+  if (finished(from)) return "the previous Undo receipt is returned";
+  if (marked(from)) return "Undo is refused while the earlier claim is unfinished";
+  return "Undo is refused: files changed since, it asks for Force";
+};
 const who = (v) => (v.job === "start" ? "the desktop app starts again and" : "the next write");
 
 const labels = {
@@ -58,7 +59,7 @@ const labels = {
     stuck(to)
       ? "the next write finds no undo record, so the mark stays"
       : `${who(from)} is done recovering`,
-  CoreChecks: (from, to) => (to.pc === "idle" ? refusal(from) : "the checks pass"),
+  CoreChecks: (from, to) => (to.pc === "idle" ? checkResult(from) : "the checks pass"),
   CoreRecordsRestoreRow: () => "the undo is recorded",
   CoreOwnerChangesFolder: () => "the original installer updates the skill",
   CoreRestoresAgentLinks: () => "the original agent links are put back",
@@ -73,10 +74,10 @@ const labels = {
   CoreReleasesAfterFailure: () => "a file write failed: the mark is cleared",
   CoreFinishesFailed: () => "the undo is recorded as failed",
   CoreFinishesDone: () => "the undo is recorded as finished",
-  DesktopChecksClaim: (from, to) => (to.pc === "idle" ? refusal(from) : "the checks pass"),
+  DesktopChecksClaim: (from, to) => (to.pc === "idle" ? checkResult(from) : "the checks pass"),
   DesktopClaims: () => "the change is marked undone",
   DesktopChecksDrift: (from, to) =>
-    to.pc === "desk_err_release" ? refusal(from) : "the files are checked",
+    to.pc === "desk_err_release" ? checkResult(from) : "the files are checked",
   DesktopRecordsRestoreRow: () => "the undo is recorded",
   DesktopWritesAtOnce: () => "the files are put back",
   DesktopFindsFilesAlreadyBack: () => "the files are already back",

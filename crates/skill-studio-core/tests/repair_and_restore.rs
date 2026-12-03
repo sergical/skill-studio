@@ -234,20 +234,6 @@ fn apply_then_restore_round_trips_the_original_bytes() {
         skill_studio_core::dto::RestoreCapability::Reverted { .. }
     ));
 
-    // A second restore of the same row is refused, not silently repeated.
-    let second = ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: repair_event_id,
-            force: false,
-        },
-    );
-    assert_eq!(
-        second.unwrap_err().code,
-        skill_studio_core::ErrorCode::AlreadyReverted
-    );
-
     std::fs::remove_dir_all(&home).ok();
 }
 

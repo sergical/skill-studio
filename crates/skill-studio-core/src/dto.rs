@@ -732,7 +732,10 @@ pub struct RestoreOutcome {
     /// Undo pinned the restored skill because its upstream folder changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_commit: Option<String>,
-    /// The new `restore` event.
+    /// True when a previous call already restored this event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_restored: bool,
+    /// The completed restore, including the original receipt when this is a retry.
     pub restore_event_id: EventId,
     /// The event that was reverted.
     pub reverted_event_id: EventId,

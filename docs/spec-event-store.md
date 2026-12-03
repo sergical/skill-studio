@@ -151,7 +151,7 @@ backup). Ordering per restore:
 4. Apply the inverse (create-before-delete, same staging rules), insert
    the `restore` event, `finish(done)`.
 
-Restoring an event whose `reverted_by` is already set fails at the claim.
+A repeat of a completed Undo returns its original receipt while that Undo is still in effect. A pending claim goes through normal recovery before the next write.
 
 ## IPC
 

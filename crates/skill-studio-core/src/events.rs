@@ -213,6 +213,23 @@ impl EventStatus {
     }
 }
 
+/// A completed Undo which is still in effect can satisfy a repeated request for the same event.
+pub fn active_restore_target<'a>(
+    kind: &str,
+    status: &str,
+    has_been_reverted: bool,
+    payload: &'a serde_json::Value,
+) -> Option<&'a str> {
+    if kind == EventKind::Restore.as_str()
+        && status == EventStatus::Done.as_str()
+        && !has_been_reverted
+    {
+        payload.get("target_event")?.as_str()
+    } else {
+        None
+    }
+}
+
 /// Payload key an op sets on a row it rolled back itself, after which
 /// [`EventRecord::restore_capability`] reports no inverse.
 pub const ROLLED_BACK_PAYLOAD_KEY: &str = "rolled_back";
