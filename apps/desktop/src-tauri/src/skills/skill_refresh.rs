@@ -414,6 +414,23 @@ fn update_registry_section<T: Clone + PartialEq>(
     })
 }
 
+fn update_tracked_projects(
+    home: &Path,
+    mut change: impl FnMut(&mut TrackedProjects),
+) -> Result<(TrackedProjects, bool), String> {
+    let (projects, changed) = update_registry_section(
+        home,
+        |registry| &mut registry.projects,
+        |saved| {
+            let was_present = saved.is_some();
+            let mut projects = saved.take().unwrap_or_default();
+            change(&mut projects);
+            *saved = (was_present || !projects.is_empty()).then_some(projects);
+        },
+    )?;
+    Ok((projects.unwrap_or_default(), changed))
+}
+
 /// The saved project lists, straight off disk - unlike the other three
 /// commands here, this doesn't change anything, so it uses the strict
 /// `read_fork_registry` directly rather than going through
@@ -478,9 +495,7 @@ pub async fn register_skill_projects(
             let valid = drop_home_directory_from_batch(paths, &home);
             let to_save = validate_projects_to_save(&skill_studio_host::RealFs, &home, valid)?;
             let (projects, changed) =
-                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
-                    tracked.track(to_save.clone())
-                })?;
+                update_tracked_projects(&home, |tracked| tracked.track(to_save.clone()))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -508,9 +523,7 @@ pub async fn unregister_skill_project(
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let (projects, changed) =
-                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
-                    tracked.untrack(Path::new(&path))
-                })?;
+                update_tracked_projects(&home, |tracked| tracked.untrack(Path::new(&path)))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -539,9 +552,7 @@ pub async fn remove_skill_project(
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let (projects, changed) =
-                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
-                    tracked.forget(Path::new(&path))
-                })?;
+                update_tracked_projects(&home, |tracked| tracked.forget(Path::new(&path)))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -572,13 +583,12 @@ pub async fn import_tracked_projects(
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let added = drop_home_directory_from_batch(added, &home);
-            let (projects, changed) =
-                update_registry_section(&home, ForkRegistry::tracked_projects_mut, |tracked| {
-                    tracked.track(added.iter().map(|path| PathBuf::from(path.as_str())));
-                    for path in &excluded {
-                        tracked.untrack(Path::new(path));
-                    }
-                })?;
+            let (projects, changed) = update_tracked_projects(&home, |tracked| {
+                tracked.track(added.iter().map(|path| PathBuf::from(path.as_str())));
+                for path in &excluded {
+                    tracked.untrack(Path::new(path));
+                }
+            })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -3324,17 +3334,9 @@ mod tests {
     /// command.
     fn write_tracked_projects(home: &Path, added: &[PathBuf], excluded: &[PathBuf]) {
         let mut registry = super::super::skill_fork_registry::read_fork_registry(home).unwrap();
-        registry.tracked_projects_mut().added = added.to_vec();
-        registry.tracked_projects_mut().excluded = excluded.to_vec();
+        registry.projects.get_or_insert_default().added = added.to_vec();
+        registry.projects.get_or_insert_default().excluded = excluded.to_vec();
         super::super::skill_fork_registry::write_fork_registry(home, &mut registry).unwrap();
-    }
-
-    /// `update_registry_section` on the `projects` field.
-    fn update_tracked_projects(
-        home: &Path,
-        change: impl FnMut(&mut TrackedProjects),
-    ) -> Result<(TrackedProjects, bool), String> {
-        update_registry_section(home, ForkRegistry::tracked_projects_mut, change)
     }
 
     #[test]
@@ -4311,7 +4313,7 @@ mod tests {
                 base_commit: "a".repeat(40),
             },
         );
-        registry.tracked_projects_mut().added = vec![project.clone()];
+        registry.projects.get_or_insert_default().added = vec![project.clone()];
         super::super::skill_fork_registry::write_fork_registry(&home, &mut registry).unwrap();
 
         let mut invocation_index = SkillInvocationIndex::default();
@@ -4843,6 +4845,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
+        let (_, changed) = update_tracked_projects(&home, |tracked| tracked.track([])).unwrap();
+        assert!(!changed);
+        assert!(!super::super::skill_fork_registry::fork_registry_path(&home).exists());
+
         let project = PathBuf::from("/tmp/a-project");
         update_tracked_projects(&home, |tracked| tracked.track([project.clone()])).unwrap();
 

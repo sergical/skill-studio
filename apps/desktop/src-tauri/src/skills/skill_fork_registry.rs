@@ -242,13 +242,6 @@ fn default_version() -> u32 {
     CURRENT_REGISTRY_VERSION
 }
 
-impl ForkRegistry {
-    /// A project edit creates the section the first time it is needed.
-    pub(crate) fn tracked_projects_mut(&mut self) -> &mut TrackedProjects {
-        self.projects.get_or_insert_default()
-    }
-}
-
 // `#[derive(Default)]` would use `u32`/`Value`'s own `Default` (0 / Null)
 // instead of the `#[serde(default = "...")]` functions above, so a freshly
 // created registry would round-trip differently than one that was never
@@ -850,7 +843,8 @@ mod tests {
     fn projects_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let mut reg = ForkRegistry::default();
-        reg.tracked_projects_mut()
+        reg.projects
+            .get_or_insert_default()
             .added
             .push(tmp.path().join("proj"));
         write_fork_registry(tmp.path(), &mut reg).unwrap();
