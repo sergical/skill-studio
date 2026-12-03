@@ -127,11 +127,9 @@ pub struct OutdatedTarget {
     pub name: String,
     /// Which currency rule applies.
     pub source_kind: SourceKind,
-    /// `(marketplace, plugin, installed_version)` from the deployment's
-    /// [`crate::dto::PluginSourceDto`]. `Some` only when `source_kind` is
-    /// [`SourceKind::Plugin`]; `None` there too when the plugin cache path
-    /// carried no version directory.
-    pub plugin: Option<(String, String, Option<String>)>,
+    /// Marketplace, plugin, and release recorded for a live Claude Code install.
+    /// An install without a recorded version can still have a versioned update.
+    pub plugins: Vec<(String, String, Option<String>)>,
     /// The project root, when `source_kind` is [`SourceKind::SkillsSh`] or
     /// [`SourceKind::Dotagents`] and the deployment deciding currency is
     /// project-scoped. `None` for a global-scope skill, or any other
@@ -284,7 +282,7 @@ pub fn outdated(
 
 const LOOKUP_POOL_SIZE: usize = 4;
 
-struct LookupCache<K, V> {
+pub(crate) struct LookupCache<K, V> {
     entries: Mutex<HashMap<K, Arc<OnceLock<V>>>>,
 }
 
@@ -297,7 +295,7 @@ impl<K, V> Default for LookupCache<K, V> {
 }
 
 impl<K: Eq + std::hash::Hash, V: Clone> LookupCache<K, V> {
-    fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
+    pub(crate) fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
         let entry = self
             .entries
             .lock()
@@ -489,28 +487,42 @@ fn plugin_currency(
     target: &OutdatedTarget,
     plugin_lookup: &impl Fn(&str, &str) -> Result<Option<String>, Arc<CoreError>>,
 ) -> OutdatedRecord {
-    let Some((marketplace, plugin, installed_version)) = &target.plugin else {
-        return OutdatedRecord::bare(Currency::Unknown);
-    };
-    let Some(installed) = installed_version else {
-        return OutdatedRecord::bare(Currency::Unknown);
-    };
-    let installed_commit = Some(installed.clone());
-    match plugin_lookup(marketplace, plugin) {
-        Ok(Some(latest)) if &latest == installed => OutdatedRecord {
-            currency: Currency::UpToDate,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
-        Ok(Some(latest)) => OutdatedRecord {
-            currency: Currency::UpdateAvailable,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
+    let mut best = None;
+    for (marketplace, plugin, version) in &target.plugins {
+        let record =
+            plugin_version_currency(version.as_deref(), plugin_lookup(marketplace, plugin));
+        if record.currency == Currency::UpdateAvailable {
+            return record;
+        }
+        // One unresolved install prevents a claim that every matching copy is current.
+        if best.is_none() || record.currency == Currency::Unknown {
+            best = Some(record);
+        }
+    }
+    best.unwrap_or_else(|| OutdatedRecord::bare(Currency::Unknown))
+}
+
+fn plugin_version_currency(
+    installed_version: Option<&str>,
+    latest: Result<Option<String>, Arc<CoreError>>,
+) -> OutdatedRecord {
+    let installed_commit = installed_version.map(str::to_owned);
+    match latest {
+        Ok(Some(latest)) => {
+            let matches =
+                crate::plugin_release::installed_version_matches(installed_version, &latest);
+            OutdatedRecord {
+                currency: if matches {
+                    Currency::UpToDate
+                } else {
+                    Currency::UpdateAvailable
+                },
+                installed_commit,
+                latest_commit: Some(latest),
+                latest_commit_at: None,
+                error: None,
+            }
+        }
         Ok(None) => OutdatedRecord {
             currency: Currency::Unknown,
             installed_commit,
@@ -595,7 +607,7 @@ mod tests {
             .map(|name| OutdatedTarget {
                 name: name.into(),
                 source_kind: SourceKind::Plugin,
-                plugin: Some(("market".into(), name.into(), Some("old".into()))),
+                plugins: vec![("market".into(), name.into(), Some("old".into()))],
                 project_path: None,
             })
             .collect();
@@ -668,7 +680,7 @@ resolved_commit = "new"
             .map(|name| OutdatedTarget {
                 name: name.into(),
                 source_kind: SourceKind::Dotagents,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             })
             .collect();
@@ -678,7 +690,7 @@ resolved_commit = "new"
                 .map(|(name, version)| OutdatedTarget {
                     name: name.into(),
                     source_kind: SourceKind::Plugin,
-                    plugin: Some(("market".into(), "shared".into(), Some(version.into()))),
+                    plugins: vec![("market".into(), "shared".into(), Some(version.into()))],
                     project_path: None,
                 }),
         );
@@ -745,7 +757,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -791,7 +803,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -836,7 +848,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: Some(PathBuf::from("/proj")),
         }];
         let result = outdated(
@@ -869,7 +881,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "hand-placed".to_string(),
             source_kind: SourceKind::Manual,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -919,7 +931,7 @@ resolved_commit = "new"
             .map(|name| OutdatedTarget {
                 name: (*name).to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             })
             .collect();
@@ -980,13 +992,13 @@ resolved_commit = "new"
             OutdatedTarget {
                 name: "a".to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
             OutdatedTarget {
                 name: "b".to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
         ];
@@ -1026,11 +1038,11 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "openai-templates".to_string(),
             source_kind: SourceKind::Plugin,
-            plugin: Some((
+            plugins: vec![(
                 "anthropic-plugins".to_string(),
                 "openai-templates".to_string(),
                 Some("1.0.0".to_string()),
-            )),
+            )],
             project_path: None,
         }];
         let result = outdated(
@@ -1064,7 +1076,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1116,7 +1128,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Dotagents,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1163,7 +1175,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1217,7 +1229,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Dotagents,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1279,7 +1291,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Fork,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1309,7 +1321,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Fork,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1367,13 +1379,13 @@ resolved_commit = "old-sha"
             OutdatedTarget {
                 name: "find-bugs".to_string(),
                 source_kind: SourceKind::Dotagents,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
             OutdatedTarget {
                 name: "forked-skill".to_string(),
                 source_kind: SourceKind::Fork,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
         ];

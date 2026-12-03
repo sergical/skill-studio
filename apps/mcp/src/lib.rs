@@ -1406,7 +1406,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Check which installed skills have a newer version at their source. Needs gh on PATH. Without it, each skill reports unknown. This writes nothing.",
+        description = "Check which installed skills have a newer version at their source. Remote checks need gh. Local Claude plugin releases work offline.",
         annotations(read_only_hint = true)
     )]
     async fn outdated(
@@ -1421,16 +1421,20 @@ impl SkillStudioServer {
             &view,
             &req,
             &context,
-            |rt, ctx| match rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh")) {
-                Some(gh_bin) => ops::outdated(
-                    rt,
-                    ctx,
-                    &req,
-                    &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
-                    &skill_studio_host::GhCommitLookup::new(gh_bin),
-                    &skill_studio_host::GhPluginManifestLookup,
-                ),
-                None => ops::outdated(rt, ctx, &req, &NoGhLookup, &NoGhLookup, &NoGhLookup),
+            |rt, ctx| {
+                let plugins =
+                    skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(rt);
+                match rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh")) {
+                    Some(gh_bin) => ops::outdated(
+                        rt,
+                        ctx,
+                        &req,
+                        &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
+                        &skill_studio_host::GhCommitLookup::new(gh_bin),
+                        &plugins,
+                    ),
+                    None => ops::outdated(rt, ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
+                }
             },
         )
         .await

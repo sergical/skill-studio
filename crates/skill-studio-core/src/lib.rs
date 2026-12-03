@@ -80,6 +80,7 @@ pub mod pack_original;
 pub mod pack_restore;
 mod park_layout;
 mod park_move;
+pub mod plugin_release;
 pub mod ports;
 pub mod problem_report;
 pub mod registry;

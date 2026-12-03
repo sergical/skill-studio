@@ -2746,6 +2746,7 @@ fn run_outdated(
         ..Default::default()
     };
     let gh_bin = rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh"));
+    let plugins = skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(&rt);
     let result = match gh_bin {
         Some(gh_bin) => ops::outdated(
             &rt,
@@ -2753,9 +2754,9 @@ fn run_outdated(
             &req,
             &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
             &skill_studio_host::GhCommitLookup::new(gh_bin),
-            &skill_studio_host::GhPluginManifestLookup,
+            &plugins,
         ),
-        None => ops::outdated(&rt, &ctx, &req, &NoGhLookup, &NoGhLookup, &NoGhLookup),
+        None => ops::outdated(&rt, &ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
     };
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(
