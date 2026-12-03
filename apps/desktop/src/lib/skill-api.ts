@@ -992,18 +992,19 @@ export async function reportBackgroundFailure(task: BackgroundTask, cause: unkno
 }
 
 export async function retryBackgroundFailures(): Promise<void> {
-  for (const task of backgroundTasks) {
-    const key = pendingFailureKey(task);
-    try {
-      const message = localStorage.getItem(key);
-      if (message === null) continue;
-      await callCommand<void>("record_webview_background_failure", { task, message });
-      if (localStorage.getItem(key) === message) localStorage.removeItem(key);
-    } catch {
-      // Try again after the next successful status read.
-      return;
-    }
-  }
+  await Promise.all(
+    backgroundTasks.map(async (task) => {
+      const key = pendingFailureKey(task);
+      try {
+        const message = localStorage.getItem(key);
+        if (message === null) return;
+        await callCommand<void>("record_webview_background_failure", { task, message });
+        if (localStorage.getItem(key) === message) localStorage.removeItem(key);
+      } catch {
+        // Try again after the next successful status read.
+      }
+    }),
+  );
 }
 
 export async function getBackgroundStatus(): Promise<BackgroundStatus> {
