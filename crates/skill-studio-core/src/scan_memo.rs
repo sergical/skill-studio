@@ -392,6 +392,9 @@ impl ScopeFs for FailureWatch<'_> {
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         self.note(self.inner.fsops_rename(from, to))
     }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.note(self.inner.fsops_rename_new(from, to))
+    }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.note(self.inner.fsops_symlink(target, link))
     }

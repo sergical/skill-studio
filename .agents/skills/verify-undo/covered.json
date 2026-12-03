@@ -31,7 +31,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "4df66876be96cacdb9bb1fbeb3237039c2068b4ece7b68ae85bdbbf7bea2f05e"
+      "sha256": "2bfb43b9e0b260073458817a30d61ae4eaed335cf2e21ba2a533ffab0a863415"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -124,7 +124,7 @@
       "file": "crates/skill-studio-core/src/journal.rs",
       "function": "reverse_steps",
       "mirrors": ["RecoveryStartsPuttingFolderBack", "RecoveryPutsSwappedFolderBack"],
-      "sha256": "cf377b4fec0c1cf858efadc46e5c2618b8d028e4b3f158d98f83b5574f229615"
+      "sha256": "f56c99186db6b95378994d3d325434f5dd358613785bf49383e282386079df54"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",

@@ -326,6 +326,9 @@ impl ScopeFs for ScopedReads<'_> {
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         self.inner.fsops_rename(from, to)
     }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.inner.fsops_rename_new(from, to)
+    }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.inner.fsops_symlink(target, link)
     }
@@ -474,6 +477,10 @@ pub trait ScopeFs: Send + Sync {
     /// Renames within one filesystem, confined by the caller's own
     /// [`crate::fsops::Root`] rather than a [`ScopedPath`].
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Atomically move an entry only if the destination is absent.
+    fn fsops_rename_new(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     /// Creates a symlink at `link` pointing at `target`, confined by the
     /// caller's own [`crate::fsops::Root`] rather than a [`ScopedPath`].
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()>;

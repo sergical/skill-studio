@@ -1092,7 +1092,9 @@ fn reverse_steps(
                                 == Some(written)
                         }
                         Ok(_) => false,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            backup.is_some() || previous_link.is_some()
+                        }
                         Err(error) => return Err(error),
                     };
                     if !matches {

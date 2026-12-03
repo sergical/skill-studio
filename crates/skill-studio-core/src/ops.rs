@@ -5141,7 +5141,6 @@ fn write_frontmatter_repair(
     original: &[u8],
     proposed_content: &str,
 ) -> Result<EventId, CoreError> {
-    use sha2::Digest as _;
     let fs = rt.ports.fs.as_ref();
     let path = skill_md_write_target(&rt.scope, fs, path.to_owned())?;
     let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
@@ -5182,9 +5181,8 @@ fn write_frontmatter_repair(
     };
     store.record(guard, &id, &draft)?;
 
-    let expected = fsops::ReadStamp::Present(sha2::Sha256::digest(original).into());
     let result = if pre_fingerprint == Some(&crate::events::regular_file_fingerprint(original)) {
-        fsops::replace_backed_up_file(&root, leaf, proposed_content.as_bytes(), &expected)
+        fsops::replace_backed_up_file(&root, leaf, proposed_content.as_bytes(), pre_fingerprint)
     } else {
         Err(fsops::FsOpsError::StaleRead { path: bound })
     };
@@ -5798,8 +5796,7 @@ fn restore_event_body(
                 CoreError::new(ErrorCode::InvalidRequest, "skill file needs a name").at(&bound)
             })?;
             let root = fsops::Root::open(fs, parent.to_owned()).map_err(&repair_error)?;
-            let stamp = fsops::read_stamp(fs, &bound).map_err(&repair_error)?;
-            Ok::<_, CoreError>((root, PathBuf::from(name), stamp))
+            Ok::<_, CoreError>((root, PathBuf::from(name)))
         })
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
@@ -6017,24 +6014,6 @@ fn restore_event_body(
         }
     }
 
-    // A completed atomic date write can reuse the first attempt's backup. If
-    // the date has since changed, Redo must put back the value displaced now.
-    let retry = if req.force {
-        target
-            .payload
-            .get("restore_retry")
-            .and_then(serde_json::Value::as_str)
-            .filter(|id| {
-                review
-                    .as_ref()
-                    .is_none_or(|date| date.restored_by(&target.skill, id))
-            })
-            .map(|id| session.store.get(&EventId(id.to_owned())))
-            .transpose()?
-            .flatten()
-    } else {
-        None
-    };
     for (metadata_path, bytes) in &saved_dotagents.files {
         let plan = bytes
             .as_ref()
@@ -6093,6 +6072,31 @@ fn restore_event_body(
             .store
             .backup_paths(&session.guard, &restore_id, &restore_backup_targets)?;
     let restore_pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
+    let repair_drifted = repair_write.is_some()
+        && !req.force
+        && restore_pre_fingerprint.as_ref().map(Fingerprint::bare_hex) != post.as_deref();
+    // A completed atomic date write can reuse the first attempt's backup. If
+    // the date has since changed, Redo must put back the value displaced now.
+    // A repair replaces one file. Keep a previous attempt's backup only when
+    // that file already contains the bytes the earlier Undo tried to publish.
+    let repair_already_restored = repair_write.is_none()
+        || restore_pre_fingerprint.as_ref().map(Fingerprint::bare_hex) == pre.as_deref();
+    let retry = if req.force && repair_already_restored {
+        target
+            .payload
+            .get("restore_retry")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| {
+                review
+                    .as_ref()
+                    .is_none_or(|date| date.restored_by(&target.skill, id))
+            })
+            .map(|id| session.store.get(&EventId(id.to_owned())))
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
     // Origin notes are files and must replay with the folders they describe.
     let mut removed_copies: Vec<PathBuf> = remove_copies
         .iter()
@@ -6301,18 +6305,28 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
+    let repair_output = repair_write.as_ref().map(|_| match &original_content {
+        Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
+        _ => None,
+    });
     let content_result = match (review, original_content, repair_write.as_ref()) {
+        (_, _, _) if repair_drifted => Err(CoreError::restore_conflict(
+            "The skill file changed before Undo could back it up.",
+        )
+        .at(&path)),
         (Some(review), _, _) => review.apply(
             rt,
             &session.guard,
             &target.skill,
             retry.as_ref().map_or(&restore_id, |first| &first.id),
         ),
-        (None, Some(BackupContent::File(bytes)), Some((root, name, stamp))) => {
-            fsops::replace_backed_up_file(root, name, &bytes, stamp).map_err(&repair_error)
+        (None, Some(BackupContent::File(bytes)), Some((root, name))) => {
+            fsops::replace_backed_up_file(root, name, &bytes, restore_pre_fingerprint.as_ref())
+                .map_err(&repair_error)
         }
-        (None, None, Some((root, name, stamp))) => {
-            fsops::remove_backed_up_file(root, name, stamp).map_err(&repair_error)
+        (None, None, Some((root, name))) => {
+            fsops::remove_backed_up_file(root, name, restore_pre_fingerprint.as_ref())
+                .map_err(&repair_error)
         }
         (None, None, _) => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
@@ -6644,7 +6658,10 @@ fn restore_event_body(
         )
         .at(&unrestored[0]));
     }
-    let restored_fingerprint = crate::events::fingerprint_path(fs, &path)?;
+    let restored_fingerprint = match repair_output {
+        Some(written) => written,
+        None => crate::events::fingerprint_path(fs, &path)?,
+    };
     session.store.finish(
         &session.guard,
         &restore_id,

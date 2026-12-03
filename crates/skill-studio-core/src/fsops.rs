@@ -756,7 +756,7 @@ pub(crate) fn replace_backed_up_file(
     root: &Root,
     name: &Path,
     bytes: &[u8],
-    expected: &ReadStamp,
+    expected: Option<&crate::identity::Fingerprint>,
 ) -> Result<(), FsOpsError> {
     root.revalidate()?;
     let path = root.confine(name)?;
@@ -764,9 +764,7 @@ pub(crate) fn replace_backed_up_file(
         Ok(facts) if facts.kind == FileKind::File => {
             (Some(FileKind::File), facts.mode.unwrap_or(0o644))
         }
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound && *expected == ReadStamp::Absent =>
-        {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {
             (None, 0o644)
         }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -775,28 +773,118 @@ pub(crate) fn replace_backed_up_file(
         _ => return Err(FsOpsError::StaleRead { path }),
     };
     let temporary = path.with_file_name(format!(".skill-studio-repair-{}.tmp", unique_suffix()));
-    replace_checked(root, &path, &temporary, bytes, mode, kind, expected)?;
+    let writer = root.writer();
+    writer
+        .fsops_write_new_file_with_mode(&temporary, bytes, mode)
+        .fs_err(&temporary)?;
+    let publish = || {
+        writer.fsops_fsync_file(&temporary).fs_err(&temporary)?;
+        check_backed_up_file(root, &path, expected)?;
+        if kind.is_some() {
+            writer.fsops_exchange(&temporary, &path)
+        } else {
+            writer.fsops_rename_new(&temporary, &path)
+        }
+        .map_err(|error| publication_error(&path, error))
+    };
+    if let Err(error) = publish() {
+        writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
+        return Err(error);
+    }
+    if kind.is_some() {
+        // Inspect the entry the exchange actually displaced. Only a verified
+        // backup may be discarded, even if another editor saved after preflight.
+        if let Err(conflict) = check_backed_up_file(root, &temporary, expected) {
+            writer
+                .fsops_exchange(&temporary, &path)
+                .fs_err(&temporary)?;
+            let ours = crate::events::regular_file_fingerprint(bytes);
+            if check_backed_up_file(root, &temporary, Some(&ours)).is_err() {
+                return Err(preserved_edit(&temporary));
+            }
+            writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
+            return Err(match conflict {
+                FsOpsError::StaleRead { .. } => FsOpsError::StaleRead { path },
+                error => error,
+            });
+        }
+        writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
+    }
     fsync_up_to_root(root, path.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
 }
 
-/// Restores a backed-up absence using the same last-read check as file replacement.
+fn publication_error(path: &Path, error: std::io::Error) -> FsOpsError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists => FsOpsError::StaleRead {
+            path: path.to_owned(),
+        },
+        _ => FsOpsError::io(path, error),
+    }
+}
+
+fn preserved_edit(path: &Path) -> FsOpsError {
+    FsOpsError::io(
+        path,
+        std::io::Error::other("a concurrent edit was preserved here; review it before retrying"),
+    )
+}
+
+/// Moves the file aside before validating its bytes so a concurrent save is
+/// kept even if it arrives between the last read and the removal.
 pub(crate) fn remove_backed_up_file(
     root: &Root,
     name: &Path,
-    expected: &ReadStamp,
+    expected: Option<&crate::identity::Fingerprint>,
 ) -> Result<(), FsOpsError> {
     let target = root.confine(name)?;
-    let kind = match expected {
-        ReadStamp::Absent => None,
-        ReadStamp::Present(_) => Some(FileKind::File),
-    };
-    check_file_unchanged(root, &target, kind, expected)?;
-    if kind.is_some() {
-        root.writer().fsops_remove_file(&target).fs_err(&target)?;
-        fsync_up_to_root(root, target.parent().unwrap_or(root.path()).to_owned())?;
+    if expected.is_none() {
+        return check_backed_up_file(root, &target, expected);
     }
+    check_backed_up_file(root, &target, expected)?;
+    let saved = target.with_file_name(format!(".skill-studio-repair-{}.tmp", unique_suffix()));
+    let writer = root.writer();
+    writer
+        .fsops_rename_new(&target, &saved)
+        .map_err(|error| publication_error(&target, error))?;
+    if check_backed_up_file(root, &saved, expected).is_err() {
+        writer
+            .fsops_rename_new(&saved, &target)
+            .map_err(|_| preserved_edit(&saved))?;
+        return Err(FsOpsError::StaleRead { path: target });
+    }
+    writer.fsops_remove_file(&saved).fs_err(&saved)?;
+    fsync_up_to_root(root, target.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
+}
+
+fn check_backed_up_file(
+    root: &Root,
+    path: &Path,
+    expected: Option<&crate::identity::Fingerprint>,
+) -> Result<(), FsOpsError> {
+    root.revalidate()?;
+    match root.fs.symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {
+            return Ok(())
+        }
+        Ok(facts) if facts.kind == FileKind::File && expected.is_some() => {
+            let bytes = root
+                .fs
+                .read_capped(path, crate::journal::MAX_BACKUP_BYTES)
+                .fs_err(path)?;
+            if Some(&crate::events::regular_file_fingerprint(&bytes)) == expected {
+                return Ok(());
+            }
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(FsOpsError::io(path, error))
+        }
+        _ => {}
+    }
+    Err(FsOpsError::StaleRead {
+        path: path.to_owned(),
+    })
 }
 
 fn check_file_unchanged(

@@ -751,6 +751,21 @@ impl ScopeFs for FixtureFs {
         self.fsops_write_new_file(path, bytes)
     }
 
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        let from = self.resolve_leaf(from);
+        let to = self.resolve_leaf(to);
+        let mut state = self.lock();
+        if !state.exact_exists(&from) {
+            return Err(Self::not_found(&from));
+        }
+        if state.exact_exists(&to) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let tree = state.extract_subtree(&from);
+        state.insert_subtree(tree, &from, &to);
+        Ok(())
+    }
+
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         let from = &self.resolve_leaf(from);
         let to = &self.resolve_leaf(to);
@@ -1328,6 +1343,9 @@ impl ScopeFs for FailingFs {
             ));
         }
         self.inner.fsops_rename(from, to)
+    }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.inner.fsops_rename_new(from, to)
     }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.inner.fsops_symlink(target, link)
@@ -2112,6 +2130,9 @@ impl ScopeFs for CrashFs {
     }
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         self.mutate(|| self.inner.fsops_rename(from, to))
+    }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.mutate(|| self.inner.fsops_rename_new(from, to))
     }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.mutate(|| self.inner.fsops_symlink(target, link))

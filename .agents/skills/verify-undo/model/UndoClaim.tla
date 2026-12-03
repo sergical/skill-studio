@@ -368,7 +368,9 @@ CoreWriteFails ==
     /\ ~Broken("core_finish_before_mutation")
     /\ pc' = IF Broken("core_fail_finish_before_release")
                  THEN "core_fail_finish" ELSE "core_fail_release"
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, cur, force, asked, crashes,
+    \* Repair can exchange a concurrent edit back before releasing the claim.
+    /\ files' \in IF shape = "plain" /\ pc = "core_finish" THEN {files, "changed"} ELSE {files}
+    /\ UNCHANGED <<revertedBy, row, shape, plan, job, cur, force, asked, crashes,
                    recovered>>
 
 \* `release_revert`, so the change stays undoable.

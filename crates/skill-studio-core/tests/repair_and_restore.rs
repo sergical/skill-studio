@@ -313,7 +313,8 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
     else {
         panic!("fixture should need repair");
     };
-    rt.ports.ids = Arc::new(EditorSave(path.clone(), rt.ports.ids.clone()));
+    let ids = rt.ports.ids.clone();
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), ids.clone()));
     let error = ops::restore_event(
         &rt,
         &ctx(),
@@ -325,7 +326,7 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
     .unwrap_err();
     assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
     assert_eq!(
-        std::fs::read_to_string(path).unwrap(),
+        std::fs::read_to_string(&path).unwrap(),
         "Work saved in the editor"
     );
     let rows = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
@@ -333,6 +334,28 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
         rows.iter().find(|e| e.id == event_id).unwrap().restore,
         skill_studio_core::dto::RestoreCapability::Yes
     );
+    rt.ports.ids = ids;
+    let later = b"The edit saved after the failed Undo";
+    std::fs::write(&path, later).unwrap();
+    let undone = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: true,
+        },
+    )
+    .unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undone.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), later);
 }
 
 /// Mutating the repaired file between apply and restore is reported as
@@ -667,7 +690,7 @@ fn a_restore_whose_write_fails_releases_the_claim_for_a_later_retry() {
     };
     let repaired_bytes = std::fs::read(&skill_md).unwrap();
 
-    failing_fs.fail_next_fsops_rename();
+    failing_fs.fail_next_fsops_exchange();
     let failed = ops::restore_event(
         &rt,
         &ctx(),
