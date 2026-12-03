@@ -18,7 +18,7 @@ use skill_studio_core::ops::{Outcome, ResultEnvelope};
 use skill_studio_core::skill_update_check::{Currency, OutdatedRecord};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_host::{SkillUsageRow, UsageReport};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Prints one envelope, with `view` applied, as a single JSON document with
 /// a trailing newline, and returns its exit status. `timings` is kept only
@@ -456,7 +456,12 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
         return;
     };
     println!("{COVERS_USES}");
-    let (unused, used): (Vec<_>, Vec<_>) = report.rows.iter().partition(|row| row.recent_uses == 0);
+    let (zero_uses, used): (Vec<_>, Vec<_>) =
+        report.rows.iter().partition(|row| row.recent_uses == 0);
+    let candidates: BTreeSet<_> = report.unused.iter().map(String::as_str).collect();
+    let (unused, unknown): (Vec<_>, Vec<_>) = zero_uses
+        .into_iter()
+        .partition(|row| candidates.contains(row.skill.as_str()));
     let width = report
         .rows
         .iter()
@@ -469,8 +474,21 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
             println!("  {:width$}  last used {}", row.skill, last_used(row));
         }
     }
-    if !used.is_empty() {
+    if !unknown.is_empty() {
         if !unused.is_empty() {
+            println!();
+        }
+        println!("Usage unknown ({}):", report.window);
+        for row in &unknown {
+            if row.last_used.is_some() {
+                println!("  {:width$}  last used {}", row.skill, last_used(row));
+            } else {
+                println!("  {}", row.skill);
+            }
+        }
+    }
+    if !used.is_empty() {
+        if !unused.is_empty() || !unknown.is_empty() {
             println!();
         }
         println!("Used ({}):", report.window);
@@ -498,11 +516,20 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
         || report.window.to_string(),
         |days| format!("in {days} days"),
     );
-    println!(
-        "{} of {} skills not used {window}",
-        report.unused.len(),
-        report.rows.len()
-    );
+    if unknown.is_empty() {
+        println!(
+            "{} of {} skills not used {window}",
+            unused.len(),
+            report.rows.len()
+        );
+    } else {
+        println!(
+            "{} used, {} unused, {} with unknown usage {window}",
+            used.len(),
+            unused.len(),
+            unknown.len()
+        );
+    }
     if report.partial {
         println!("Partial report. Some counts may be low:");
         for observation in &report.observations {

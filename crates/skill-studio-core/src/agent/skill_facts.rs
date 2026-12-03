@@ -139,6 +139,16 @@ pub fn skill_usage_state(
     }
 }
 
+/// Agents that currently load at least one of these deployments.
+pub fn readers_of_copies(copies: &[&DeploymentDto], catalog: &HarnessCatalog) -> BTreeSet<AgentId> {
+    catalog
+        .facts
+        .iter()
+        .filter(|facts| copies.iter().any(|copy| agent_loads_copy(copy, facts)))
+        .map(|facts| facts.id.clone())
+        .collect()
+}
+
 /// The facts about one own skill.
 #[derive(Debug, Clone)]
 pub struct SkillFacts<'a> {
@@ -302,13 +312,7 @@ fn skill_facts<'a>(
         .filter(|c| c.root.kind != RootKind::Parked)
         .collect();
     let parked = !own.is_empty() && live.is_empty();
-    let readers: BTreeSet<AgentId> = inputs
-        .catalog
-        .facts
-        .iter()
-        .filter(|facts| live.iter().any(|copy| agent_loads_copy(copy, facts)))
-        .map(|facts| facts.id.clone())
-        .collect();
+    let readers = readers_of_copies(&live, inputs.catalog);
 
     let mut problems = Vec::new();
     let mut statuses = BTreeSet::new();

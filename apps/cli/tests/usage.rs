@@ -98,6 +98,62 @@ fn usage_json_lists_unused_skills_first_with_counts_per_agent() {
     assert_eq!(rows[1]["agents"], serde_json::json!({"claude-code": 1}));
 }
 
+#[test]
+fn unused_requires_history_from_an_agent_that_loads_the_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    write_skill(&home.join(".claude/skills"), "claude-only");
+    write_skill(&home.join(".codex/skills"), "codex-only");
+    let report = || -> serde_json::Value {
+        let output = run(&home, &["--json"]);
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let fresh = report();
+    assert_eq!(fresh["data"]["unused"], serde_json::json!([]));
+    assert_eq!(fresh["data"]["rows"].as_array().unwrap().len(), 2);
+
+    let transcripts = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!("{}\n", claude_skill_line("since-removed", &days_ago(2))),
+    )
+    .unwrap();
+    assert_eq!(
+        report()["data"]["unused"],
+        serde_json::json!(["claude-only"])
+    );
+
+    let text = String::from_utf8(run(&home, &[]).stdout).unwrap();
+    let (not_used, unknown) = text.split_once("Usage unknown").unwrap();
+    assert!(
+        not_used.contains("claude-only") && !not_used.contains("codex-only"),
+        "{text}"
+    );
+    assert!(unknown.contains("codex-only"), "{text}");
+
+    let last_use = days_ago(2);
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!("{}\n", claude_skill_line("claude-only", &last_use)),
+    )
+    .unwrap();
+    std::fs::rename(
+        home.join(".claude/skills/claude-only"),
+        home.join(".codex/skills/claude-only"),
+    )
+    .unwrap();
+    let text = String::from_utf8(run(&home, &["--days", "1"]).stdout).unwrap();
+    let (_, unknown) = text.split_once("Usage unknown").unwrap();
+    assert!(
+        unknown
+            .lines()
+            .any(|line| line.contains("claude-only") && line.contains(&last_use[..10])),
+        "{text}"
+    );
+}
+
 /// Flow: `usage` as text, with the default window, with `--days 7`, and
 /// with `--days 60`.
 /// Expectation: the unused skill comes before the used one, and the

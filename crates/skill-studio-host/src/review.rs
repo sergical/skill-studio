@@ -15,7 +15,7 @@ pub fn review_due_report(
     let mut usage =
         crate::SkillUsage::load_read_only(cache.as_deref().filter(|path| path.exists()).or(seed));
     usage.set_codex_home(rt.scope.codex_home.clone());
-    let report = usage.report_named(
+    let report = usage.history(
         &rt.scope.home.canonical,
         &inventory,
         crate::DEFAULT_USAGE_DAYS,
@@ -42,7 +42,7 @@ pub fn review_due_report(
                 }
             })
             .collect(),
-        partial: report.partial,
+        partial: !report.observations.is_empty(),
         observations: report
             .observations
             .into_iter()
