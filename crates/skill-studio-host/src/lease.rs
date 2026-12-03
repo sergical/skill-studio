@@ -127,11 +127,11 @@ fn open_lock_file(
     }
 }
 
-/// True when no process holds the lock exclusively, so a holder record that
-/// names a dead pid is left over from an earlier writer, not a lock that the OS
-/// has yet to release.
-fn no_exclusive_holder(path: &Path) -> bool {
-    File::open(path).is_ok_and(|probe| probe.try_lock_shared().is_ok())
+/// A shared probe only conflicts with an exclusive holder. Readers leave the
+/// previous writer's record in the file, but cannot identify a current writer.
+fn writer_holds_lock(path: &Path) -> bool {
+    File::open(path)
+        .is_ok_and(|probe| matches!(probe.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
 }
 
 /// Records this process as the holder: pid and the wall-clock time of
@@ -237,7 +237,7 @@ impl LeaseProvider for FileLease {
                             holder.is_none_or(|(pid, _)| pid_alive(pid).unwrap_or(true));
                         if !holder_alive
                             && Instant::now() < stale_deadline
-                            && !no_exclusive_holder(&path)
+                            && writer_holds_lock(&path)
                         {
                             // The recorded holder is dead; the OS releases
                             // its advisory lock as part of exiting, usually
@@ -264,7 +264,9 @@ impl LeaseProvider for FileLease {
                                 ),
                             )
                             .at(&path);
-                            if let Some((pid, age)) = holder {
+                            if let Some((pid, age)) =
+                                holder.filter(|_| holder_alive && writer_holds_lock(&path))
+                            {
                                 err = err.with_busy(LeaseBusy { pid, age });
                             }
                             return Err(err);
@@ -341,7 +343,7 @@ mod tests {
         let busy = writer.join().unwrap();
         assert!(matches!(
             busy,
-            Err(e) if e.code == ErrorCode::ScopeBusy
+            Err(e) if e.code == ErrorCode::ScopeBusy && e.busy.is_none()
         ));
 
         drop(shared);

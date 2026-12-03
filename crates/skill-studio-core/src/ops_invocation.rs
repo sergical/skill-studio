@@ -63,6 +63,10 @@ pub struct InvocationReport {
 }
 impl Outcome for InvocationReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/skill"])];
+
+    fn event_ids(&self) -> Vec<EventId> {
+        self.event_ids.clone()
+    }
 }
 
 /// Check invocation, or set both skill-owned controls under the write lease.
@@ -71,8 +75,9 @@ pub fn invocation(
     ctx: &OpContext,
     req: &InvocationRequest,
 ) -> Result<InvocationReport, CoreError> {
+    let mut event_ids = Vec::new();
     rt.run(Operation::Invocation, ctx, || {
-        let event_ids = if let Some(policy) = req.policy {
+        if let Some(policy) = req.policy {
             let skill = req.skill.clone().ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::InvalidRequest,
@@ -90,10 +95,9 @@ pub fn invocation(
                 .cloned()
                 .collect();
             if targets.is_empty() {
-                return Err(CoreError::new(
-                    ErrorCode::InvalidRequest,
-                    "no installed copy matches",
-                ));
+                return Err(session
+                    .fresh
+                    .missing_target(format_args!("matching installed copy of {skill}")));
             }
             let fs = rt.ports.fs.as_ref();
             let mut edits = Vec::new();
@@ -164,8 +168,9 @@ pub fn invocation(
                         Err(e) if !is_md && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
                         Err(e) => return Err(CoreError::io(&path, e)),
                     };
-                    let text = String::from_utf8(bytes)
-                        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+                    let text = String::from_utf8(bytes).map_err(|e| {
+                        CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path)
+                    })?;
                     let updated = if is_md {
                         crate::invocation::rewrite_invocation_frontmatter(&text, policy)
                     } else {
@@ -179,7 +184,6 @@ pub fn invocation(
                 }
                 edits.push((dir, owner.clone(), writes));
             }
-            let mut ids = Vec::new();
             for (dir, d, writes) in edits {
                 let id = rt.ports.ids.next_event_id();
                 let manifest =
@@ -195,9 +199,7 @@ pub fn invocation(
                     &id,
                     &crate::events::EventDraft {
                         kind: crate::events::EventKind::InvocationChange,
-                        skill: req.skill.clone().ok_or_else(|| {
-                            CoreError::new(ErrorCode::InvalidRequest, "choose a skill")
-                        })?,
+                        skill: skill.clone(),
                         harness: d.harness,
                         scope: None,
                         project_path: None,
@@ -249,13 +251,10 @@ pub fn invocation(
                     crate::events::EventStatus::Done,
                     post,
                 )?;
-                ids.push(id);
+                event_ids.push(id);
             }
             session.finish(rt, ctx);
-            ids
-        } else {
-            Vec::new()
-        };
+        }
         let inventory = crate::ops::scan(
             rt,
             ctx,
@@ -265,10 +264,7 @@ pub fn invocation(
                 ..Default::default()
             },
         )?;
-        let mut report = InvocationReport {
-            skills: Vec::new(),
-            event_ids,
-        };
+        let mut skills = Vec::new();
         for skill in inventory.skills {
             let mut rows = Vec::new();
             for d in skill.deployments {
@@ -277,14 +273,18 @@ pub fn invocation(
                 }
             }
             let reads = |mode| rows.iter().any(|row| row.mode == mode);
-            report.skills.push(SkillInvocationReport {
+            skills.push(SkillInvocationReport {
                 skill: skill.name,
                 mismatch: reads(InvocationMode::Manual) && reads(InvocationMode::Auto),
                 deployments: rows,
             });
         }
-        Ok(report)
+        Ok(InvocationReport {
+            skills,
+            event_ids: std::mem::take(&mut event_ids),
+        })
     })
+    .map_err(|error| error.with_completed_events(event_ids))
 }
 
 pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {

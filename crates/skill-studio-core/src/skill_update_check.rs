@@ -14,7 +14,7 @@
 //! comparison: that file used to shell one `gh api` commits lookup per
 //! skill; this reads the tree once per source repo instead.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -49,6 +49,20 @@ pub enum Currency {
     Unknown,
     /// A lock file lists the skill, but its folder is missing.
     MissingOnDisk,
+}
+
+impl Currency {
+    // The CLI and MCP return one row per skill name. Prefer a copy the user can
+    // update, and only claim the skill is current when every tracked copy was checked.
+    fn action_priority(self) -> u8 {
+        match self {
+            Self::UpdateAvailable => 0,
+            Self::Unknown => 1,
+            Self::UpToDate => 2,
+            Self::NotTracked => 3,
+            Self::MissingOnDisk => 4,
+        }
+    }
 }
 
 /// A commit's identity and when it landed, returned by [`CommitLookup`].
@@ -127,21 +141,12 @@ pub struct OutdatedTarget {
     pub name: String,
     /// Which currency rule applies.
     pub source_kind: SourceKind,
-    /// `(marketplace, plugin, installed_version)` from the deployment's
-    /// [`crate::dto::PluginSourceDto`]. `Some` only when `source_kind` is
-    /// [`SourceKind::Plugin`]; `None` there too when the plugin cache path
-    /// carried no version directory.
-    pub plugin: Option<(String, String, Option<String>)>,
-    /// The project root, when `source_kind` is [`SourceKind::SkillsSh`] or
-    /// [`SourceKind::Dotagents`] and the deployment deciding currency is
-    /// project-scoped. `None` for a global-scope skill, or any other
-    /// `source_kind`. A dotagents target resolves against
-    /// `<project>/agents.lock` instead of the home ledger. For skills.sh, lets
-    /// `skills_sh_currency` tell "not tracked by skills.sh at all" apart
-    /// from "a project-scope skills.sh install with no row in the *global*
-    /// lock" - the CLI writes the latter's provenance to
-    /// `<project>/skills-lock.json` instead, which this crate only reads for
-    /// ownership, not currency yet.
+    /// Marketplace, plugin, and release recorded for a live Claude Code install.
+    /// An install without a recorded version can still have a versioned update.
+    pub plugins: Vec<(String, String, Option<String>)>,
+    /// Project owning the dotagents or skills.sh install. Global installs use
+    /// the home ledger. Project installs use their own ledger and may only
+    /// have a compact skills.sh lock that identifies the skill without a tree SHA.
     pub project_path: Option<PathBuf>,
 }
 
@@ -157,7 +162,7 @@ pub trait SourceTreeLookup: Send + Sync {
 }
 
 /// Looks up the newest commit that touched `path` in `repo` - the dotagents
-/// currency check's one network call per dotagents skill.
+/// currency check shares this result across installs of that path.
 pub trait CommitLookup: Send + Sync {
     /// `Ok(None)` when `path` has no commits (yet), not an error.
     fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError>;
@@ -175,11 +180,14 @@ pub trait PluginManifestLookup: Send + Sync {
     ) -> Result<Option<String>, CoreError>;
 }
 
-/// Currency for every target in `targets`, keyed by name. Reads the shared
-/// skills.sh lock file under `home/.agents` and each target's own scope's
-/// dotagents ledger through `fs`; a malformed or oversized lock file (see [`lock_file::read_lock_file`])
-/// resolves every skills.sh target to [`Currency::Unknown`] rather than
-/// failing the whole check or reporting a false "update available".
+struct SkillsShLock {
+    full: Result<SkillLockFile, CoreError>,
+    compact_names: OnceLock<HashSet<String>>,
+}
+
+/// Compares each installed copy with its source using that scope's lock.
+/// The one row returned per name shows an available update first, followed by
+/// an unresolved check. Both take precedence over a current copy.
 pub fn outdated(
     fs: &dyn ScopeFs,
     home: &Path,
@@ -188,26 +196,38 @@ pub fn outdated(
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> BTreeMap<String, OutdatedRecord> {
-    let lock = lock_file::read_lock_file(fs, &lock_file::lock_file_path(home));
+    let mut locks = HashMap::new();
+    for target in targets
+        .iter()
+        .filter(|target| target.source_kind == SourceKind::SkillsSh)
+    {
+        locks.entry(target.project_path.clone()).or_insert_with(|| {
+            let root = target.project_path.as_deref().unwrap_or(home);
+            SkillsShLock {
+                full: lock_file::read_lock_file(fs, &lock_file::lock_file_path(root)),
+                compact_names: OnceLock::new(),
+            }
+        });
+    }
     // One ledger read per scope, however many dotagents targets share it.
     let mut dotagents_ledgers: HashMap<Option<PathBuf>, Vec<DotagentsSkill>> = HashMap::new();
     let home_registry = crate::ownership::read_home_registry_result(fs, home);
 
-    let tree_cache = LookupCache::default();
-    let commit_cache = LookupCache::default();
+    let repositories = RepositoryCheck::default();
     let plugin_cache = LookupCache::default();
-    let trees = |repo: &str| {
-        tree_cache.get(repo.to_string(), || {
-            tree_lookup
-                .tree_shas_at_head(repo)
-                .map(Arc::new)
-                .map_err(Arc::new)
+    let trees = |repo: &str, path: &str, installed: &str| {
+        repositories.folder(repo, path, installed, || {
+            tree_lookup.tree_shas_at_head(repo).map_err(|e| e.message)
         })
     };
-    let commits = |repo: &str, path: &str| {
-        commit_cache.get((repo.to_string(), path.to_string()), || {
-            commit_lookup.latest_commit(repo, path).map_err(Arc::new)
-        })
+    let commits = |repo: &str, path: &str, installed: &str| {
+        repositories
+            .commit(repo, path, Some(installed), || {
+                commit_lookup
+                    .latest_commit(repo, path)
+                    .map_err(|e| e.message)
+            })?
+            .ok_or_else(|| format!("no commits for {path} in {repo}"))
     };
     let plugins = |marketplace: &str, plugin: &str| {
         plugin_cache.get((marketplace.to_string(), plugin.to_string()), || {
@@ -243,7 +263,7 @@ pub fn outdated(
                             SourceKind::SkillsSh => skills_sh_currency(
                                 fs,
                                 &target.name,
-                                &lock,
+                                &locks[&target.project_path],
                                 target.project_path.as_deref(),
                                 &trees,
                             ),
@@ -275,16 +295,23 @@ pub fn outdated(
             })
             .collect::<Vec<_>>()
     });
-    records.sort_unstable_by_key(|(index, _, _)| *index);
-    records
-        .into_iter()
-        .map(|(_, name, record)| (name, record))
-        .collect()
+    records.sort_unstable_by_key(|(index, _, record)| {
+        (
+            record.currency.action_priority(),
+            source_precedence(targets[*index].source_kind),
+            *index,
+        )
+    });
+    let mut result = BTreeMap::new();
+    for (_, name, record) in records {
+        result.entry(name).or_insert(record);
+    }
+    result
 }
 
 const LOOKUP_POOL_SIZE: usize = 4;
 
-struct LookupCache<K, V> {
+pub(crate) struct LookupCache<K, V> {
     entries: Mutex<HashMap<K, Arc<OnceLock<V>>>>,
 }
 
@@ -297,7 +324,7 @@ impl<K, V> Default for LookupCache<K, V> {
 }
 
 impl<K: Eq + std::hash::Hash, V: Clone> LookupCache<K, V> {
-    fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
+    pub(crate) fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
         let entry = self
             .entries
             .lock()
@@ -309,12 +336,7 @@ impl<K: Eq + std::hash::Hash, V: Clone> LookupCache<K, V> {
     }
 }
 
-/// Normalizes a repo slug so two spellings of the same source (a
-/// `github.com/` prefix, a trailing `.git`, or a different case) share one
-/// `tree_cache` entry and one [`SourceTreeLookup`] call, instead of one each.
-/// Public so the desktop's own tree cache (`skill_update_check::tree_shas_cached`)
-/// can key off the same normalization until the F2 rewire lands (unit 3.4
-/// follow-up).
+/// Identifies the same GitHub repository across case, a `github.com/` prefix, and a trailing `.git`.
 pub fn normalize_repo_key(repo: &str) -> String {
     let lower = repo.to_ascii_lowercase();
     let stripped = lower.strip_prefix("github.com/").unwrap_or(lower.as_str());
@@ -324,27 +346,100 @@ pub fn normalize_repo_key(repo: &str) -> String {
         .to_string()
 }
 
+/// A fork records its own upstream independently of the original install method.
+pub(crate) fn source_precedence(kind: SourceKind) -> (bool, SourceKind) {
+    (kind != SourceKind::Fork, kind)
+}
+
+/// The remote revisions observed during one update check. Owners sharing a source
+/// reuse its result, even when their installed revisions differ.
+#[derive(Default)]
+pub struct RepositoryCheck {
+    trees: LookupCache<String, Result<Arc<HashMap<String, String>>, String>>,
+    commits: LookupCache<(String, String), Result<Option<CommitInfo>, String>>,
+}
+
+impl RepositoryCheck {
+    /// Looks up the source tree once per repository and compares this skill's folder.
+    pub fn folder(
+        &self,
+        repo: &str,
+        path: &str,
+        installed: &str,
+        fetch: impl FnOnce() -> Result<HashMap<String, String>, String>,
+    ) -> Result<OutdatedRecord, String> {
+        let tree = self
+            .trees
+            .get(normalize_repo_key(repo), || fetch().map(Arc::new))?;
+        Ok(tree.get(path).map_or_else(
+            || {
+                OutdatedRecord::unknown_with_error(
+                    Some(installed.to_owned()),
+                    format!("{path} not found in {repo}'s source tree"),
+                )
+            },
+            |sha| {
+                compare_revision(
+                    Some(installed),
+                    CommitInfo {
+                        sha: sha.clone(),
+                        committed_at: None,
+                    },
+                )
+            },
+        ))
+    }
+
+    /// Compares this owner's pin with the latest commit for its source path.
+    /// A successful lookup with no commits returns `Ok(None)`.
+    pub fn commit(
+        &self,
+        repo: &str,
+        path: &str,
+        installed: Option<&str>,
+        fetch: impl FnOnce() -> Result<Option<CommitInfo>, String>,
+    ) -> Result<Option<OutdatedRecord>, String> {
+        let latest = self
+            .commits
+            .get((normalize_repo_key(repo), path.to_owned()), fetch)?;
+        Ok(latest.map(|latest| compare_revision(installed, latest)))
+    }
+}
+
+fn compare_revision(installed: Option<&str>, latest: CommitInfo) -> OutdatedRecord {
+    let currency = match installed {
+        None => Currency::Unknown,
+        Some(sha) if sha == latest.sha => Currency::UpToDate,
+        Some(_) => Currency::UpdateAvailable,
+    };
+    OutdatedRecord {
+        currency,
+        installed_commit: installed.map(str::to_owned),
+        latest_commit: Some(latest.sha),
+        latest_commit_at: latest.committed_at,
+        error: None,
+    }
+}
+
 fn skills_sh_currency(
     fs: &dyn ScopeFs,
     name: &str,
-    lock: &Result<SkillLockFile, CoreError>,
+    lock: &SkillsShLock,
     project_path: Option<&Path>,
-    tree_lookup: &impl Fn(&str) -> Result<Arc<HashMap<String, String>>, Arc<CoreError>>,
+    tree_lookup: &impl Fn(&str, &str, &str) -> Result<OutdatedRecord, String>,
 ) -> OutdatedRecord {
-    let Ok(lock) = lock else {
+    let Ok(full) = &lock.full else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    let Some(entry) = lock.skills.get(name) else {
-        // Absent from the *global* lock doesn't mean untracked: a
-        // project-scope skills.sh install writes its own row to
-        // `<project>/skills-lock.json` instead (see `lock_file`'s
-        // `read_project_lock_skill_names`), which this crate only reads for
-        // ownership so far - naming that gap here, rather than reporting a
-        // bare `Unknown`, so a caller doesn't mistake it for "no lock entry
-        // anywhere".
+    let Some(entry) = full.skills.get(name) else {
+        // Project installs recorded only in the compact lock have no comparable tree SHA.
         if let Some(project) = project_path {
             let project_lock = lock_file::project_lock_file_path(project);
-            if lock_file::read_project_lock_skill_names(fs, &project_lock).contains(name) {
+            if lock
+                .compact_names
+                .get_or_init(|| lock_file::read_project_lock_skill_names(fs, &project_lock))
+                .contains(name)
+            {
                 return OutdatedRecord::unknown_with_error(
                     None,
                     format!(
@@ -356,7 +451,6 @@ fn skills_sh_currency(
         }
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    let installed_commit = Some(entry.skill_folder_hash.clone());
     let Some(repo) = dotagents_ledger::github_repo_from_source(&entry.source) else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
@@ -366,39 +460,15 @@ fn skills_sh_currency(
     };
     let folder_path = skill_path.strip_suffix("/SKILL.md").unwrap_or(skill_path);
 
-    let tree = tree_lookup(&repo);
-    match tree {
-        Ok(shas) => match shas.get(folder_path) {
-            Some(sha) if sha == &entry.skill_folder_hash => OutdatedRecord {
-                currency: Currency::UpToDate,
-                installed_commit,
-                latest_commit: Some(sha.clone()),
-                latest_commit_at: None,
-                error: None,
-            },
-            Some(sha) => OutdatedRecord {
-                currency: Currency::UpdateAvailable,
-                installed_commit,
-                latest_commit: Some(sha.clone()),
-                latest_commit_at: None,
-                error: None,
-            },
-            None => OutdatedRecord {
-                currency: Currency::Unknown,
-                installed_commit,
-                latest_commit: None,
-                latest_commit_at: None,
-                error: Some(format!("{folder_path} not found in {repo}'s source tree")),
-            },
-        },
-        Err(e) => OutdatedRecord::unknown_with_error(installed_commit, e.message.clone()),
-    }
+    tree_lookup(&repo, folder_path, &entry.skill_folder_hash).unwrap_or_else(|message| {
+        OutdatedRecord::unknown_with_error(Some(entry.skill_folder_hash.clone()), message)
+    })
 }
 
 fn dotagents_currency(
     name: &str,
     ledger: &[DotagentsSkill],
-    commit_lookup: &impl Fn(&str, &str) -> Result<Option<CommitInfo>, Arc<CoreError>>,
+    commit_lookup: &impl Fn(&str, &str, &str) -> Result<OutdatedRecord, String>,
 ) -> OutdatedRecord {
     let Some(entry) = ledger.iter().find(|skill| skill.name == name) else {
         return OutdatedRecord::bare(Currency::Unknown);
@@ -409,31 +479,9 @@ fn dotagents_currency(
     let (Some(repo), Some(installed)) = (&entry.github_repo, &entry.installed_commit) else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    let installed_commit = Some(installed.clone());
-    match commit_lookup(repo, &entry.path) {
-        Ok(Some(latest)) if &latest.sha == installed => OutdatedRecord {
-            currency: Currency::UpToDate,
-            installed_commit,
-            latest_commit: Some(latest.sha),
-            latest_commit_at: latest.committed_at,
-            error: None,
-        },
-        Ok(Some(latest)) => OutdatedRecord {
-            currency: Currency::UpdateAvailable,
-            installed_commit,
-            latest_commit: Some(latest.sha),
-            latest_commit_at: latest.committed_at,
-            error: None,
-        },
-        Ok(None) => OutdatedRecord {
-            currency: Currency::Unknown,
-            installed_commit,
-            latest_commit: None,
-            latest_commit_at: None,
-            error: Some(format!("no commits for {} in {repo}", entry.path)),
-        },
-        Err(e) => OutdatedRecord::unknown_with_error(installed_commit, e.message.clone()),
-    }
+    commit_lookup(repo, &entry.path, installed).unwrap_or_else(|message| {
+        OutdatedRecord::unknown_with_error(Some(installed.clone()), message)
+    })
 }
 
 /// A forked skill's currency: pinned to its `base_commit` rather than
@@ -446,7 +494,7 @@ fn dotagents_currency(
 fn fork_currency(
     name: &str,
     home_registry: &Result<crate::ownership::HomeRegistry, CoreError>,
-    commit_lookup: &impl Fn(&str, &str) -> Result<Option<CommitInfo>, Arc<CoreError>>,
+    commit_lookup: &impl Fn(&str, &str, &str) -> Result<OutdatedRecord, String>,
 ) -> OutdatedRecord {
     let home_registry = match home_registry {
         Ok(registry) => registry,
@@ -458,59 +506,51 @@ fn fork_currency(
     if record.repo.is_empty() || record.path.is_empty() || record.base_commit.is_empty() {
         return OutdatedRecord::bare(Currency::NotTracked);
     }
-    let installed_commit = Some(record.base_commit.clone());
-    match commit_lookup(&record.repo, &record.path) {
-        Ok(Some(latest)) if latest.sha == record.base_commit => OutdatedRecord {
-            currency: Currency::UpToDate,
-            installed_commit,
-            latest_commit: Some(latest.sha),
-            latest_commit_at: latest.committed_at,
-            error: None,
-        },
-        Ok(Some(latest)) => OutdatedRecord {
-            currency: Currency::UpdateAvailable,
-            installed_commit,
-            latest_commit: Some(latest.sha),
-            latest_commit_at: latest.committed_at,
-            error: None,
-        },
-        Ok(None) => OutdatedRecord {
-            currency: Currency::Unknown,
-            installed_commit,
-            latest_commit: None,
-            latest_commit_at: None,
-            error: Some(format!("no commits for {} in {}", record.path, record.repo)),
-        },
-        Err(e) => OutdatedRecord::unknown_with_error(installed_commit, e.message.clone()),
-    }
+    commit_lookup(&record.repo, &record.path, &record.base_commit).unwrap_or_else(|message| {
+        OutdatedRecord::unknown_with_error(Some(record.base_commit.clone()), message)
+    })
 }
 
 fn plugin_currency(
     target: &OutdatedTarget,
     plugin_lookup: &impl Fn(&str, &str) -> Result<Option<String>, Arc<CoreError>>,
 ) -> OutdatedRecord {
-    let Some((marketplace, plugin, installed_version)) = &target.plugin else {
-        return OutdatedRecord::bare(Currency::Unknown);
-    };
-    let Some(installed) = installed_version else {
-        return OutdatedRecord::bare(Currency::Unknown);
-    };
-    let installed_commit = Some(installed.clone());
-    match plugin_lookup(marketplace, plugin) {
-        Ok(Some(latest)) if &latest == installed => OutdatedRecord {
-            currency: Currency::UpToDate,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
-        Ok(Some(latest)) => OutdatedRecord {
-            currency: Currency::UpdateAvailable,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
+    let mut best = None;
+    for (marketplace, plugin, version) in &target.plugins {
+        let record =
+            plugin_version_currency(version.as_deref(), plugin_lookup(marketplace, plugin));
+        if record.currency == Currency::UpdateAvailable {
+            return record;
+        }
+        // One unresolved install prevents a claim that every matching copy is current.
+        if best.is_none() || record.currency == Currency::Unknown {
+            best = Some(record);
+        }
+    }
+    best.unwrap_or_else(|| OutdatedRecord::bare(Currency::Unknown))
+}
+
+fn plugin_version_currency(
+    installed_version: Option<&str>,
+    latest: Result<Option<String>, Arc<CoreError>>,
+) -> OutdatedRecord {
+    let installed_commit = installed_version.map(str::to_owned);
+    match latest {
+        Ok(Some(latest)) => {
+            let matches =
+                crate::plugin_release::installed_version_matches(installed_version, &latest);
+            OutdatedRecord {
+                currency: if matches {
+                    Currency::UpToDate
+                } else {
+                    Currency::UpdateAvailable
+                },
+                installed_commit,
+                latest_commit: Some(latest),
+                latest_commit_at: None,
+                error: None,
+            }
+        }
         Ok(None) => OutdatedRecord {
             currency: Currency::Unknown,
             installed_commit,
@@ -595,7 +635,7 @@ mod tests {
             .map(|name| OutdatedTarget {
                 name: name.into(),
                 source_kind: SourceKind::Plugin,
-                plugin: Some(("market".into(), name.into(), Some("old".into()))),
+                plugins: vec![("market".into(), name.into(), Some("old".into()))],
                 project_path: None,
             })
             .collect();
@@ -668,7 +708,7 @@ resolved_commit = "new"
             .map(|name| OutdatedTarget {
                 name: name.into(),
                 source_kind: SourceKind::Dotagents,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             })
             .collect();
@@ -678,9 +718,20 @@ resolved_commit = "new"
                 .map(|(name, version)| OutdatedTarget {
                     name: name.into(),
                     source_kind: SourceKind::Plugin,
-                    plugin: Some(("market".into(), "shared".into(), Some(version.into()))),
+                    plugins: vec![("market".into(), "shared".into(), Some(version.into()))],
                     project_path: None,
                 }),
+        );
+        // A plugin copy in another scope has the same verdict as the dotagents
+        // install. Even when it is scanned first, the response keeps the ledger pin.
+        targets.insert(
+            0,
+            OutdatedTarget {
+                name: "first".into(),
+                source_kind: SourceKind::Plugin,
+                plugins: vec![("market".into(), "shared".into(), Some("plugin-pin".into()))],
+                project_path: None,
+            },
         );
         let lookup = CountedLookups::default();
         let results = outdated(
@@ -694,6 +745,7 @@ resolved_commit = "new"
         assert_eq!(*lookup.commits.lock().unwrap(), 1);
         assert_eq!(*lookup.plugins.lock().unwrap(), 1);
         assert_eq!(results["first"].currency, Currency::UpdateAvailable);
+        assert_eq!(results["first"].installed_commit.as_deref(), Some("old"));
         assert_eq!(results["second"].currency, Currency::UpToDate);
         assert_eq!(results["plugin-old"].currency, Currency::UpdateAvailable);
         assert_eq!(results["plugin-new"].currency, Currency::UpToDate);
@@ -745,7 +797,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -791,7 +843,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -836,7 +888,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: Some(PathBuf::from("/proj")),
         }];
         let result = outdated(
@@ -869,7 +921,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "hand-placed".to_string(),
             source_kind: SourceKind::Manual,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -919,7 +971,7 @@ resolved_commit = "new"
             .map(|name| OutdatedTarget {
                 name: (*name).to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             })
             .collect();
@@ -980,13 +1032,13 @@ resolved_commit = "new"
             OutdatedTarget {
                 name: "a".to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
             OutdatedTarget {
                 name: "b".to_string(),
                 source_kind: SourceKind::SkillsSh,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
         ];
@@ -1026,11 +1078,11 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "openai-templates".to_string(),
             source_kind: SourceKind::Plugin,
-            plugin: Some((
+            plugins: vec![(
                 "anthropic-plugins".to_string(),
                 "openai-templates".to_string(),
                 Some("1.0.0".to_string()),
-            )),
+            )],
             project_path: None,
         }];
         let result = outdated(
@@ -1064,7 +1116,7 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1116,7 +1168,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Dotagents,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1163,7 +1215,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "write-tests".to_string(),
             source_kind: SourceKind::SkillsSh,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1217,7 +1269,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Dotagents,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1279,7 +1331,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Fork,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1309,7 +1361,7 @@ resolved_commit = "old-sha"
         let targets = vec![OutdatedTarget {
             name: "find-bugs".to_string(),
             source_kind: SourceKind::Fork,
-            plugin: None,
+            plugins: Vec::new(),
             project_path: None,
         }];
         let result = outdated(
@@ -1367,13 +1419,13 @@ resolved_commit = "old-sha"
             OutdatedTarget {
                 name: "find-bugs".to_string(),
                 source_kind: SourceKind::Dotagents,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
             OutdatedTarget {
                 name: "forked-skill".to_string(),
                 source_kind: SourceKind::Fork,
-                plugin: None,
+                plugins: Vec::new(),
                 project_path: None,
             },
         ];

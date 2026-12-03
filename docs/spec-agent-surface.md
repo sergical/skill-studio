@@ -59,7 +59,8 @@ change more than the person asked for.
    folder to undo it).
 7. **Errors say how to fix the call.** Every error has a stable `code`, a
    `message` and, when one exists, a `fix`: a call that would work. A `fix`
-   is offered only for problems Skill Studio can repair.
+   is offered only for problems Skill Studio can repair. A `scope_busy` error
+   includes `busy.pid` and `busy.age` when the lease identifies its holder.
 8. **Untrusted text is marked per answer.** `untrusted` lists the JSON paths
    in this answer that hold text from disk or from other tools, including
    inside `error`, `notes` and `fix.args`. A path is listed only when the
@@ -93,8 +94,9 @@ Error (`isError: true`):
 {
   "untrusted": ["error.message"],
   "error": {
-    "code": "invalid_request",
-    "message": "No skill named pdff.",
+    "correlation_id": "01HF7YAT00FM2XCD35APVAXSQ1",
+    "code": "not_found",
+    "message": "The scan found no skill named pdff.",
     "fix": { "tool": "skills", "args": { "query": "pdf" } }
   }
 }
@@ -116,7 +118,7 @@ A row that alone is over the limit is shortened to its name and status, with
 
 - A `ref` is the first 8 hex characters of the SHA-256 of a copy's full id.
   Inputs accept a ref or a full id. A ref that matches no copy is
-  `invalid_request`; one that matches several is `ambiguous_target`, with the matching full ids in
+  `not_found`; one that matches several is `ambiguous_target`, with the matching full ids in
   `fix.matches`. Use `fix.tool` and `fix.args` for the suggested read.
 - `where` is a place, then optionally `/` and an agent for that agent's own
   folder there: `global` (the shared `~/.agents/skills`), `global/codex`

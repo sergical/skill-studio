@@ -18,6 +18,52 @@ fn day_ago(days: i64) -> String {
 }
 
 #[test]
+fn library_counts_sessions_from_the_selected_codex_root() {
+    let home = tempfile::tempdir().unwrap();
+    let skill = home.path().join(".agents/skills/sample");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: sample\ndescription: Test.\n---\nBody.\n",
+    )
+    .unwrap();
+    let configured = home.path().join("custom-codex");
+    let load = json!({
+        "type": "response_item", "timestamp": chrono::Utc::now().to_rfc3339(),
+        "payload": {"type":"function_call", "namespace":"skills", "name":"read",
+                    "arguments":r#"{"package":"skill://root/sample"}"#}
+    });
+    for (root, count) in [(home.path().join(".codex"), 1), (configured.clone(), 2)] {
+        let sessions = root.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for number in 0..count {
+            let id = format!("session-{number}");
+            let meta = json!({"type":"session_meta", "payload":{"id":id}});
+            std::fs::write(
+                sessions.join(format!("{id}.jsonl")),
+                format!("{meta}\n{load}\n"),
+            )
+            .unwrap();
+        }
+    }
+    let env = [(
+        "CODEX_HOME".to_owned(),
+        configured.to_str().unwrap().to_owned(),
+    )];
+    for (explicit_home, expected) in [(true, 1), (false, 2)] {
+        let cli = headless::cli_request(home.path(), &["library"], &env, explicit_home);
+        let mcp = headless::mcp_request(home.path(), "library", &json!({}), &env, explicit_home);
+        for data in [&cli["data"], &mcp["result"]["structuredContent"]["data"]] {
+            assert_eq!(data["rows"][0]["name"], "sample", "{data}");
+            assert_eq!(
+                data["rows"][0]["uses"], expected,
+                "explicit_home={explicit_home}: {data}"
+            );
+        }
+    }
+}
+
+#[test]
 fn library_matches_usage_scan_and_mcp() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();

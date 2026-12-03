@@ -79,14 +79,7 @@ export function SkillsView({
   // The skill with its plugin copies: the row's agent icons, the agent filter and the coverage grid
   // all read it, so they agree on which agents read a skill.
   const readerOf = (skill: InstalledSkill) => allByName.get(skill.name) ?? skill;
-  const matches = applySkillListFilter(
-    listedSkills,
-    filter,
-    issues,
-    snapshot?.invocations,
-    kept,
-    readerOf,
-  );
+  const matches = applySkillListFilter(listedSkills, filter, issues, snapshot, kept, readerOf);
   // Each category's count under every other filter, so a pick says how many it will list.
   const attentionTotals = attentionCounts(
     attention,
@@ -94,7 +87,7 @@ export function SkillsView({
       withPluginUpdates,
       { ...filter, attention: undefined },
       issues,
-      snapshot?.invocations,
+      snapshot,
       kept,
       readerOf,
     ),

@@ -28,6 +28,12 @@ export type SkillSessionFlag =
   | "not_described_now"
   | "not_reachable";
 /**
+ * History event id (ULID string).
+ *
+ * Invariant: lexical order equals creation order inside one store.
+ */
+export type EventId = string;
+/**
  * Lexical skill name: the directory name that holds `SKILL.md`.
  *
  * Invariant: two deployments with the same `SkillName` are the same skill,
@@ -46,12 +52,6 @@ export type InvocationPolicy = "both" | "user-only" | "model-only";
  * detail; adapters and the UI compare it as a string and never split it.
  */
 export type DeploymentId = string;
-/**
- * History event id (ULID string).
- *
- * Invariant: lexical order equals creation order inside one store.
- */
-export type EventId = string;
 /**
  * Which mechanism `Deployment.disabled` came from - see
  * `skill_harness_disable`. The first three are native per-harness switches;
@@ -833,6 +833,10 @@ export interface ReviewRequest {
  */
 export interface ReviewOutcome {
   /**
+   * Activity event for this change. Omitted when the date was already set or clear.
+   */
+  event_id?: EventId | null;
+  /**
    * Installed skill name.
    */
   skill: string;
@@ -976,6 +980,10 @@ export interface SkillSnapshot {
   skills: InstalledSkill[];
   projects: string[];
   invocations: SkillInvocationStats[];
+  /**
+   * Agents with retained usage records, including uses of skills since removed.
+   */
+  agents_with_history?: string[] | null;
   heatmap: InvocationHeatmap;
   scanned_at: string;
   update_check: UpdateCheckSummary;
@@ -2311,6 +2319,8 @@ export interface PackStep {
          */
         code:
           | "invalid_request"
+          | "not_found"
+          | "internal"
           | "invalid_scope"
           | "ambiguous_target"
           | "unsupported"
@@ -2730,11 +2740,14 @@ export interface ConflictSummary {
  */
 export interface ParkOutcome {
   /**
-   * History event id (ULID string).
-   *
-   * Invariant: lexical order equals creation order inside one store.
+   * The event written by this request. A copy that already lives in the
+   * parked folder needs no new event.
    */
-  event_id: string;
+  event_id?: EventId | null;
+  /**
+   * The requested copy was already in its parked folder.
+   */
+  already_parked?: boolean;
   /**
    * Opaque deployment id.
    *
@@ -2762,7 +2775,7 @@ export interface BatchParkRequest {
   skills: SkillName[];
 }
 /**
- * Results in the requested order. Each item has its own event id.
+ * Results in the requested order. Each newly parked copy has its own event id.
  */
 export interface BatchParkOutcome {
   /**
@@ -2797,10 +2810,16 @@ export interface BatchFailure {
  */
 export interface ErrorEntry {
   /**
+   * Current lease holder, when known. Its age is a duration in seconds and nanoseconds.
+   */
+  busy?: LeaseBusy | null;
+  /**
    * Stable code.
    */
   code:
     | "invalid_request"
+    | "not_found"
+    | "internal"
     | "invalid_scope"
     | "ambiguous_target"
     | "unsupported"
@@ -2827,6 +2846,27 @@ export interface ErrorEntry {
    * Third-party text behind the error, such as child process stderr.
    */
   detail?: string | null;
+}
+/**
+ * Who holds a lease a [`ErrorCode::ScopeBusy`] error bounced off.
+ *
+ * A [`LeaseProvider`](crate::ports::LeaseProvider) fills this in when it
+ * finds the lease already held; a caller decides whether to retry or
+ * surface the holder to a person.
+ */
+export interface LeaseBusy {
+  /**
+   * Process id of the current holder.
+   */
+  pid: number;
+  age: Duration;
+}
+/**
+ * How long the holder has held the lease so far.
+ */
+export interface Duration {
+  secs: number;
+  nanos: number;
 }
 /**
  * Results of turning a batch of parked skills on.

@@ -447,6 +447,7 @@ mod tests {
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
+            agents_with_history: None,
             heatmap: InvocationHeatmap::default(),
             scanned_at: Utc::now().to_rfc3339(),
             update_check: Default::default(),

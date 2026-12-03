@@ -274,6 +274,7 @@ async fn a_nonexistent_fixture_maps_to_an_invalid_scope_envelope() {
     let envelope = result.structured_content.expect("error envelope payload");
     assert_eq!(envelope["status"], "error");
     assert_eq!(envelope["errors"][0]["code"], "invalid_scope");
+    assert_eq!(envelope["errors"][0]["path"], "~/");
 }
 
 /// A call with a progress token receives at least one progress
@@ -665,6 +666,21 @@ fn live_home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
+fn record_claude_skill_use(home: &Path, skill: &str) {
+    let transcripts = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":yesterday,"cwd":"/work",
+                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":skill}}]}})
+        ),
+    )
+    .unwrap();
+}
+
 /// Calls one tool by name and returns its envelope, the way `call_scan`
 /// does for `scan`.
 async fn call_tool(
@@ -821,6 +837,7 @@ async fn deployment_id_via_mcp(
 #[tokio::test]
 async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
     let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "manual-only");
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
     let library = call_tool(&client, "library", serde_json::json!({})).await;
@@ -1184,6 +1201,7 @@ const WRITE_TOOLS: &[&str] = &[
     "unpark",
     "review_set",
     "review_clear",
+    "report_problem",
     "pack_add",
     "pack_update",
     "pack_remove",
@@ -1870,7 +1888,7 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
             serde_json::json!({"skill":"missing", "date":"2000-01-01"}),
         ),
     ] {
-        let mcp = call_tool(&client, tool, input).await;
+        let mut mcp = call_tool(&client, tool, input).await;
         if tool == "review_due" {
             assert_eq!(mcp["data"]["rows"][0]["sessions"], 1);
             assert_eq!(mcp["data"]["partial"], true);
@@ -1887,6 +1905,14 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
         .output()
         .unwrap();
         let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+        // Both clients share this home. The second write repeats the first.
+        if matches!(tool, "review_set" | "review_clear") && mcp["status"] == "ok" {
+            assert!(mcp["event_id"].is_string(), "{mcp}");
+            assert_eq!(mcp["event_id"], mcp["data"]["event_id"]);
+            assert!(cli["event_id"].is_null(), "{cli}");
+            mcp["event_id"] = serde_json::Value::Null;
+            mcp["data"].as_object_mut().unwrap().remove("event_id");
+        }
         assert_eq!(normalize(mcp), normalize(cli), "{tool}");
     }
     client.cancel().await.unwrap();
@@ -2166,20 +2192,30 @@ fn schema_2_answer(result: &rmcp::model::CallToolResult) -> serde_json::Value {
 #[tokio::test]
 async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     let (_home_dir, home) = live_home();
-    let transcripts = home.join(".claude/projects/-work");
-    std::fs::create_dir_all(&transcripts).unwrap();
-    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
-    std::fs::write(
-        transcripts.join("session.jsonl"),
-        format!(
-            "{}\n",
-            serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":yesterday,"cwd":"/work",
-                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"gamma"}}]}})
-        ),
-    )
-    .unwrap();
+    record_claude_skill_use(&home, "gamma");
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
+    {
+        use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
+        let leases = skill_studio_host::FileLease::new(home.join(".skill-studio/leases"));
+        let _writer = leases
+            .acquire(
+                &[LeaseKey {
+                    canonical_root: home.clone(),
+                }],
+                LeaseMode::Exclusive,
+                std::time::Duration::ZERO,
+            )
+            .unwrap();
+        let blocked = call_tool_result(&client, "overview", serde_json::json!({})).await;
+        assert_eq!(blocked.is_error, Some(true));
+        let answer = schema_2_answer(&blocked);
+        assert_eq!(
+            answer["error"]["busy"]["pid"],
+            std::process::id(),
+            "{answer}"
+        );
+    }
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
     assert!(overview.to_string().len() <= 4096, "{overview}");
@@ -2232,7 +2268,7 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     let misspelled = call_tool_result(&client, "skill", serde_json::json!({"name": "gamm"})).await;
     assert_eq!(misspelled.is_error, Some(true));
     let error = schema_2_answer(&misspelled);
-    assert_eq!(error["error"]["code"], "invalid_request", "{error}");
+    assert_eq!(error["error"]["code"], "not_found", "{error}");
     assert_eq!(
         error["error"]["fix"],
         serde_json::json!({"tool": "skills", "args": {"query": "gamm"}})
@@ -2250,6 +2286,25 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     .await;
     assert_eq!(parked["status"], "ok", "{parked}");
     assert!(!home.join(".claude/skills/manual-only").exists());
+
+    let other = home.join("import/manual-only");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(
+        Path::new(parked["data"]["parked_path"].as_str().unwrap()).join("SKILL.md"),
+        other.join("SKILL.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
+    let overview =
+        schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
+    let candidate = &overview["unused"]["skills"][0];
+    assert_eq!(candidate["name"], "manual-only", "{overview}");
+    assert_eq!(
+        candidate["blockers"],
+        serde_json::json!(["unsupported"]),
+        "{overview}"
+    );
+    assert!(overview["unused"].get("call").is_none(), "{overview}");
 
     let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
     assert_eq!(parked["status"], "ok", "{parked}");

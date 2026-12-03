@@ -16,11 +16,16 @@ invocation_mismatches  library  list_events  listing
 outdated  overview  pack_add  pack_export  pack_list
 pack_remove  pack_show  pack_switch_source  pack_update
 park  preview_frontmatter_repair  recovery_drop  recovery_list
-remove  restore_event  review_clear  review_due
+remove  report_problem  restore_event  review_clear  review_due
 review_set  scan  skill  skill_sessions  skill_usage
 skills  split  turn_off_check  turn_off_for_agent  unpark
 update  update_all
 ```
+
+Use `report_problem` with a failed call’s correlation ID to save its diagnostic
+details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
+and in the MCP response metadata. The report contains the ID, binary
+version, and any supplied operation and error code.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine` and `install_preferences`.

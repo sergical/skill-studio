@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use skill_studio_core::ops::WatchedRoots;
 use skill_studio_core::yaml;
+use skill_studio_core::{CoreError, ErrorCode};
 
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use notify_debouncer_mini::notify::{self, RecommendedWatcher, RecursiveMode, Watcher};
@@ -86,6 +87,9 @@ pub struct SkillSnapshot {
     pub skills: Vec<InstalledSkill>,
     pub projects: Vec<String>,
     pub invocations: Vec<SkillInvocationStats>,
+    /// Agents with retained usage records, including uses of skills since removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents_with_history: Option<BTreeSet<String>>,
     pub heatmap: InvocationHeatmap,
     pub scanned_at: String,
     /// The latest background update-check result - see `skill_update_check`.
@@ -266,11 +270,21 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
 
     if writable {
         let app_handle = app.clone();
+        let cache_app = app.clone();
         let loop_state = state.clone();
         spawn_refresh_initialization(
             loop_state,
-            |path| {
-                let _ = std::fs::remove_file(path.with_file_name("skill-invocations.json"));
+            move |path| {
+                let old_cache = path.with_file_name("skill-invocations.json");
+                if let Err(error) = std::fs::remove_file(&old_cache) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        crate::timing_log::record_background_error(
+                            &cache_app,
+                            "remove_old_invocation_cache",
+                            CoreError::io(&old_cache, error),
+                        );
+                    }
+                }
                 SkillInvocationIndex::load_or_empty(path)
             },
             move |state| run_refresh_loop(app_handle, state, launched),
@@ -412,6 +426,23 @@ fn update_registry_section<T: Clone + PartialEq>(
     })
 }
 
+fn update_tracked_projects(
+    home: &Path,
+    mut change: impl FnMut(&mut TrackedProjects),
+) -> Result<(TrackedProjects, bool), String> {
+    let (projects, changed) = update_registry_section(
+        home,
+        |registry| &mut registry.projects,
+        |saved| {
+            let was_present = saved.is_some();
+            let mut projects = saved.take().unwrap_or_default();
+            change(&mut projects);
+            *saved = (was_present || !projects.is_empty()).then_some(projects);
+        },
+    )?;
+    Ok((projects.unwrap_or_default(), changed))
+}
+
 /// The saved project lists, straight off disk - unlike the other three
 /// commands here, this doesn't change anything, so it uses the strict
 /// `read_fork_registry` directly rather than going through
@@ -428,7 +459,9 @@ pub async fn get_tracked_projects(
         "get_tracked_projects",
         move || {
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            Ok(super::skill_fork_registry::read_fork_registry(&home)?.projects)
+            Ok(super::skill_fork_registry::read_fork_registry(&home)?
+                .projects
+                .unwrap_or_default())
         },
     )
     .await
@@ -473,11 +506,8 @@ pub async fn register_skill_projects(
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let valid = drop_home_directory_from_batch(paths, &home);
             let to_save = validate_projects_to_save(&skill_studio_host::RealFs, &home, valid)?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.track(to_save.clone()),
-            )?;
+            let (projects, changed) =
+                update_tracked_projects(&home, |tracked| tracked.track(to_save.clone()))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -504,11 +534,8 @@ pub async fn unregister_skill_project(
         move || {
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.untrack(Path::new(&path)),
-            )?;
+            let (projects, changed) =
+                update_tracked_projects(&home, |tracked| tracked.untrack(Path::new(&path)))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -536,11 +563,8 @@ pub async fn remove_skill_project(
         move || {
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| tracked.forget(Path::new(&path)),
-            )?;
+            let (projects, changed) =
+                update_tracked_projects(&home, |tracked| tracked.forget(Path::new(&path)))?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -571,16 +595,12 @@ pub async fn import_tracked_projects(
             let state = app.state::<SkillRefreshState>();
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let added = drop_home_directory_from_batch(added, &home);
-            let (projects, changed) = update_registry_section(
-                &home,
-                |registry| &mut registry.projects,
-                |tracked| {
-                    tracked.track(added.iter().map(|path| PathBuf::from(path.as_str())));
-                    for path in &excluded {
-                        tracked.untrack(Path::new(path));
-                    }
-                },
-            )?;
+            let (projects, changed) = update_tracked_projects(&home, |tracked| {
+                tracked.track(added.iter().map(|path| PathBuf::from(path.as_str())));
+                for path in &excluded {
+                    tracked.untrack(Path::new(path));
+                }
+            })?;
             if changed {
                 state.mark_skills_dirty();
             }
@@ -864,6 +884,7 @@ fn rebuild_snapshot_with(
             .map(|s| &s.name)
             .ne(previous.skills.iter().map(|s| &s.name));
         built.invocations = previous.invocations;
+        built.agents_with_history = previous.agents_with_history;
         built.heatmap = previous.heatmap;
     }
     if reindex {
@@ -1165,6 +1186,7 @@ fn reconcile_skill_names_at(
     let update_store = skill_update_check::read_update_check_store_at(&state.update_check_path);
     apply_skill_snapshot_overlays(
         home,
+        &projects,
         &mut replacements,
         &fork_registry,
         &update_store,
@@ -1282,7 +1304,7 @@ pub(crate) fn rebuild_invocations_at(
         known_skills: &known_skills,
         sources: &sources,
     };
-    let invocations = invocation_index.stats_at(now, &filter);
+    let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
     drop(invocation_index);
 
@@ -1308,6 +1330,7 @@ pub(crate) fn rebuild_invocations_at(
         }
         let mut built = snapshot.clone();
         built.invocations = invocations;
+        built.agents_with_history = Some(agents_with_history);
         built.heatmap = heatmap;
         built.scanned_at = now.to_rfc3339();
         built
@@ -1373,18 +1396,18 @@ fn invocation_cache_path(app: &AppHandle) -> PathBuf {
 /// Runs for the app's lifetime on its own std thread (never the async
 /// runtime): starts the filesystem watcher, builds the initial snapshot, then
 /// rebuilds on change (full or invocations-only, depending on what's dirty)
-/// or on an explicit rescan request. Every error is logged with `eprintln!`
-/// and never panics the thread; a failed rebuild simply keeps the previous
-/// snapshot in place.
+/// or on an explicit rescan request. A failed rebuild keeps the previous snapshot in place and records the error.
 // `app` and `state` must be owned: the sole caller moves both into a
 // `thread::spawn` closure, which needs a `'static` capture.
 #[allow(clippy::needless_pass_by_value)]
 fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant) {
     let Some(home) = dirs::home_dir() else {
-        super::background_work::record_failure(
+        super::background_work::report_watcher_start_failure(
             &app,
-            super::background_work::BackgroundWorker::Scan,
-            "Could not find the home folder to check your skills.".into(),
+            CoreError::new(
+                ErrorCode::InvalidScope,
+                "Could not find the home folder to check your skills.",
+            ),
         );
         return;
     };
@@ -1395,10 +1418,12 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let mut debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
         Ok(d) => d,
         Err(e) => {
-            super::background_work::record_failure(
+            super::background_work::report_watcher_start_failure(
                 &app,
-                super::background_work::BackgroundWorker::Scan,
-                format!("Could not watch for skill changes: {e}"),
+                CoreError::new(
+                    ErrorCode::Io,
+                    format!("Could not watch for skill changes: {e}"),
+                ),
             );
             return;
         }
@@ -1409,6 +1434,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     // first scan is running is never missed.
     let initial_projects = effective_project_paths(&home).unwrap_or_default();
     reconcile_watchers(
+        &app,
         &mut debouncer,
         &mut watched,
         &desired_watch_paths(&home, &initial_projects),
@@ -1421,7 +1447,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     // Routed through `first_scan_then_sweep` so a test can pin both the
     // order and the thread without re-implementing this loop's scaffold.
     let mut watched_rebuild = WatchedRebuildGate::default();
-    let _ = in_background_span("snapshot_refresh.startup", || {
+    let _ = in_background_span(&app, "snapshot_refresh.startup", || {
         first_scan_then_sweep(
             &mut || {
                 let started = Instant::now();
@@ -1442,10 +1468,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     );
                 }
                 watched_rebuild.finish(started, Instant::now());
-                if let Err(e) = &result {
-                    eprintln!("skill refresh: initial rebuild failed: {e}");
-                }
-                reconcile_watchers_from_snapshot(&home, &state, &mut debouncer, &mut watched);
+                reconcile_watchers_from_snapshot(&app, &home, &state, &mut debouncer, &mut watched);
                 result.map(|_| ())
             },
             super::core_runtime::build_runtime_write,
@@ -1514,7 +1537,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                         eprintln!("skill refresh: full rebuild queued by {}", path.display());
                     }
                 } else if !plan.changed_paths.is_empty() && !state.is_skills_dirty() {
-                    let result = in_background_span("snapshot_refresh.targeted", || {
+                    let result = in_background_span(&app, "snapshot_refresh.targeted", || {
                         rebuild_watched_snapshot_at(
                             &home,
                             &state,
@@ -1525,14 +1548,17 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                             },
                         )
                     });
-                    if let Err(error) = result {
-                        eprintln!("skill refresh: watched root refresh failed: {error}");
+                    if result.is_err() {
                         state.mark_skills_dirty();
                     }
                 }
             }
             Ok(Err(err)) => {
-                eprintln!("skill refresh: watcher lost events: {err}");
+                crate::timing_log::record_background_error(
+                    &app,
+                    "watch_skill_folders",
+                    CoreError::new(ErrorCode::Io, err.to_string()),
+                );
                 state.full_check_requested.store(true, Ordering::SeqCst);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -1591,51 +1617,47 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     })
                     .flatten();
                 let watched_change = watched_rebuild.start();
-                let result = in_background_span("snapshot_refresh.full", || {
+                let result = in_background_span(&app, "snapshot_refresh.full", || {
                     rebuild_snapshot_now(&app, &state)
                 });
                 watched_rebuild.finish(now, Instant::now());
-                match result {
-                    Ok(snapshot) => {
-                        last_full_check = Instant::now();
-                        if let Some(previous) = prior {
-                            if serde_json::to_vec(&(&snapshot.skills, &snapshot.projects))
-                                .is_ok_and(|current| current != previous)
-                            {
-                                eprintln!("skill refresh: full check found changes missing from the published snapshot");
-                            }
+                if let Ok(snapshot) = result {
+                    last_full_check = Instant::now();
+                    if let Some(previous) = prior {
+                        if serde_json::to_vec(&(&snapshot.skills, &snapshot.projects))
+                            .is_ok_and(|current| current != previous)
+                        {
+                            eprintln!("skill refresh: full check found changes missing from the published snapshot");
                         }
-                        reconcile_watchers_from_snapshot(
-                            &home,
-                            &state,
-                            &mut debouncer,
-                            &mut watched,
-                        );
-                        false
                     }
-                    Err(e) => {
-                        eprintln!("skill refresh: full rebuild failed: {e}");
-                        if full_check || requested {
-                            state.full_check_requested.store(true, Ordering::SeqCst);
-                        }
-                        if watched_change {
-                            watched_rebuild.queue();
-                        }
-                        state.skills_dirty.fetch_or(skills_dirty, Ordering::SeqCst);
-                        state
-                            .invocations_dirty
-                            .fetch_or(invocations_dirty, Ordering::SeqCst);
-                        true
+                    reconcile_watchers_from_snapshot(
+                        &app,
+                        &home,
+                        &state,
+                        &mut debouncer,
+                        &mut watched,
+                    );
+                    false
+                } else {
+                    if full_check || requested {
+                        state.full_check_requested.store(true, Ordering::SeqCst);
                     }
+                    if watched_change {
+                        watched_rebuild.queue();
+                    }
+                    state.skills_dirty.fetch_or(skills_dirty, Ordering::SeqCst);
+                    state
+                        .invocations_dirty
+                        .fetch_or(invocations_dirty, Ordering::SeqCst);
+                    true
                 }
             }
             RefreshStep::InvocationsOnly => {
                 state.invocations_dirty.store(false, Ordering::SeqCst);
-                in_background_span("snapshot_refresh.invocations", || {
+                in_background_span(&app, "snapshot_refresh.invocations", || {
                     rebuild_invocations_only(&app, &state)
                 })
-                .is_err_and(|e| {
-                    eprintln!("skill refresh: invocations-only rebuild failed: {e}");
+                .is_err_and(|_| {
                     state.invocations_dirty.store(true, Ordering::SeqCst);
                     true
                 })
@@ -1643,13 +1665,12 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             // Nothing on disk changed, but the wall clock crossed an hour
             // boundary: the rolling invocation windows need recomputing even
             // though `skills`/`projects` don't.
-            RefreshStep::HourlyWindows => in_background_span("snapshot_refresh.hourly", || {
-                rebuild_invocations_only(&app, &state)
-            })
-            .is_err_and(|e| {
-                eprintln!("skill refresh: hourly rebuild failed: {e}");
-                true
-            }),
+            RefreshStep::HourlyWindows => {
+                in_background_span(&app, "snapshot_refresh.hourly", || {
+                    rebuild_invocations_only(&app, &state)
+                })
+                .is_err()
+            }
         };
         last_invocations_rebuild = Instant::now();
         retry_not_before = failed.then(|| last_invocations_rebuild + FAILED_REBUILD_RETRY);
@@ -1658,30 +1679,46 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
 
 /// Runs one refresh step as a sampled background root, so the core ops it
 /// runs join that root's trace and share its sampling decision.
-fn in_background_span<T, E>(name: &'static str, step: impl FnOnce() -> Result<T, E>) -> Result<T, E>
+fn in_background_span<T, E>(
+    app: &AppHandle,
+    name: &'static str,
+    step: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E>
 where
     E: std::fmt::Display + 'static,
 {
-    in_background_span_with_span(name, CommandSpan::start(Trigger::Background, None), step)
+    in_background_span_with_span(
+        name,
+        CommandSpan::start(Trigger::Background, None),
+        step,
+        |elapsed, message| {
+            crate::timing_log::record_local_background_failure(app, name, elapsed, message);
+        },
+    )
 }
 
 fn in_background_span_with_span<T, E>(
     name: &'static str,
     span: CommandSpan,
     step: impl FnOnce() -> Result<T, E>,
+    record_local_error: impl FnOnce(u64, &str),
 ) -> Result<T, E>
 where
     E: std::fmt::Display + 'static,
 {
     let start = Instant::now();
     let result = span.enter(step);
+    let elapsed = start.elapsed().as_millis() as u64;
     skill_studio_host::telemetry::record_command(
         skill_studio_host::telemetry::Surface::Desktop,
         name,
         span,
-        start.elapsed().as_millis() as u64,
+        elapsed,
         result.failure(),
     );
+    if let Err(error) = &result {
+        record_local_error(elapsed, &error.to_string());
+    }
     result
 }
 
@@ -1799,13 +1836,7 @@ fn first_scan_then_sweep<E: From<String>>(
 fn run_startup_quarantine_sweep(
     build_runtime: impl FnOnce() -> Result<skill_studio_core::ports::Runtime, String>,
 ) -> Result<(), String> {
-    let rt = match build_runtime() {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("skill refresh: startup quarantine sweep could not build a runtime: {e}");
-            return Err(e);
-        }
-    };
+    let rt = build_runtime()?;
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
     );
@@ -1814,13 +1845,7 @@ fn run_startup_quarantine_sweep(
         &ctx,
         &skill_studio_core::identity::RootScope::Global,
     )
-    .map_err(|e| {
-        eprintln!(
-            "skill refresh: startup quarantine sweep failed: {}",
-            e.message
-        );
-        e.message
-    })
+    .map_err(|error| error.message)
 }
 
 /// Unit 5.3: one doctor pass over every lifecycle invariant, run once after
@@ -1832,8 +1857,7 @@ fn run_startup_quarantine_sweep(
 /// (`record_command` directly, not `time_command`/`time_command_blocking`,
 /// since this call site is neither a `#[tauri::command]` body nor already
 /// inside `spawn_blocking`) and emits the report on `DOCTOR_EVENT` for a
-/// Settings card that's already open; a failure is logged to stderr like
-/// every other step in this loop, not retried.
+/// Settings card that's already open.
 fn run_startup_doctor_pass(app: &AppHandle) {
     let app_for_result = app.clone();
     let span = CommandSpan::start(Trigger::Background, None);
@@ -1856,18 +1880,16 @@ fn run_startup_doctor_pass(app: &AppHandle) {
                     error,
                     result.as_ref().err().map(|error| error.failure),
                 );
-                match result {
-                    Ok(report) => {
-                        if let Err(e) =
-                            app_for_result.emit(super::skill_doctor::DOCTOR_EVENT, &report)
-                        {
-                            eprintln!(
-                                "skill refresh: failed to emit {}: {e}",
-                                super::skill_doctor::DOCTOR_EVENT
-                            );
-                        }
+                if let Ok(report) = result {
+                    if let Err(error) =
+                        app_for_result.emit(super::skill_doctor::DOCTOR_EVENT, &report)
+                    {
+                        crate::timing_log::record_background_error(
+                            &app_for_result,
+                            "publish_startup_doctor",
+                            CoreError::new(ErrorCode::Io, error.to_string()),
+                        );
                     }
-                    Err(e) => eprintln!("skill refresh: startup doctor pass failed: {e}"),
                 }
             },
         );
@@ -1934,6 +1956,7 @@ impl Watcher for SkillWatcher {
 /// snapshot's projects (falling back to a fresh discovery pass if there's no
 /// snapshot yet, which only happens before the very first rebuild).
 fn reconcile_watchers_from_snapshot(
+    app: &AppHandle,
     home: &Path,
     state: &SkillRefreshState,
     debouncer: &mut Debouncer<SkillWatcher>,
@@ -1951,7 +1974,12 @@ fn reconcile_watchers_from_snapshot(
             Err(_) => return,
         },
     };
-    reconcile_watchers(debouncer, watched, &desired_watch_paths(home, &projects));
+    reconcile_watchers(
+        app,
+        debouncer,
+        watched,
+        &desired_watch_paths(home, &projects),
+    );
 }
 
 /// Watch every existing path in `desired` that isn't already watched, and
@@ -1960,10 +1988,12 @@ fn reconcile_watchers_from_snapshot(
 /// errors are logged, never propagated: a watch failure on one path
 /// shouldn't stop the others from being (un)watched.
 fn reconcile_watchers(
+    app: &AppHandle,
     debouncer: &mut Debouncer<SkillWatcher>,
     watched: &mut BTreeSet<PathBuf>,
     desired: &[WatchPath],
 ) {
+    let mut first_error = None;
     let desired_paths: BTreeSet<&PathBuf> = desired.iter().map(|w| &w.path).collect();
 
     let stale: Vec<PathBuf> = watched
@@ -1973,7 +2003,8 @@ fn reconcile_watchers(
         .collect();
     for path in stale {
         if let Err(e) = debouncer.watcher().unwatch(&path) {
-            eprintln!("skill refresh: failed to unwatch {}: {e}", path.display());
+            first_error
+                .get_or_insert_with(|| format!("Could not stop watching {}: {e}", path.display()));
         }
         watched.remove(&path);
     }
@@ -1991,8 +2022,18 @@ fn reconcile_watchers(
             Ok(()) => {
                 watched.insert(wp.path.clone());
             }
-            Err(e) => eprintln!("skill refresh: failed to watch {}: {e}", wp.path.display()),
+            Err(e) => {
+                first_error
+                    .get_or_insert_with(|| format!("Could not watch {}: {e}", wp.path.display()));
+            }
         }
+    }
+    if let Some(error) = first_error {
+        crate::timing_log::record_background_error(
+            app,
+            "watch_skill_folders",
+            CoreError::new(ErrorCode::Io, error),
+        );
     }
 }
 
@@ -2075,6 +2116,7 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
 /// half, without spinning up a real scan.
 pub(crate) fn apply_skill_snapshot_overlays(
     home: &Path,
+    projects: &[PathBuf],
     skills: &mut [InstalledSkill],
     fork_registry: &super::skill_fork_registry::ForkRegistry,
     update_store: &skill_update_check::UpdateCheckStore,
@@ -2186,7 +2228,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
             }
         }
     }
-    let plugin_updates = skill_plugin_update::read_plugin_updates(home, plugin_versions);
+    let plugin_updates = skill_plugin_update::read_plugin_updates(home, projects, plugin_versions);
     for skill in skills.iter_mut() {
         let mut seen_owners: Vec<&str> = Vec::new();
         for deployment in &skill.deployments {
@@ -2677,6 +2719,7 @@ pub(crate) fn effective_project_paths(home: &Path) -> Result<Vec<PathBuf>, Strin
         .map_err(|error| format!("Could not resolve projects from lifecycle registry: {error}"))?;
     Ok(registry
         .projects
+        .unwrap_or_default()
         .resolve(
             &skill_studio_host::RealFs,
             home,
@@ -2800,6 +2843,7 @@ fn build_snapshot_releasing(
     let overlays_start = Instant::now();
     apply_skill_snapshot_overlays(
         home,
+        &project_paths,
         &mut skills,
         &fork_registry,
         &update_store,
@@ -2818,7 +2862,7 @@ fn build_snapshot_releasing(
     let skill_names: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
     let known_skills: BTreeSet<String> = skill_names.iter().cloned().collect();
     let invocations_start = Instant::now();
-    let (invocations, heatmap, report) = if let Some(index) = invocation_index {
+    let (stats, heatmap, report) = if let Some(index) = invocation_index {
         let sources = activity_sources_or_disabled(home);
         let report = index.refresh(home, &sources);
         if let Err(error) = index.save(cache_path) {
@@ -2829,17 +2873,18 @@ fn build_snapshot_releasing(
             sources: &sources,
         };
         (
-            index.stats_at(now, &filter),
+            index.stats_with_history_at(now, &filter),
             index.heatmap_at(now, &filter),
             report,
         )
     } else {
         (
-            Vec::new(),
+            (Vec::new(), BTreeSet::new()),
             InvocationHeatmap::default(),
             SkillUseRefreshReport::default(),
         )
     };
+    let (invocations, agents_with_history) = stats;
     let invocations_ms = invocations_start.elapsed().as_millis();
     let skill_count = skills.len();
 
@@ -2851,6 +2896,7 @@ fn build_snapshot_releasing(
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
         invocations,
+        agents_with_history: Some(agents_with_history),
         heatmap,
         scanned_at: now.to_rfc3339(),
         update_check,
@@ -3296,17 +3342,9 @@ mod tests {
     /// command.
     fn write_tracked_projects(home: &Path, added: &[PathBuf], excluded: &[PathBuf]) {
         let mut registry = super::super::skill_fork_registry::read_fork_registry(home).unwrap();
-        registry.projects.added = added.to_vec();
-        registry.projects.excluded = excluded.to_vec();
+        registry.projects.get_or_insert_default().added = added.to_vec();
+        registry.projects.get_or_insert_default().excluded = excluded.to_vec();
         super::super::skill_fork_registry::write_fork_registry(home, &mut registry).unwrap();
-    }
-
-    /// `update_registry_section` on the `projects` field.
-    fn update_tracked_projects(
-        home: &Path,
-        change: impl FnMut(&mut TrackedProjects),
-    ) -> Result<(TrackedProjects, bool), String> {
-        update_registry_section(home, |registry| &mut registry.projects, change)
     }
 
     #[test]
@@ -4161,7 +4199,7 @@ mod tests {
         let timestamp: String = db
             .query_row(
                 "SELECT ts FROM events WHERE id = ?1",
-                [parked.event_id.0],
+                [parked.event_id.unwrap().0],
                 |row| row.get(0),
             )
             .unwrap();
@@ -4283,7 +4321,7 @@ mod tests {
                 base_commit: "a".repeat(40),
             },
         );
-        registry.projects.added = vec![project.clone()];
+        registry.projects.get_or_insert_default().added = vec![project.clone()];
         super::super::skill_fork_registry::write_fork_registry(&home, &mut registry).unwrap();
 
         let mut invocation_index = SkillInvocationIndex::default();
@@ -4756,7 +4794,7 @@ mod tests {
         assert!(changed);
         assert_eq!(projects.added, vec![project.clone()]);
         let on_disk = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
-        assert_eq!(on_disk.projects.added, vec![project]);
+        assert_eq!(on_disk.projects.unwrap().added, vec![project]);
     }
 
     #[test]
@@ -4766,7 +4804,7 @@ mod tests {
         fs::create_dir_all(home.join(".agents")).unwrap();
         fs::write(
             home.join(".agents/skill-studio.json"),
-            r#"{"forks":{"foo":{"deployment_id":"d","skill_dir":"/x","forked_at":"2026-01-01T00:00:00Z","origin_tool":"dotagents","origin_source":"o/r","repo":"o/r","path":"skills/foo","declared_ref":null,"base_commit":"a"}},"preferred_editor":"vscode","from_the_future":42}"#,
+            r#"{"forks":{"foo":{"deployment_id":"d","skill_dir":"/x","forked_at":"2026-01-01T00:00:00Z","origin_tool":"dotagents","origin_source":"o/r","repo":"o/r","path":"skills/foo","declared_ref":null,"base_commit":"a"}},"preferred_editor":"vscode","from_the_future":42,"projects":{"future_roots":["os-projects"]}}"#,
         )
         .unwrap();
 
@@ -4782,6 +4820,16 @@ mod tests {
             on_disk.unknown.get("from_the_future"),
             Some(&serde_json::json!(42))
         );
+        update_tracked_projects(&home, |tracked| tracked.forget(Path::new("/tmp/a-project")))
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(home.join(".agents/skill-studio.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            saved["projects"]["future_roots"],
+            serde_json::json!(["os-projects"])
+        );
+        assert!(TrackedProjects::read(&skill_studio_host::RealFs, &home).is_empty());
     }
 
     #[test]
@@ -4805,6 +4853,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
+        let (_, changed) = update_tracked_projects(&home, |tracked| tracked.track([])).unwrap();
+        assert!(!changed);
+        assert!(!super::super::skill_fork_registry::fork_registry_path(&home).exists());
+
         let project = PathBuf::from("/tmp/a-project");
         update_tracked_projects(&home, |tracked| tracked.track([project.clone()])).unwrap();
 
@@ -4885,6 +4937,7 @@ mod tests {
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
+            agents_with_history: None,
             heatmap: InvocationHeatmap::default(),
             scanned_at: Utc::now().to_rfc3339(),
             update_check: Default::default(),
@@ -5692,6 +5745,7 @@ resolved_commit = "old"
 
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5751,6 +5805,7 @@ resolved_commit = "old"
 
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5774,6 +5829,7 @@ resolved_commit = "old"
         fs::remove_dir_all(plugins.join("marketplaces")).unwrap();
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5832,6 +5888,7 @@ resolved_commit = "old"
         let all_owner_ids: Vec<String> = owners.iter().map(|(id, _)| (*id).to_string()).collect();
         apply_skill_snapshot_overlays(
             home,
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &store,
@@ -5941,6 +5998,83 @@ resolved_commit = "old"
             }
             ClaudeLayout::NoClaudeFolder => write_skill_md(&universal, name),
         }
+    }
+
+    #[test]
+    fn desktop_and_headless_usage_keep_history_of_a_removed_skill() {
+        use serde_json::json;
+        use skill_studio_core::dto::ScanRequest;
+        use skill_studio_core::harness::HarnessCatalog;
+        use skill_studio_core::identity::CorrelationId;
+        use skill_studio_core::ports::{OpContext, Runtime};
+        use skill_studio_core::RuntimeScope;
+
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../fixtures/removed-skill-usage.json"
+        ))
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        for skill in fixture["installed"].as_array().unwrap() {
+            let name = skill["name"].as_str().unwrap();
+            write_skill_md(
+                &home.join(skill["folder"].as_str().unwrap()).join(name),
+                name,
+            );
+        }
+        let state = SkillRefreshState {
+            cache_path: tmp.path().join("invocations.json"),
+            update_check_path: tmp.path().join("updates.json"),
+            ..fixture_state()
+        };
+        rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+        let logs = home.join(".claude/projects/-project");
+        fs::create_dir_all(&logs).unwrap();
+        let read = json!({
+            "timestamp": Utc::now(), "type": "assistant", "sessionId": "session",
+            "message": {"content": [{"type": "tool_use", "name": "Read",
+                "input": {"file_path": home.join(".claude/skills/removed/SKILL.md")}}]}
+        });
+        fs::write(logs.join("session.jsonl"), format!("{read}\n")).unwrap();
+
+        let mut published = Vec::new();
+        let mut collect = |snapshot: &SkillSnapshot| {
+            published.push(json!({
+                "agents_with_history": snapshot.agents_with_history,
+                "invocations": snapshot.invocations
+            }));
+            Ok(())
+        };
+        rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        let changed = home.join(".claude/skills/idle/SKILL.md");
+        fs::write(
+            &changed,
+            "---\nname: idle\ndescription: Updated text.\n---\nBody.\n",
+        )
+        .unwrap();
+        let snapshot =
+            rebuild_watched_snapshot_at(&home, &state, Some(&BTreeSet::from([changed])), collect)
+                .unwrap();
+        assert!(snapshot
+            .skills
+            .iter()
+            .any(|s| s.name == "idle" && s.description.as_deref() == Some("Updated text.")));
+        assert_eq!(
+            published,
+            [fixture["history"].clone(), fixture["history"].clone()]
+        );
+
+        let scope = RuntimeScope::fixture(&home);
+        let ports = skill_studio_host::default_ports(
+            home.join(".leases"),
+            Arc::new(HarnessCatalog::builtin()),
+        );
+        let runtime = Runtime::new(&scope, ports).unwrap();
+        let ctx = OpContext::uncancellable(CorrelationId("usage-parity".into()));
+        let inventory =
+            skill_studio_core::ops::scan(&runtime, &ctx, &ScanRequest::default()).unwrap();
+        let usage = skill_studio_host::usage_report(&home, &inventory, 30, None);
+        assert_eq!(json!(usage.unused), fixture["unused"]);
     }
 
     fn snapshot_for_home(tmp: &Path, home: &Path) -> SkillSnapshot {
@@ -6766,6 +6900,7 @@ resolved_commit = "old"
     #[test]
     fn startup_rebuild_failure_emits_error_root_and_still_runs_sweep() {
         let mut swept = false;
+        let mut local_error = None;
         let envelopes = sentry::test::with_captured_envelopes(|| {
             let result = in_background_span_with_span(
                 "snapshot_refresh.startup",
@@ -6776,10 +6911,12 @@ resolved_commit = "old"
                         Err("runtime unavailable".into())
                     })
                 },
+                |_, message| local_error = Some(message.to_owned()),
             );
             assert_eq!(result, Err("rebuild failed".into()));
         });
         assert!(swept);
+        assert_eq!(local_error.as_deref(), Some("rebuild failed"));
         let transaction = envelopes
             .iter()
             .flat_map(|e| e.items())

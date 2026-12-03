@@ -67,11 +67,6 @@ const EXCLUSIONS: &[Exclusion] = &[
                   and MCP park without a prompt, so they have nothing to warn before",
     },
     Exclusion {
-        name: "park_git_warning",
-        reason: "the git warning the CLI and MCP park commands attach to their own outcome, \
-                  not a request/outcome op",
-    },
-    Exclusion {
         name: "discard",
         reason: "the confirmed fix for a parked copy left behind, offered only in the desktop's \
                   Locations card and Needs attention list; the CLI and MCP have no such issue",
@@ -99,6 +94,22 @@ struct SurfaceName {
 
 /// `Command` variants, in snake case, that do not repeat their op's name.
 const CLI_SUBCOMMANDS: &[SurfaceName] = &[
+    SurfaceName {
+        op: "park_with_git_warning",
+        surface: "park",
+    },
+    SurfaceName {
+        op: "remove_with_request",
+        surface: "remove",
+    },
+    SurfaceName {
+        op: "unpark_with_request",
+        surface: "unpark",
+    },
+    SurfaceName {
+        op: "restore_event_with_request",
+        surface: "undo",
+    },
     SurfaceName {
         op: "review_due",
         surface: "review",
@@ -189,6 +200,22 @@ const CLI_SUBCOMMANDS: &[SurfaceName] = &[
 
 /// `#[tool]` method names that do not repeat their op's name.
 const MCP_TOOLS: &[SurfaceName] = &[
+    SurfaceName {
+        op: "park_with_git_warning",
+        surface: "park",
+    },
+    SurfaceName {
+        op: "remove_with_request",
+        surface: "remove",
+    },
+    SurfaceName {
+        op: "unpark_with_request",
+        surface: "unpark",
+    },
+    SurfaceName {
+        op: "restore_event_with_request",
+        surface: "restore_event",
+    },
     SurfaceName {
         op: "review",
         surface: "review_set",

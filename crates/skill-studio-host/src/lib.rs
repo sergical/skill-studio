@@ -87,9 +87,7 @@ pub use fork_remote::{fork, with_fork_remote};
 pub use fs::{
     copy_confined_entry, open_confined_child, open_confined_dir, write_confined_file, RealFs,
 };
-pub use gh_currency::{
-    parse_tree_response, GhCommitLookup, GhPluginManifestLookup, GhSourceTreeLookup,
-};
+pub use gh_currency::{parse_tree_response, GhCommitLookup, GhSourceTreeLookup};
 pub use gh_unavailable::NoGhLookup;
 pub use harness_detect::{child_path, resolve_program, spawn_retrying_busy, RealProcessSpawner};
 pub use history::{
@@ -108,8 +106,8 @@ pub use skill_uses::{
 };
 pub use tools::{terminal_editor_command, LoginShellToolLookup, PathToolLookup};
 pub use usage_report::{
-    cli_usage_cache_path, desktop_app_data_path, desktop_usage_cache_path, parse_usage_time,
-    usage_report, SkillUsage, SkillUsageRow, UsageFilter, UsageReport, DEFAULT_USAGE_DAYS,
+    cli_usage_cache_path, desktop_usage_cache_path, parse_usage_time, usage_report, SkillUsage,
+    SkillUsageRow, UsageFilter, UsageReport, DEFAULT_USAGE_DAYS,
 };
 
 mod review;

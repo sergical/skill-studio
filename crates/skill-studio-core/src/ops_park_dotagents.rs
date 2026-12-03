@@ -795,7 +795,7 @@ pub(crate) fn run_remove(
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.status != Some(0) {
+    if output.timed_out || output.status != Some(0) {
         return Err(crate::ops_update::cli_failure("dotagents remove", &output));
     }
     verify_removed(rt, guard, plan, skill)

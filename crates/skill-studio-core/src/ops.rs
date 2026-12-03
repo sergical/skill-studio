@@ -29,7 +29,7 @@ use crate::dto::{
     UnparkOutcome, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
-use crate::events::EventFilter;
+use crate::events::{EventFilter, UndoOrigin};
 use crate::frontmatter;
 use crate::frontmatter_repair::propose_colon_scalar_repair;
 use crate::fsops;
@@ -53,6 +53,7 @@ use crate::ports::{
     ScopedReads,
 };
 use crate::scope::{EffectiveScope, NormalizedScope, PhysicalRoot};
+use crate::skill_health::{header_problem_level, ProblemLevel};
 use crate::view::ViewList;
 use crate::SCHEMA_VERSION;
 
@@ -156,6 +157,8 @@ pub enum Operation {
     SkillSessions,
     /// Check or set skill invocation across harnesses.
     Invocation,
+    /// Save a scrubbed local report for a previous operation.
+    ReportProblem,
     /// Set or clear a review date.
     Review,
     /// List skills past their review date.
@@ -229,6 +232,11 @@ pub trait Outcome {
         false
     }
 
+    /// All undoable events when this operation can write one event per skill copy.
+    fn event_ids(&self) -> Vec<EventId> {
+        Vec::new()
+    }
+
     /// The history event this outcome created, when it created one.
     ///
     /// Every surface builds its envelope through `from_result`, so an
@@ -236,7 +244,7 @@ pub trait Outcome {
     /// way for the CLI, the MCP server and the desktop. An outcome that
     /// writes nothing keeps the default.
     fn event_id(&self) -> Option<EventId> {
-        None
+        self.event_ids().pop()
     }
 }
 
@@ -305,7 +313,7 @@ impl Outcome for RestoreOutcome {
     fn event_id(&self) -> Option<EventId> {
         // The restore event, not the event it reverted: `event_id` names
         // what this call created.
-        Some(self.restore_event_id.clone())
+        (!self.already_restored).then(|| self.restore_event_id.clone())
     }
 }
 impl Outcome for crate::dto::BatchParkOutcome {
@@ -348,7 +356,7 @@ impl Outcome for crate::dto::BatchUnparkOutcome {
 }
 impl Outcome for ParkOutcome {
     fn event_id(&self) -> Option<EventId> {
-        Some(self.event_id.clone())
+        self.event_id.clone()
     }
 }
 impl Outcome for crate::dto::DiscardOutcome {
@@ -371,14 +379,11 @@ impl Outcome for crate::dto::FixSkillOutcome {
         !self.unrepaired.is_empty() || !self.conflicts.is_empty()
     }
 
-    fn event_id(&self) -> Option<EventId> {
-        // A fix can apply several repairs, each its own event; the envelope
-        // names only the last one it wrote, matching the "what this call
-        // itself created" convention every other outcome follows.
-        self.applied.last().map(|applied| {
-            let crate::dto::FixApplied::FrontmatterRepair { event_id, .. } = applied;
-            event_id.clone()
-        })
+    fn event_ids(&self) -> Vec<EventId> {
+        self.applied
+            .iter()
+            .map(|applied| applied.event_id().clone())
+            .collect()
     }
 }
 impl Outcome for crate::dto::ConflictReport {
@@ -468,6 +473,9 @@ pub struct ResultEnvelope<T> {
     pub correlation_id: CorrelationId,
     /// History event created by the call, when one was.
     pub event_id: Option<EventId>,
+    /// Every undoable event for a fix or invocation policy change, in write order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_ids: Vec<EventId>,
     /// This call's timing, taken from `ctx` at envelope-building time.
     /// `None` only when the call failed before an op function ran at all (a
     /// scope that failed to normalize), since every op that runs records its
@@ -476,6 +484,33 @@ pub struct ResultEnvelope<T> {
 }
 
 impl<T: Outcome> ResultEnvelope<T> {
+    /// Reports a failure before a normalized scope or operation timing exists.
+    pub fn from_scope_error(
+        operation: Operation,
+        scope: &crate::scope::RuntimeScope,
+        correlation_id: CorrelationId,
+        error: &CoreError,
+    ) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            operation,
+            scope: EffectiveScope {
+                id: crate::scope::ScopeId::for_canonical_home(&scope.home_root),
+                kind: scope.kind,
+                home: scope.home_root.clone(),
+                projects: Vec::new(),
+                history_root: scope.history_root.clone(),
+            },
+            status: OpStatus::Error,
+            data: None,
+            errors: vec![error.sanitized(scope)],
+            correlation_id,
+            event_id: None,
+            event_ids: Vec::new(),
+            timings: None,
+        }
+    }
+
     /// Wraps an operation result, taking `ctx`'s filed timing along with it.
     pub fn from_result(
         operation: Operation,
@@ -483,7 +518,7 @@ impl<T: Outcome> ResultEnvelope<T> {
         ctx: &OpContext,
         result: Result<T, CoreError>,
     ) -> Self {
-        let (status, data, errors) = match result {
+        let (status, data, errors, event_ids) = match result {
             Ok(value) => {
                 let status = value.status();
                 let reported_errors = value.errors();
@@ -492,6 +527,7 @@ impl<T: Outcome> ResultEnvelope<T> {
                 } else if status == OpStatus::Partial {
                     vec![ErrorEntry {
                         code: ErrorCode::Incomplete,
+                        busy: None,
                         message: "some roots were not read; see observations".into(),
                         path: None,
                         detail: None,
@@ -499,11 +535,20 @@ impl<T: Outcome> ResultEnvelope<T> {
                 } else {
                     Vec::new()
                 };
-                (status, Some(value), errors)
+                let event_ids = value.event_ids();
+                (status, Some(value), errors, event_ids)
             }
-            Err(err) => (OpStatus::Error, None, vec![err.sanitized(scope)]),
+            Err(err) => (
+                OpStatus::Error,
+                None,
+                vec![err.sanitized(scope)],
+                err.completed_event_ids.into_vec(),
+            ),
         };
-        let event_id = data.as_ref().and_then(Outcome::event_id);
+        let event_id = event_ids
+            .last()
+            .cloned()
+            .or_else(|| data.as_ref().and_then(Outcome::event_id));
         ResultEnvelope {
             schema_version: SCHEMA_VERSION,
             operation,
@@ -513,6 +558,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             errors,
             correlation_id: ctx.correlation_id.clone(),
             event_id,
+            event_ids,
             timings: ctx.take_timing(),
         }
     }
@@ -2251,6 +2297,15 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
+    let mut targets = catalog_skill_targets(rt);
+    match cache {
+        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
+        None => targets.extend(parked_scan_targets(rt)),
+    }
+    targets
+}
+
+fn catalog_skill_targets(rt: &Runtime) -> Vec<ScanTarget> {
     let mut seen: HashSet<(RootScope, RootKind, PathBuf)> = HashSet::new();
     let mut targets = Vec::new();
     for facts in &rt.ports.catalog.facts {
@@ -2291,10 +2346,6 @@ fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarge
                 }
             }
         }
-    }
-    match cache {
-        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
-        None => targets.extend(parked_scan_targets(rt)),
     }
     targets
 }
@@ -3963,7 +4014,14 @@ fn fix_skill_body(
             },
         );
         ctx.take_timing();
-        after?
+        after.map_err(|error| {
+            error.with_completed_events(
+                applied
+                    .iter()
+                    .map(|repair| repair.event_id().clone())
+                    .collect(),
+            )
+        })?
     };
     // `BrokenLink` issues are named by `check_link_resolves_in_root`
     // (invariant 1) below instead of here, so a dangling link is reported
@@ -4101,7 +4159,7 @@ fn issue_path(diagnosis: &Diagnosis, issue: &Issue) -> PathBuf {
 /// Runs `scan` and checks every deployment's currency against its install
 /// method's source - skills.sh by lock hash against tree hash, dotagents by
 /// pinned commit against newest commit, plugin by cache version against the
-/// marketplace manifest, manual/in-repo/fork never. One entry per skill
+/// marketplace manifest, and a fork against its pinned upstream commit. One entry per skill
 /// name; see [`crate::skill_update_check`] for the rule each method follows.
 ///
 /// Preconditions: same as [`scan`]. Ports for skills.sh, dotagents, and
@@ -4134,10 +4192,15 @@ fn outdated_body(
     let clock = rt.ports.clock.as_ref();
     let start = clock.monotonic();
     let inventory = scan(rt, ctx, req)?;
+    let installs = std::cell::OnceCell::new();
     let targets: Vec<crate::skill_update_check::OutdatedTarget> = inventory
         .skills
         .iter()
-        .filter_map(outdated_target)
+        .flat_map(|skill| {
+            outdated_targets(skill, |deployment| {
+                crate::plugin_release::installed_targets(rt, deployment, &installs)
+            })
+        })
         .collect();
     let mut result = crate::skill_update_check::outdated(
         rt.ports.fs.as_ref(),
@@ -4162,47 +4225,51 @@ fn outdated_body(
     Ok(result)
 }
 
-/// Picks the deployment that decides `skill`'s currency rule, and builds the
-/// `OutdatedTarget` for it. A skill deployed by more than one install method
-/// is classified by provenance precedence (dotagents beats plugin beats
-/// skills-sh beats in-repo beats manual, via `SourceKind`'s derived `Ord`),
-/// not by whichever deployment `scan` happened to list first - matching
-/// `apps/desktop`'s `provenance::classify_source_kind` precedence.
-///
-/// `Fork` is checked first, ahead of that `Ord`-driven pick: a fork detaches
-/// a skill from whatever ledger/link it was cut from, so a per-harness link
-/// left behind (classified `Manual`) or a same-named dotagents/skills-sh row
-/// must never outrank the fork's own pinned-commit currency rule. `Fork` is
-/// deliberately last in `SourceKind`'s `Ord` for unrelated precedence
-/// reasons elsewhere, so `min_by_key` alone would pick the wrong deployment
-/// here.
-fn outdated_target(skill: &InstalledSkillDto) -> Option<crate::skill_update_check::OutdatedTarget> {
-    let deployment = skill
-        .deployments
-        .iter()
-        .find(|deployment| deployment.source_kind == SourceKind::Fork)
-        .or_else(|| {
-            skill
-                .deployments
+/// Ownership precedence applies within a scope. A fork supersedes its old ledger
+/// or links there, while a different project's copy still needs its own check.
+fn outdated_targets(
+    skill: &InstalledSkillDto,
+    plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
+) -> Vec<crate::skill_update_check::OutdatedTarget> {
+    let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
+    for deployment in &skill.deployments {
+        scopes
+            .entry(&deployment.root.scope)
+            .or_default()
+            .push(deployment);
+    }
+    scopes
+        .into_iter()
+        .filter_map(|(scope, deployments)| {
+            let kind = deployments
                 .iter()
-                .min_by_key(|deployment| deployment.source_kind)
-        })?;
-    let plugin = deployment
-        .plugin
-        .as_ref()
-        .map(|p| (p.marketplace.clone(), p.plugin.clone(), p.version.clone()));
-    let project_path = match (deployment.source_kind, &deployment.root.scope) {
-        (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
-            Some(project.0.clone())
-        }
-        _ => None,
-    };
-    Some(crate::skill_update_check::OutdatedTarget {
-        name: skill.name.0.clone(),
-        source_kind: deployment.source_kind,
-        plugin,
-        project_path,
-    })
+                .map(|deployment| deployment.source_kind)
+                .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
+            let plugins = if kind == SourceKind::Plugin {
+                deployments
+                    .into_iter()
+                    .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
+                    .flat_map(&plugin_targets)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let project_path = match (kind, scope) {
+                (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
+                    Some(project.0.clone())
+                }
+                _ => None,
+            };
+            Some(crate::skill_update_check::OutdatedTarget {
+                name: skill.name.0.clone(),
+                source_kind: kind,
+                plugins,
+                project_path,
+            })
+        })
+        .collect()
 }
 
 /// Pure(ish) issue derivation over an [`Inventory`]; see [`diagnose`] for the
@@ -4220,7 +4287,11 @@ fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
             for violation in &deployment.spec_violations {
                 issues.push(Issue {
                     kind: IssueKind::SpecViolation,
-                    severity: Severity::Warning,
+                    severity: match header_problem_level(violation) {
+                        Some((ProblemLevel::Broken, _)) => Severity::Error,
+                        Some((ProblemLevel::Warning, _)) => Severity::Warning,
+                        None => Severity::Off,
+                    },
                     skill: skill.name.clone(),
                     deployment_id: Some(deployment.id.clone()),
                     message: violation.clone(),
@@ -4616,10 +4687,7 @@ fn resolve_deployment<'a>(
     let mut matches = found.by_ref().filter(|(_, d)| &d.id == id);
     match (matches.next(), matches.next()) {
         (Some(one), None) => Ok(one),
-        (None, _) => Err(CoreError::new(
-            ErrorCode::AmbiguousTarget,
-            format!("no copy matches {}", id.as_str()),
-        )),
+        (None, _) => Err(inventory.missing_target(format_args!("copy with ID {}", id.as_str()))),
         (Some(_), Some(_)) => Err(CoreError::new(
             ErrorCode::AmbiguousTarget,
             format!("more than one copy matches {}", id.as_str()),
@@ -4628,7 +4696,7 @@ fn resolve_deployment<'a>(
 }
 
 /// Reads `SKILL.md` under `dir`, fails with [`ErrorCode::Io`] when absent or
-/// unreadable, and with [`ErrorCode::ExecutionFailed`] when it is not UTF-8.
+/// unreadable, and with [`ErrorCode::InvalidRequest`] when it is not UTF-8.
 fn read_skill_md_text(
     fs: &dyn ScopeFs,
     dir: &Path,
@@ -4638,7 +4706,7 @@ fn read_skill_md_text(
         .read_capped(&path, SKILL_MD_MAX_BYTES)
         .map_err(|e| CoreError::io(&path, e))?;
     let text = String::from_utf8(bytes.clone()).map_err(|_| {
-        CoreError::new(ErrorCode::ExecutionFailed, "SKILL.md is not valid UTF-8").at(&path)
+        CoreError::new(ErrorCode::InvalidRequest, "SKILL.md is not valid UTF-8").at(&path)
     })?;
     Ok((path, bytes, text))
 }
@@ -4950,8 +5018,8 @@ fn apply_frontmatter_repair_body(
     // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
     let post_fingerprint = crate::events::fingerprint_path(fs, &path)?.ok_or_else(|| {
         CoreError::new(
-            ErrorCode::ExecutionFailed,
-            "the file just written is missing on the immediate re-read",
+            ErrorCode::Io,
+            "The repaired file disappeared before its contents could be verified",
         )
         .at(&path)
     })?;
@@ -5025,25 +5093,51 @@ fn list_events_body(
         after: req.after.clone(),
     };
     let rows = store.list(&filter)?;
-    let mut dtos: Vec<EventDto> = rows
-        .iter()
-        .map(super::events::EventRecord::to_dto)
-        .collect();
+    let mut origins = None::<HashMap<EventId, UndoOrigin>>;
+    let mut dtos = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut dto = row.to_dto();
+        if row.kind == "restore" && dto.restore == crate::dto::RestoreCapability::Yes {
+            let known = origins.get_or_insert_with(|| {
+                rows.iter()
+                    .map(|r| (r.id.clone(), UndoOrigin::from_row(&r.kind, &r.payload)))
+                    .collect()
+            });
+            let is_settings = UndoOrigin::from_row(&row.kind, &row.payload)
+                .concerns_agent_settings(|id| {
+                    if let Some(origin) = known.get(id) {
+                        return Ok(Some(origin.clone()));
+                    }
+                    let origin = store
+                        .get(id)?
+                        .map(|r| UndoOrigin::from_row(&r.kind, &r.payload));
+                    if let Some(origin) = &origin {
+                        known.insert(id.clone(), origin.clone());
+                    }
+                    Ok::<_, CoreError>(origin)
+                });
+            if is_settings.unwrap_or(true) {
+                dto.restore = crate::dto::RestoreCapability::NoInverse;
+            }
+        }
+        dtos.push(dto);
+    }
     let list_step = crate::timing::step(clock, "open_and_list", step_start);
     let step_start = clock.monotonic();
     if req.check_drift {
         let fs = rt.ports.fs.as_ref();
+        let mut review_dates = None;
         for (row, dto) in rows.iter().zip(dtos.iter_mut()) {
             let Some(inverse) = &row.inverse else {
                 continue;
             };
-            // Only the `restore_backup` shape (this PR's only writer) can be
-            // drift-checked without kind-specific knowledge of what else an
-            // event may have touched.
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
-            if obj.get("op").and_then(|v| v.as_str()) != Some("restore_backup") {
+            if !matches!(
+                obj.get("op").and_then(|v| v.as_str()),
+                Some("restore_backup" | crate::review::RESTORE_DATE)
+            ) {
                 continue;
             }
             let (Some(path), Some(post)) = (
@@ -5052,6 +5146,16 @@ fn list_events_body(
             ) else {
                 continue;
             };
+            if let Some(matches) =
+                crate::review::date_matches(rt, row, inverse, Path::new(path), &mut review_dates)?
+            {
+                dto.drift = if matches {
+                    DriftState::Clean
+                } else {
+                    DriftState::Drifted
+                };
+                continue;
+            }
             let live = crate::events::fingerprint_path(fs, Path::new(path))?;
             let live = live
                 .as_ref()
@@ -5193,8 +5297,8 @@ pub(crate) fn restore_write_dir(
 
 /// Reverts one event using its recorded inverse.
 ///
-/// Preconditions: exclusive lease; the event must exist, must not already be
-/// reverted, and must carry an inverse this build understands
+/// A repeat of a completed, active Undo returns its receipt. Otherwise the event
+/// must exist under the exclusive lease and carry an inverse this build understands
 /// ([`crate::dto::RestoreCapability::Yes`]). Old `harness_disable` and
 /// `harness_enable` events report `NoInverse`: restoring one would put a
 /// whole agent config file back from a backup. Backs up the live state under the new
@@ -5205,8 +5309,17 @@ pub fn restore_event(
     ctx: &OpContext,
     req: &RestoreRequest,
 ) -> Result<RestoreOutcome, CoreError> {
+    restore_event_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes selecting the latest Activity event in the Undo operation.
+pub fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
-        restore_event_body(rt, ctx, req)
+        restore_event_body(rt, ctx, request()?.borrow())
     })
 }
 
@@ -5217,30 +5330,11 @@ fn restore_chain_ends_at_harness_event(
     store: &dyn crate::ports::HistoryStore,
     start: &crate::events::EventRecord,
 ) -> Result<bool, CoreError> {
-    let mut current = start.clone();
-    // A chain cannot be longer than the table; the cap only stops a cycle.
-    for _ in 0..64 {
-        match current.kind() {
-            Some(
-                crate::events::EventKind::HarnessDisable | crate::events::EventKind::HarnessEnable,
-            ) => return Ok(true),
-            Some(crate::events::EventKind::Restore) => {}
-            _ => return Ok(false),
-        }
-        let Some(next) = current
-            .payload
-            .get("target_event")
-            .and_then(|v| v.as_str())
-            .map(|id| crate::identity::EventId(id.to_string()))
-        else {
-            return Ok(false);
-        };
-        match store.get(&next)? {
-            Some(record) => current = record,
-            None => return Ok(false),
-        }
-    }
-    Ok(false)
+    UndoOrigin::from_row(&start.kind, &start.payload).concerns_agent_settings(|id| {
+        store
+            .get(id)
+            .map(|row| row.map(|r| UndoOrigin::from_row(&r.kind, &r.payload)))
+    })
 }
 
 fn restore_chain_is_split_update(
@@ -5265,6 +5359,106 @@ fn restore_chain_is_split_update(
     Ok(false)
 }
 
+/// An imported repair names one skill file. Its recorded parent (or its
+/// original lexical parent) must still be the directory selected for the write.
+fn bind_repair_file(
+    rt: &Runtime,
+    path: &Path,
+    inverse: &serde_json::Value,
+) -> Result<ScopedPath, CoreError> {
+    let refused = || {
+        CoreError::new(ErrorCode::DriftConflict,
+            "The skill file now points to a different location. Return it to its original location before restoring.").at(path)
+    };
+    let parent = path.parent().ok_or_else(refused)?;
+    let recorded = inverse["repair_file_parent"]
+        .as_str()
+        .or_else(|| inverse["undo_linked_parents"].get(path.to_str()?)?.as_str());
+    let scoped = crate::ports::confine(&rt.scope, rt.ports.fs.as_ref(), path)?;
+    let bound = scoped.root().join(scoped.in_root());
+    // Resolve only configured home/project aliases when comparing the name recorded
+    // by the desktop. A link below one of those anchors is part of the skill's identity.
+    let anchored = |name: &Path| {
+        std::iter::once(&rt.scope.home)
+            .chain(&rt.scope.projects)
+            .filter_map(|root| {
+                name.strip_prefix(&root.lexical)
+                    .ok()
+                    .map(|tail| (root.lexical.components().count(), root.canonical.join(tail)))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .map_or_else(|| name.to_path_buf(), |(_, path)| path)
+    };
+    let original_parent = anchored(parent);
+    let expected = recorded.map_or(original_parent.as_path(), Path::new);
+    let roots = catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| target.path)
+        .chain(std::iter::once(
+            rt.scope.home.lexical.join(PARKED_ROOT_RELATIVE),
+        ));
+    let mut approved_destination = false;
+    let mut approved_name = false;
+    for root in roots {
+        let root = anchored(&root);
+        approved_destination |= expected.starts_with(&root);
+        if let Ok(suffix) = original_parent.strip_prefix(&root) {
+            approved_name = true;
+            approved_destination |= recorded.is_some()
+                && rt
+                    .ports
+                    .fs
+                    .canonicalize(&root)
+                    .is_ok_and(|directory| directory.join(suffix) == expected);
+        }
+    }
+    if !approved_name
+        || !approved_destination
+        || path.file_name() != Some(std::ffi::OsStr::new("SKILL.md"))
+        || bound.parent() != Some(expected)
+        || rt
+            .ports
+            .fs
+            .symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind != FileKind::File)
+    {
+        return Err(refused());
+    }
+    Ok(scoped)
+}
+
+fn completed_restore_receipt(
+    store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
+) -> Result<Option<RestoreOutcome>, CoreError> {
+    let Some(by) = &target.reverted_by else {
+        return Ok(None);
+    };
+    let Some(restore) = store.get(by)? else {
+        return Ok(None);
+    };
+    if crate::events::active_restore_target(
+        &restore.kind,
+        restore.status.as_str(),
+        restore.reverted_by.is_some(),
+        &restore.payload,
+    ) != Some(target.id.0.as_str())
+    {
+        return Ok(None);
+    }
+    Ok(Some(RestoreOutcome {
+        already_restored: true,
+        restore_event_id: restore.id,
+        reverted_event_id: target.id.clone(),
+        pinned_commit: restore
+            .payload
+            .get("pinned_commit")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        restored_paths: Vec::new(),
+    }))
+}
+
 fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -5274,17 +5468,25 @@ fn restore_event_body(
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin(rt, ctx);
-    // Discard the nested scan's timing immediately: an error below must
-    // leave `ctx` with this op's own timing or none, never the nested
-    // scan's.
+    let hold = crate::ports::WriteHold::take(rt, ctx)?;
+    if let Some(target) = hold.store.get(&req.event_id)? {
+        if let Some(receipt) = completed_restore_receipt(hold.store.as_ref(), &target)? {
+            return Ok(receipt);
+        }
+    }
+
+    let session = crate::ports::MutationSession::begin_with_hold(rt, ctx, &[], hold);
     ctx.take_timing();
     let mut session = session?;
-
+    // Recovery can release an unfinished claim or retention can expire its backup.
     let target = session
         .store
         .get(&req.event_id)?
-        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "event not found"))?;
+        .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
+    if let Some(receipt) = completed_restore_receipt(session.store.as_ref(), &target)? {
+        session.finish(rt, ctx);
+        return Ok(receipt);
+    }
     match target.restore_capability() {
         crate::dto::RestoreCapability::BackupExpired { .. } => {
             return Err(CoreError::new(ErrorCode::BackupExpired, crate::backup_retention::BACKUP_EXPIRED_REASON));
@@ -5292,7 +5494,7 @@ fn restore_event_body(
         crate::dto::RestoreCapability::Reverted { .. } => {
             return Err(CoreError::new(
                 ErrorCode::AlreadyReverted,
-                "this event was already reverted",
+                format!("Event {} was already undone", target.id.0),
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
@@ -5301,7 +5503,7 @@ fn restore_event_body(
                 Some(crate::events::EventKind::Unpark) => "This change turned the skill on. Use park to turn it off.",
                 _ => "this event cannot be restored",
             };
-            return Err(CoreError::new(ErrorCode::Unsupported, message))
+            return Err(CoreError::new(ErrorCode::Unsupported, format!("Event {} ({}): {message}", target.id.0, target.kind)))
         }
         crate::dto::RestoreCapability::NotCompleted { status } => {
             return Err(CoreError::new(
@@ -5317,13 +5519,16 @@ fn restore_event_body(
     if restore_chain_ends_at_harness_event(&*session.store, &target)? {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            "this event cannot be restored",
+            format!("Event {} cannot undo this agent change", target.id.0),
         ));
     }
     let inverse = target.inverse.as_ref().ok_or_else(|| {
         CoreError::new(
-            ErrorCode::Unsupported,
-            "restore_capability() reported Yes but the event has no inverse",
+            ErrorCode::Internal,
+            format!(
+                "The undo instructions for event {} are missing",
+                target.id.0
+            ),
         )
     })?;
     let mut recovered_inverse = inverse.clone();
@@ -5382,7 +5587,7 @@ fn restore_event_body(
         crate::events::parse_restore_backup_inverse(inverse).ok_or_else(|| {
             CoreError::new(
                 ErrorCode::Unsupported,
-                "restore of this event kind is not implemented",
+                format!("Cannot undo event {} of kind {}", target.id.0, target.kind),
             )
         })?;
     let step_start = clock.monotonic();
@@ -5396,17 +5601,24 @@ fn restore_event_body(
         return Err(CoreError::new(ErrorCode::Unsupported,
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
-    let expected = post.as_deref().unwrap_or("absent");
-    let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
-    let live = live_fingerprint
-        .as_ref()
-        .map_or("absent", super::identity::Fingerprint::bare_hex);
-    if live != expected && !req.force {
-        return Err(CoreError::new(
-            ErrorCode::DriftConflict,
-            "the file changed since this event; pass force to restore anyway",
-        )
-        .at(&path));
+    let original_repair = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
+        && session.store.bind_original_backup(&target)?;
+    let repair_file = (original_repair || inverse.get("repair_file_parent").is_some())
+        .then(|| bind_repair_file(rt, &path, inverse))
+        .transpose()?;
+    let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
+    if review.is_none() {
+        let expected = post.as_deref().unwrap_or("absent");
+        let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
+        let live = live_fingerprint
+            .as_ref()
+            .map_or("absent", super::identity::Fingerprint::bare_hex);
+        if live != expected && !req.force {
+            return Err(CoreError::restore_conflict(
+                "the file changed since this event; pass force to restore anyway",
+            )
+            .at(&path));
+        }
     }
     // `split`'s per-harness copies: each is drift-checked the same way as
     // `path`, so an edit made in a copy after the split is never deleted
@@ -5422,8 +5634,7 @@ fn restore_event_body(
             && expected != crate::events::UNREADABLE_FINGERPRINT
             && !req.force
         {
-            return Err(CoreError::new(
-                ErrorCode::DriftConflict,
+            return Err(CoreError::restore_conflict(
                 "a split copy changed since this event; pass force to restore anyway",
             )
             .at(copy));
@@ -5466,8 +5677,7 @@ fn restore_event_body(
                 }
             };
             if !intact {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "a link this restore created changed since; pass force to restore anyway",
                 )
                 .at(link));
@@ -5476,8 +5686,7 @@ fn restore_event_body(
         for copy in &write_back {
             let is_recorded_link = remove_links.iter().any(|(link, _)| link == copy);
             if !is_recorded_link && fs.symlink_metadata(copy).is_ok() {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "something now sits where this restore removed a copy; pass force to restore anyway",
                 )
                 .at(copy));
@@ -5492,8 +5701,7 @@ fn restore_event_body(
                 .as_ref()
                 .map_or("absent", super::identity::Fingerprint::bare_hex);
             if live != expected {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "a file this event also changed was edited since; pass force to restore anyway",
                 )
                 .at(secondary));
@@ -5506,7 +5714,11 @@ fn restore_event_body(
     let mut write_back_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
     if !write_back.is_empty() {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
-            CoreError::new(ErrorCode::Io, "a write_back inverse implies a backup_dir").at(&path)
+            CoreError::new(
+                ErrorCode::Internal,
+                format!("Event {} has no backup for its saved copies", target.id.0),
+            )
+            .at(&path)
         })?;
         let original_manifest = session.store.read_manifest(backup_dir)?;
         for copy in &write_back {
@@ -5548,13 +5760,16 @@ fn restore_event_body(
         .map(|backup_dir| session.store.read_manifest(backup_dir))
         .transpose()?;
     let mut extra_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
-    let plan = if pre.is_none() {
-        RestorePlan::RemoveIfPresent
+    let original_content = if review.is_some() || pre.is_none() {
+        None
     } else {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
             CoreError::new(
-                ErrorCode::Io,
-                "a restore_backup inverse implies a backup_dir",
+                ErrorCode::Internal,
+                format!(
+                    "Event {} has no backup for the file to restore",
+                    target.id.0
+                ),
             )
             .at(&path)
         })?;
@@ -5568,7 +5783,7 @@ fn restore_event_body(
                 )
                 .at(&path)
             })?;
-        RestorePlan::Restore(read_backup_content(
+        Some(read_backup_content(
             session.store.as_ref(),
             backup_dir,
             entry,
@@ -5606,12 +5821,19 @@ fn restore_event_body(
         }
     }
 
+    // A completed atomic date write can reuse the first attempt's backup. If
+    // the date has since changed, Redo must put back the value displaced now.
     let retry = if req.force {
         target
             .payload
             .get("restore_retry")
             .and_then(serde_json::Value::as_str)
-            .map(|id| session.store.get(&crate::identity::EventId(id.to_string())))
+            .filter(|id| {
+                review
+                    .as_ref()
+                    .is_none_or(|date| date.restored_by(&target.skill, id))
+            })
+            .map(|id| session.store.get(&EventId(id.to_owned())))
             .transpose()?
             .flatten()
     } else {
@@ -5696,6 +5918,14 @@ fn restore_event_body(
         ),
         &removed_copies,
     );
+    if let Some(file) = &repair_file {
+        restore_inverse["repair_file_parent"] =
+            serde_json::json!(file.root().join(file.in_root()).parent());
+    }
+    if let Some(review) = &review {
+        restore_inverse["op"] = crate::review::RESTORE_DATE.into();
+        restore_inverse["review_date"] = review.mirror(&target.skill);
+    }
     if let Some(edits) = inverse
         .get("registry_undo")
         .and_then(serde_json::Value::as_array)
@@ -5837,7 +6067,9 @@ fn restore_event_body(
     // failure here must leave the target event revertible, not stuck behind
     // a claim nothing ever undoes. A path to write back goes through a
     // linked config file; a path to remove is the link itself.
-    let scoped = if pre.is_some() {
+    let scoped = if let Some(file) = repair_file {
+        file
+    } else if pre.is_some() {
         crate::ports::confine_write_through(&rt.scope, fs, &path)?
     } else {
         crate::ports::confine(&rt.scope, fs, &path)?
@@ -5871,8 +6103,14 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let content_result = match &plan {
-        RestorePlan::RemoveIfPresent => match fs.symlink_metadata(&path) {
+    let content_result = match (review, original_content) {
+        (Some(review), _) => review.apply(
+            rt,
+            &session.guard,
+            &target.skill,
+            retry.as_ref().map_or(&restore_id, |first| &first.id),
+        ),
+        (None, None) => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.
             Ok(facts) if facts.kind == FileKind::Dir => {
@@ -5892,9 +6130,7 @@ fn restore_event_body(
                 .map_err(|e| CoreError::io(&path, e)),
             Err(_) => Ok(()),
         },
-        RestorePlan::Restore(content) => {
-            apply_backup_content(rt, &session.guard, &path, &scoped, content)
-        }
+        (None, Some(content)) => apply_backup_content(rt, &session.guard, &path, &scoped, &content),
     };
     let mutation_result = content_result.and_then(|()| {
         if let Some(owner) = &fork_owner {
@@ -6219,6 +6455,7 @@ fn restore_event_body(
         vec![begin_step, restore_step],
     ));
     Ok(RestoreOutcome {
+        already_restored: false,
         restore_event_id: restore_id,
         pinned_commit,
         reverted_event_id: target.id,
@@ -6236,10 +6473,7 @@ pub(crate) fn resolve_skill<'a>(
         .iter()
         .find(|s| s.deployments.iter().any(|d| &d.id == deployment_id))
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", deployment_id.as_str()))
         })
 }
 
@@ -6307,7 +6541,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
@@ -6321,9 +6555,8 @@ pub use crate::pack_export::pack_export;
 ///
 /// Preconditions: exclusive lease; the deployment must resolve exactly once
 /// and hold its own bytes: the Universal folder or an agent's own folder, at
-/// global or project scope. A plugin copy, a link, and a copy that is already
-/// parked are refused ([`refuse_unparkable`]), as is a copy whose origin
-/// already has a parked copy of this skill. Undo is not implemented by this
+/// global or project scope. A parked copy needs no new write. A link, a plugin,
+/// or a copy whose origin already has another parked copy is refused. Undo is not implemented by this
 /// build: the event's `inverse` is `None`, and `restore_event` refuses it
 /// ([`ErrorCode::Unsupported`]); use `unpark` instead.
 ///
@@ -6332,7 +6565,22 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req))
+    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req, false))
+}
+
+/// Resolves the caller's target and checks git before moving it. The scan,
+/// git check and move belong to the same user action.
+pub fn park_with_git_warning(
+    rt: &Runtime,
+    ctx: &OpContext,
+    target: impl FnOnce() -> Result<DeploymentId, CoreError>,
+) -> Result<ParkOutcome, CoreError> {
+    rt.run(Operation::Park, ctx, || {
+        let req = ParkRequest {
+            deployment_id: target()?,
+        };
+        park_body(rt, ctx, &req, true)
+    })
 }
 
 /// Resolve and validate every name before parking any copy. Runtime failures
@@ -6342,13 +6590,10 @@ pub fn park_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
-    let ids = resolve_batch_names(rt, ctx, &req.skills, false)?;
-    let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
-        let warning = park_git_warning(rt, ctx, &deployment_id);
-        let mut outcome = park(rt, ctx, &ParkRequest { deployment_id })?;
-        outcome.warnings.extend(warning);
-        Ok(outcome)
-    });
+    let (items, failure, not_tried) =
+        run_batch(rt, ctx, Operation::Park, &req.skills, |deployment_id| {
+            park_with_git_warning(rt, ctx, || Ok(deployment_id))
+        })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
         failure,
@@ -6362,10 +6607,10 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    let ids = resolve_batch_names(rt, ctx, &req.skills, true)?;
-    let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
-        unpark(rt, ctx, &UnparkRequest { deployment_id })
-    });
+    let (items, failure, not_tried) =
+        run_batch(rt, ctx, Operation::Unpark, &req.skills, |deployment_id| {
+            unpark(rt, ctx, &UnparkRequest { deployment_id })
+        })?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
         failure,
@@ -6373,29 +6618,39 @@ pub fn unpark_batch(
     })
 }
 
+type BatchProgress<T> = (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>);
+
 fn run_batch<T>(
     rt: &Runtime,
+    ctx: &OpContext,
+    operation: Operation,
     names: &[SkillName],
-    ids: Vec<DeploymentId>,
     mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
-) -> (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>) {
+) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
-    for (index, deployment_id) in ids.into_iter().enumerate() {
-        match run(deployment_id) {
-            Ok(item) => items.push(item),
-            Err(error) => {
-                return (
-                    items,
-                    Some(crate::dto::BatchFailure {
-                        skill: names[index].clone(),
-                        error: error.sanitized(&rt.scope),
-                    }),
-                    names[index + 1..].to_vec(),
-                )
-            }
+    let mut failed_item = None;
+    // A mid-batch failure belongs to the operation trace. Its caller still
+    // needs the successfully completed items to know what landed on disk.
+    let result = rt.run(operation, ctx, || {
+        let ids = resolve_batch_names(rt, ctx, names, operation == Operation::Unpark)?;
+        for (index, id) in ids.into_iter().enumerate() {
+            items.push(run(id).inspect_err(|_| failed_item = Some(index))?);
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => Ok((items, None, Vec::new())),
+        Err(error) => {
+            let Some(index) = failed_item else {
+                return Err(error);
+            };
+            let failure = crate::dto::BatchFailure {
+                skill: names[index].clone(),
+                error: error.sanitized(&rt.scope),
+            };
+            Ok((items, Some(failure), names[index + 1..].to_vec()))
         }
     }
-    (items, None, Vec::new())
 }
 
 /// Resolve names and check the destinations before a park or unpark batch.
@@ -6424,25 +6679,25 @@ pub fn resolve_batch_names(
     let mut ids = Vec::new();
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let action = if unpark {
+        BatchAction::Unpark
+    } else {
+        BatchAction::Park
+    };
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
                 return Err(CoreError::new(
                     ErrorCode::InvalidRequest,
-                    "Name is repeated.",
+                    format!("The skill {name} was requested twice."),
                 ));
             }
             let skill = inventory
                 .skills
                 .iter()
                 .find(|s| s.name == *name)
-                .ok_or_else(|| {
-                    CoreError::new(
-                        ErrorCode::InvalidRequest,
-                        "No skill with this name was found.",
-                    )
-                })?;
-            resolve_scanned_batch_target(rt, skill, unpark)
+                .ok_or_else(|| inventory.missing_target(format_args!("skill named {name}")))?;
+            resolve_scanned_batch_target(rt, skill, action)
         })();
         match resolved {
             Ok(id) => ids.push(id),
@@ -6456,42 +6711,47 @@ pub fn resolve_batch_names(
             ErrorCode::InvalidRequest,
             errors
                 .iter()
-                .map(|(name, error)| format!("{}: {}", name.0, error.message))
+                .map(|(name, error)| format!("{name}: {}", error.sanitized(&rt.scope)))
                 .collect::<Vec<_>>()
                 .join("\n"),
         )),
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchAction {
+    Park,
+    Unpark,
+    RecommendPark,
+}
+
 /// Checks a name against the scanned copies and the current destination before any move.
 pub(crate) fn resolve_scanned_batch_target(
     rt: &Runtime,
     skill: &InstalledSkillDto,
-    unpark: bool,
+    action: BatchAction,
 ) -> Result<DeploymentId, CoreError> {
     let name = &skill.name;
-    let copies: Vec<_> = skill
-        .deployments
-        .iter()
-        .filter(|d| {
-            if unpark {
-                d.root.kind == RootKind::Parked
-            } else {
-                refuse_unparkable(d).is_ok()
-            }
-        })
-        .collect();
+    let copies: Vec<_> = if action == BatchAction::Unpark {
+        skill
+            .deployments
+            .iter()
+            .filter(|d| d.root.kind == RootKind::Parked)
+            .collect()
+    } else {
+        skill.park_candidates(action == BatchAction::Park)
+    };
     let deployment = match copies.as_slice() {
         [] => {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
-                "No copy can be changed. Park needs a real folder; unpark needs a parked copy.",
+                format!("No copy of {name} can be changed. Park needs an installed folder and unpark needs a parked copy."),
             ))
         }
         [only] => *only,
         several => {
             let mut message =
-                String::from("More than one copy can be changed. Pass one of these ids:");
+                format!("More than one copy of {name} can be changed. Pass one of these ids:");
             for copy in several {
                 message.push_str("\n  ");
                 message.push_str(&copy.path.display().to_string());
@@ -6501,7 +6761,7 @@ pub(crate) fn resolve_scanned_batch_target(
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
     };
-    if unpark {
+    if deployment.root.kind == RootKind::Parked {
         let store = rt
             .ports
             .history
@@ -6512,7 +6772,11 @@ pub(crate) fn resolve_scanned_batch_target(
             }
             None => None,
         };
-        unpark_destination(rt, deployment, name, row.as_ref())?;
+        if action == BatchAction::Unpark {
+            unpark_destination(rt, deployment, name, row.as_ref())?;
+        } else {
+            check_previous_park(row.as_ref(), deployment, name)?;
+        }
     } else {
         park_destination(rt, deployment, name)?;
         crate::ops_park_dotagents::plan_park(rt, deployment, name)?;
@@ -6520,7 +6784,78 @@ pub(crate) fn resolve_scanned_batch_target(
     Ok(deployment.id.clone())
 }
 
-fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
+fn check_previous_park(
+    row: Option<&crate::events::EventRecord>,
+    copy: &DeploymentDto,
+    name: &SkillName,
+) -> Result<(), CoreError> {
+    if row.is_some_and(|event| event.status != crate::events::EventStatus::Done) {
+        return Err(CoreError::new(
+            ErrorCode::RecoveryPending,
+            format!("The previous Park of {name} did not finish. Unpark the copy before retrying."),
+        )
+        .at(&copy.path));
+    }
+    Ok(())
+}
+
+/// After a move, the original id only matches through the Park row for the copy
+/// on disk. An unrelated parked folder cannot acknowledge that request.
+fn resolve_park_target<'a>(
+    rt: &Runtime,
+    session: &'a crate::ports::MutationSession,
+    id: &DeploymentId,
+) -> Result<&'a DeploymentDto, CoreError> {
+    let previous_error = match session.resolve_exact(id) {
+        Ok(copy) if copy.root.kind != RootKind::Parked => return Ok(copy),
+        Ok(_) => None,
+        Err(error) if error.code == ErrorCode::NotFound => Some(error),
+        Err(error) => return Err(error),
+    };
+    let name = id.skill_name();
+    for skill in &session.fresh.skills {
+        if name.as_ref().is_some_and(|name| name != &skill.name) {
+            continue;
+        }
+        for copy in skill
+            .deployments
+            .iter()
+            .filter(|d| d.root.kind == RootKind::Parked)
+        {
+            let current_id = copy.id == *id;
+            if !current_id && previous_error.is_none() {
+                continue;
+            }
+            let row = find_active_park_row(
+                session.store.as_ref(),
+                &skill.name,
+                &copy.path,
+                rt.ports.fs.as_ref(),
+            )?;
+            if !current_id
+                && !row.as_ref().is_some_and(|event| {
+                    event.payload["deployment_id"].as_str() == Some(id.as_str())
+                })
+            {
+                continue;
+            }
+            check_previous_park(row.as_ref(), copy, &skill.name)?;
+            return Ok(copy);
+        }
+    }
+    Err(previous_error.unwrap_or_else(|| {
+        session
+            .fresh
+            .missing_target(format_args!("copy with ID {}", id.as_str()))
+    }))
+}
+
+fn park_body(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ParkRequest,
+    include_git_warning: bool,
+) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
@@ -6529,12 +6864,27 @@ fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOut
     ctx.take_timing();
     let mut session = session?;
 
-    let deployment = session.resolve_exact(&req.deployment_id)?.clone();
+    let deployment = resolve_park_target(rt, &session, &req.deployment_id)?.clone();
+    if deployment.root.kind == RootKind::Parked {
+        session.finish(rt, ctx);
+        return Ok(ParkOutcome {
+            event_id: None,
+            already_parked: true,
+            deployment_id: req.deployment_id.clone(),
+            parked_path: deployment.path,
+            warnings: Vec::new(),
+        });
+    }
     refuse_unparkable(&deployment)?;
     let skill = resolve_skill(&session.fresh, &deployment.id)?.clone();
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
 
     let step_start = clock.monotonic();
+    let warning = if include_git_warning {
+        git_tracking_warning(git_tracks_folder(rt, ctx, &deployment.path))
+    } else {
+        None
+    };
     let parked = park_found_copy(rt, ctx, &mut session, &deployment, &skill)?;
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "remove_link_and_rename", step_start);
@@ -6545,10 +6895,11 @@ fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOut
         vec![begin_step, write_step],
     ));
     Ok(ParkOutcome {
-        event_id: parked.event_id,
+        event_id: Some(parked.event_id),
+        already_parked: false,
         deployment_id: deployment.id,
         parked_path: parked.parked_dir,
-        warnings: Vec::new(),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -6928,7 +7279,18 @@ pub fn unpark(
     ctx: &OpContext,
     req: &UnparkRequest,
 ) -> Result<UnparkOutcome, CoreError> {
-    rt.run(Operation::Unpark, ctx, || unpark_body(rt, ctx, req))
+    unpark_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<UnparkOutcome, CoreError> {
+    rt.run(Operation::Unpark, ctx, || {
+        unpark_body(rt, ctx, request()?.borrow())
+    })
 }
 
 fn unpark_destination(
@@ -7460,10 +7822,7 @@ pub fn park_check(
         .iter()
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", req.deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", req.deployment_id.as_str()))
         })?;
     let scope = deployment
         .parked_origin
@@ -7484,34 +7843,14 @@ pub fn park_check(
     })
 }
 
-/// The warning an adapter shows before it parks `deployment_id`: git tracks
-/// the copy, so the move shows as deleted files in the repository. `None`
-/// when git does not track it. A failed check returns a warning and never blocks park.
-pub fn park_git_warning(
-    rt: &Runtime,
-    ctx: &OpContext,
-    deployment_id: &DeploymentId,
-) -> Option<String> {
-    let check = (|| {
-        let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-        park_check(
-            rt,
-            ctx,
-            &ParkCheckRequest {
-                deployment_id: deployment_id.clone(),
-            },
-        )
-    })();
-    match check {
-        Err(error) => Some(format!("Could not check whether git tracks this skill folder: {error}")),
-        Ok(check) => match check.git_tracked {
-            Some(true) => Some(
-                "git tracks this skill folder, so the move shows as deleted files in the repository"
-                    .to_string(),
-            ),
-            Some(false) => None,
-            None => Some("Could not check whether git tracks this skill folder.".to_string()),
-        },
+fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
+    match tracked {
+        Some(true) => Some(
+            "git tracks this skill folder, so the move shows as deleted files in the repository"
+                .to_string(),
+        ),
+        Some(false) => None,
+        None => Some("Could not check whether git tracks this skill folder.".to_string()),
     }
 }
 
@@ -8189,7 +8528,7 @@ mod tests {
         }
     }
 
-    /// Minimal `DeploymentDto` for `outdated_target` precedence tests - only
+    /// Minimal `DeploymentDto` for `outdated_targets` precedence tests - only
     /// `source_kind` and `plugin` matter to that function; every other field
     /// takes a placeholder value no test here reads.
     fn minimal_deployment(
@@ -8238,7 +8577,7 @@ mod tests {
 
     /// Flow: a skill deployed by both skills-sh and dotagents (the plan's
     /// scan order does not put dotagents first).
-    /// Expectation: `outdated_target` classifies it as `SourceKind::Dotagents`,
+    /// Expectation: `outdated_targets` classifies it as `SourceKind::Dotagents`,
     /// the higher-precedence method, not whichever deployment is first in
     /// `skill.deployments`.
     /// A failure here means precedence reverted to `deployments.first()`, or
@@ -8255,7 +8594,10 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let target = outdated_target(&skill).expect("a deployed skill always yields a target");
+        let targets = outdated_targets(&skill, |_| Vec::new());
+        let [target] = targets.as_slice() else {
+            panic!("expected one global owner")
+        };
         assert_eq!(target.source_kind, SourceKind::Dotagents);
     }
 
@@ -9057,6 +9399,7 @@ mod tests {
                     Operation::SkillSessions => "skill_sessions",
                     Operation::Invocation => "invocation",
                     Operation::Review => "review",
+                    Operation::ReportProblem => "report_problem",
                     Operation::ReviewDue => "review_due",
                     Operation::PackList => "pack_list",
                     Operation::PackRestore => "pack_restore",
@@ -9371,6 +9714,8 @@ mod tests {
                     .any(|s| s.name == "before_nested"),
                 "the step the body filed before calling the nested op must survive it"
             );
+            let scan = &record.nested[0];
+            assert!(record.timing.elapsed_ms >= scan.offset_ms + scan.timing.elapsed_ms);
             let nested_ops: Vec<Operation> = record.nested.iter().map(|n| n.operation).collect();
             assert_eq!(nested_ops, vec![Operation::Scan]);
         }

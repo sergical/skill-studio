@@ -354,7 +354,16 @@ fn cli_and_mcp_and_desktop_write_the_same_disk_state_for_park_or_names_the_diver
     // (but each internally consistent) ids for the same `gamma` skill.
     cli_park(home_cli, &universal_deployment_id(home_cli));
     mcp_park(home_mcp, &universal_deployment_id(home_mcp));
-    desktop_park(home_desktop, universal_deployment_id(home_desktop));
+    let desktop_id = universal_deployment_id(home_desktop);
+    desktop_park(home_desktop, desktop_id.clone());
+    let retry = park_with_runtime(
+        home_desktop,
+        &home_desktop.join(".skill-studio"),
+        desktop_id,
+    )
+    .expect("a second Park acknowledges the copy already moved");
+    assert!(retry.already_parked);
+    assert!(retry.event_id.is_none());
 
     let cli_tree = skill_tree_snapshot(home_cli);
     let mcp_tree = skill_tree_snapshot(home_mcp);

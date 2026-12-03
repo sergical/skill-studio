@@ -97,12 +97,13 @@ touched. The covered functions, and the model actions that mirror each:
 | File                                                  | Function                                                                | Model actions                                                                                                              |
 | ----------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `crates/skill-studio-core/src/ops.rs`                 | `restore_event_body`                                                    | every `Core…` action: checks, record, claim, run the original installer for a fork, write, restore its agent links, finish |
+| `crates/skill-studio-core/src/ops.rs` and `events.rs` | `completed_restore_receipt`, `active_restore_target`                    | the early lookup for a completed Undo                                                                                      |
 | `crates/skill-studio-core/src/ops.rs`                 | `apply_backup_content`, `restore_write_dir`                             | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreClosesPlan`                                                                  |
 | `crates/skill-studio-core/src/fsops.rs`               | `swap`                                                                  | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreWriteFails`                                                                  |
 | `crates/skill-studio-core/src/ops_remove.rs`          | `remove_tree_best_effort`                                               | `CoreStartsWrite`, `CoreEndsWrite`                                                                                         |
 | `crates/skill-studio-core/src/events.rs`              | `recover_interrupted`, `release_restore_claim`                          | `RecoveryReleasesClaim`, `RecoveryMarksRowInterrupted`                                                                     |
 | `crates/skill-studio-core/src/events.rs`              | `settle`                                                                | every action that sets a row's status                                                                                      |
-| `crates/skill-studio-core/src/ports.rs`               | `begin_for`                                                             | recovery runs first, in this order: rows, then the journal                                                                 |
+| `crates/skill-studio-core/src/ports.rs`               | `begin_with_hold`                                                       | recovery before a new mutation, in this order: rows, then the journal                                                      |
 | `crates/skill-studio-core/src/ports.rs`               | `take`, `acquire_exclusive`                                             | one writer at a time (the home lease)                                                                                      |
 | `crates/skill-studio-core/src/journal.rs`             | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                 | the three `Recovery…` actions that put a swapped folder back and close the plan                                            |
 | `crates/skill-studio-host/src/history.rs`             | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
@@ -189,7 +190,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 ## Bounds and assumptions
 
 - One change, 3 Undo requests, 2 crashes, and each way of writing the files
-  below. 22,013 states for the core and 6,833 for the desktop, and all of
+  below. 21,875 states for the core and 6,833 for the desktop, and all of
   them are checked. A pass covers these bounds, not every history.
 - Every run starts clean: the change is not marked undone, no undo of it was
   ever recorded, and its files are as it left them. A mark that an older

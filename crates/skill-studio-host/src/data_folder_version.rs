@@ -613,9 +613,10 @@ mod tests {
         );
         assert!(!first.exists());
         assert!(!second.join(VERSION_FILE_NAME).exists());
-        let released = coordination_lock(&folder_identity(&first).unwrap()).unwrap();
-        released.try_lock().unwrap();
-        drop(released);
+        // The failed two-folder migration must release the first folder even
+        // while the older process still holds the second.
+        lock_data_folders(&[&first]).unwrap();
+        assert_eq!(read_version(&RealFs, &first).unwrap(), CURRENT_DATA_VERSION);
         drop(older);
         lock_data_folders(&[&first, &second]).unwrap();
     }

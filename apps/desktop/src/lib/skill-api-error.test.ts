@@ -51,6 +51,7 @@ it("Activity Undo offers Force for a changed source-lock row or leaves the confl
   mockIPC(() => {
     throw JSON.stringify({
       code: "drift_conflict",
+      force_restorable: true,
       message: "the updated lock row changed; pass force to restore anyway",
     });
   });

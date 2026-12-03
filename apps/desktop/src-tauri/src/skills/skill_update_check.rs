@@ -16,13 +16,14 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::skill_update_check::{CommitInfo, RepositoryCheck};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::executable_path::{is_executable_file, pick_executable_line};
@@ -78,9 +79,9 @@ pub struct UpdateCheckStore {
     /// the fork's `owner/repo`. Informational only; never counted as an update.
     #[serde(default)]
     pub upstream_ahead: BTreeMap<String, UpstreamAhead>,
-    /// Version 1 used skill names as keys. It is read only as a conservative
-    /// migration source and is never serialized again.
-    #[serde(skip)]
+    /// Checks saved before owners were recorded. A partial write keeps the
+    /// entries it did not replace so other pending updates survive a reload.
+    #[serde(default, rename = "skills", skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) legacy_skills: BTreeMap<String, SkillUpdateState>,
 }
 
@@ -164,57 +165,23 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     let Ok(content) = std::fs::read_to_string(path) else {
         return UpdateCheckStore::default();
     };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(value) => value,
+    match serde_json::from_str::<UpdateCheckStore>(&content) {
+        Ok(mut store) => {
+            if store.version == 1 {
+                store.version = update_store_version();
+            }
+            store
+        }
         Err(e) => {
             eprintln!(
                 "skill update check: failed to parse {}: {e}",
                 path.display()
             );
-            return UpdateCheckStore::default();
+            UpdateCheckStore::default()
         }
-    };
-    if value.get("owners").is_some() {
-        return serde_json::from_value(value).unwrap_or_else(|e| {
-            eprintln!(
-                "skill update check: failed to parse {}: {e}",
-                path.display()
-            );
-            UpdateCheckStore::default()
-        });
     }
-    #[derive(Deserialize)]
-    struct LegacyStore {
-        checked_at: Option<String>,
-        gh_status: GhStatus,
-        #[serde(default)]
-        skills: BTreeMap<String, SkillUpdateState>,
-    }
-    serde_json::from_value::<LegacyStore>(value).map_or_else(
-        |e| {
-            eprintln!(
-                "skill update check: failed to parse {}: {e}",
-                path.display()
-            );
-            UpdateCheckStore::default()
-        },
-        |legacy| UpdateCheckStore {
-            version: update_store_version(),
-            checked_at: legacy.checked_at,
-            gh_status: legacy.gh_status,
-            owners: BTreeMap::new(),
-            upstream_ahead: BTreeMap::new(),
-            legacy_skills: legacy.skills,
-        },
-    )
 }
 
-/// Counter appended to `write_store`'s temp file name, so two writers (e.g.
-/// a full check and a per-skill check that raced past the `UpdateCheckState`
-/// guard) never pick the same temp path and clobber each other mid-write.
-static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Write `store` atomically (unique temp file + rename) to `update_check_path`.
 fn write_store(app_data: &Path, store: &UpdateCheckStore) -> Result<(), String> {
     let path = update_check_path(app_data);
     if let Some(parent) = path.parent() {
@@ -223,12 +190,8 @@ fn write_store(app_data: &Path, store: &UpdateCheckStore) -> Result<(), String> 
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed to serialize update check store: {e}"))?;
-    let unique = WRITE_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let tmp_path = path.with_extension(format!("json.tmp.{}.{unique}", std::process::id()));
-    std::fs::write(&tmp_path, json)
-        .map_err(|e| format!("Failed to write {}: {e}", tmp_path.display()))?;
-    std::fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to rename {}: {e}", tmp_path.display()))
+    crate::atomic_file::replace(&path, json.as_bytes(), None, crate::atomic_file::Sync::None)
+        .map_err(|error| format!("Failed to save {}: {error}", path.display()))
 }
 
 /// True when `installed_commit` and `latest_commit` are both known and
@@ -251,12 +214,17 @@ fn legacy_fallback_name(owner_id: &str, current_owner_ids: &[String]) -> Option<
     if parsed.scope != InstallScope::Global {
         return None;
     }
-    let matching = current_owner_ids
-        .iter()
-        .filter_map(|id| super::skill_ownership::parse_owner_id(id))
-        .filter(|candidate| candidate.name == parsed.name)
-        .count();
-    (matching == 1).then_some(parsed.name)
+    let mut found = false;
+    for id in current_owner_ids {
+        if id == owner_id {
+            found = true;
+        } else if super::skill_ownership::parse_owner_id(id)
+            .is_some_and(|other| other.name == parsed.name)
+        {
+            return None;
+        }
+    }
+    found.then_some(parsed.name)
 }
 
 /// Resolve update state for one exact lifecycle owner. A legacy name-keyed
@@ -417,47 +385,9 @@ impl CommitLookup for GhCommitLookup {
 /// worker pool.
 pub trait TreeLookup: Sync {
     /// Returns every subtree path in `repo` mapped to its git tree SHA at
-    /// HEAD (uncached - callers go through `tree_shas_cached` for the
+    /// HEAD (uncached - the shared `RepositoryCheck` provides the
     /// one-call-per-repo guarantee).
     fn tree_shas_at_head_uncached(&self, repo: &str) -> Result<HashMap<String, String>, String>;
-}
-
-/// Per-run cache of `TreeLookup` results, keyed by the normalised repo name
-/// (`normalize_repo_key`). Each repo gets its own `OnceLock` so two different
-/// repos' `gh api` calls run in parallel;
-/// only two threads racing the *same* repo serialize, on that repo's cell.
-type TreeCache = Mutex<HashMap<String, Arc<OnceLock<Result<HashMap<String, String>, String>>>>>;
-
-/// Looks up `repo`'s tree, reusing an already-cached result (or error) for
-/// this run instead of calling `gh` again. The outer `cache` lock is held
-/// only long enough to fetch-or-create `repo`'s cell, not across the network
-/// call - so a worker checking a different repo never waits on this one's
-/// `gh api` round trip. Two worker threads racing the same uncached repo
-/// still make exactly one call: `OnceLock::get_or_init` blocks the second
-/// caller on the first's initialization instead of both running it.
-///
-/// The cache is keyed by `normalize_repo_key(repo)` (shared with the core
-/// crate's own tree cache) so two spellings of the same source - a
-/// different case, most often - cost one `gh api` call rather than one
-/// each; the lookup itself still receives the caller's original `repo`
-/// spelling, which the GitHub API accepts case-insensitively.
-fn tree_shas_cached(
-    tree_lookup: &dyn TreeLookup,
-    cache: &TreeCache,
-    repo: &str,
-) -> Result<HashMap<String, String>, String> {
-    let key = skill_studio_core::skill_update_check::normalize_repo_key(repo);
-    let cell = {
-        let mut guard = cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .entry(key)
-            .or_insert_with(|| Arc::new(OnceLock::new()))
-            .clone()
-    };
-    cell.get_or_init(|| tree_lookup.tree_shas_at_head_uncached(repo))
-        .clone()
 }
 
 /// Real `TreeLookup` backed by the `gh` CLI, over the same
@@ -1169,13 +1099,11 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
     }
 }
 
-/// The two source lookups `check_candidate` needs, bundled so the function
-/// stays under clippy's argument-count limit: a dotagents commit lookup and
-/// a skills.sh tree-SHA lookup (with its per-repo cache).
+/// Per-run source lookups shared by the update workers.
 struct Lookups<'a> {
     commit: &'a dyn CommitLookup,
     tree: &'a dyn TreeLookup,
-    tree_cache: &'a TreeCache,
+    repositories: &'a RepositoryCheck,
 }
 
 /// On a lookup failure, the previous run's `latest_commit`/`latest_commit_at`
@@ -1212,79 +1140,57 @@ fn check_candidate(
         return None;
     }
 
-    let mut error: Option<String> = None;
-
-    let (installed_commit, latest_commit, latest_commit_at) = match &candidate.kind {
+    let (installed, checked) = match &candidate.kind {
         CandidateKind::Dotagents { installed_commit } => {
-            match lookups
-                .commit
-                .latest_commit(&candidate.repo, &candidate.path, None)
-            {
-                Ok(Some((sha, date))) => (installed_commit.clone(), Some(sha), Some(date)),
-                Ok(None) => (installed_commit.clone(), None, None),
-                Err(e) if is_not_logged_in(&e) => {
-                    stop.store(true, Ordering::SeqCst);
-                    *not_logged_in_message
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
-                    let (latest_commit, latest_commit_at) =
-                        previous_metadata_if_same_generation(previous, installed_commit.as_deref());
-                    (installed_commit.clone(), latest_commit, latest_commit_at)
-                }
-                Err(e) => {
-                    error = Some(e);
-                    let (latest_commit, latest_commit_at) =
-                        previous_metadata_if_same_generation(previous, installed_commit.as_deref());
-                    (installed_commit.clone(), latest_commit, latest_commit_at)
-                }
-            }
+            let installed = installed_commit.as_deref();
+            let checked =
+                lookups
+                    .repositories
+                    .commit(&candidate.repo, &candidate.path, installed, || {
+                        lookups
+                            .commit
+                            .latest_commit(&candidate.repo, &candidate.path, None)
+                            .map(|entry| {
+                                entry.map(|(sha, date)| CommitInfo {
+                                    sha,
+                                    committed_at: Some(date),
+                                })
+                            })
+                    });
+            (installed, checked)
         }
         CandidateKind::SkillsSh { skill_folder_hash } => {
-            match tree_shas_cached(lookups.tree, lookups.tree_cache, &candidate.repo) {
-                Ok(shas) => {
-                    if let Some(sha) = shas.get(&candidate.path) {
-                        (Some(skill_folder_hash.clone()), Some(sha.clone()), None)
-                    } else {
-                        // The tree call itself succeeded, so a missing path
-                        // isn't a lookup failure - it means the folder this
-                        // skill was installed from is gone from the repo's
-                        // current tree. Name it rather than read as "no
-                        // update" (`shas.get` returning `None` used to look
-                        // identical to "already current" to `has_update`)
-                        // (`a_skill_folder_missing_from_the_source_tree_reports_unknown_with_the_folder_named_or_names_the_silent_row`).
-                        // `latest_commit` is dropped here rather than reused
-                        // from a same-generation previous row: a stale
-                        // "Update available" next to "not found" would read
-                        // as two contradictory signals for the same row.
-                        error = Some(format!(
-                            "{} not found in {}'s source tree",
-                            candidate.path, candidate.repo
-                        ));
-                        (Some(skill_folder_hash.clone()), None, None)
-                    }
-                }
-                Err(e) if is_not_logged_in(&e) => {
-                    stop.store(true, Ordering::SeqCst);
-                    *not_logged_in_message
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
-                    let (latest_commit, _) = previous_metadata_if_same_generation(
-                        previous,
-                        Some(skill_folder_hash.as_str()),
-                    );
-                    (Some(skill_folder_hash.clone()), latest_commit, None)
-                }
-                Err(e) => {
-                    error = Some(e);
-                    let (latest_commit, _) = previous_metadata_if_same_generation(
-                        previous,
-                        Some(skill_folder_hash.as_str()),
-                    );
-                    (Some(skill_folder_hash.clone()), latest_commit, None)
-                }
-            }
+            let checked = lookups.repositories.folder(
+                &candidate.repo,
+                &candidate.path,
+                skill_folder_hash,
+                || lookups.tree.tree_shas_at_head_uncached(&candidate.repo),
+            );
+            (Some(skill_folder_hash.as_str()), checked.map(Some))
         }
     };
+    let (latest_commit, latest_commit_at, error) = match checked {
+        Ok(Some(record)) => (record.latest_commit, record.latest_commit_at, record.error),
+        Ok(None) => (None, None, None),
+        Err(message) => {
+            let (latest, date) = previous_metadata_if_same_generation(previous, installed);
+            let date = match &candidate.kind {
+                CandidateKind::SkillsSh { .. } => None,
+                CandidateKind::Dotagents { .. } => date,
+            };
+            let error = if is_not_logged_in(&message) {
+                stop.store(true, Ordering::SeqCst);
+                *not_logged_in_message
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message);
+                None
+            } else {
+                Some(message)
+            };
+            (latest, date, error)
+        }
+    };
+    let installed_commit = installed.map(str::to_owned);
 
     Some(SkillUpdateState {
         repo: candidate.repo.clone(),
@@ -1332,7 +1238,7 @@ fn run_update_check_impl(
     let not_logged_in_message: Mutex<Option<String>> = Mutex::new(None);
     let queue: Mutex<VecDeque<Candidate>> = Mutex::new(candidates.into_iter().collect());
     let computed: Mutex<BTreeMap<String, SkillUpdateState>> = Mutex::new(BTreeMap::new());
-    let tree_cache: TreeCache = Mutex::new(HashMap::new());
+    let repositories = RepositoryCheck::default();
 
     std::thread::scope(|scope| {
         for _ in 0..LOOKUP_POOL_SIZE {
@@ -1357,7 +1263,7 @@ fn run_update_check_impl(
                 let lookups = Lookups {
                     commit: lookup,
                     tree: tree_lookup,
-                    tree_cache: &tree_cache,
+                    repositories: &repositories,
                 };
                 if let Some(state) = check_candidate(
                     &candidate,
@@ -1395,6 +1301,17 @@ fn run_update_check_impl(
     let computed = computed
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut legacy_skills = previous.legacy_skills;
+    if only_owner_ids.is_none() && sources.errors.is_empty() {
+        legacy_skills.clear();
+    } else if !legacy_skills.is_empty() {
+        for candidate in all_candidates {
+            if candidate.scope == InstallScope::Global && computed.contains_key(&candidate.owner_id)
+            {
+                legacy_skills.remove(&candidate.name);
+            }
+        }
+    }
     let mut owners = if only_owner_ids.is_some() {
         let mut merged = previous.owners.clone();
         merged.extend(computed);
@@ -1419,7 +1336,7 @@ fn run_update_check_impl(
         gh_status,
         owners,
         upstream_ahead,
-        legacy_skills: BTreeMap::new(),
+        legacy_skills,
     };
     let persistence_error = write_store(app_data, &store).err();
     UpdateCheckOutcome {
@@ -1581,6 +1498,7 @@ fn run_update_check_now(
         );
         super::skill_plugin_update::refresh_plugin_versions(
             home,
+            project_paths,
             app_data,
             &gh_bin,
             super::skill_process::DEFAULT_ADD_PROCESS_TIMEOUT,
@@ -1757,9 +1675,9 @@ pub fn clear_owner_after_update(
 ) -> Result<(), String> {
     let path = update_check_path(app_data);
     let mut store = read_update_check_store_at(&path);
-    let existing = store.owners.get(owner_id).cloned().or_else(|| {
+    let existing = store.owners.remove(owner_id).or_else(|| {
         legacy_fallback_name(owner_id, current_owner_ids)
-            .and_then(|name| store.legacy_skills.get(&name).cloned())
+            .and_then(|name| store.legacy_skills.remove(&name))
     });
     if let Some(mut state) = existing {
         state.installed_commit.clone_from(&state.latest_commit);
@@ -1781,11 +1699,17 @@ pub fn spawn_update_check_loop(app: AppHandle) {
         std::thread::sleep(INITIAL_DELAY);
         loop {
             let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
+            let started = std::time::Instant::now();
             if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
                 "check_skill_updates_now",
                 || check_now(&app, &state, &refresh_state),
             ) {
-                eprintln!("skill update check: check failed: {e}");
+                crate::timing_log::record_local_background_failure(
+                    &app,
+                    "check_skill_updates_now",
+                    started.elapsed().as_millis() as u64,
+                    &e,
+                );
             }
             std::thread::sleep(UPDATE_CHECK_INTERVAL);
         }
@@ -2717,6 +2641,39 @@ resolved_commit = "{commit}"
     }
 
     #[test]
+    fn a_global_and_project_install_compare_their_own_pins_with_one_remote_result() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        let data = tmp.path().join("data");
+        write_agents_lock(&home, "shared", "org/pack", "skills/shared", "old");
+        write_project_agents_lock(&project, "shared", "org/pack", "skills/shared", "current");
+        let lookup = FakeLookup::with_answers(vec![Ok(Some((
+            "current".to_owned(),
+            "2026-01-01T12:00:00Z".to_owned(),
+        )))]);
+        let store = run_update_check_with_projects(
+            &home,
+            std::slice::from_ref(&project),
+            &data,
+            &lookup,
+            &UnusedTreeLookup,
+            None,
+        );
+        assert_eq!(lookup.call_count(), 1);
+        assert_eq!(store.owners.len(), 2);
+        let global = &store.owners["owner:v1/global/shared"];
+        let project =
+            &store.owners[&owner_id_for(&load_ownership_ledgers(&home, &[project])[1], "shared")];
+        assert_eq!(global.installed_commit.as_deref(), Some("old"));
+        assert_eq!(global.latest_commit.as_deref(), Some("current"));
+        assert!(has_update(global));
+        assert_eq!(project.installed_commit.as_deref(), Some("current"));
+        assert_eq!(project.latest_commit.as_deref(), Some("current"));
+        assert!(!has_update(project));
+    }
+
+    #[test]
     fn same_name_global_and_multiple_projects_have_independent_owner_state() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -2810,7 +2767,17 @@ resolved_commit = "{commit}"
         )
         .unwrap();
 
-        let store = run_update_check(&home, &app_data, &AlwaysErrorLookup, &UnusedTreeLookup);
+        write_skill_lock(&home, "other", "org/other", "skills/other/SKILL.md", "old");
+        let trees = FakeTreeLookup::default();
+        run_update_check_for_owners(
+            &home,
+            &[],
+            &app_data,
+            &AlwaysErrorLookup,
+            &trees,
+            &["owner:v1/global/other".to_owned()],
+        );
+        let store = run_update_check(&home, &app_data, &AlwaysErrorLookup, &trees);
         let state = store.owners.get("owner:v1/global/find-bugs").unwrap();
         assert_eq!(state.latest_commit.as_deref(), Some("legacy-latest"));
         let persisted: serde_json::Value =
@@ -2943,12 +2910,11 @@ resolved_commit = "{commit}"
             .is_some_and(|c| c.starts_with("run-")));
 
         // No leftover temp files: every writer's rename succeeded.
-        let leftover_temp_files = std::fs::read_dir(app_data.join("skill-studio"))
+        let files: Vec<_> = std::fs::read_dir(app_data.join("skill-studio"))
             .unwrap()
-            .filter_map(std::result::Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
-            .count();
-        assert_eq!(leftover_temp_files, 0);
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files, vec![update_check_path(&app_data)]);
     }
 
     // --- fork note: the original repo is ahead of the fork ----------------
@@ -3949,15 +3915,16 @@ resolved_commit = "{commit}"
             checked_at_seen: StdMutex::new(Vec::new()),
         };
 
-        let returned = run_update_check_with_forks(
+        let outcome = run_update_check_with_forks(
             &home,
             &[],
             &app_data,
             &FakeLookup::with_answers(vec![Ok(None)]),
             &UnusedTreeLookup,
             &forks,
-        )
-        .store;
+        );
+        update_check_result(&outcome).expect("a path without commits is a completed check");
+        let returned = outcome.store;
 
         assert_eq!(*forks.checked_at_seen.lock().unwrap(), vec![None]);
         let stored = read_update_check_store(&app_data);

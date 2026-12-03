@@ -683,7 +683,7 @@ fn pack_update_reports_each_owner_result_for_a_shared_skill_name() {
     let PackStepState::Failed { code, reason } = &dotagents.state else {
         panic!("dotagents did not report its failure: {dotagents:?}");
     };
-    assert_eq!(*code, ErrorCode::Io);
+    assert_eq!(*code, ErrorCode::ExecutionFailed);
     assert!(
         reason.contains("dotagents install failed") && reason.contains("update failed"),
         "{reason}"
@@ -707,7 +707,7 @@ fn pack_update_needs_one_source_or_all() {
         assert_eq!(err.code, ErrorCode::InvalidRequest);
     }
     let err = ops::pack_update(&rt, &ctx(), &update(true)).unwrap_err();
-    assert_eq!(err.code, ErrorCode::AmbiguousTarget, "{err:?}");
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -1215,7 +1215,7 @@ fn pack_switch_source_refuses_bad_targets_and_a_failed_move_shows_no_original() 
         ..switch("owner/pack", "me/fork", true)
     };
     let err = ops::pack_switch_source(&rt, &ctx(), &unknown).unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert_eq!(err.code, ErrorCode::NotFound);
     assert!(err.text().contains("nope"), "{}", err.text());
     assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
 

@@ -134,6 +134,7 @@ pub fn render_document<T: Outcome>(
     if let Err(message) = fit_answer(&mut json, T::LISTS, T::NESTED_LIST, view, &query, None)? {
         if let Value::Object(doc) = &mut json {
             let error = ErrorEntry {
+                busy: None,
                 code: ErrorCode::InvalidRequest,
                 message,
                 path: None,

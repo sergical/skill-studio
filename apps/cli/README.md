@@ -16,6 +16,7 @@ scan        List every skill installed for your agents
 diagnose    Find broken skills and say what is wrong with each
 conflicts   Find skills that have different copies in different places
 review      Set, clear, or list skill review dates
+report-problem  Save a local diagnostic report for a correlation ID
 library     Show library skills, their sources, uses, invocation modes and agent copies
 pack        List, add, update, remove or switch the source of packs: one source that ships skills
 recovery    List or drop interrupted writes that recovery cannot undo
@@ -46,9 +47,10 @@ Run `skill-studio <command> --help` for each command's flags.
 - `park`, `unpark` and `remove` take a skill name. When the name matches
   more than one copy, the command lists each copy's path and id and exits 2;
   run it again with `--id`. `scan` prints the id of each copy.
-- `usage` lists skills not used in the last `--days` (default and maximum
-  30, the history Skill Studio counts) first, then the used ones, then a
-  summary line.
+- Repeating `park` on a copy already parked returns its parked path and
+  `already_parked: true`. Only a copy moved by this request gets a new event id.
+- `usage` lists skills not used in the last `--days` (default and maximum 30) when an agent that loads them has readable history. With no such
+  history, the skill stays in the report under “Usage unknown.”
 - `mcp` serves the Skill Studio MCP server over stdio.
 
 The [CLI contract snapshot](../../.gate/snapshots/cli.snap) also records
@@ -139,19 +141,23 @@ rows that each named agent reads in that mode.
 An error — including a scope that fails to normalize, such as
 `--fixture /nonexistent` — still prints a full envelope with
 `status: "error"` and `data: null` in JSON mode; the CLI never panics
-bare. Every invocation carries a fresh ULID `correlation_id`.
+bare. Every invocation carries a fresh ULID `correlation_id`. An error in
+human-readable output prints that ID on stderr. Pass it to
+`skill-studio report-problem <correlation-id>` to save a local report.
 
 ### Exit statuses
 
 | Exit | Meaning                                                                                                                                                                                                                                            |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | `status: "ok"`, no issues (`scan`, or `diagnose` with no issues).                                                                                                                                                                                  |
+| 0    | `status: "ok"` with no findings. A `diagnose` result containing only informational notes (JSON severity `off`) also exits 0.                                                                                                                       |
 | 1    | `status: "ok"`, with findings. Examples include `diagnose` (warning or higher), `conflicts`, `doctor`, and `fix` (unrepaired items or conflicts). Also used when every item in a batch update fails (`status: "error"`, details in `data.errors`). |
-| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `ambiguous_target`, `unsupported`, `backup_expired`, `execution_failed`, `io`).                                                                           |
+| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`).                                                                                        |
 | 3    | `status: "error"`, a concurrency conflict (`scope_busy`, `stale_proposal`, `drift_conflict`, `ownership_changed`, `already_reverted`, `recovery_pending`).                                                                                         |
-| 4    | `status: "partial"` — the result is incomplete, for example an unreadable scope root or a batch that partly succeeded.                                                                                                                             |
+| 4    | `status: "partial"` when only some results are available, or `status: "error"` with code `incomplete` when a partial scan cannot resolve the requested target.                                                                                     |
+| 5    | An external tool could not complete the operation (`execution_failed`).                                                                                                                                                                            |
 | 69   | The npm launcher could not find, install or start the native package for this platform. It writes a diagnostic to stderr and produces no result.                                                                                                   |
-| 70   | The CLI could not serialize its result as JSON.                                                                                                                                                                                                    |
+| 70   | An internal operation failed (`internal`), or the CLI could not serialize its result as JSON.                                                                                                                                                      |
+| 74   | Skill Studio could not read or write a file or database (`io`).                                                                                                                                                                                    |
 | 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                                                                                                            |
 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and

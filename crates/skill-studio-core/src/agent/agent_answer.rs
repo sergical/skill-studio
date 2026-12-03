@@ -4,7 +4,7 @@
 //! Success: `untrusted` first, then the result's own fields, `page` only
 //! when a list was cut, and `partial` and `notes` only when some of the
 //! disk or history could not be read. Error: `untrusted` and
-//! `error: {code, message, fix?}`. `_meta` holds the schema version, the
+//! `error: {code, message, busy?, fix?}`. `_meta` holds the schema version, the
 //! correlation id and the scope's id, kind and home; never the project
 //! list.
 //!
@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::untrusted_paths::{untrusted_paths_with_values, untrusted_schema_paths_of};
-use crate::error::{CoreError, ErrorCode, FixCall};
-use crate::scope::{EffectiveScope, NormalizedScope, ScopeId, ScopeKind};
+use crate::error::{CoreError, ErrorCode, FixCall, LeaseBusy};
+use crate::scope::{EffectiveScope, ScopeId, ScopeKind, ScopePathDisplay};
 use crate::view::{fit_agent_payload, ViewList, ViewRequest};
 
 /// The answer schema this module writes, in `_meta["skill-studio/schema"]`.
@@ -124,11 +124,16 @@ pub struct AgentAnswer {
 /// The body of an error answer.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct AgentErrorBody {
+    /// ID to share when reporting this failed call.
+    pub correlation_id: String,
     /// Stable code, the same as the CLI's.
     pub code: ErrorCode,
     /// What went wrong, for a person. It can quote names and paths.
     #[schemars(extend("x-untrusted" = true))]
     pub message: String,
+    /// Current lease holder, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy: Option<LeaseBusy>,
     /// A call that would work, when Skill Studio knows one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<FixCall>,
@@ -161,7 +166,7 @@ pub fn agent_answer<T: AnswerPayload>(
             is_error: false,
         },
         Err(error) => AgentAnswer {
-            structured: agent_error_payload(&error, detail),
+            structured: agent_error_payload(&error, detail, &meta.correlation_id),
             meta: meta.to_json(),
             is_error: true,
         },
@@ -170,7 +175,7 @@ pub fn agent_answer<T: AnswerPayload>(
 
 /// Folds the error's path into its message, shown relative to the home,
 /// since a schema 2 error has no separate path field.
-pub fn fold_error_path(mut error: CoreError, scope: &NormalizedScope) -> CoreError {
+pub fn fold_error_path(mut error: CoreError, scope: &impl ScopePathDisplay) -> CoreError {
     if let Some(path) = error.path.take() {
         error.message = format!("{} ({})", error.message, scope.display_path(&path));
     }
@@ -178,11 +183,13 @@ pub fn fold_error_path(mut error: CoreError, scope: &NormalizedScope) -> CoreErr
 }
 
 /// The `structuredContent` of an error answer.
-pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail) -> Value {
+pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_id: &str) -> Value {
     let mut answer = AgentErrorAnswer {
         error: AgentErrorBody {
+            correlation_id: correlation_id.to_owned(),
             code: error.code,
             message: error.text(),
+            busy: error.busy.as_deref().copied(),
             fix: error.fix.as_deref().cloned(),
         },
     };
@@ -371,7 +378,7 @@ pub fn agent_output_schema<T: AnswerPayload>() -> Map<String, Value> {
                 "items": {"type": "string"}
             },
             "error": {
-                "description": "Present instead of the result on an error: a stable `code`, a `message`, and a `fix` call when one exists.",
+                "description": "Present instead of the result on an error: a stable `code`, `message`, `correlation_id` and a `fix` call when one exists.",
                 "type": "object"
             }
         });

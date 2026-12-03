@@ -79,7 +79,7 @@ pub fn desktop_usage_cache() -> Option<PathBuf> {
     platform_data_root().map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
 }
 
-/// Platform data is only part of the default live home.
+/// Platform-owned desktop files only belong to the default live home.
 pub fn platform_data_root() -> Option<PathBuf> {
     if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some()
         || std::env::var_os("SKILL_STUDIO_HOME").is_some()

@@ -480,7 +480,12 @@ fn unpark_refuses_when_a_live_copy_already_sits_at_the_origin() {
     )
     .unwrap_err();
 
-    assert!(err.message.contains("already exists"), "{}", err.message);
+    let displayed = err.sanitized(&rt.scope).to_string();
+    assert!(
+        displayed.contains("already exists") && displayed.contains(".agents/skills/foo"),
+        "{displayed}"
+    );
+    assert!(!displayed.contains(home.to_str().unwrap()), "{displayed}");
     assert!(outcome.parked_path.join("SKILL.md").exists());
     assert!(live.join("SKILL.md").exists());
     std::fs::remove_dir_all(&home).ok();
@@ -1397,21 +1402,6 @@ fn parked_scan_keeps_the_project_owner_type_but_reports_the_current_git_location
     assert_eq!(
         parked.in_git_repo, physically_in_git,
         "the Git flag describes the old location"
-    );
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
-fn park_git_check_failure_is_a_warning() {
-    let home = unique_temp_dir("park-git-warning");
-    std::fs::create_dir_all(&home).unwrap();
-    let rt = runtime(&home, &[]);
-    let id =
-        skill_studio_core::identity::DeploymentId::parse("dep:v1/g/-/universal/-/missing").unwrap();
-    let warning = ops::park_git_warning(&rt, &ctx(), &id).unwrap();
-    assert!(
-        warning.contains("Could not check whether git tracks"),
-        "{warning}"
     );
     std::fs::remove_dir_all(home).unwrap();
 }

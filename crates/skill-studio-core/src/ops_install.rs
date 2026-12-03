@@ -40,18 +40,10 @@
 //! alongside whatever other top-level keys that document already carries -
 //! `serde_json`'s `preserve_order` feature and `Map::shift_remove` (never
 //! `Map::remove`) keep every other untouched key's own position stable
-//! across a write - `write_version` itself always moves to the front, since
-//! [`write_registry_document`] pulls it out of the map and back into
-//! [`RawRegistryDocument`]'s own leading field.
-//! The write itself goes through [`registry::write_registry_document_locked`]
-//! via [`RawRegistryDocument`], the same lease-guarded, write-version-bumping
-//! path the desktop's own `ForkRegistry` uses - `install` just doesn't know
-//! that type's adapter-specific shape, so it wraps the raw JSON object
-//! instead.
+//! across a write. The shared registry writer owns the version check and
+//! the atomic replacement for CLI, MCP and desktop changes.
 
 use std::path::{Path, PathBuf};
-
-use serde::{Deserialize, Serialize};
 
 use crate::dto::{
     InstallFile, InstallHarnessResult, InstallMethod, InstallOutcome, InstallPreferences,
@@ -71,7 +63,6 @@ use crate::ops_install_cli::{
 use crate::ports::{
     self, ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
 };
-use crate::registry;
 
 /// `<home>/.agents/skill-studio-journal` - the [`FsJournal`] root
 /// [`crate::ports::MutationSession::begin`] reconciles for every op, and the
@@ -109,14 +100,7 @@ pub(crate) fn ensure_journal_root(
         .map_err(|e| CoreError::io(&root, e))
 }
 
-/// `<scope>/.agents/skill-studio.json` - the registry document `install`
-/// and [`install_preferences`] read and write. Matches
-/// `crate::ownership::skill_studio_json_path`, but only ever addressed
-/// relative to the scope this op targets (home or one project), never the
-/// scope home unconditionally the way ownership classification reads it.
-pub(crate) fn registry_path(scope_root: &Path) -> PathBuf {
-    scope_root.join(".agents").join("skill-studio.json")
-}
+pub(crate) use crate::registry::skill_registry_path as registry_path;
 
 pub(crate) fn scope_root(rt: &Runtime, scope: &RootScope) -> PathBuf {
     match scope {
@@ -125,82 +109,10 @@ pub(crate) fn scope_root(rt: &Runtime, scope: &RootScope) -> PathBuf {
     }
 }
 
-/// A minimal [`registry::RegistryDocument`] so `install` can write
-/// `<scope>/.agents/skill-studio.json` through the core's lease-guarded,
-/// write-version-bumping writer without depending on the adapter's own
-/// `ForkRegistry` type - this op only ever adds or reads a handful of
-/// top-level keys (`copies`, `trusted_dotagents_sources`,
-/// `preferred_method`, `preferred_harnesses`), and must not disturb any
-/// other key a different build already wrote to the same file.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct RawRegistryDocument {
-    #[serde(default)]
-    write_version: u64,
-    #[serde(flatten)]
-    fields: serde_json::Map<String, serde_json::Value>,
-}
-
-impl registry::RegistryDocument for RawRegistryDocument {
-    fn write_version(&self) -> u64 {
-        self.write_version
-    }
-
-    fn set_write_version(&mut self, version: u64) {
-        self.write_version = version;
-    }
-}
-
-/// Reads `<scope_root>/.agents/skill-studio.json` as a JSON object, or an
-/// empty one when it is missing - the same "downgrade to nothing recorded"
-/// a missing registry gets elsewhere in this crate
-/// (`crate::ownership::read_home_registry`). A file that exists but is
-/// unreadable or not a JSON object is a different failure: the write-back
-/// this seeds would otherwise wipe `added_folders`, `forks`, and the trust
-/// list, so that case fails the install before any write instead (R7).
-pub(crate) fn read_registry_document(
-    fs: &dyn ScopeFs,
-    scope_root: &Path,
-) -> Result<serde_json::Map<String, serde_json::Value>, CoreError> {
-    let path = registry_path(scope_root);
-    let bytes = match fs.read_capped(&path, 8 * 1024 * 1024) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Map::new()),
-        Err(e) => return Err(CoreError::io(path, e)),
-    };
-    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(serde_json::Value::Object(map)) => Ok(map),
-        Ok(_) => {
-            Err(CoreError::new(ErrorCode::Io, "skill-studio.json is not a JSON object").at(&path))
-        }
-        Err(e) => {
-            Err(CoreError::new(ErrorCode::Io, format!("corrupt registry file: {e}")).at(&path))
-        }
-    }
-}
-
-/// Writes `document` back to `<scope_root>/.agents/skill-studio.json`,
-/// through [`registry::write_registry_document_locked`] under the caller's
-/// already-held exclusive lease - `write_version` is bumped there, not by
-/// this op, and every key besides the handful `install` itself touches
-/// round-trips untouched.
-pub(crate) fn write_registry_document(
-    guard: &ExclusiveGuard,
-    fs: &dyn ScopeFs,
-    scope_root: &Path,
-    document: serde_json::Map<String, serde_json::Value>,
-) -> Result<(), CoreError> {
-    let mut document = document;
-    let write_version = document
-        .shift_remove("write_version")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let mut wrapped = RawRegistryDocument {
-        write_version,
-        fields: document,
-    };
-    let path = registry_path(scope_root);
-    registry::write_registry_document_locked(guard, fs, scope_root, &path, &mut wrapped)
-}
+pub(crate) use crate::registry::{
+    read_skill_registry as read_registry_document,
+    write_skill_registry_locked as write_registry_document,
+};
 
 /// Normalizes a `trust_identity` for lookup/storage: trims whitespace, drops
 /// a leading `git:` protocol tag (a `Dotagents` git-URL source's
@@ -1219,8 +1131,7 @@ pub(crate) fn check_registry_drift(
             .and_then(|map| map.get(id))
             .unwrap_or(&serde_json::Value::Null);
         if live != expected {
-            return Err(CoreError::new(
-                ErrorCode::DriftConflict,
+            return Err(CoreError::restore_conflict(
                 format!(
                     "the {key} registry row {id} changed since this event; pass force to restore anyway"
                 ),
@@ -1270,8 +1181,7 @@ pub(crate) fn restore_registry(
                     .and_then(|rows| rows.get(id))
                     .unwrap_or(&serde_json::Value::Null);
                 if live != expected {
-                    return Err(CoreError::new(
-                        ErrorCode::DriftConflict,
+                    return Err(CoreError::restore_conflict(
                         "the registry row changed during restore; pass force to retry",
                     )
                     .at(registry_path(&root)));

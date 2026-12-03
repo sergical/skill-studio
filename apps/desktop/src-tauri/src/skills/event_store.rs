@@ -23,6 +23,8 @@
 // recreating bytes cannot recreate the matching ownership metadata.
 // ============================================================================
 
+use crate::timing_log::CommandError;
+use skill_studio_core::error::ErrorCode;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -69,6 +71,14 @@ pub struct EventStore {
     journal: skill_studio_core::journal::FsJournal,
     #[cfg(test)]
     pub(crate) observe_history: Option<HistoryObserver>,
+}
+
+fn drift_refusal(path: &Path) -> CommandError {
+    let message = format!(
+        "{} has changed since the event that would be undone; use force to restore anyway (the current content will be backed up first)",
+        path.display()
+    );
+    skill_studio_core::CoreError::restore_conflict(message).into()
 }
 
 impl EventStore {
@@ -317,6 +327,24 @@ impl EventStore {
         self.get_event(id)
     }
 
+    /// The receipt for an Undo that finished and is still in effect.
+    pub(crate) fn completed_restore(&self, target: &EventRow) -> Result<Option<String>, String> {
+        let Some(by) = target.reverted_by.as_deref() else {
+            return Ok(None);
+        };
+        let row = self.get_event(by)?;
+        Ok(row
+            .filter(|r| {
+                skill_studio_core::events::active_restore_target(
+                    &r.kind,
+                    &r.status,
+                    r.reverted_by.is_some(),
+                    &r.payload,
+                ) == Some(target.id.as_str())
+            })
+            .map(|r| r.id))
+    }
+
     fn get_event(&self, id: &str) -> Result<Option<EventRow>, String> {
         #[cfg(test)]
         if let Some(observe) = &self.observe_history {
@@ -487,6 +515,17 @@ impl EventStore {
         target_id: &str,
         force: bool,
     ) -> Result<String, String> {
+        self.restore_command(lease, home, target_id, force)
+            .map_err(String::from)
+    }
+
+    pub(crate) fn restore_command(
+        &self,
+        lease: &WriteLeaseGuard,
+        home: &Path,
+        target_id: &str,
+        force: bool,
+    ) -> Result<String, CommandError> {
         self.restore_with_skill_md_transaction_observer(lease, home, target_id, force, |_| {})
     }
 
@@ -497,23 +536,37 @@ impl EventStore {
         target_id: &str,
         force: bool,
         observe_transaction: impl FnOnce(Option<&SkillMdWriteTransaction<'_>>),
-    ) -> Result<String, String> {
-        let target = self
-            .get_event(target_id)?
-            .ok_or_else(|| format!("Event {target_id} not found"))?;
+    ) -> Result<String, CommandError> {
+        let target = self.get_event(target_id)?.ok_or_else(|| {
+            CommandError::with_code(ErrorCode::NotFound, format!("Event {target_id} not found"))
+        })?;
+        if let Some(id) = self.completed_restore(&target)? {
+            return Ok(id);
+        }
         if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
-            return Err(skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned());
+            return Err(CommandError::with_code(
+                ErrorCode::BackupExpired,
+                skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON,
+            ));
         }
         if target.reverted_by.is_some() {
-            return Err(format!("Event {target_id} was already restored"));
+            return Err(CommandError::with_code(
+                ErrorCode::AlreadyReverted,
+                format!("Event {target_id} was already restored"),
+            ));
         }
         if !target.restorable {
-            return Err(format!("Event {target_id} is not restorable"));
+            return Err(CommandError::with_code(
+                ErrorCode::Unsupported,
+                format!("Event {target_id} is not restorable"),
+            ));
         }
-        let inverse_value = target
-            .inverse
-            .clone()
-            .ok_or_else(|| format!("Event {target_id} has no inverse and cannot be restored"))?;
+        let inverse_value = target.inverse.clone().ok_or_else(|| {
+            CommandError::with_code(
+                ErrorCode::Unsupported,
+                format!("Event {target_id} has no inverse and cannot be restored"),
+            )
+        })?;
         let linked_parents = inverse_value
             .get(UNDO_LINKED_PARENTS)
             .cloned()
@@ -574,7 +627,7 @@ impl EventStore {
         files: &UndoFiles,
         backup: &UndoPath,
         source: Option<&BackupSource>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CommandError> {
         // `distribute_from_shared`'s inverse touches several paths (the
         // shared dir plus every copy it created), not the single destination
         // the generic flow below drift-checks and restores - see the module
@@ -605,10 +658,7 @@ impl EventStore {
         let current_fp = fingerprint_path(&dest);
         if let Some(expected) = inverse.post_fingerprint() {
             if current_fp != *expected && !force {
-                return Err(format!(
-                    "{} has changed since the event that would be undone; use force to restore anyway (the current content will be backed up first)",
-                    dest.display()
-                ));
+                return Err(drift_refusal(&dest));
             }
         }
 
@@ -655,7 +705,7 @@ impl EventStore {
             }
             Err(e) => {
                 self.fail_claimed_restore(&target.id, restore_id)?;
-                Err(e)
+                Err(e.into())
             }
         }
     }
@@ -847,15 +897,12 @@ impl EventStore {
         files: &UndoFiles,
         backup: &UndoPath,
         source: &BackupSource,
-    ) -> Result<(), String> {
+    ) -> Result<(), CommandError> {
         if !force {
             for (path, expected) in copies.iter().zip(copy_fingerprints) {
                 let current = fingerprint_path(path);
                 if current != *expected {
-                    return Err(format!(
-                        "{} has changed since the event that would be undone; use force to restore anyway (the current content will be backed up first)",
-                        path.display()
-                    ));
+                    return Err(drift_refusal(path));
                 }
             }
         }
@@ -924,7 +971,7 @@ impl EventStore {
             }
             Err(e) => {
                 self.fail_claimed_restore(&target.id, restore_id)?;
-                Err(e)
+                Err(e.into())
             }
         }
     }
@@ -1743,7 +1790,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_of_reverted_event_fails_and_restore_of_restore_round_trips() {
+    fn repeating_undo_returns_the_completed_receipt_and_redo_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store(tmp.path());
 
@@ -1780,8 +1827,10 @@ mod tests {
         let restore_id = store.restore(&lease, tmp.path(), &id, false).unwrap();
         assert_eq!(fingerprint_path(&path), fp_before);
 
-        let err = store.restore(&lease, tmp.path(), &id, false).unwrap_err();
-        assert!(err.contains("already restored"), "unexpected error: {err}");
+        assert_eq!(
+            store.restore(&lease, tmp.path(), &id, false).unwrap(),
+            restore_id
+        );
 
         // Restore-of-restore: brings the path back to "absent", the state
         // right before the first restore ran.
@@ -2004,11 +2053,18 @@ mod tests {
         let lease = WriteLease::with_lease_root(tmp.path().join("leases"))
             .try_acquire(tmp.path())
             .unwrap();
-        let err = store.restore(&lease, tmp.path(), &id, false).unwrap_err();
-        assert!(
-            err.contains(&file.display().to_string()),
-            "error should name the path: {err}"
-        );
+        let err = store
+            .restore_command(&lease, tmp.path(), &id, false)
+            .unwrap_err()
+            .into_ipc_rejection();
+        let rejection: serde_json::Value =
+            serde_json::from_str(&err).expect("structured IPC refusal");
+        assert_eq!(rejection["code"], "drift_conflict");
+        assert_eq!(rejection["force_restorable"], true);
+        assert!(rejection["message"]
+            .as_str()
+            .unwrap()
+            .contains(&file.display().to_string()));
         assert_eq!(fs::read(&file).unwrap(), b"drifted-by-user");
 
         let restore_id = store.restore(&lease, tmp.path(), &id, true).unwrap();

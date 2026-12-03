@@ -329,13 +329,18 @@ mod tests {
     #[test]
     fn written_names_skips_targets_whose_write_failed() {
         let targets = [target(ALPHA), target(BETA)];
+        let refusal =
+            CommandError::with_code(ErrorCode::Unsupported, "The second copy is read-only");
         let results = [
             BulkTargetResult { error: None },
             BulkTargetResult {
-                error: Some("refused".to_string()),
+                error: Some(refusal.into()),
             },
         ];
-
+        assert_eq!(
+            results[1].error.as_deref(),
+            Some("The second copy is read-only")
+        );
         assert_eq!(written_names(&targets, &results), vec!["alpha".to_string()]);
     }
 }

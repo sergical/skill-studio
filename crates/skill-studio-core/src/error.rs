@@ -10,7 +10,7 @@ use std::time::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scope::NormalizedScope;
+use crate::scope::ScopePathDisplay;
 
 /// Stable error code.
 ///
@@ -21,9 +21,13 @@ use crate::scope::NormalizedScope;
 pub enum ErrorCode {
     /// The request itself is malformed (missing field, bad id syntax).
     InvalidRequest,
+    /// The requested skill, deployment, pack or event does not exist.
+    NotFound,
+    /// The operation encountered inconsistent internal state.
+    Internal,
     /// The scope cannot be used (missing home, override outside fixture mode).
     InvalidScope,
-    /// A target id matched more than one deployment or none after re-validation.
+    /// A target id matched more than one deployment.
     AmbiguousTarget,
     /// The harness has no support for the requested mechanism.
     Unsupported,
@@ -55,7 +59,8 @@ impl ErrorCode {
     /// Returns the process exit status for this code.
     ///
     /// `2` is a caller problem, `3` is a conflict the caller can retry,
-    /// `4` is a partial result, `130` is a cancellation.
+    /// `4` is a partial result, `5` is an external tool failure, `70` is
+    /// an internal error, `74` is an I/O failure and `130` is a cancellation.
     pub const fn exit_status(self) -> i32 {
         match self {
             ErrorCode::InvalidRequest
@@ -63,8 +68,10 @@ impl ErrorCode {
             | ErrorCode::AmbiguousTarget
             | ErrorCode::Unsupported
             | ErrorCode::BackupExpired
-            | ErrorCode::ExecutionFailed
-            | ErrorCode::Io => 2,
+            | ErrorCode::NotFound => 2,
+            ErrorCode::ExecutionFailed => 5,
+            ErrorCode::Internal => 70,
+            ErrorCode::Io => 74,
             ErrorCode::ScopeBusy
             | ErrorCode::StaleProposal
             | ErrorCode::DriftConflict
@@ -80,6 +87,8 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             ErrorCode::InvalidRequest => "invalid_request",
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::Internal => "internal",
             ErrorCode::InvalidScope => "invalid_scope",
             ErrorCode::AmbiguousTarget => "ambiguous_target",
             ErrorCode::Unsupported => "unsupported",
@@ -103,7 +112,7 @@ impl ErrorCode {
 /// A [`LeaseProvider`](crate::ports::LeaseProvider) fills this in when it
 /// finds the lease already held; a caller decides whether to retry or
 /// surface the holder to a person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseBusy {
     /// Process id of the current holder.
     pub pid: u32,
@@ -119,6 +128,10 @@ pub struct LeaseBusy {
 #[derive(Debug, thiserror::Error)]
 #[error("{code:?}: {}", self.text())]
 pub struct CoreError {
+    /// Undoable Activity changes completed before this operation failed.
+    pub(crate) completed_event_ids: Box<[crate::identity::EventId]>,
+    /// The reported drift check allows a retry with force.
+    pub force_restorable: bool,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message.
@@ -129,7 +142,7 @@ pub struct CoreError {
     #[source]
     pub source: Option<std::io::Error>,
     /// Who holds the lease, set only on [`ErrorCode::ScopeBusy`].
-    pub busy: Option<LeaseBusy>,
+    pub busy: Option<Box<LeaseBusy>>,
     /// Third-party text behind the error, such as child process stderr.
     pub detail: Option<String>,
     /// A call that would work instead, when Skill Studio knows one. Only
@@ -180,7 +193,9 @@ impl CoreError {
             message: self.message.clone(),
             path: self.path.clone(),
             source: None,
-            busy: self.busy,
+            completed_event_ids: self.completed_event_ids.clone(),
+            force_restorable: self.force_restorable,
+            busy: self.busy.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
         }
@@ -194,9 +209,31 @@ impl CoreError {
             path: None,
             source: None,
             busy: None,
+            completed_event_ids: Box::default(),
+            force_restorable: false,
             detail: None,
             fix: None,
         }
+    }
+
+    /// Restoring this edit with force backs up the current state before replacing it.
+    pub fn restore_conflict(message: impl Into<String>) -> Self {
+        let mut error = Self::new(ErrorCode::DriftConflict, message);
+        error.force_restorable = true;
+        error
+    }
+
+    pub(crate) fn with_completed_events(mut self, ids: Vec<crate::identity::EventId>) -> Self {
+        self.completed_event_ids = ids.into_boxed_slice();
+        self
+    }
+
+    /// A requested Activity entry no longer exists in this scope.
+    pub fn missing_event(id: &str) -> Self {
+        Self::new(
+            ErrorCode::NotFound,
+            format!("No Activity event has id {id}"),
+        )
     }
 
     /// Attaches the call that would work instead.
@@ -216,7 +253,7 @@ impl CoreError {
     /// Attaches the lease holder for a [`ErrorCode::ScopeBusy`] error.
     #[must_use]
     pub fn with_busy(mut self, busy: LeaseBusy) -> Self {
-        self.busy = Some(busy);
+        self.busy = Some(Box::new(busy));
         self
     }
 
@@ -241,6 +278,8 @@ impl CoreError {
             path: Some(path),
             source: Some(source),
             busy: None,
+            completed_event_ids: Box::default(),
+            force_restorable: false,
             detail: None,
             fix: None,
         }
@@ -248,11 +287,12 @@ impl CoreError {
 
     /// Builds the wire form. Absolute paths under the scope home become
     /// `~/...`; paths outside the home stay absolute.
-    pub fn sanitized(&self, scope: &NormalizedScope) -> ErrorEntry {
+    pub fn sanitized(&self, scope: &impl ScopePathDisplay) -> ErrorEntry {
         ErrorEntry {
             code: self.code,
             message: self.message.clone(),
-            path: self.path.as_ref().map(|p| scope.display_path(p)),
+            path: self.path.as_deref().map(|path| scope.display_path(path)),
+            busy: self.busy.as_deref().copied(),
             detail: self.detail.clone(),
         }
     }
@@ -268,6 +308,9 @@ fn error_text(message: &str, detail: Option<&str>) -> String {
 /// Wire form of a [`CoreError`], as carried by the result envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorEntry {
+    /// Current lease holder, when known. Its age is a duration in seconds and nanoseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<LeaseBusy>,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message. It can quote names and paths from disk.
@@ -284,7 +327,19 @@ pub struct ErrorEntry {
 
 impl std::fmt::Display for ErrorEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&error_text(&self.message, self.detail.as_deref()))
+        f.write_str(&error_text(&self.message, self.detail.as_deref()))?;
+        if let Some(path) = &self.path {
+            write!(f, " ({path})")?;
+        }
+        if let Some(holder) = self.busy {
+            write!(
+                f,
+                " (PID {}, held for {}s)",
+                holder.pid,
+                holder.age.as_secs()
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -296,6 +351,9 @@ mod tests {
     fn exit_statuses_match_the_table() {
         assert_eq!(ErrorCode::InvalidRequest.exit_status(), 2);
         assert_eq!(ErrorCode::ScopeBusy.exit_status(), 3);
+        assert_eq!(ErrorCode::ExecutionFailed.exit_status(), 5);
+        assert_eq!(ErrorCode::Internal.exit_status(), 70);
+        assert_eq!(ErrorCode::Io.exit_status(), 74);
         assert_eq!(ErrorCode::Incomplete.exit_status(), 4);
         assert_eq!(ErrorCode::Cancelled.exit_status(), 130);
     }
@@ -308,6 +366,8 @@ mod tests {
     fn as_str_equals_the_serde_json_string_for_every_variant() {
         let all = [
             ErrorCode::InvalidRequest,
+            ErrorCode::NotFound,
+            ErrorCode::Internal,
             ErrorCode::InvalidScope,
             ErrorCode::AmbiguousTarget,
             ErrorCode::Unsupported,
@@ -326,6 +386,8 @@ mod tests {
         for code in all {
             let exhaustive_name = match code {
                 ErrorCode::InvalidRequest => "invalid_request",
+                ErrorCode::NotFound => "not_found",
+                ErrorCode::Internal => "internal",
                 ErrorCode::InvalidScope => "invalid_scope",
                 ErrorCode::AmbiguousTarget => "ambiguous_target",
                 ErrorCode::Unsupported => "unsupported",

@@ -269,6 +269,28 @@ fn diagnose_with_warnings_exits_1() {
 }
 
 #[test]
+fn diagnose_reports_a_cosmetic_header_note_and_exits_0() {
+    let home = materialized_fixture("malformed_frontmatter");
+    let result = run(&[
+        "diagnose",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--skill",
+        "UpperCase",
+        "--json",
+    ]);
+    std::fs::remove_dir_all(home).unwrap();
+
+    assert_eq!(result.status, 0);
+    let issues = result.json["data"]["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|issue| {
+        issue["skill"] == "UpperCase"
+            && issue["kind"] == "spec_violation"
+            && issue["severity"] == "off"
+    }));
+}
+
+#[test]
 fn a_zero_scan_budget_forces_a_partial_scan_that_exits_4() {
     let home = materialized_fixture("basic");
     let run = run(&[
@@ -293,6 +315,7 @@ fn a_nonexistent_fixture_exits_2() {
         "--json",
     ]);
     assert_eq!(run.status, 2);
+    assert_eq!(run.json["errors"][0]["path"], "~/");
     assert_eq!(run.json["status"], "error");
     assert_eq!(run.json["data"], serde_json::Value::Null);
 }
@@ -321,7 +344,14 @@ fn a_lease_held_by_another_process_exits_3() {
     ]);
     assert_eq!(run.status, 3);
     assert_eq!(run.json["status"], "error");
-    assert_eq!(run.json["errors"][0]["code"], "scope_busy");
+    let error = &run.json["errors"][0];
+    assert_eq!(error["code"], "scope_busy");
+    assert_eq!(error["busy"]["pid"], std::process::id());
+    let age: Duration = serde_json::from_value(error["busy"]["age"].clone()).unwrap();
+    assert!(
+        age >= Duration::from_millis(50),
+        "holder age at the 100 ms timeout: {age:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -653,6 +683,10 @@ fn skill_studio_undo_reverses_an_apply_repair_or_names_the_change_it_left() {
     let home = undoable_live_home();
     let zeta_skill_md = home.join(".claude/skills/zeta-bad/SKILL.md");
     let original_zeta_content = std::fs::read(&zeta_skill_md).unwrap();
+
+    let empty = run(&["undo", "--home", home.to_str().unwrap(), "--json", "--time"]);
+    assert_eq!(empty.json["errors"][0]["code"], "not_found");
+    assert_eq!(empty.json["timings"]["op"], "restore_event");
 
     apply_zeta_repair(&home);
     assert_ne!(
@@ -1398,7 +1432,7 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
     } else {
         xdg.clone()
     };
-    let original = skill_studio_host::desktop_app_data_path(&platform).join("events.sqlite3");
+    let original = platform.join("com.skillstudio.app/events.sqlite3");
     std::fs::create_dir_all(original.parent().unwrap()).unwrap();
     let legacy = rusqlite::Connection::open(&original).unwrap();
     legacy
@@ -1418,17 +1452,24 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
         ("XDG_DATA_HOME", xdg.to_str().unwrap()),
         ("SKILL_STUDIO_TELEMETRY", "off"),
     ];
-    let list = || {
-        let result = run_with_env(&["events", "--json"], &environment);
+    let list = |page: &[&str]| {
+        let args = [&["events", "--json"][..], page].concat();
+        let result = run_with_env(&args, &environment);
         assert_eq!(result.status, 0, "{:?}", result.json);
         result.json["data"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|row| row["id"].as_str().unwrap().to_string())
+            .map(|row| {
+                format!(
+                    "{}/{}",
+                    row["id"].as_str().unwrap(),
+                    row["skill"].as_str().unwrap()
+                )
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(list(), ["legacy", "common"]);
+    assert_eq!(list(&[]), ["legacy/old", "common/existing"]);
     let shared = xdg.join("skill-studio/history/events.sqlite3");
     assert!(!shared.exists());
     std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
@@ -1440,11 +1481,24 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
             [],
         )
         .unwrap();
+    recent
+        .execute(
+            "UPDATE events SET skill='shared-copy' WHERE id='common'",
+            [],
+        )
+        .unwrap();
     drop(recent);
     let shared_before = std::fs::read(&shared).unwrap();
-    assert_eq!(list(), ["recent", "legacy", "common"]);
+    assert_eq!(
+        list(&[]),
+        ["recent/old", "legacy/old", "common/shared-copy"]
+    );
     assert_eq!(std::fs::read(&original).unwrap(), before);
+    assert_eq!(list(&["--after", "recent", "--limit", "1"]), ["legacy/old"]);
+    assert_eq!(list(&["--after", "legacy"]), ["common/shared-copy"]);
     assert_eq!(std::fs::read(&shared).unwrap(), shared_before);
+    std::fs::write(&original, b"unreadable old database").unwrap();
+    assert_eq!(list(&[]), ["recent/old", "common/shared-copy"]);
 }
 
 #[test]

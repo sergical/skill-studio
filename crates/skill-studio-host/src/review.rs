@@ -14,9 +14,8 @@ pub fn review_due_report(
     let cache = seed.map(crate::cli_usage_cache_path);
     let mut usage =
         crate::SkillUsage::load_read_only(cache.as_deref().filter(|path| path.exists()).or(seed));
-    usage.set_codex_home(rt.scope.codex_home.clone());
-    let report = usage.report_named(
-        &rt.scope.home.canonical,
+    let report = usage.history_for_scope(
+        &rt.scope,
         &inventory,
         crate::DEFAULT_USAGE_DAYS,
         rt.ports.clock.now(),
@@ -42,7 +41,7 @@ pub fn review_due_report(
                 }
             })
             .collect(),
-        partial: report.partial,
+        partial: !report.observations.is_empty(),
         observations: report
             .observations
             .into_iter()

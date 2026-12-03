@@ -237,16 +237,12 @@ pub(crate) fn install_via_cli_batch(
     if output.status != Some(0) && no_access.iter().any(|code| output.stdout.contains(code)) {
         let repo = source.split_once('#').map_or(source, |(repo, _)| repo);
         return Err(CoreError::new(
-            ErrorCode::Io,
+            ErrorCode::ExecutionFailed,
             crate::install_tools::no_access(repo),
         ));
     }
-    if output.status != Some(0) {
-        return Err(CoreError::new(
-            ErrorCode::Io,
-            format!("npx exited with {:?}", output.status),
-        )
-        .with_detail(output.stderr));
+    if output.timed_out || output.status != Some(0) {
+        return Err(crate::ops_update::cli_failure("npx", &output));
     }
     Ok(targets
         .iter()

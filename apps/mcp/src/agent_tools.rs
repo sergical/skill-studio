@@ -52,7 +52,8 @@ fn run_agent_read<T: AnswerPayload>(
     read: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
-    let answer = match build_runtime(operation, with_history, None) {
+    let (runtime_scope, lease_root) = scope::resolve();
+    let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
         Ok(rt) => {
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0.clone(),
@@ -63,7 +64,13 @@ fn run_agent_read<T: AnswerPayload>(
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {
-            let (runtime_scope, _) = scope::resolve();
+            skill_studio_host::telemetry::record_early_refusal(
+                skill_studio_host::telemetry::Surface::Mcp,
+                operation,
+                &correlation_id,
+                error.code,
+            );
+            let error = fold_error_path(error, &runtime_scope);
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0,
                 scope: AnswerScope {
@@ -73,7 +80,7 @@ fn run_agent_read<T: AnswerPayload>(
                 },
             };
             skill_studio_core::agent::AgentAnswer {
-                structured: agent_error_payload(&error, detail),
+                structured: agent_error_payload(&error, detail, &meta.correlation_id),
                 meta: meta.to_json(),
                 is_error: true,
             }

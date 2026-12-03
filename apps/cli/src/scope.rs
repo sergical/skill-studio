@@ -57,7 +57,7 @@ impl ScopeArgs {
             .map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
     }
 
-    /// Platform data is only part of the default live home.
+    /// Platform-owned desktop files only belong to the default live home.
     pub fn platform_data_root(&self) -> Option<PathBuf> {
         if self.fixture.is_some() || self.home.is_some() {
             return None;
