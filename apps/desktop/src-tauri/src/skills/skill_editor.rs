@@ -358,7 +358,7 @@ pub fn write_terminal_launch_script(path: &Path, command: &str) -> Result<PathBu
     let (folder, target) = terminal_launch_target(path);
     write_launch_script(
         "skill-studio-edit",
-        terminal_launch_script(&folder, &target, command),
+        &terminal_launch_script(&folder, &target, command),
     )
 }
 
@@ -392,14 +392,14 @@ fn terminal_launch_script_multi(paths: &[PathBuf], command: &str) -> String {
 fn write_terminal_launch_script_multi(paths: &[PathBuf], command: &str) -> Result<PathBuf, String> {
     write_launch_script(
         "skill-studio-edit-multi",
-        terminal_launch_script_multi(paths, command),
+        &terminal_launch_script_multi(paths, command),
     )
 }
 
 /// Writes `script` to a uniquely named, owner-only executable file in the
 /// temp dir under `prefix`, shared by the single-path and side-by-side
 /// launch scripts.
-fn write_launch_script(prefix: &str, script: String) -> Result<PathBuf, String> {
+fn write_launch_script(prefix: &str, script: &str) -> Result<PathBuf, String> {
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
