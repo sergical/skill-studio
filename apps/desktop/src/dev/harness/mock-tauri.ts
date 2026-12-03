@@ -301,6 +301,8 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  let automaticUpdates = true;
+  let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
   const pausedForTrust = new Map<string, { request: AddRequestLike; batch: boolean }>();
   // Mirrors `trusted_dotagents_sources`: every repository a fixture skill came from was trusted
@@ -1071,8 +1073,10 @@ export function installMockTauri(
             notes: "### Added\n\n- The dev harness mock for `app_version`.",
           };
         case "check_for_update":
-        case "get_update_status":
+          updateChecked = true;
           return { status: "up-to-date" };
+        case "get_update_status":
+          return { status: updateChecked ? "up-to-date" : "not-checked" };
         case "install_update":
           return undefined;
         case "get_editor_choices":
@@ -1083,6 +1087,11 @@ export function installMockTauri(
             .nullable()
             .parse(payload.appName ?? null);
           return undefined;
+        case "set_automatic_updates":
+          automaticUpdates = z.boolean().parse(payload.enabled);
+          return { enabled: automaticUpdates, environmentDisabled: false };
+        case "get_automatic_updates":
+          return { enabled: automaticUpdates, environmentDisabled: false };
         case "get_telemetry_enabled":
           return telemetryEnabled;
         case "set_telemetry_enabled":

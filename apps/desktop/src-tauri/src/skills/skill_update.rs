@@ -39,6 +39,8 @@ pub const UPDATE_STATUS_EVENT: &str = "skills://update-status";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum UpdateStatus {
+    NotChecked,
+    Available { version: String },
     UpToDate,
     Checking,
     Downloading { version: String },
@@ -131,7 +133,7 @@ impl<U: UpdaterPort> UpdateEngine<U> {
     pub fn new(updater: U) -> Self {
         Self {
             updater,
-            status: Mutex::new(UpdateStatus::UpToDate),
+            status: Mutex::new(UpdateStatus::NotChecked),
             ready: Mutex::new(None),
             checking: Mutex::new(false),
         }
@@ -183,22 +185,47 @@ impl<U: UpdaterPort> UpdateEngine<U> {
     /// four-hour loop, and a manual click can all fire close together) does
     /// nothing rather than racing a second check or download; a manual
     /// caller reads the in-progress status via `status()` instead.
-    pub async fn run_check(&self, trigger: CheckTrigger, mut on_change: impl FnMut(&UpdateStatus)) {
-        if matches!(
-            *self.status.lock().unwrap_or_else(PoisonError::into_inner),
-            UpdateStatus::ReadyToInstall { .. }
-        ) {
-            return;
+    pub async fn run_check(&self, trigger: CheckTrigger, on_change: impl FnMut(&UpdateStatus)) {
+        self.run_enabled_check(trigger, || std::future::ready(Ok(true)), on_change)
+            .await;
+    }
+
+    async fn run_enabled_check<F: Future<Output = Result<bool, String>>>(
+        &self,
+        trigger: CheckTrigger,
+        is_enabled: impl Fn() -> F,
+        mut on_change: impl FnMut(&UpdateStatus),
+    ) -> bool {
+        let enabled = is_enabled().await;
+        if matches!(enabled, Ok(false)) {
+            return false;
+        }
+        if matches!(self.status(), UpdateStatus::ReadyToInstall { .. }) {
+            return false;
         }
         let Some(_guard) = self.begin_checking() else {
-            return;
+            return false;
         };
-
+        if let Err(message) = enabled {
+            self.set_status(&UpdateStatus::CheckFailed { message }, &mut on_change);
+            return true;
+        }
         self.set_status(&UpdateStatus::Checking, &mut on_change);
         match self.updater.check().await {
             Ok(None) => self.set_status(&UpdateStatus::UpToDate, &mut on_change),
             Ok(Some(pending)) => {
                 let version = pending.version();
+                match is_enabled().await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.set_status(&UpdateStatus::Available { version }, &mut on_change);
+                        return true;
+                    }
+                    Err(message) => {
+                        self.set_status(&UpdateStatus::CheckFailed { message }, &mut on_change);
+                        return true;
+                    }
+                }
                 self.set_status(
                     &UpdateStatus::Downloading {
                         version: version.clone(),
@@ -233,6 +260,7 @@ impl<U: UpdaterPort> UpdateEngine<U> {
                 }
             },
         }
+        true
     }
 
     /// Installs the update `run_check` already downloaded. Refused - naming
@@ -383,22 +411,99 @@ impl UpdaterPort for TauriUpdaterPort {
 /// shares between the background loop and both commands below.
 pub struct UpdateEngineState(pub Arc<UpdateEngine<TauriUpdaterPort>>);
 
+/// Effective setting. When the environment disables checks, Settings shows why its switch is locked.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticUpdates {
+    enabled: bool,
+    environment_disabled: bool,
+}
+
+fn automatic_updates_at(
+    home: &std::path::Path,
+    override_value: Option<&str>,
+) -> Result<AutomaticUpdates, String> {
+    let environment_disabled = override_value == Some("0");
+    let enabled = !environment_disabled
+        && !super::skill_fork_registry::read_fork_registry(home)?.automatic_app_updates_disabled;
+    Ok(AutomaticUpdates {
+        enabled,
+        environment_disabled,
+    })
+}
+
+fn automatic_updates() -> Result<AutomaticUpdates, String> {
+    let home = dirs::home_dir().ok_or("Could not find home directory")?;
+    automatic_updates_at(
+        &home,
+        std::env::var("SKILL_STUDIO_AUTO_UPDATE").ok().as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn get_automatic_updates(
+    app: AppHandle,
+    trace: crate::timing_log::IpcTrace,
+) -> Result<AutomaticUpdates, String> {
+    crate::timing_log::time_command_blocking(
+        &app,
+        trace,
+        "get_automatic_updates",
+        automatic_updates,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn set_automatic_updates(
+    app: AppHandle,
+    trace: crate::timing_log::IpcTrace,
+    enabled: bool,
+) -> Result<AutomaticUpdates, String> {
+    crate::timing_log::time_command_blocking(&app, trace, "set_automatic_updates", move || {
+        let home = dirs::home_dir().ok_or("Could not find home directory")?;
+        super::skill_fork_registry::update_fork_registry(&home, |registry| {
+            registry.automatic_app_updates_disabled = !enabled;
+        })?;
+        let environment_disabled = std::env::var("SKILL_STUDIO_AUTO_UPDATE").as_deref() == Ok("0");
+        Ok(AutomaticUpdates {
+            enabled: enabled && !environment_disabled,
+            environment_disabled,
+        })
+    })
+    .await
+}
+
 async fn run_check_and_emit(
     app: &AppHandle,
     engine: &UpdateEngine<TauriUpdaterPort>,
     trigger: CheckTrigger,
 ) -> UpdateStatus {
     let app_for_emit = app.clone();
-    engine
-        .run_check(trigger, move |status| {
-            // Best-effort, matching every other `emit` in this crate - a
-            // frontend that hasn't subscribed yet (or has none open) is not
-            // a failure the check itself should report.
-            let _ = app_for_emit.emit(UPDATE_STATUS_EVENT, status.clone());
-        })
-        .await;
+    let emit = move |status: &UpdateStatus| {
+        // Best-effort, matching every other `emit` in this crate - a
+        // frontend that hasn't subscribed yet (or has none open) is not
+        // a failure the check itself should report.
+        let _ = app_for_emit.emit(UPDATE_STATUS_EVENT, status.clone());
+    };
+    match trigger {
+        CheckTrigger::Manual => engine.run_check(trigger, emit).await,
+        CheckTrigger::Background => {
+            let enabled = || async {
+                tauri::async_runtime::spawn_blocking(automatic_updates)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map(|setting| setting.enabled)
+            };
+            if !engine.run_enabled_check(trigger, enabled, emit).await {
+                return engine.status();
+            }
+        }
+    }
     let status = engine.status();
     let outcome = match &status {
+        UpdateStatus::NotChecked => "not_checked",
+        UpdateStatus::Available { .. } => "available",
         UpdateStatus::UpToDate => "up_to_date",
         UpdateStatus::Checking => "checking",
         UpdateStatus::Downloading { .. } => "downloading",
@@ -986,6 +1091,84 @@ mod tests {
             UpdateStatus::CheckFailed { message } => assert!(message.contains("offline")),
             other => panic!("expected CheckFailed status, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn paused_automatic_updates_leave_manual_downloads_available() {
+        use super::super::skill_fork_registry::update_fork_registry_with_lease_root;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let lease = home.join("leases");
+        let download_called = Arc::new(AtomicBool::new(false));
+        struct PauseDuringCheck {
+            port: FakeUpdaterPort,
+            enabled: Arc<AtomicBool>,
+        }
+        impl UpdaterPort for PauseDuringCheck {
+            fn check(&self) -> BoxFuture<'_, Result<Option<Box<dyn PendingUpdate>>, String>> {
+                self.enabled.store(false, Ordering::SeqCst);
+                self.port.check()
+            }
+        }
+        let enabled = Arc::new(AtomicBool::new(true));
+        let port = FakeUpdaterPort {
+            version: "5.0.0".into(),
+            has_update: true,
+            check_fails: false,
+            download_fails: false,
+            install_fails: false,
+            install_calls: Arc::new(AtomicU32::new(0)),
+            download_called: download_called.clone(),
+        };
+        let engine = UpdateEngine::new(PauseDuringCheck {
+            port,
+            enabled: enabled.clone(),
+        });
+        assert!(automatic_updates_at(&home, None).unwrap().enabled);
+        let by_environment = automatic_updates_at(&home, Some("0")).unwrap();
+        assert!(by_environment.environment_disabled);
+        assert!(
+            !engine
+                .run_enabled_check(
+                    CheckTrigger::Background,
+                    || std::future::ready(Ok(by_environment.enabled)),
+                    |_| panic!("started an update")
+                )
+                .await
+        );
+        update_fork_registry_with_lease_root(&home, &lease, |registry| {
+            registry.automatic_app_updates_disabled = true;
+        })
+        .unwrap();
+        let saved = automatic_updates_at(&home, None).unwrap();
+        assert!(!saved.environment_disabled);
+        assert!(
+            !engine
+                .run_enabled_check(
+                    CheckTrigger::Background,
+                    || std::future::ready(Ok(saved.enabled)),
+                    |_| panic!("started an update")
+                )
+                .await
+        );
+        assert!(!download_called.load(Ordering::SeqCst));
+        assert_eq!(engine.status(), UpdateStatus::NotChecked);
+        engine
+            .run_enabled_check(
+                CheckTrigger::Background,
+                || std::future::ready(Ok(enabled.load(Ordering::SeqCst))),
+                |_| {},
+            )
+            .await;
+        assert_eq!(
+            engine.status(),
+            UpdateStatus::Available {
+                version: "5.0.0".into()
+            }
+        );
+        assert!(!download_called.load(Ordering::SeqCst));
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+        assert!(download_called.load(Ordering::SeqCst));
     }
 
     /// Flow: a background check that reaches the endpoint and finds nothing
