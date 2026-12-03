@@ -233,12 +233,8 @@ pub async fn list_skill_events(
 /// desktop's own `EventStore::restore` can apply: their
 /// `InverseOp::RecreateSymlink`/`RemoveSymlink`/`MoveBack` uses the field
 /// name `"link"`, which the core's restore does not recognize, and `make_independent_copy` has its own
-/// bespoke restore path below. No core code writes any of these kinds, so
-/// there's no ambiguity to resolve by filesystem probe the way
-/// `repair_skill_frontmatter` needs - `distribute_from_shared` and
-/// `move_aside_disable`/`move_aside_restore` are here for legacy rows only
-/// (the desktop no longer writes them), but old rows still show Undo and
-/// `event_store.rs` (~:804) still reverses them.
+/// bespoke restore path below. Old distribution and move-aside rows still
+/// need this decoder. Core writes new move-aside restore events without an inverse.
 ///
 /// Kinds that *do* carry a `backup_dir` (e.g. `repair_skill_frontmatter`,
 /// which both the desktop's `apply_skill_frontmatter_repair` and the core's
