@@ -1350,7 +1350,10 @@ fn undo_restores_a_link_in_a_project_reached_through_a_symlink() {
     let alias = home.path().join("alias");
     std::os::unix::fs::symlink(project, &alias).unwrap();
     let mut registry = ForkRegistry::default();
-    registry.projects.track([alias.clone()]);
+    registry
+        .projects
+        .get_or_insert_default()
+        .track([alias.clone()]);
     write_fork_registry_with_lease_root(
         home.path(),
         &mut registry,
