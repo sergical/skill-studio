@@ -336,8 +336,13 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     let agents = home.join(".agents");
     let source = "fixture/pack";
     let original = Fixture::md("editable", "Upstream body");
-    let edits = Fixture::md("editable", "My edits");
-    for dir in [&package, &bin, &agents.join("skills/editable")] {
+    let retry_add = flow == "Repeat Add after Fork";
+    let edits = if retry_add {
+        original.clone()
+    } else {
+        Fixture::md("editable", "My edits")
+    };
+    for dir in [&package, &bin, &agents] {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(package.join("SKILL.md"), &original).unwrap();
@@ -374,11 +379,14 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     };
     let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
-    std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
-    std::fs::write(agents.join("agents.lock"), &lock).unwrap();
+    if !retry_add {
+        std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
+        std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
+        std::fs::write(agents.join("agents.lock"), &lock).unwrap();
+        std::fs::write(f.path("editable"), &edits).unwrap();
+    }
     std::fs::write(home.join("saved-lock"), &lock).unwrap();
     std::fs::write(home.join("saved-manifest"), &manifest).unwrap();
-    std::fs::write(f.path("editable"), &edits).unwrap();
     let git_config = home.join(".gitconfig");
     std::fs::write(
         &git_config,
@@ -412,6 +420,20 @@ esac
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let add = || {
+        f.raw_with_env(
+        &["add", source, "--method", "dotagents", "--name", "editable", "--trust"],
+        "add", "install",
+        &json!({"skill":"editable","method":"dotagents","source":source,"scope":{"scope":"global"},"trust_confirmed":true}),
+        &env,
+    )
+    };
+    if retry_add {
+        let added = add();
+        assert_eq!(added["data"]["kind"], "installed", "{added}");
+        let retry = add();
+        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+    }
     let fork = f.raw_with_env(
         &["fork", "editable"],
         "fork",
@@ -424,6 +446,26 @@ esac
     assert!(!std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()
         .contains("skills.editable"));
+    if retry_add {
+        let refused = add();
+        assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            original
+        );
+        let id = fork["event_id"].as_str().unwrap();
+        let restored = f.raw_with_env(
+            &["restore", "--event-id", id],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":id}),
+            &env,
+        );
+        assert_eq!(restored["status"], "ok", "{restored}");
+        let retry = add();
+        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+        return;
+    }
     std::fs::write(upstream.join("README.md"), "New pack documentation").unwrap();
     for args in [
         &["add", "README.md"][..],
@@ -616,6 +658,11 @@ esac
     assert!(std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()
         .contains("skills.editable"));
+}
+
+#[test]
+fn retrying_managed_add_preserves_a_fork_and_recognizes_its_restored_owner() {
+    fork_and_restore(&Fixture::new(Surface::Cli), "Repeat Add after Fork");
 }
 
 fn share_installed_pack(f: &Fixture) {
