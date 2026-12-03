@@ -196,14 +196,11 @@ pub fn find_skill<'a>(
     if inputs.inventory.lock_only.iter().any(|e| e.name.0 == input) {
         return Ok(None);
     }
-    Err(CoreError::new(
-        ErrorCode::InvalidRequest,
-        format!("No skill named {input}."),
+    Err(
+        CoreError::new(ErrorCode::NotFound, format!("No skill named {input}.")).with_fix(
+            FixCall::new("skills", serde_json::json!({ "query": input })),
+        ),
     )
-    .with_fix(FixCall::new(
-        "skills",
-        serde_json::json!({ "query": input }),
-    )))
 }
 
 /// History and saved review date for this skill.

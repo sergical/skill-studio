@@ -5546,13 +5546,23 @@
             "type": "string"
           },
           {
+            "const": "not_found",
+            "description": "The requested skill, deployment, pack or event does not exist.",
+            "type": "string"
+          },
+          {
+            "const": "internal",
+            "description": "The operation encountered inconsistent internal state.",
+            "type": "string"
+          },
+          {
             "const": "invalid_scope",
             "description": "The scope cannot be used (missing home, override outside fixture mode).",
             "type": "string"
           },
           {
             "const": "ambiguous_target",
-            "description": "A target id matched more than one deployment or none after re-validation.",
+            "description": "A target id matched more than one deployment.",
             "type": "string"
           },
           {

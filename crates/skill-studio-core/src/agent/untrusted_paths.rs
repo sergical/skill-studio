@@ -178,7 +178,7 @@ mod tests {
             paths(&["skills[].name", "by_agent.*.path"])
         );
 
-        let error = json!({"error": {"code": "invalid_request", "message": "No skill named pdff.",
+        let error = json!({"error": {"code": "not_found", "message": "No skill named pdff.",
             "fix": {"tool": "skills", "args": {"query": "pdff"}}}});
         assert_eq!(
             untrusted_paths_with_values(&error, &schema_paths),

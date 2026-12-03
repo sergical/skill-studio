@@ -63,7 +63,7 @@ pub fn review(
         let inventory = crate::ops::scan_for_usage(rt, ctx)?;
         if !clears_saved && !inventory.skills.iter().any(|s| s.name.0 == req.skill) {
             return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::NotFound,
                 format!("skill '{}' does not exist", req.skill),
             ));
         }

@@ -887,8 +887,11 @@ impl HistoryStore for SqliteHistoryStore {
             .map_err(sql_err)?;
         let Some(current) = current else {
             return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("no event {} to finish", id.0),
+                ErrorCode::Internal,
+                format!(
+                    "Activity event {} disappeared before it could be finished",
+                    id.0
+                ),
             ));
         };
         let current = EventStatus::parse(&current).ok_or_else(|| {

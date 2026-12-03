@@ -94,7 +94,7 @@ Error (`isError: true`):
 {
   "untrusted": ["error.message"],
   "error": {
-    "code": "invalid_request",
+    "code": "not_found",
     "message": "No skill named pdff.",
     "fix": { "tool": "skills", "args": { "query": "pdf" } }
   }
@@ -117,7 +117,7 @@ A row that alone is over the limit is shortened to its name and status, with
 
 - A `ref` is the first 8 hex characters of the SHA-256 of a copy's full id.
   Inputs accept a ref or a full id. A ref that matches no copy is
-  `invalid_request`; one that matches several is `ambiguous_target`, with the matching full ids in
+  `not_found`; one that matches several is `ambiguous_target`, with the matching full ids in
   `fix.matches`. Use `fix.tool` and `fix.args` for the suggested read.
 - `where` is a place, then optionally `/` and an agent for that agent's own
   folder there: `global` (the shared `~/.agents/skills`), `global/codex`

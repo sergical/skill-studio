@@ -402,7 +402,7 @@ fn plan_from_inventory(
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
             CoreError::new(
-                ErrorCode::AmbiguousTarget,
+                ErrorCode::NotFound,
                 format!("no copy matches {}", req.deployment_id.as_str()),
             )
         })?;
