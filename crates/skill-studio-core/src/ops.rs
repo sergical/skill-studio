@@ -6447,7 +6447,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
@@ -6472,7 +6472,18 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req))
+    park_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn park_with_request<R: std::borrow::Borrow<ParkRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<ParkOutcome, CoreError> {
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, request()?.borrow())
+    })
 }
 
 /// Resolve and validate every name before parking any copy. Runtime failures
@@ -7063,7 +7074,18 @@ pub fn unpark(
     ctx: &OpContext,
     req: &UnparkRequest,
 ) -> Result<UnparkOutcome, CoreError> {
-    rt.run(Operation::Unpark, ctx, || unpark_body(rt, ctx, req))
+    unpark_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<UnparkOutcome, CoreError> {
+    rt.run(Operation::Unpark, ctx, || {
+        unpark_body(rt, ctx, request()?.borrow())
+    })
 }
 
 fn unpark_destination(

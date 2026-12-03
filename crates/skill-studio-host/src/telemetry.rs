@@ -805,6 +805,52 @@ pub fn port(surface: Surface, app_version: &str) -> Arc<dyn Telemetry> {
     }
 }
 
+/// A call rejected by an adapter has no core operation timing. Record only
+/// its public code and the generated ID the caller can copy from the answer.
+pub fn record_early_refusal(
+    surface: Surface,
+    operation: Operation,
+    correlation_id: &skill_studio_core::identity::CorrelationId,
+    code: skill_studio_core::ErrorCode,
+) {
+    if Hub::current().client().is_none() {
+        return;
+    }
+    port(surface, env!("CARGO_PKG_VERSION")).record(OpRecord {
+        operation,
+        correlation_id: correlation_id.clone(),
+        outcome: OpOutcome::Err {
+            code,
+            io_cause: None,
+        },
+        timing: skill_studio_core::timing::OpTiming {
+            op: operation_name(operation),
+            elapsed_ms: 0,
+            steps: Vec::new(),
+        },
+        nested: Vec::new(),
+        scanned_skill_counts: Vec::new(),
+    });
+}
+
+/// The core already reported every operation with a timing, including
+/// errors. Refusals before entering it have no timing and no operation trace.
+pub fn record_unstarted_error<T>(
+    surface: Surface,
+    answer: &skill_studio_core::ops::ResultEnvelope<T>,
+) {
+    if answer.status == skill_studio_core::ops::OpStatus::Error && answer.timings.is_none() {
+        if let Some(error) = answer.errors.first() {
+            record_early_refusal(
+                surface,
+                answer.operation,
+                &answer.correlation_id,
+                error.code,
+            );
+        }
+    }
+}
+
 /// One transaction per desktop Tauri command or background refresh step,
 /// plus one issue event for a reportable failure within the trace sample.
 pub fn record_command(

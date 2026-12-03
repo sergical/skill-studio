@@ -348,6 +348,10 @@ pub fn run_op_envelope_in_project<
             ResultEnvelope::from_scope_error(operation, &runtime_scope, correlation_id, &err)
         }
     };
+    skill_studio_host::telemetry::record_unstarted_error(
+        skill_studio_host::telemetry::Surface::Mcp,
+        &envelope,
+    );
     McpEnvelope {
         untrusted_paths: untrusted_paths::<T>(),
         envelope,
