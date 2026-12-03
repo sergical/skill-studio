@@ -192,7 +192,8 @@ RecoveryReleasesClaim ==
     /\ UNCHANGED <<row, files, shape, plan, job, cur, force, asked, crashes, recovered>>
 
 \* events.rs `recover_interrupted`, second loop: one `finish(Interrupted)`
-\* per pending row.
+\* per pending Undo attempt. In-place frontmatter repairs can finish from their
+\* recorded result; they are forward changes, outside the modeled Undo attempts.
 RecoveryMarksRowInterrupted ==
     /\ pc = "rec_flip"
     /\ \E r \in Attempts :

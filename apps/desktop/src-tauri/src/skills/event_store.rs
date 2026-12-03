@@ -658,35 +658,34 @@ impl EventStore {
             .map_err(|e| format!("Failed to read interrupted frontmatter repair: {e}"))
     }
 
-    /// Flips every `pending` row to `interrupted` (a crash is the only way
-    /// one survives a restart) and returns the flipped rows.
-    pub fn reconcile_at_startup(&self) -> Result<Vec<EventRow>, String> {
-        let ids: Vec<String> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM events WHERE status = 'pending'")
-                .map_err(|e| format!("Failed to prepare pending query: {e}"))?;
-            let mapped = stmt
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(|e| format!("Failed to query pending events: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Failed to read pending id: {e}"))?;
-            mapped
-        };
-        for id in &ids {
+    /// Settles each pending event once. A confirmed repair can finish; other operations stay interrupted.
+    pub fn reconcile_at_startup(
+        &self,
+        completed: impl Fn(&EventRow) -> bool,
+    ) -> Result<Vec<EventRow>, String> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT * FROM events WHERE status = 'pending'")
+            .map_err(|e| format!("Failed to prepare pending query: {e}"))?;
+        let mut rows = statement
+            .query_map([], row_from)
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .map_err(|e| format!("Failed to read pending events: {e}"))?;
+        for row in &mut rows {
+            let status = if completed(row) {
+                "done"
+            } else {
+                "interrupted"
+            };
             self.conn
                 .execute(
-                    "UPDATE events SET status = 'interrupted' WHERE id = ?1",
-                    params![id],
+                    "UPDATE events SET status = ?1 WHERE id = ?2",
+                    params![status, row.id],
                 )
-                .map_err(|e| format!("Failed to interrupt event {id}: {e}"))?;
+                .map_err(|e| format!("Failed to settle event {}: {e}", row.id))?;
+            status.clone_into(&mut row.status);
         }
-        ids.iter()
-            .map(|id| {
-                self.get_event(id)?
-                    .ok_or_else(|| format!("Event {id} vanished mid-reconcile"))
-            })
-            .collect()
+        Ok(rows)
     }
 
     /// Undoes event `target_id` under `lease`, the proof the caller took
@@ -1814,7 +1813,7 @@ mod tests {
                 &draft("install", "beta", serde_json::json!({}), None, None),
             )
             .unwrap();
-        store.reconcile_at_startup().unwrap();
+        store.reconcile_at_startup(|_| false).unwrap();
         assert_eq!(status_of(&interrupted), "interrupted");
         store.finish(&interrupted, EventStatus::Failed).unwrap();
         assert_eq!(status_of(&interrupted), "failed");
@@ -2187,7 +2186,7 @@ mod tests {
             )
             .unwrap();
 
-        let flipped = store.reconcile_at_startup().unwrap();
+        let flipped = store.reconcile_at_startup(|_| false).unwrap();
         assert_eq!(flipped.len(), 1);
         assert_eq!(flipped[0].id, pending_id);
         assert_eq!(flipped[0].status, "interrupted");

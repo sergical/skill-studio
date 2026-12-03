@@ -415,25 +415,13 @@ pub struct BackupManifest {
 pub struct RecoveryReport {
     /// Rows flipped from `pending` to `interrupted`.
     pub interrupted: Vec<EventId>,
-    /// Reserved for a future fingerprint-based recovery that finishes a row
-    /// whose target already matches its proposed outcome. This PR mirrors
-    /// the desktop's `reconcile_at_startup` exactly (a pure `pending` ->
-    /// `interrupted` flip, no auto-completion), so this is always empty
-    /// today; a caller must not depend on it being populated yet.
+    /// Repairs confirmed on disk by the replacement fingerprint recorded before writing.
     pub completed: Vec<EventId>,
 }
 
-/// Flips every `pending` row to `interrupted`, and releases every revert
-/// claim that no finished restore holds, so a change is marked undone only
-/// when an undo of it finished.
-///
-/// Ports the desktop's `reconcile_at_startup`
-/// (`apps/desktop/src-tauri/src/skills/event_store.rs`) byte-for-byte in
-/// behavior: a `pending` row only ever means the process died between
-/// `record` and `finish`, so the safe, restorable state is `interrupted`,
-/// never a guess at whether the write landed. Idempotent: `store.pending()`
-/// only returns rows still in `pending` status, so a second call finds
-/// nothing left to flip.
+/// Completes an in-place repair whose proposed bytes are on disk, marks other
+/// pending operations interrupted, and releases unfinished restore claims.
+/// Recovery changes Activity without rewriting an editor's files.
 ///
 /// Runs only under the exclusive guard, before the first mutation of a
 /// session, and never from a read operation. Reports through `sink` as
@@ -442,9 +430,9 @@ pub fn recover_interrupted(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
     sink: &dyn EventSink,
 ) -> Result<RecoveryReport, CoreError> {
-    let _ = fs;
     let mut report = RecoveryReport::default();
     // The releases come first: a crash before the flip leaves the row
     // `pending`, so the next pass flips it.
@@ -452,12 +440,22 @@ pub fn recover_interrupted(
         release_restore_claim(guard, store, &claim)?;
     }
     for row in store.pending()? {
-        store.finish(guard, &row.id, EventStatus::Interrupted, None)?;
-        report.interrupted.push(row.id);
+        if completed_in_place_repair(fs, scope, &row.kind, &row.payload, row.inverse.as_ref()) {
+            store.finish(guard, &row.id, EventStatus::Done, None)?;
+            report.completed.push(row.id);
+        } else {
+            store.finish(guard, &row.id, EventStatus::Interrupted, None)?;
+            report.interrupted.push(row.id);
+        }
     }
-    if !report.interrupted.is_empty() {
+    if !report.interrupted.is_empty() || !report.completed.is_empty() {
         sink.notify(CoreNotice::Recovered {
-            events: report.interrupted.clone(),
+            events: report
+                .interrupted
+                .iter()
+                .chain(&report.completed)
+                .cloned()
+                .collect(),
         });
     }
     Ok(report)
@@ -510,6 +508,57 @@ pub(crate) fn link_fingerprint(target: &Path) -> Fingerprint {
     Fingerprint::of_bytes(&buf)
 }
 
+/// File bytes framed as they are in an Activity backup or a live-file drift check.
+pub(crate) fn regular_file_fingerprint(bytes: &[u8]) -> Fingerprint {
+    use sha2::Digest as _;
+    let mut hasher = regular_file_hasher(bytes.len() as u64);
+    hasher.update(bytes);
+    finish_file_fingerprint(hasher)
+}
+
+fn regular_file_hasher(len: u64) -> sha2::Sha256 {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(b"F");
+    hasher.update(len.to_le_bytes());
+    hasher
+}
+
+fn finish_file_fingerprint(hasher: sha2::Sha256) -> Fingerprint {
+    use sha2::Digest as _;
+    Fingerprint::from_digest(hasher.finalize().into())
+}
+
+/// Recognizes a completed single-file repair without replaying a write over a later edit.
+pub fn completed_in_place_repair(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    kind: &str,
+    payload: &serde_json::Value,
+    inverse: Option<&serde_json::Value>,
+) -> bool {
+    if kind != EventKind::RepairSkillFrontmatter.as_str() || payload["in_place_repair"] != true {
+        return false;
+    }
+    let Some((path, _, Some(post))) = inverse.and_then(parse_restore_backup_inverse) else {
+        return false;
+    };
+    let Ok(scoped) = crate::ports::confine(scope, fs, &path) else {
+        return false;
+    };
+    if scoped.root().join(scoped.in_root()) != path
+        || !fs
+            .symlink_metadata(&path)
+            .is_ok_and(|f| f.kind == FileKind::File)
+    {
+        return false;
+    }
+    fingerprint_path(fs, &path)
+        .ok()
+        .flatten()
+        .is_some_and(|fp| fp.bare_hex() == post)
+}
+
 /// One entry of [`fingerprint_path`]'s recursion; `kind` is the caller's
 /// already-known [`FileKind`] so a directory's children are not re-stat'd
 /// beyond the [`ScopeFs::read_dir`] call that named them.
@@ -540,13 +589,11 @@ fn fingerprint_entry(
             buf
         }
         FileKind::File => {
-            use sha2::{Digest, Sha256};
+            use sha2::Digest as _;
             let mut file = fs
                 .open_file(path)
                 .map_err(|error| CoreError::io(path, error))?;
-            let mut hasher = Sha256::new();
-            hasher.update(b"F");
-            hasher.update(file.len.to_le_bytes());
+            let mut hasher = regular_file_hasher(file.len);
             let mut buffer = [0u8; 8192];
             let mut length = 0u64;
             loop {
@@ -567,13 +614,7 @@ fn fingerprint_entry(
                 )
                 .at(path));
             }
-            use std::fmt::Write as _;
-            let digest: [u8; 32] = hasher.finalize().into();
-            let mut hex = String::with_capacity(digest.len() * 2);
-            for byte in digest {
-                let _ = write!(hex, "{byte:02x}");
-            }
-            return Fingerprint::parse(&hex);
+            return Ok(finish_file_fingerprint(hasher));
         }
         FileKind::Other => {
             return Err(CoreError::new(

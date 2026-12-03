@@ -167,6 +167,8 @@ pub(crate) struct CopyRecord {
     #[serde(default)]
     pub content_hash: String,
     #[serde(default)]
+    pub split_source: Option<String>,
+    #[serde(default)]
     pub disabled: bool,
 }
 

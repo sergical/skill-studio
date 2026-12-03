@@ -1020,6 +1020,9 @@ pub enum PlanStep {
         /// Original permission bits for a replaced regular file.
         #[serde(default)]
         previous_mode: Option<u32>,
+        /// Only these replacement bytes belong to this write during reversal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        written: Option<Fingerprint>,
     },
 }
 
@@ -1762,6 +1765,7 @@ impl MutationSession {
             &hold.guard,
             hold.store.as_mut(),
             rt.ports.fs.as_ref(),
+            &rt.scope,
             rt.ports.sink.as_ref(),
         )?;
         let reconciliation = crate::journal::reconcile_scope_journal(rt, &hold.guard)?;

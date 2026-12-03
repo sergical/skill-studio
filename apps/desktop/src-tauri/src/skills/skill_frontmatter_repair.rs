@@ -534,7 +534,7 @@ pub async fn apply_skill_frontmatter_repair(
                         };
                         apply_selected_fix(&rt, &deployment, &request)?;
                         let name = super::skill_deployment::parse_deployment_id(&deployment.id)
-                            .ok_or("Invalid repair deployment")?
+                            .ok_or("Could not identify the skill copy to repair")?
                             .name;
                         let projects = project.map(Path::to_owned).into_iter().collect::<Vec<_>>();
                         skill_refresh::reconcile_skill_names_and_emit(
@@ -1079,6 +1079,35 @@ mod tests {
             let ctx = skill_studio_core::OpContext::uncancellable(CorrelationId(
                 "desktop-repair".to_owned(),
             ));
+            let split = choice == Some(InvocationConflictChoice::UserOnly);
+            let skill = if split {
+                fs::write(home.join(".agents/.skill-lock.json"),serde_json::json!({
+                    "version":3, "skills":{"sample":{"source":"owner/sample","sourceUrl":"https://github.com/owner/sample","sourceType":"github","skillPath":"skills/sample/SKILL.md","skillFolderHash":"abc","installedAt":"2026-01-01","updatedAt":"2026-01-01"}}
+                }).to_string()).unwrap();
+                let scan = skill_studio_core::ops::scan(&rt, &ctx, &Default::default()).unwrap();
+                let copy = scan
+                    .skills
+                    .iter()
+                    .flat_map(|s| &s.deployments)
+                    .find(|d| d.path == skill)
+                    .unwrap();
+                let result = skill_studio_core::ops::split(
+                    &rt,
+                    &ctx,
+                    &skill_studio_core::dto::SplitRequest {
+                        deployment_id: copy.id.clone(),
+                        harnesses: ["claude-code", "pi"]
+                            .iter()
+                            .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
+                            .collect(),
+                    },
+                )
+                .unwrap();
+                result.copies[0].path.clone()
+            } else {
+                skill
+            };
+            let file = skill.join("SKILL.md");
             let (snapshot, _) = skill_refresh::build_snapshot(
                 &home,
                 &mut skill_studio_host::SkillInvocationIndex::default(),
@@ -1095,6 +1124,9 @@ mod tests {
                 .flat_map(|row| &row.deployments)
                 .find(|copy| Path::new(&copy.path) == skill)
                 .unwrap();
+            if split {
+                assert_eq!(selected.owner_id.as_deref(), Some("owner:v1/global/sample"));
+            }
             let preview = preview_from_deployment(selected, kind, choice).unwrap();
             apply_selected_fix(
                 &rt,
@@ -1126,7 +1158,8 @@ mod tests {
                     ..Default::default()
                 })
                 .unwrap();
-            assert_eq!(rows.len(), 1);
+            assert_eq!(rows.len(), if split { 2 } else { 1 });
+            assert_eq!(rows[0].kind, "repair_skill_frontmatter");
             let event = rows[0].id.clone();
             drop(store);
             skill_studio_core::ops::restore_event(
@@ -1485,7 +1518,7 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store.reconcile_at_startup(|_| false).unwrap();
         let guard = home_guard(&home);
         reconcile_interrupted_frontmatter_repair_with(&store, &home, &rows[0], &guard, |_| {
             assert!(exclusive_lease_is_held(
@@ -1517,7 +1550,7 @@ mod tests {
             FrontmatterRepairApplyMode::ForkAndFix,
         );
         write_fork_registry(&home, &mut ForkRegistry::default()).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store.reconcile_at_startup(|_| false).unwrap();
         assert!(reconcile_interrupted_frontmatter_repair(
             &store,
             &home,
@@ -1579,7 +1612,7 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store.reconcile_at_startup(|_| false).unwrap();
 
         let write_lease = super::super::write_lease::WriteLease::default();
         let guard = write_lease.try_acquire(&home).unwrap();

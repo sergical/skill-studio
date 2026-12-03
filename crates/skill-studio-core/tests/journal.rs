@@ -183,6 +183,38 @@ fn journal_recovery_keeps_a_private_files_mode_or_restores_it_world_readable() {
 
 #[cfg(unix)]
 #[test]
+fn reopening_after_a_stopped_write_preserves_the_editors_later_save() {
+    let (directory, fs, journal, guard) = real_journal_fixture();
+    let home = directory.path().join("home");
+    let path = home.join("SKILL.md");
+    std::fs::write(&path, b"original").unwrap();
+    let root = Root::open(fs.as_ref(), home.clone()).unwrap();
+    let plan = PlanWriter::begin(
+        &journal,
+        &guard,
+        PlanId("updated-file".into()),
+        Utc::now(),
+        "update",
+        home,
+        Vec::new(),
+    )
+    .unwrap();
+    fsops::write_file(
+        &root,
+        &plan,
+        Path::new("SKILL.md"),
+        b"applied",
+        &read_stamp(fs.as_ref(), &path).unwrap(),
+    )
+    .unwrap();
+    drop(plan);
+    std::fs::write(&path, b"saved in the editor").unwrap();
+    skill_studio_core::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"saved in the editor");
+}
+
+#[cfg(unix)]
+#[test]
 fn journal_recovery_recreates_a_raw_relative_link_or_returns_a_plain_file() {
     let (directory, fs, journal, guard) = real_journal_fixture();
     let home = directory.path().join("home");

@@ -1988,7 +1988,7 @@ mod tests {
         );
         for cut in 1..=steps {
             let directory = tempfile::tempdir().unwrap();
-            let (mut store, _, guard, target) = retention_crash_fixture(directory.path());
+            let (mut store, scope, guard, target) = retention_crash_fixture(directory.path());
             let user_before = hash_entry(&target).unwrap();
             store.fs = Arc::new(CrashFs::new(Arc::new(crate::RealFs::new()), cut));
             let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2040,6 +2040,7 @@ mod tests {
                 &guard,
                 &mut recovered,
                 &crate::RealFs::new(),
+                &scope,
                 &crate::NoopSink,
             )
             .unwrap();
@@ -2612,6 +2613,7 @@ mod tests {
             &guard,
             &mut store,
             &crate::fs::RealFs,
+            &scope,
             &crate::sink::NoopSink,
         )
         .unwrap();

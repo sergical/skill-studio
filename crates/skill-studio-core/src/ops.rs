@@ -3018,7 +3018,25 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
             && record.path == cx.skill_dir
             && record.disabled == cx.disabled
         {
-            return (LifecycleOwnerKind::Copy, None);
+            let split_owner = if matches!(cx.scope, RootScope::Global)
+                && cx.destination == SkillDestination::PerHarness
+            {
+                cx.scope_ledgers
+                    .get(cx.scope)
+                    .and_then(|ledger| ledger.lock.skills.get(cx.skill_name))
+                    .filter(|entry| {
+                        crate::identity::tracks_split_copy(
+                            &entry.source,
+                            &entry.source_type,
+                            entry.skill_path.is_some(),
+                            record.split_source.as_deref(),
+                        )
+                    })
+                    .map(|_| owner_id("global", None, cx.skill_name))
+            } else {
+                None
+            };
+            return (LifecycleOwnerKind::Copy, split_owner);
         }
     }
 
@@ -5128,11 +5146,14 @@ fn write_frontmatter_repair(
     })?);
     let root = fsops::Root::open(fs, parent.to_path_buf())
         .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&path))?;
-    ops_install::ensure_journal_root(rt, guard, fs)?;
     let id = rt.ports.ids.next_event_id();
     let manifest = store.backup_paths(guard, &id, std::slice::from_ref(&bound))?;
-    let pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
-    let inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint.as_ref(), None);
+    let pre_fingerprint = manifest
+        .entries
+        .first()
+        .and_then(|e| e.fingerprint.as_ref());
+    let post = crate::events::regular_file_fingerprint(proposed_content.as_bytes());
+    let inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint, Some(&post));
     let draft = crate::events::EventDraft {
         kind: crate::events::EventKind::RepairSkillFrontmatter,
         skill: skill.clone(),
@@ -5145,32 +5166,27 @@ fn write_frontmatter_repair(
         payload: serde_json::json!({
             "deployment_id": deployment.id.as_str(),
             "mode": mode,
+            "in_place_repair": true,
         }),
         inverse: Some(inverse),
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     store.record(guard, &id, &draft)?;
 
-    let journal = FsJournal::new(
-        ops_install::journal_root(&rt.scope.home.lexical),
-        rt.ports.fs.clone(),
-    );
-    let plan = PlanWriter::begin(
-        &journal,
-        guard,
-        PlanId(id.0.clone()),
-        rt.ports.clock.now(),
-        "frontmatter_repair",
-        parent.to_owned(),
-        Vec::new(),
-    )?;
     let expected = fsops::ReadStamp::Present(sha2::Sha256::digest(original).into());
-    match fsops::write_file(&root, &plan, leaf, proposed_content.as_bytes(), &expected) {
-        Ok(()) => {
-            plan.finish(PlanStatus::Done)?;
-        }
+    let result = if pre_fingerprint == Some(&crate::events::regular_file_fingerprint(original)) {
+        fsops::replace_backed_up_file(&root, leaf, proposed_content.as_bytes(), &expected)
+    } else {
+        Err(fsops::FsOpsError::StaleRead { path: bound })
+    };
+    match result {
+        Ok(()) => store.finish(guard, &id, crate::events::EventStatus::Done, None)?,
         Err(fsops::FsOpsError::StaleRead { .. }) => {
-            plan.finish(PlanStatus::Failed)?;
+            store.patch_payload(
+                guard,
+                &id,
+                serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY: true}),
+            )?;
             store.finish(guard, &id, crate::events::EventStatus::Failed, None)?;
             return Err(CoreError::new(
                 ErrorCode::StaleProposal,
@@ -5180,26 +5196,6 @@ fn write_frontmatter_repair(
         }
         Err(error) => return Err(CoreError::new(ErrorCode::Io, error.to_string()).at(&path)),
     }
-
-    // The recorded post-fingerprint must use the same tag+length-framed
-    // scheme as `backup_paths`'s manifest entries (`hash_entry` on the host
-    // side, `fingerprint_path` here): that's what `list_events`'s drift
-    // check and `restore_event` compare a live path against, and it is not
-    // the same hash as `Fingerprint::of_bytes` over the raw text used above
-    // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
-    let post_fingerprint = crate::events::fingerprint_path(fs, &bound)?.ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Io,
-            "The repaired file disappeared before its contents could be verified",
-        )
-        .at(&path)
-    })?;
-    store.finish(
-        guard,
-        &id,
-        crate::events::EventStatus::Done,
-        Some(post_fingerprint),
-    )?;
 
     Ok(id)
 }

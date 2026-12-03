@@ -591,7 +591,7 @@ impl<'a> PlanWriter<'a> {
     /// backup, so reversal can read them back. Called before the rename
     /// that puts the new bytes in place.
     pub fn record_write_file(&self, path: &Path, previous: Option<&[u8]>) -> Result<(), CoreError> {
-        self.record_write_file_with_state(path, previous, None, None, None)
+        self.record_write_file_with_state(path, previous, None, None, None, None)
     }
 
     /// Records the original kind, mode and exact temp name for reversal.
@@ -602,6 +602,7 @@ impl<'a> PlanWriter<'a> {
         temporary: Option<PathBuf>,
         previous_link: Option<PathBuf>,
         previous_mode: Option<u32>,
+        written: Option<crate::identity::Fingerprint>,
     ) -> Result<(), CoreError> {
         let backup = match previous {
             Some(bytes) => {
@@ -625,6 +626,7 @@ impl<'a> PlanWriter<'a> {
                 temporary,
                 previous_link,
                 previous_mode,
+                written,
             },
         )
     }
@@ -894,9 +896,8 @@ fn is_link_restore_temp_name(name: &str, temp_prefix: &str) -> bool {
 ///   `previous_target` itself goes through the same temp-name-then-rename
 ///   shape `fsops::link` uses, so `path` only ever shows a complete link -
 ///   never briefly absent - and a crash mid-restore is simply retried.
-/// - `WriteFile`: landed iff the live bytes at `path` no longer match the
-///   backup (the backup was fsynced durable before the rename that would
-///   have changed them).
+/// - `WriteFile`: only reverse the recorded replacement. Older plans use the
+///   durable pre-write backup when they have no replacement fingerprint.
 ///
 /// Each of these probes disk state through a fallible call (`read_link`,
 /// `fsops_device_inode`, `read_capped`); only a `NotFound` error means "the
@@ -1077,9 +1078,29 @@ fn reverse_steps(
                 temporary,
                 previous_link,
                 previous_mode,
+                written,
             } => {
                 if let Some(temporary) = temporary {
                     remove_tree(fs, temporary)?;
+                }
+                if let Some(written) = written {
+                    let matches = match fs.symlink_metadata(path) {
+                        Ok(facts) if facts.kind == FileKind::File => {
+                            crate::events::fingerprint_path(fs, path)
+                                .map_err(std::io::Error::other)?
+                                .as_ref()
+                                == Some(written)
+                        }
+                        Ok(_) => false,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                        Err(error) => return Err(error),
+                    };
+                    if !matches {
+                        // A replacement that never landed or a later editor save needs no reversal.
+                        sync_step_parents(fs, step)?;
+                        root.revalidate().map_err(std::io::Error::other)?;
+                        continue;
+                    }
                 }
                 if let Some(previous_link) = previous_link {
                     if fs.read_link(path).ok().as_ref() != Some(previous_link) {

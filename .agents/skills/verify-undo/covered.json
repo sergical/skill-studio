@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "db8f76f7f13a38438731cb354135056990e0d74f",
+  "accepted_on_top_of": "8075484591a4da78a46a5c19bf8a2fefb07fbc70",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -49,7 +49,7 @@
       "file": "crates/skill-studio-core/src/events.rs",
       "function": "recover_interrupted",
       "mirrors": ["RecoveryReleasesClaim", "RecoveryMarksRowInterrupted", "RecoveryDoneWithRows"],
-      "sha256": "7487f234a79b1b7f6470181b6f9535922d31c6db3a65809f7b8c3d92f459f19d"
+      "sha256": "44092fba38881170712b9091045c248f66012bfd4700681215bb6ad55870eae0"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -73,7 +73,7 @@
       "file": "crates/skill-studio-core/src/ports.rs",
       "function": "begin_for",
       "mirrors": ["YouAskCoreToUndo", "AnotherWriteStarts", "RecoveryEnds"],
-      "sha256": "a359348c748906d113bffa11318c223185143a916feb8040522ffdd1e5410301"
+      "sha256": "4d933aa045d8792d85da8ffb38bb50c8df05f12f0650b43e83d3dfb1e43d61fa"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
@@ -112,7 +112,7 @@
       "file": "crates/skill-studio-core/src/journal.rs",
       "function": "reverse_steps",
       "mirrors": ["RecoveryStartsPuttingFolderBack", "RecoveryPutsSwappedFolderBack"],
-      "sha256": "627cdfa07a0d0455252703de448e0493489fde41332526a40a81822f0fca7744"
+      "sha256": "cf377b4fec0c1cf858efadc46e5c2618b8d028e4b3f158d98f83b5574f229615"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",
@@ -260,7 +260,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "reconcile_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "77fd3bab08bbbddc3a23bc80ff2538033375cec3612a429b4434a1eff6e915f1"
+      "sha256": "3630fbd22b69e501d2e5761bab673e29f9f4be0ff6e95e3e43e6793ca94a6aea"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
@@ -278,7 +278,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "c0744e4841981e9b5644459a433e184c58d9f0c1cb5e7e95c2d315a040d98c10"
+      "sha256": "b63b0b85e963dc2411c86a39ed12220813a76e2a23638e18ce21e4d7710d3f2e"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

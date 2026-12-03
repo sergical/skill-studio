@@ -66,13 +66,23 @@ fn reconcile_event_store_at_startup(
     store: &skills::event_store::EventStore,
     home: &Path,
     guard: &skills::write_lease::WriteLeaseGuard,
+    scope: &skill_studio_core::scope::NormalizedScope,
 ) {
-    match store.reconcile_at_startup() {
+    let fs = skill_studio_host::RealFs::new();
+    match store.reconcile_at_startup(|row| {
+        skill_studio_core::events::completed_in_place_repair(
+            &fs,
+            scope,
+            &row.kind,
+            &row.payload,
+            row.inverse.as_ref(),
+        )
+    }) {
         Ok(flipped) => {
             for row in &flipped {
                 eprintln!(
-                    "[event_store] event {} ({}) was pending at startup - the app was quit mid-operation; flipped to interrupted",
-                    row.id, row.kind
+                    "[event_store] event {} ({}) was pending at startup and is now {}",
+                    row.id, row.kind, row.status
                 );
             }
             let recovery_rows =
@@ -352,7 +362,7 @@ pub fn run() {
                     )?;
                     let lease = skills::write_lease::WriteLease::default();
                     let guard = lease.acquire_for_startup(&runtime.scope.lease_keys())?;
-                    reconcile_event_store_at_startup(store, &home, &guard);
+                    reconcile_event_store_at_startup(store, &home, &guard, &runtime.scope);
                     reconcile_core_journal_at_startup(store, &guard)?;
                     skill_studio_core::journal::reconcile_scope_journal(
                         &runtime,
