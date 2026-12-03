@@ -161,6 +161,26 @@ impl SqliteHistoryOpener {
             .retain_backups(guard, now, scope)
     }
 
+    /// Adds the backup folder used by earlier desktop versions alongside the
+    /// shared event table. Explicit homes and fixtures use only their own history.
+    #[must_use]
+    pub fn with_desktop_backups_for(
+        self,
+        operation: skill_studio_core::ops::Operation,
+        platform_data: Option<PathBuf>,
+    ) -> Self {
+        if operation != skill_studio_core::ops::Operation::RestoreEvent {
+            return self;
+        }
+        self.with_backup_roots(
+            platform_data
+                .into_iter()
+                .map(|dir| crate::usage_report::desktop_app_data_path(&dir).join("backups"))
+                .filter(|dir| dir.is_dir())
+                .collect(),
+        )
+    }
+
     /// Adds host-owned legacy backup folders. Never derive these from an
     /// event row; the desktop supplies its app-data folder directly.
     #[must_use]
@@ -168,6 +188,15 @@ impl SqliteHistoryOpener {
         self.backup_roots = roots;
         self
     }
+}
+
+fn lock_history_folders(
+    parent: &Path,
+    legacy_backups: &[PathBuf],
+) -> Result<crate::DataFolderGuard, CoreError> {
+    let mut folders = vec![parent];
+    folders.extend(legacy_backups.iter().filter_map(|backups| backups.parent()));
+    crate::lock_data_folders(&folders).map_err(|message| CoreError::new(ErrorCode::Io, message))
 }
 
 impl HistoryOpener for SqliteHistoryOpener {
@@ -180,9 +209,8 @@ impl HistoryOpener for SqliteHistoryOpener {
 
     fn guard_data_folder(&self) -> Result<Box<dyn Send>, CoreError> {
         let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
-        crate::lock_data_folders(&[parent])
+        lock_history_folders(parent, &self.backup_roots)
             .map(|guard| Box::new(guard) as Box<dyn Send>)
-            .map_err(|message| CoreError::new(ErrorCode::Io, message))
     }
 
     fn open(
@@ -302,8 +330,7 @@ impl SqliteHistoryStore {
 
     fn open_with_backup_roots(db_path: &Path, legacy_roots: &[PathBuf]) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let folder_guard = crate::lock_data_folders(&[parent])
-            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+        let folder_guard = lock_history_folders(parent, legacy_roots)?;
         let conn = Connection::open(db_path).map_err(sql_err)?;
         // The desktop's `EventStore` opens this same file from a second
         // connection (`core_runtime::history_db_path`); WAL lets both read

@@ -281,7 +281,10 @@ fn build_runtime(
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     ports.history = if with_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
-        Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path))
+        Arc::new(
+            skill_studio_host::SqliteHistoryOpener::new(db_path)
+                .with_desktop_backups_for(operation, scope::platform_data_root()),
+        )
     } else {
         Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
             runtime_scope.history_root.clone(),
