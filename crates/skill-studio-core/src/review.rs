@@ -42,6 +42,10 @@ pub(crate) struct ReviewStore {
     write_version: u64,
     #[serde(default)]
     dates: BTreeMap<String, NaiveDate>,
+    // The date and its restore receipt must land in one atomic write. A
+    // later edit to another skill can then leave an interrupted Undo provable.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    restored_by: BTreeMap<String, EventId>,
 }
 impl RegistryDocument for ReviewStore {
     fn write_version(&self) -> u64 {
@@ -62,7 +66,13 @@ impl ReviewStore {
         guard: &ExclusiveGuard,
         skill: &str,
         date: Option<NaiveDate>,
+        restore_id: Option<&EventId>,
     ) -> Result<(), CoreError> {
+        if let Some(id) = restore_id {
+            self.restored_by.insert(skill.to_owned(), id.clone());
+        } else {
+            self.restored_by.remove(skill);
+        }
         if let Some(date) = date {
             self.dates.insert(skill.to_owned(), date);
         } else {
@@ -166,8 +176,13 @@ impl ReviewUndo {
         Ok(Some(Self { current, edit }))
     }
 
-    pub(crate) fn already_restored(&self, skill: &SkillName) -> bool {
+    pub(crate) fn restored_by(&self, skill: &SkillName, attempt: &str) -> bool {
         self.current.dates.get(&skill.0).copied() == self.edit.restore
+            && self
+                .current
+                .restored_by
+                .get(&skill.0)
+                .is_some_and(|id| id.0 == attempt)
     }
 
     pub(crate) fn mirror(&self, skill: &SkillName) -> serde_json::Value {
@@ -182,9 +197,10 @@ impl ReviewUndo {
         rt: &Runtime,
         guard: &ExclusiveGuard,
         skill: &SkillName,
+        attempt: &EventId,
     ) -> Result<(), CoreError> {
         self.current
-            .save_date(rt, guard, &skill.0, self.edit.restore)
+            .save_date(rt, guard, &skill.0, self.edit.restore, Some(attempt))
     }
 }
 
@@ -269,7 +285,7 @@ pub fn review(
                 backup_dir: Some(manifest.backup_dir),
             },
         )?;
-        if let Err(error) = store.save_date(rt, &session.guard, &req.skill, date) {
+        if let Err(error) = store.save_date(rt, &session.guard, &req.skill, date, None) {
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, None)?;

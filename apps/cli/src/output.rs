@@ -1387,6 +1387,9 @@ pub fn print_review(envelope: &ResultEnvelope<skill_studio_core::review::ReviewO
             data.skill,
             data.review_date.as_deref().unwrap_or("review date cleared")
         );
+        if let Some(id) = &data.event_id {
+            println!("Undo: skill-studio restore --event-id {}", id.0);
+        }
     }
 }
 pub fn print_pack_action(

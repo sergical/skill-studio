@@ -5768,16 +5768,17 @@ fn restore_event_body(
 
     // A completed atomic date write can reuse the first attempt's backup. If
     // the date has since changed, Redo must put back the value displaced now.
-    let retry = if req.force
-        && review
-            .as_ref()
-            .is_none_or(|date| date.already_restored(&target.skill))
-    {
+    let retry = if req.force {
         target
             .payload
             .get("restore_retry")
             .and_then(serde_json::Value::as_str)
-            .map(|id| session.store.get(&crate::identity::EventId(id.to_string())))
+            .filter(|id| {
+                review
+                    .as_ref()
+                    .is_none_or(|date| date.restored_by(&target.skill, id))
+            })
+            .map(|id| session.store.get(&EventId(id.to_owned())))
             .transpose()?
             .flatten()
     } else {
@@ -6048,7 +6049,12 @@ fn restore_event_body(
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
     let content_result = match (review, original_content) {
-        (Some(review), _) => review.apply(rt, &session.guard, &target.skill),
+        (Some(review), _) => review.apply(
+            rt,
+            &session.guard,
+            &target.skill,
+            retry.as_ref().map_or(&restore_id, |first| &first.id),
+        ),
         (None, None) => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.

@@ -19,7 +19,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "63c84577e8662eec4f086bd18a2c5052ee32193eeaa90f337f5a144b15a33c95"
+      "sha256": "eeb636e06980ff985d8ae8d7c70b0d29a75a18a5e28dbf1e09e26ad30cc8976d"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
