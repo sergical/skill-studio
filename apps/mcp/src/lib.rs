@@ -69,6 +69,7 @@ impl SkillSelectionRequest {
 mod agent_tools;
 pub mod scope;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -153,6 +154,8 @@ struct ConfirmAgentOffRequest {
 #[derive(Clone)]
 pub struct SkillStudioServer {
     tool_router: ToolRouter<Self>,
+    active_calls: Arc<tokio::sync::RwLock<()>>,
+    stopping: Arc<AtomicBool>,
     usage: Arc<Mutex<Option<SkillUsage>>>,
 }
 
@@ -160,6 +163,8 @@ impl Default for SkillStudioServer {
     fn default() -> Self {
         Self {
             tool_router: Self::published_tool_router(),
+            active_calls: Arc::default(),
+            stopping: Arc::default(),
             usage: Arc::default(),
         }
     }
@@ -252,33 +257,38 @@ pub fn run_stdio() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let stopped_by_signal = runtime.block_on(async {
-        let service = SkillStudioServer::default().serve(stdio()).await?;
-        let stop = service.cancellation_token();
+    let result = runtime.block_on(async {
+        let handler = SkillStudioServer::default();
+        let active = handler.active_calls.clone();
+        let stopping = handler.stopping.clone();
         let mut terminate =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let service = handler.serve(stdio()).await?;
+        let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
-        tokio::select! {
-            result = &mut waiting => {
-                result?;
-                return anyhow::Ok(false);
-            }
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
+        let completed = tokio::select! {
+            result = &mut waiting => Some(result),
+            _ = terminate.recv() => None,
+            _ = interrupt.recv() => None,
+        };
+        stopping.store(true, Ordering::Release);
         stop.cancel();
-        waiting.await?;
-        Ok(true)
-    })?;
-    if stopped_by_signal {
-        // A client may signal the server while keeping the stdin pipe open.
-        // Tokio's blocking stdin read then outlives the finished service.
-        runtime.shutdown_background();
-    }
-    Ok(())
+        let result = match completed {
+            Some(result) => result,
+            None => waiting.await,
+        };
+        // A closed output pipe can finish the transport before its tool calls.
+        // Wait for GitHub children to be reaped and in-flight writes to finish.
+        let _drained = active.write().await;
+        result?;
+        anyhow::Ok(())
+    });
+    // The client may keep stdin open after the transport stops.
+    runtime.shutdown_background();
+    result
 }
 
 /// Builds the `Runtime` with a history version guard before read leases.
@@ -361,11 +371,14 @@ pub fn run_op_envelope_in_project<
     )
 }
 
-struct RequestCancellation(RequestContext<RoleServer>);
+struct LookupCancellation {
+    request: RequestContext<RoleServer>,
+    stopping: Arc<AtomicBool>,
+}
 
-impl skill_studio_core::ports::CancelToken for RequestCancellation {
+impl skill_studio_core::ports::CancelToken for LookupCancellation {
     fn is_cancelled(&self) -> bool {
-        self.0.ct.is_cancelled()
+        self.request.ct.is_cancelled() || self.stopping.load(Ordering::Acquire)
     }
 }
 
@@ -485,13 +498,11 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
 ) -> CallToolResult {
     let envelope = with_tool_progress(context, || {
         let run = || {
-            run_op_envelope_with_cancel(
-                operation,
-                with_history,
-                project,
-                Arc::new(RequestCancellation(context.clone())),
-                call,
-            )
+            if let Some(cancel) = context.extensions.get::<Arc<LookupCancellation>>() {
+                run_op_envelope_with_cancel(operation, with_history, project, cancel.clone(), call)
+            } else {
+                run_op_envelope_in_project(operation, with_history, project, call)
+            }
         };
         // Leave a runtime worker available to receive EOF and cancellation
         // while synchronous core operations wait on external tools.
@@ -1614,8 +1625,22 @@ impl ServerHandler for SkillStudioServer {
     async fn call_tool(
         &self,
         request: rmcp::model::CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let _active = self.active_calls.read().await;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(rmcp::ErrorData::internal_error(
+                "Skill Studio is shutting down",
+                None,
+            ));
+        }
+        if request.name == "outdated" {
+            let cancel = Arc::new(LookupCancellation {
+                request: context.clone(),
+                stopping: self.stopping.clone(),
+            });
+            context.extensions.insert(cancel);
+        }
         let timing = skill_studio_host::telemetry::Invocation::start();
         // The router owns these names. Unknown caller-supplied names stay private.
         let name = self

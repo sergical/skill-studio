@@ -108,6 +108,7 @@ struct UndoMcp {
     input: std::process::ChildStdin,
     lines: mpsc::Receiver<String>,
     next_id: u64,
+    reader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl UndoMcp {
@@ -129,7 +130,7 @@ impl UndoMcp {
         let input = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (sender, lines) = mpsc::channel();
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 if sender.send(line.unwrap()).is_err() {
                     break;
@@ -141,6 +142,7 @@ impl UndoMcp {
             input,
             lines,
             next_id: 1,
+            reader: Some(reader),
         };
         session.rpc("initialize",&serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"undo-test","version":"0"}}));
         writeln!(
@@ -243,6 +245,21 @@ fn stopping_mcp_reaps_the_running_update_check_with_stdin_still_open() {
             .status
             .success()
     };
+    // The client stops reading stdout while one request still owns a child.
+    drop(std::mem::replace(&mut server.lines, mpsc::channel().1));
+    writeln!(
+        server.input,
+        "{}",
+        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"ping"})
+    )
+    .unwrap();
+    server.reader.take().unwrap().join().unwrap();
+    writeln!(
+        server.input,
+        "{}",
+        serde_json::json!({"jsonrpc":"2.0","id":4,"method":"ping"})
+    )
+    .unwrap();
     assert!(signal("-TERM", &server.child.id().to_string()));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
