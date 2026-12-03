@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -181,12 +181,6 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     }
 }
 
-/// Counter appended to `write_store`'s temp file name, so two writers (e.g.
-/// a full check and a per-skill check that raced past the `UpdateCheckState`
-/// guard) never pick the same temp path and clobber each other mid-write.
-static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Write `store` atomically (unique temp file + rename) to `update_check_path`.
 fn write_store(app_data: &Path, store: &UpdateCheckStore) -> Result<(), String> {
     let path = update_check_path(app_data);
     if let Some(parent) = path.parent() {
@@ -195,12 +189,8 @@ fn write_store(app_data: &Path, store: &UpdateCheckStore) -> Result<(), String> 
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed to serialize update check store: {e}"))?;
-    let unique = WRITE_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let tmp_path = path.with_extension(format!("json.tmp.{}.{unique}", std::process::id()));
-    std::fs::write(&tmp_path, json)
-        .map_err(|e| format!("Failed to write {}: {e}", tmp_path.display()))?;
-    std::fs::rename(&tmp_path, &path)
-        .map_err(|e| format!("Failed to rename {}: {e}", tmp_path.display()))
+    crate::atomic_file::replace(&path, json.as_bytes(), None, crate::atomic_file::Sync::None)
+        .map_err(|error| format!("Failed to save {}: {error}", path.display()))
 }
 
 /// True when `installed_commit` and `latest_commit` are both known and
@@ -2941,12 +2931,11 @@ resolved_commit = "{commit}"
             .is_some_and(|c| c.starts_with("run-")));
 
         // No leftover temp files: every writer's rename succeeded.
-        let leftover_temp_files = std::fs::read_dir(app_data.join("skill-studio"))
+        let files: Vec<_> = std::fs::read_dir(app_data.join("skill-studio"))
             .unwrap()
-            .filter_map(std::result::Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
-            .count();
-        assert_eq!(leftover_temp_files, 0);
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files, vec![update_check_path(&app_data)]);
     }
 
     // --- fork note: the original repo is ahead of the fork ----------------

@@ -154,12 +154,12 @@ impl RealUpstreamFetch {
         fs::create_dir_all(&self.cache_dir)
             .map_err(|e| format!("Failed to create {}: {e}", self.cache_dir.display()))?;
 
-        let unique = format!("{}-{}", std::process::id(), commit);
-        let tarball_path = self.cache_dir.join(format!("fork-pull-{unique}.tar.gz"));
-        let extract_dir = self.cache_dir.join(format!("fork-pull-extract-{unique}"));
-        let cleanup = TempCleanup {
-            paths: vec![tarball_path.clone(), extract_dir.clone()],
-        };
+        let scratch = tempfile::Builder::new()
+            .prefix("fork-pull-")
+            .tempdir_in(&self.cache_dir)
+            .map_err(|error| format!("Failed to prepare the download folder: {error}"))?;
+        let tarball_path = scratch.path().join("download.tar.gz");
+        let extract_dir = scratch.path().join("contents");
 
         run_controlled_command_to_file(
             &self.gh_bin,
@@ -192,7 +192,7 @@ impl RealUpstreamFetch {
 
         Ok(ExtractedRepo {
             extract_dir,
-            _cleanup: cleanup,
+            _scratch: scratch,
         })
     }
 }
@@ -201,7 +201,7 @@ impl RealUpstreamFetch {
 /// as folders are still being copied out of it.
 struct ExtractedRepo {
     extract_dir: PathBuf,
-    _cleanup: TempCleanup,
+    _scratch: tempfile::TempDir,
 }
 
 impl RepoSnapshot for ExtractedRepo {
@@ -219,21 +219,6 @@ impl RepoSnapshot for ExtractedRepo {
         control.check_message()?;
         let source_dir = locate_extracted_skill_dir(&self.extract_dir, path)?;
         super::skill_fs::copy_dir_all_controlled(&source_dir, into, control)
-    }
-}
-
-/// Best-effort recursive cleanup of scratch paths, run whether
-/// `fetch_skill_dir` succeeds or fails.
-struct TempCleanup {
-    paths: Vec<PathBuf>,
-}
-
-impl Drop for TempCleanup {
-    fn drop(&mut self) {
-        for path in &self.paths {
-            let _ = fs::remove_file(path);
-            let _ = fs::remove_dir_all(path);
-        }
     }
 }
 

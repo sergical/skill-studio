@@ -406,6 +406,18 @@ pub fn record_command(
     }
 }
 
+/// Replacement during retention and rename during rotation must use the same
+/// lock as append, including when another desktop process uses this folder.
+fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// The rotation/append logic [`record_command`] drives, with the app data
 /// dir and rotation threshold as plain parameters so tests can point it at
 /// a temp dir and a small threshold.
@@ -422,6 +434,7 @@ fn append_record(
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(app_data)?;
     let log_path = app_data.join("timing.jsonl");
+    let _lock = lock_timing_file(&log_path)?;
     rotate_if_needed(&log_path, app_data, rotate_at_bytes)?;
 
     let record = TimingRecord {
@@ -544,6 +557,15 @@ fn trim_log_file(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
+    trim_log_snapshot(log_path, &text, now, retain)
+}
+
+fn trim_log_snapshot(
+    log_path: &Path,
+    text: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    retain: std::time::Duration,
+) -> std::io::Result<()> {
     let lines: Vec<&str> = text.lines().collect();
     // One-row-at-a-time so the same `trim_rows` a caller passes a whole log
     // to decides each line's fate individually, while this rewrite keeps
@@ -560,15 +582,33 @@ fn trim_log_file(
     if kept.len() == lines.len() {
         return Ok(()); // nothing dated old enough to drop
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log_path)?;
+    let mut trimmed = String::with_capacity(text.len());
     for line in kept {
-        writeln!(file, "{line}")?;
+        trimmed.push_str(line);
+        trimmed.push('\n');
     }
-    Ok(())
+    let mut trimmed = trimmed.into_bytes();
+    let _lock = lock_timing_file(log_path)?;
+    let current = match std::fs::read(log_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // Commands can append while startup parses old rows. Keep their exact bytes.
+    // Rotation or a concurrent trim may replace the snapshot altogether.
+    let Some(appended) = current.strip_prefix(text.as_bytes()) else {
+        return Ok(());
+    };
+    if !appended.is_empty() && !text.ends_with('\n') {
+        return Ok(());
+    }
+    trimmed.extend_from_slice(appended);
+    crate::atomic_file::replace(
+        log_path,
+        &trimmed,
+        Some(std::fs::metadata(log_path)?.permissions()),
+        crate::atomic_file::Sync::None,
+    )
 }
 
 #[cfg(test)]
@@ -915,11 +955,27 @@ mod tests {
         )
         .unwrap();
 
-        trim_log_file(&log_path, now, RETAIN).unwrap();
+        let reader = std::fs::File::open(&log_path).unwrap();
+        let snapshot = std::fs::read_to_string(&log_path).unwrap();
+        append_record(
+            temp.path(),
+            "startup_scan",
+            2,
+            &[],
+            "worker",
+            "ok",
+            None,
+            ROTATE_AT_BYTES,
+        )
+        .unwrap();
+        trim_log_snapshot(&log_path, &snapshot, now, RETAIN).unwrap();
+        let before = std::io::read_to_string(reader).unwrap();
+        assert!(before.contains(&old_ts) && before.contains(&recent_ts));
 
         let text = std::fs::read_to_string(&log_path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "the 45-day-old row is dropped");
+        assert_eq!(lines.len(), 3, "the 45-day-old row is dropped");
+        assert_eq!(record_to_row(lines[2]).unwrap().command, "startup_scan");
         assert!(lines[0].contains(&recent_ts));
         assert_eq!(
             lines[1], "not json",

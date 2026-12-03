@@ -567,16 +567,11 @@ mod tests {
         let err = write_skill_md(&canonical, "content");
         assert!(err.is_err());
 
-        let leftover_temp_files = std::fs::read_dir(tmp.path())
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
             .unwrap()
-            .filter_map(std::result::Result::ok)
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".SKILL.md.tmp-")
-            })
-            .count();
-        assert_eq!(leftover_temp_files, 0);
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries, vec![canonical]);
     }
 
     /// Flow: the detail page opens an installed skill's SKILL.md that is
