@@ -309,21 +309,6 @@ fn core_restore_event_at(
             force,
         },
     );
-    if let Err(error) = &result {
-        let message = serde_json::json!({
-            "code": error.code.as_str(),
-            "message": error.sanitized(&rt.scope).to_string(),
-        })
-        .to_string();
-        return Err(crate::timing_log::CommandError {
-            failure: skill_studio_host::telemetry::CommandFailure::from_core(
-                error.code,
-                error.source.as_ref(),
-                &error.message,
-            ),
-            message,
-        });
-    }
     super::core_runtime::finish_core_command(
         skill_studio_core::ops::Operation::RestoreEvent,
         &rt,
@@ -414,7 +399,7 @@ fn restore_desktop_event(
         return Ok(false);
     }
 
-    store.restore(mutation, home, event_id, force)?;
+    store.restore_command(mutation, home, event_id, force)?;
     store.retain_backups(mutation.as_exclusive_guard());
     if target.kind == "explode_shared_dir" {
         if let Some(root) = target.payload.get("root").and_then(|v| v.as_str()) {

@@ -237,6 +237,7 @@ fn unwrap_command_envelope<T: Outcome>(
                 return Err(CommandError::from("operation failed".to_string()));
             };
             Err(CommandError {
+                code: Some(error.code),
                 message: error.to_string(),
                 failure: failure
                     .unwrap_or_else(|| CommandFailure::from_core(error.code, None, &error.message)),

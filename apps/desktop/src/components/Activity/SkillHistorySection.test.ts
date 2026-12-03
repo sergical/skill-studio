@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import eventKindsSource from "../../../../../crates/skill-studio-core/src/events.rs?raw";
+import { SkillCommandError } from "../../lib/skill-command-error";
 import historyComponentSource from "./SkillHistorySection.tsx?raw";
 import type { SkillEvent } from "@skill-studio/lib";
 import {
@@ -31,11 +32,16 @@ function event(forceRestorable: boolean): SkillEvent {
 
 describe("shouldOfferForceRestore", () => {
   it("does not offer force when an independent copy boundary makes it unsafe", () => {
-    expect(shouldOfferForceRestore(event(false), "/root has changed since the event")).toBe(false);
+    expect(
+      shouldOfferForceRestore(event(false), new SkillCommandError("edited", "drift_conflict")),
+    ).toBe(false);
   });
 
   it("offers force for an ordinary drift refusal when the backend allows it", () => {
-    expect(shouldOfferForceRestore(event(true), "/root has changed since the event")).toBe(true);
+    expect(shouldOfferForceRestore(event(true), new Error("status drifted"))).toBe(false);
+    expect(
+      shouldOfferForceRestore(event(true), new SkillCommandError("edited", "drift_conflict")),
+    ).toBe(true);
   });
 });
 

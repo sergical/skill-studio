@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "fe3c0f3ac6dff499e7b3045be0e9e54a50c17818",
+  "accepted_on_top_of": "1306adaf85b13ace5b400358711613f4ca41cc68",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -154,7 +154,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "restore_with_skill_md_transaction_observer",
       "mirrors": ["DesktopChecksClaim", "DesktopReleasesOnError"],
-      "sha256": "015df3ecc80bc71c8eeedb4310073df60fbbcb3ca58b6cc7592ebe19f38634f1"
+      "sha256": "3ff9b72f3a5f755d717d145bf9fa3e771266758c807e503f2e5204ed70e8c8a2"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -168,7 +168,7 @@
         "DesktopFinishesFailed",
         "DesktopFinishesDone"
       ],
-      "sha256": "4560cc4452860a10d89bc8b597e520311c4c2a65256ff46db124b1ee0a24a5a6"
+      "sha256": "145f074835ef365d7509f028970b343b9bfd73690670556937aa7844d7c61d9c"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -200,7 +200,7 @@
         "DesktopFinishesFailed",
         "DesktopFinishesDone"
       ],
-      "sha256": "7a0479c4cd5ea62567c9e8aa5a4871fcfa161112f089d223d44b44f8947b2499"
+      "sha256": "7b6725be5de9e6732ea24d7738a525019d7032f1462674062c9614a1a49c980d"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -266,7 +266,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_desktop_event",
       "mirrors": ["YouAskDesktopToUndo", "YouAskCoreToUndo"],
-      "sha256": "9e219673ac71d6de2a31f5e030e8aa2e6bf08fa8859688b0265e8a6f05ecd4d1"
+      "sha256": "66e5286f386be0f5adf9ec052f7b9c0c216d7acb72d6b55cfb0c2e453ee1b2d6"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",

@@ -237,9 +237,10 @@ pub async fn time_command_blocking<T: Send + 'static>(
     time_core_command_blocking(app, trace, command, move || f().map_err(CommandError::from)).await
 }
 
-/// The IPC rejection string and its fixed telemetry code.
+/// Human-readable local text, the code returned to the caller, and the telemetry classification.
 #[derive(Debug)]
 pub(crate) struct CommandError {
+    pub(crate) code: Option<ErrorCode>,
     pub(crate) message: String,
     pub(crate) failure: CommandFailure,
 }
@@ -249,6 +250,7 @@ impl CommandError {
     pub(crate) fn with_code(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: Some(code),
             failure: CommandFailure::Core(code),
         }
     }
@@ -263,6 +265,7 @@ impl std::fmt::Display for CommandError {
 impl From<CoreError> for CommandError {
     fn from(error: CoreError) -> Self {
         Self {
+            code: Some(error.code),
             failure: CommandFailure::from_core(error.code, error.source.as_ref(), &error.message),
             message: error.message,
         }
@@ -284,17 +287,26 @@ impl From<String> for CommandError {
         } else {
             CommandFailure::from_legacy(&message)
         };
-        Self { message, failure }
+        Self {
+            message,
+            failure,
+            code: None,
+        }
     }
 }
 
 impl From<CommandError> for String {
     fn from(error: CommandError) -> Self {
-        error.message
+        match error.code {
+            Some(code) => {
+                serde_json::json!({"code": code.as_str(), "message": error.message}).to_string()
+            }
+            None => error.message,
+        }
     }
 }
 
-/// Times a blocking command while keeping its typed code and original IPC rejection.
+/// Times a blocking command before converting its typed refusal to the IPC response.
 pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     app: &AppHandle,
     trace: IpcTrace,
@@ -312,7 +324,6 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     .await;
     let result = join_result_to_err(command, joined);
     let failure = result.as_ref().err().map(|error| error.failure);
-    let result = result.map_err(|error| error.message);
     let (outcome, error) = result.outcome();
     record_command(
         app,
@@ -325,7 +336,7 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
         error,
         failure,
     );
-    result
+    result.map_err(String::from)
 }
 
 fn run_after_startup_recovery<T, E: From<String>>(

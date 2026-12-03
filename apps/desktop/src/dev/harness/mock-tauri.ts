@@ -1995,9 +1995,10 @@ export function installMockTauri(
           // As the core's restore: a file edited since the event is not overwritten without force.
           for (const [path, { after }] of inverse?.files ?? []) {
             if (!force && harnessSkillContent.get(path) !== after) {
-              throw new Error(
-                `${path}: the file changed since this event; pass force to restore anyway`,
-              );
+              throw JSON.stringify({
+                code: "drift_conflict",
+                message: `${path}: the file changed since this event; pass force to restore anyway`,
+              });
             }
           }
           for (const [path, { before }] of inverse?.files ?? []) {
