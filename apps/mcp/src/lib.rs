@@ -329,7 +329,10 @@ pub fn run_op_envelope_in_project<
 ) -> McpEnvelope<T> {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
     let (mut runtime_scope, lease_root) = scope::resolve();
-    if let Some(project) = project {
+    if operation == Operation::ReportProblem {
+        runtime_scope.projects =
+            skill_studio_core::scope::ProjectSelection::Explicit { paths: Vec::new() };
+    } else if let Some(project) = project {
         scope::add_project(&mut runtime_scope, project);
     }
     let envelope = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
@@ -567,6 +570,21 @@ impl SkillStudioServer {
             &context,
             |rt, ctx| ops::diagnose(rt, ctx, &req),
         )
+        .await
+    }
+
+    #[tool(
+        description = "Save a local report for a failed call. Copy its correlation ID from the error and its operation and code if present. Undo by deleting the returned file.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn report_problem(
+        &self,
+        Parameters(request): Parameters<skill_studio_core::problem_report::ProblemReportRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::ReportProblem, true, &context, |rt, ctx| {
+            skill_studio_core::problem_report::report_problem(rt, ctx, &request)
+        })
         .await
     }
 

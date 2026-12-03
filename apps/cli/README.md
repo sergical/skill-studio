@@ -16,6 +16,7 @@ scan        List every skill installed for your agents
 diagnose    Find broken skills and say what is wrong with each
 conflicts   Find skills that have different copies in different places
 review      Set, clear, or list skill review dates
+report-problem  Save a local diagnostic report for a correlation ID
 library     Show library skills, their sources, uses, invocation modes and agent copies
 pack        List, add, update, remove or switch the source of packs: one source that ships skills
 recovery    List or drop interrupted writes that recovery cannot undo
@@ -138,7 +139,9 @@ rows that each named agent reads in that mode.
 An error — including a scope that fails to normalize, such as
 `--fixture /nonexistent` — still prints a full envelope with
 `status: "error"` and `data: null` in JSON mode; the CLI never panics
-bare. Every invocation carries a fresh ULID `correlation_id`.
+bare. Every invocation carries a fresh ULID `correlation_id`. An error in
+human-readable output prints that ID on stderr. Pass it to
+`skill-studio report-problem <correlation-id>` to save a local report.
 
 ### Exit statuses
 

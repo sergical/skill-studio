@@ -124,6 +124,8 @@ pub struct AgentAnswer {
 /// The body of an error answer.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct AgentErrorBody {
+    /// ID to share when reporting this failed call.
+    pub correlation_id: String,
     /// Stable code, the same as the CLI's.
     pub code: ErrorCode,
     /// What went wrong, for a person. It can quote names and paths.
@@ -164,7 +166,7 @@ pub fn agent_answer<T: AnswerPayload>(
             is_error: false,
         },
         Err(error) => AgentAnswer {
-            structured: agent_error_payload(&error, detail),
+            structured: agent_error_payload(&error, detail, &meta.correlation_id),
             meta: meta.to_json(),
             is_error: true,
         },
@@ -181,9 +183,10 @@ pub fn fold_error_path(mut error: CoreError, scope: &impl ScopePathDisplay) -> C
 }
 
 /// The `structuredContent` of an error answer.
-pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail) -> Value {
+pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_id: &str) -> Value {
     let mut answer = AgentErrorAnswer {
         error: AgentErrorBody {
+            correlation_id: correlation_id.to_owned(),
             code: error.code,
             message: error.text(),
             busy: error.busy.as_deref().copied(),
@@ -375,7 +378,7 @@ pub fn agent_output_schema<T: AnswerPayload>() -> Map<String, Value> {
                 "items": {"type": "string"}
             },
             "error": {
-                "description": "Present instead of the result on an error: a stable `code`, a `message`, and a `fix` call when one exists.",
+                "description": "Present instead of the result on an error: a stable `code`, `message`, `correlation_id` and a `fix` call when one exists.",
                 "type": "object"
             }
         });

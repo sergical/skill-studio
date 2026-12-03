@@ -1279,3 +1279,56 @@ fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill()
     assert!(!expired.exists());
     assert!(installed.join("SKILL.md").is_file());
 }
+
+#[test]
+fn cli_and_mcp_write_the_same_scrubbed_problem_report() {
+    let home = tempfile::tempdir().unwrap();
+    let stale = home.path().join("private-project-name");
+    let env = [(
+        "SKILL_STUDIO_PROJECT".to_owned(),
+        stale.display().to_string(),
+    )];
+    let failure = headless::mcp_with_env(home.path(), "overview", &serde_json::json!({}), &env);
+    let text = failure["result"]["content"][0]["text"].as_str().unwrap();
+    let visible: serde_json::Value = serde_json::from_str(text).unwrap();
+    let id = visible["error"]["correlation_id"].as_str().unwrap();
+    assert_eq!(visible["error"]["code"], "invalid_scope");
+    assert_eq!(
+        id,
+        failure["result"]["_meta"]["skill-studio/correlation_id"]
+    );
+    let req = serde_json::json!({"correlation_id": id, "error_code": "invalid_scope"});
+    let mcp = headless::mcp_with_env(home.path(), "report_problem", &req, &env);
+    let saved = std::path::Path::new(
+        mcp["result"]["structuredContent"]["data"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let reports = home
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".agents/skill-studio-reports");
+    assert_eq!(saved.parent(), Some(reports.as_path()));
+    let expected = serde_json::json!({
+        "correlation_id": id, "operation": null, "error_code": "invalid_scope", "version": env!("CARGO_PKG_VERSION")
+    });
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+    assert_eq!(report, expected);
+
+    let cli = headless::cli(
+        home.path(),
+        &[
+            "report-problem",
+            id,
+            "--error-code",
+            "invalid_scope",
+            "--project",
+            stale.to_str().unwrap(),
+        ],
+    );
+    let path = std::path::Path::new(cli["data"]["path"].as_str().unwrap());
+    assert_eq!(path.parent(), Some(reports.as_path()));
+    assert_ne!(saved, path);
+    assert_eq!(std::fs::read(saved).unwrap(), std::fs::read(path).unwrap());
+}
