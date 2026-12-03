@@ -158,8 +158,39 @@ pub(crate) fn run<T, E: std::fmt::Display>(
         let _ = app.emit(BACKGROUND_EVENT, status);
     })
 }
-pub(crate) fn record_failure(app: &tauri::AppHandle, worker: BackgroundWorker, message: String) {
-    let _: Result<(), String> = run(app, worker, || Err(message));
+pub(crate) fn report_watcher_start_failure(
+    app: &tauri::AppHandle,
+    error: skill_studio_core::CoreError,
+) {
+    let _: Result<(), _> = run(app, BackgroundWorker::Scan, || Err(error.message.clone()));
+    crate::timing_log::record_background_error(app, "watch_skill_folders", error);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WebviewBackgroundTask {
+    ListenForStatus,
+    ReadStatus,
+    ReadCounts,
+}
+
+/// Records a `WebView` failure that happened before the native task received the call.
+#[tauri::command]
+pub(crate) async fn record_webview_background_failure(
+    app: tauri::AppHandle,
+    task: WebviewBackgroundTask,
+    message: String,
+) -> Result<(), String> {
+    let name = match task {
+        WebviewBackgroundTask::ListenForStatus => "listen_for_background_status",
+        WebviewBackgroundTask::ReadStatus => "read_background_status",
+        WebviewBackgroundTask::ReadCounts => "read_install_counts",
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::timing_log::save_webview_failure(&app, name, &message)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -171,6 +202,10 @@ pub async fn get_background_status(
         Ok(state().snapshot())
     })
     .await
+    .map_err(|message| {
+        crate::timing_log::CommandError::with_code(skill_studio_core::ErrorCode::Internal, message)
+            .into_ipc_rejection()
+    })
 }
 
 #[cfg(test)]

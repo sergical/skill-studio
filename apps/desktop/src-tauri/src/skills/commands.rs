@@ -78,28 +78,46 @@ pub async fn get_skill_details(
 /// unknown skills come back with `installs: null`, never an error.
 #[tauri::command]
 pub async fn get_install_counts(
+    trace: crate::timing_log::IpcTrace,
     keys: Vec<InstallCountKey>,
     app: tauri::AppHandle,
 ) -> Result<Vec<InstallCount>, String> {
     use super::skill_install_counts as counts;
-    let cache_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Could not find the app data folder: {e}"))?
-        .join("install-counts.json");
-    let home = dirs::home_dir().ok_or("Could not find home directory")?;
-    let access = api::resolve_skills_sh_access(&home)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    Ok(counts::lookup_install_counts(
-        std::sync::Arc::new(counts::SkillsShInstallsApi { access }),
-        counts::shared_scheduler(),
-        &cache_path,
-        keys,
-        now,
-    )
-    .await)
+    crate::timing_log::time_command_async(&app, trace, "get_install_counts", async {
+        let cache_path = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| {
+                crate::timing_log::CommandError::with_code(
+                    skill_studio_core::ErrorCode::Io,
+                    format!("Could not find the app data folder: {e}"),
+                )
+            })?
+            .join("install-counts.json");
+        let home = dirs::home_dir().ok_or_else(|| {
+            crate::timing_log::CommandError::with_code(
+                skill_studio_core::ErrorCode::InvalidScope,
+                "Could not find home directory",
+            )
+        })?;
+        let access = api::resolve_skills_sh_access(&home).map_err(|message| {
+            crate::timing_log::CommandError::with_code(skill_studio_core::ErrorCode::Io, message)
+        })?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Ok(counts::lookup_install_counts_with_report(
+            std::sync::Arc::new(counts::SkillsShInstallsApi { access }),
+            counts::shared_scheduler(),
+            &cache_path,
+            keys,
+            now,
+            |task, error| crate::timing_log::record_background_error(&app, task, error),
+        )
+        .await)
+    })
+    .await
+    .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 /// Get all installed skills. Returns the background-refreshed snapshot's

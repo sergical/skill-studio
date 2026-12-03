@@ -1759,11 +1759,17 @@ pub fn spawn_update_check_loop(app: AppHandle) {
         std::thread::sleep(INITIAL_DELAY);
         loop {
             let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
+            let started = std::time::Instant::now();
             if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
                 "check_skill_updates_now",
                 || check_now(&app, &state, &refresh_state),
             ) {
-                eprintln!("skill update check: check failed: {e}");
+                crate::timing_log::record_local_background_failure(
+                    &app,
+                    "check_skill_updates_now",
+                    started.elapsed().as_millis() as u64,
+                    &e,
+                );
             }
             std::thread::sleep(UPDATE_CHECK_INTERVAL);
         }

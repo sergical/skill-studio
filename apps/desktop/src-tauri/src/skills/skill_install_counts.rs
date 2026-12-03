@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use skill_studio_core::{CoreError, ErrorCode};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
@@ -73,6 +74,7 @@ pub enum Visibility {
 /// Why a skills.sh count request produced no count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallsFailure {
+    NotListed,
     /// A 429: stop asking for this long.
     RateLimited(Duration),
     Other(String),
@@ -108,35 +110,7 @@ impl InstallsApi for SkillsShInstallsApi {
     /// 404, rate limit, or parse failure all fail closed. A 403 or 429 also
     /// reports how long to stop asking.
     async fn is_public_repo(&self, source: &str) -> Result<Visibility, String> {
-        let response = reqwest::Client::new()
-            .get(format!("https://api.github.com/repos/{source}"))
-            .header(
-                reqwest::header::USER_AGENT,
-                concat!("SkillStudio/", env!("CARGO_PKG_VERSION")),
-            )
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status = response.status();
-        if status == reqwest::StatusCode::FORBIDDEN
-            || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        {
-            return Ok(Visibility::RateLimited(api::rate_limit_wait(
-                response.headers(),
-            )));
-        }
-        if status != reqwest::StatusCode::OK {
-            return Ok(Visibility::NotPublic);
-        }
-        let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-        Ok(
-            if body.get("private") == Some(&serde_json::Value::Bool(false)) {
-                Visibility::Public
-            } else {
-                Visibility::NotPublic
-            },
-        )
+        read_repo_visibility(&format!("https://api.github.com/repos/{source}")).await
     }
 
     async fn installs(&self, source: &str, name: &str) -> Result<u32, InstallsFailure> {
@@ -146,10 +120,49 @@ impl InstallsApi for SkillsShInstallsApi {
             Ok(details) => Ok(details.installs),
             Err(failure) => Err(match failure.rate_limit_wait {
                 Some(wait) => InstallsFailure::RateLimited(wait),
+                None if failure.status == Some(reqwest::StatusCode::NOT_FOUND) => {
+                    InstallsFailure::NotListed
+                }
                 None => InstallsFailure::Other(failure.message),
             }),
         }
     }
+}
+
+pub(super) async fn read_repo_visibility(url: &str) -> Result<Visibility, String> {
+    let response = reqwest::Client::new()
+        .get(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("SkillStudio/", env!("CARGO_PKG_VERSION")),
+        )
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = response.status();
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        return Ok(Visibility::RateLimited(api::rate_limit_wait(
+            response.headers(),
+        )));
+    }
+    if status.is_server_error() {
+        return Err(format!(
+            "GitHub could not check repository visibility: {status}"
+        ));
+    }
+    if status != reqwest::StatusCode::OK {
+        return Ok(Visibility::NotPublic);
+    }
+    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    Ok(
+        if body.get("private") == Some(&serde_json::Value::Bool(false)) {
+            Visibility::Public
+        } else {
+            Visibility::NotPublic
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,23 +190,20 @@ fn load_cache(path: &Path) -> Cache {
         .unwrap_or_default()
 }
 
-fn save_fresh_entries(path: &Path, fresh: Cache) {
+fn save_fresh_entries(path: &Path, fresh: Cache) -> std::io::Result<()> {
     if fresh.is_empty() {
-        return;
+        return Ok(());
     }
     let _guard = CACHE_FILE_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut cache = load_cache(path);
     cache.extend(fresh);
-    let Ok(text) = serde_json::to_string(&cache) else {
-        return;
-    };
+    let text = serde_json::to_vec(&cache)?;
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    let _ =
-        crate::atomic_file::replace(path, text.as_bytes(), None, crate::atomic_file::Sync::None);
+    crate::atomic_file::replace(path, &text, None, crate::atomic_file::Sync::None)
 }
 
 fn is_fresh(entry: &CacheEntry, now: u64) -> bool {
@@ -252,7 +262,7 @@ pub struct InstallScheduler {
     spacing: Duration,
     permits: Arc<Semaphore>,
     state: Mutex<SchedulerState>,
-    count_inflight: Inflight<Option<u32>>,
+    count_inflight: Inflight<Result<Option<u32>, String>>,
 }
 
 /// The scheduler the Tauri command uses.
@@ -335,19 +345,25 @@ impl InstallScheduler {
     /// visibility check and the skills.sh call: a verdict is never shared,
     /// because a repo can turn private between two requests. Only callers
     /// asking for the very same skill share one run and its count.
-    async fn installs<A: InstallsApi>(&self, api: &A, key: &InstallCountKey) -> Option<u32> {
+    async fn installs<A: InstallsApi>(
+        &self,
+        api: &A,
+        key: &InstallCountKey,
+    ) -> Result<Option<u32>, String> {
         let id = format!("skill:{}", cache_key(key));
         let repo_id = format!("repo:{}", key.source);
         if !self.may_request(&id, &repo_id) {
-            return None;
+            return Ok(None);
         }
         self.count_inflight
             .run(&id, async {
-                let permit = self.acquire().await?;
+                let Some(permit) = self.acquire().await else {
+                    return Ok(None);
+                };
                 // Queuing for a slot can outlast a cooldown or another
                 // task's NotPublic answer.
                 if !self.may_request(&id, &repo_id) {
-                    return None;
+                    return Ok(None);
                 }
                 let verdict =
                     tokio::time::timeout(FETCH_TIMEOUT, api.is_public_repo(&key.source)).await;
@@ -358,32 +374,46 @@ impl InstallScheduler {
                         self.with_state(|state| {
                             state.github_blocked_until = Some(Instant::now() + wait);
                         });
-                        return None;
+                        return Ok(None);
                     }
-                    _ => {
+                    failed => {
                         self.release_after_spacing(permit);
                         self.remember_negative(&repo_id);
-                        return None;
+                        return match failed {
+                            Ok(Err(message)) => Err(message),
+                            Err(timeout) => {
+                                Err(format!("GitHub visibility check timed out: {timeout}"))
+                            }
+                            _ => Ok(None),
+                        };
                     }
                 }
                 // Another task may have recorded a newer answer meanwhile.
                 if !self.may_request(&id, &repo_id) {
-                    return None;
+                    return Ok(None);
                 }
                 let result =
                     tokio::time::timeout(FETCH_TIMEOUT, api.installs(&key.source, &key.name)).await;
                 self.release_after_spacing(permit);
                 match result {
-                    Ok(Ok(installs)) => Some(installs),
+                    Ok(Ok(installs)) => Ok(Some(installs)),
                     Ok(Err(InstallsFailure::RateLimited(wait))) => {
                         self.with_state(|state| {
                             state.skills_blocked_until = Some(Instant::now() + wait);
                         });
-                        None
+                        Ok(None)
                     }
-                    _ => {
+                    Ok(Err(InstallsFailure::NotListed)) => {
                         self.remember_negative(&id);
-                        None
+                        Ok(None)
+                    }
+                    Ok(Err(InstallsFailure::Other(message))) => {
+                        self.remember_negative(&id);
+                        Err(message)
+                    }
+                    Err(timeout) => {
+                        self.remember_negative(&id);
+                        Err(format!("Catalog count request timed out: {timeout}"))
                     }
                 }
             })
@@ -405,6 +435,18 @@ pub async fn lookup_install_counts<A: InstallsApi>(
     cache_path: &Path,
     keys: Vec<InstallCountKey>,
     now: u64,
+) -> Vec<InstallCount> {
+    lookup_install_counts_with_report(api, scheduler, cache_path, keys, now, |_, _| {}).await
+}
+
+/// Reports the first lookup failure in a batch and any failure to persist successful counts.
+pub async fn lookup_install_counts_with_report<A: InstallsApi>(
+    api: Arc<A>,
+    scheduler: Arc<InstallScheduler>,
+    cache_path: &Path,
+    keys: Vec<InstallCountKey>,
+    now: u64,
+    mut report: impl FnMut(&'static str, CoreError),
 ) -> Vec<InstallCount> {
     let cache = load_cache(cache_path);
     let mut counts: HashMap<String, Option<u32>> = HashMap::new();
@@ -440,27 +482,45 @@ pub async fn lookup_install_counts<A: InstallsApi>(
     }
 
     let mut fresh = Cache::new();
+    let mut lookup_error = None;
     while let Some(joined) = lookups.join_next().await {
-        if let Ok((key, result)) = joined {
-            let id = cache_key(&key);
-            match result {
-                Some(installs) => {
-                    fresh.insert(
-                        id.clone(),
-                        CacheEntry {
-                            installs,
-                            fetched_at: now,
-                        },
-                    );
-                    counts.insert(id, Some(installs));
-                }
-                None => {
-                    counts.insert(id.clone(), cache.get(&id).map(|e| e.installs));
-                }
+        let (key, result) = match joined {
+            Ok(value) => value,
+            Err(error) => {
+                lookup_error.get_or_insert_with(|| error.to_string());
+                continue;
+            }
+        };
+        let id = cache_key(&key);
+        let installs = result.unwrap_or_else(|error| {
+            lookup_error.get_or_insert(error);
+            None
+        });
+        match installs {
+            Some(installs) => {
+                fresh.insert(
+                    id.clone(),
+                    CacheEntry {
+                        installs,
+                        fetched_at: now,
+                    },
+                );
+                counts.insert(id, Some(installs));
+            }
+            None => {
+                counts.insert(id.clone(), cache.get(&id).map(|e| e.installs));
             }
         }
     }
-    save_fresh_entries(cache_path, fresh);
+    if let Some(message) = lookup_error {
+        report(
+            "lookup_install_counts",
+            CoreError::new(ErrorCode::Io, message),
+        );
+    }
+    if let Err(error) = save_fresh_entries(cache_path, fresh) {
+        report("save_install_counts", CoreError::io(cache_path, error));
+    }
 
     keys.into_iter()
         .map(|key| {
@@ -582,6 +642,26 @@ mod tests {
         assert_eq!(api.calls.load(Ordering::SeqCst), 1);
     }
 
+    #[tokio::test]
+    async fn saving_a_cache_under_a_file_reports_the_problem_and_keeps_the_fetched_count() {
+        let temp = tempfile::tempdir().unwrap();
+        let block = temp.path().join("cache");
+        std::fs::write(&block, "a regular file").unwrap();
+        let mut error = None;
+        let counts = lookup_install_counts_with_report(
+            FakeApi::answering(Some(1200)),
+            scheduler(),
+            &block.join("install-counts.json"),
+            vec![key("obra/write-tests", "write-tests")],
+            1_000,
+            |task, cause| error = Some((task, cause.code)),
+        )
+        .await;
+        assert_eq!(counts[0].installs, Some(1200));
+        assert_eq!(error, Some(("save_install_counts", ErrorCode::Io)));
+        assert_eq!(std::fs::read_to_string(block).unwrap(), "a regular file");
+    }
+
     /// Flow: a cached count is exactly 24 h old.
     /// Expectation: it is fetched again and the cache holds the new number.
     /// A failure here means counts never refresh after the first fetch.
@@ -621,8 +701,17 @@ mod tests {
         let path = dir.path().join("install-counts.json");
         lookup(&FakeApi::answering(Some(77)), &path, 1_000).await;
 
-        let result = lookup(&FakeApi::answering(None), &path, 1_000 + CACHE_TTL_SECS + 5).await;
-
+        let mut failure = None;
+        let result = lookup_install_counts_with_report(
+            FakeApi::answering(None),
+            scheduler(),
+            &path,
+            vec![key("obra/write-tests", "write-tests")],
+            1_000 + CACHE_TTL_SECS + 5,
+            |task, error| failure = Some((task, error.message)),
+        )
+        .await;
+        assert_eq!(failure, Some(("lookup_install_counts", "offline".into())));
         assert_eq!(result[0].installs, Some(77));
     }
 

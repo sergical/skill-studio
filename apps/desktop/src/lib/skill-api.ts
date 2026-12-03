@@ -6,7 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { normalizeCommandError } from "./skill-command-error";
+import {
+  invokeErrorMessage,
+  normalizeCommandError,
+  SkillCommandError,
+} from "./skill-command-error";
 import { recordIpcCall } from "./perf-marks";
 import { syncWebviewTelemetry, withIpcSpan } from "./webview-telemetry";
 import { isUpdateAllRunning, plainBusyMessage } from "./skill-busy-message";
@@ -964,10 +968,56 @@ export async function repairSkillLink(
 // Background Refresh API
 // ============================================================================
 
-/**
- * Instant read of the background refresh thread's latest snapshot, or
- * `undefined` before the first snapshot has landed.
- */
+const backgroundTasks = ["listen_for_status", "read_status", "read_counts"] as const;
+type BackgroundTask = (typeof backgroundTasks)[number];
+
+function pendingFailureKey(task: BackgroundTask): string {
+  return "skill-studio.pending-background-error." + task;
+}
+
+const delivering = new Map<BackgroundTask, string>();
+
+async function deliverBackgroundFailure(task: BackgroundTask, message: string): Promise<void> {
+  if (delivering.get(task) === message) return;
+  delivering.set(task, message);
+  try {
+    await callCommand<void>("record_webview_background_failure", { task, message });
+    const key = pendingFailureKey(task);
+    if (localStorage.getItem(key) === message) localStorage.removeItem(key);
+  } catch {
+    // A later successful native call or a fresh launch can retry the saved entry.
+  } finally {
+    if (delivering.get(task) === message) delivering.delete(task);
+  }
+}
+
+/** Keep the last cause per task across restarts until the native log acknowledges it. */
+export async function reportBackgroundFailure(task: BackgroundTask, cause: unknown): Promise<void> {
+  if (cause instanceof SkillCommandError) return;
+  const message = invokeErrorMessage(cause).slice(0, 120);
+  try {
+    localStorage.setItem(pendingFailureKey(task), message);
+  } catch {
+    // Native logging can still succeed when WebView storage is full or disabled.
+    // eslint-disable-next-line no-console
+    console.warn("Could not retain the background diagnostic", task, message);
+  }
+  await deliverBackgroundFailure(task, message);
+}
+
+export async function retryBackgroundFailures(): Promise<void> {
+  await Promise.all(
+    backgroundTasks.map(async (task) => {
+      try {
+        const message = localStorage.getItem(pendingFailureKey(task));
+        if (message !== null) await deliverBackgroundFailure(task, message);
+      } catch {
+        // Persistent WebView storage can be disabled.
+      }
+    }),
+  );
+}
+
 export async function getBackgroundStatus(): Promise<BackgroundStatus> {
   return callCommand("get_background_status");
 }
@@ -976,6 +1026,10 @@ export function onBackgroundStatus(cb: (status: BackgroundStatus) => void): Prom
   return listen<BackgroundStatus>("skills://background-status", (event) => cb(event.payload));
 }
 
+/**
+ * Instant read of the background refresh thread's latest snapshot, or
+ * `undefined` before the first snapshot has landed.
+ */
 export async function getSkillSnapshot(): Promise<SkillSnapshot | undefined> {
   return callCommand("get_skill_snapshot");
 }

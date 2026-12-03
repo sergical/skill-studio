@@ -112,7 +112,7 @@ impl CommandOutcome for () {
 /// The first line of `text`, capped at 120 `char`s - `timing.jsonl` is one
 /// JSON object per line, so a multi-line error (a stack trace, a long
 /// diagnostic) would otherwise break that invariant.
-fn first_line_capped(text: &str) -> String {
+pub(crate) fn first_line_capped(text: &str) -> String {
     let first_line = text.lines().next().unwrap_or("");
     first_line.chars().take(120).collect()
 }
@@ -407,14 +407,39 @@ pub fn record_command(
         elapsed_ms,
         failure,
     );
+    record_local(app, command, elapsed_ms, steps, thread, outcome, error);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_local(
+    app: &AppHandle,
+    command: &'static str,
+    elapsed_ms: u64,
+    steps: &[StepTiming],
+    thread: &str,
+    outcome: &str,
+    error: Option<String>,
+) {
     if !crate::skills::data_folder_status::data_folder_writable(app) {
         return;
     }
-    let Ok(app_data) = app.path().app_data_dir() else {
-        return;
-    };
-    if let Err(io_error) = append_record(
-        &app_data,
+    if let Err(error) = append_to_app_log(app, command, elapsed_ms, steps, thread, outcome, error) {
+        eprintln!("[timing_log] failed to record {command}: {error}");
+    }
+}
+
+fn append_to_app_log(
+    app: &AppHandle,
+    command: &'static str,
+    elapsed_ms: u64,
+    steps: &[StepTiming],
+    thread: &str,
+    outcome: &str,
+    error: Option<String>,
+) -> Result<(), String> {
+    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    append_record(
+        &directory,
         command,
         elapsed_ms,
         steps,
@@ -422,9 +447,36 @@ pub fn record_command(
         outcome,
         error,
         ROTATE_AT_BYTES,
-    ) {
-        eprintln!("[timing_log] failed to record {command}: {io_error}");
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The `WebView` keeps its pending diagnostic until the native log accepts it.
+pub(crate) fn save_webview_failure(
+    app: &AppHandle,
+    command: &'static str,
+    message: &str,
+) -> Result<(), String> {
+    if !crate::skills::data_folder_status::data_folder_writable(app) {
+        return Err("The desktop data folder is unavailable for writing".into());
     }
+    append_to_app_log(
+        app,
+        command,
+        0,
+        &[],
+        "webview",
+        "error",
+        Some(first_line_capped(message)),
+    )?;
+    skill_studio_host::telemetry::record_command(
+        skill_studio_host::telemetry::Surface::Desktop,
+        command,
+        CommandSpan::start(Trigger::Background, None),
+        0,
+        Some(CommandFailure::Core(skill_studio_core::ErrorCode::Internal)),
+    );
+    Ok(())
 }
 
 /// Replacement during retention and rename during rotation must use the same
@@ -437,6 +489,48 @@ fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path.with_extension("lock"))?;
     lock.lock()?;
     Ok(lock)
+}
+
+/// A task that already reports to telemetry keeps the diagnostic in the local log.
+pub(crate) fn record_local_background_failure(
+    app: &AppHandle,
+    task: &'static str,
+    elapsed_ms: u64,
+    message: &str,
+) {
+    record_local(
+        app,
+        task,
+        elapsed_ms,
+        &[],
+        "worker",
+        "error",
+        Some(first_line_capped(message)),
+    );
+}
+
+/// Keeps details in the local timing log and sends only a classified failure to telemetry.
+pub(crate) fn record_background_error(
+    app: &AppHandle,
+    operation: &'static str,
+    mut error: CoreError,
+) {
+    if let Some(path) = &error.path {
+        error.message = format!("{} ({})", error.message, path.display());
+    }
+    let result: Result<(), CommandError> = Err(error.into());
+    let (outcome, error) = result.outcome();
+    record_command(
+        app,
+        operation,
+        CommandSpan::start(Trigger::Background, None),
+        0,
+        &[],
+        "worker",
+        outcome,
+        error,
+        result.failure(),
+    );
 }
 
 /// The rotation/append logic [`record_command`] drives, with the app data
