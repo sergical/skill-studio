@@ -331,9 +331,8 @@ impl SkillUsage {
         now: DateTime<Utc>,
         selection: &UsageFilter,
     ) -> UsageReport {
-        self.set_codex_home(rt.scope.codex_home.clone());
-        self.history(
-            &rt.scope.home.canonical,
+        self.history_for_scope(
+            &rt.scope,
             inventory,
             days,
             now,
@@ -341,6 +340,26 @@ impl SkillUsage {
             &active_skill_names(inventory),
         )
         .into_report(inventory, &rt.ports.catalog, days, selection)
+    }
+
+    pub(crate) fn history_for_scope(
+        &mut self,
+        scope: &skill_studio_core::NormalizedScope,
+        inventory: &Inventory,
+        days: u32,
+        now: DateTime<Utc>,
+        selection: &UsageFilter,
+        installed: &BTreeSet<String>,
+    ) -> UsageHistory {
+        self.set_codex_home(scope.codex_home.clone());
+        self.history(
+            &scope.home.canonical,
+            inventory,
+            days,
+            now,
+            selection,
+            installed,
+        )
     }
 
     /// Tallies the requested names and records which agents have any observed
@@ -582,8 +601,8 @@ pub fn library_report(
         ..request.clone()
     };
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
-    let report = SkillUsage::load_read_only(cache).history(
-        &rt.scope.home.canonical,
+    let report = SkillUsage::load_read_only(cache).history_for_scope(
+        &rt.scope,
         &inventory,
         days,
         now,
