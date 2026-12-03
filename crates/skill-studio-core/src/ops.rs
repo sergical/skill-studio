@@ -4198,7 +4198,7 @@ fn outdated_body(
         .iter()
         .filter_map(|skill| {
             outdated_target(skill, |deployment| {
-                crate::plugin_release::installed_target(rt, deployment, &installs)
+                crate::plugin_release::installed_targets(rt, deployment, &installs)
             })
         })
         .collect();
@@ -4241,7 +4241,7 @@ fn outdated_body(
 /// here.
 fn outdated_target(
     skill: &InstalledSkillDto,
-    plugin_target: impl FnOnce(&DeploymentDto) -> Option<(String, String, Option<String>)>,
+    plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
 ) -> Option<crate::skill_update_check::OutdatedTarget> {
     let deployment = skill
         .deployments
@@ -4253,7 +4253,18 @@ fn outdated_target(
                 .iter()
                 .min_by_key(|deployment| deployment.source_kind)
         })?;
-    let plugin = plugin_target(deployment);
+    let plugins = if deployment.source_kind == SourceKind::Plugin {
+        skill
+            .deployments
+            .iter()
+            .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
+            .flat_map(plugin_targets)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let project_path = match (deployment.source_kind, &deployment.root.scope) {
         (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
             Some(project.0.clone())
@@ -4263,7 +4274,7 @@ fn outdated_target(
     Some(crate::skill_update_check::OutdatedTarget {
         name: skill.name.0.clone(),
         source_kind: deployment.source_kind,
-        plugin,
+        plugins,
         project_path,
     })
 }
@@ -8584,8 +8595,8 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let target =
-            outdated_target(&skill, |_| None).expect("a deployed skill always yields a target");
+        let target = outdated_target(&skill, |_| Vec::new())
+            .expect("a deployed skill always yields a target");
         assert_eq!(target.source_kind, SourceKind::Dotagents);
     }
 

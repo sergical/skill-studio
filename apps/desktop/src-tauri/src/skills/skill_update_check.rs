@@ -1559,6 +1559,7 @@ fn run_update_check_now(
         );
         super::skill_plugin_update::refresh_plugin_versions(
             home,
+            project_paths,
             app_data,
             &gh_bin,
             super::skill_process::DEFAULT_ADD_PROCESS_TIMEOUT,

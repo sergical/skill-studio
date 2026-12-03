@@ -55,16 +55,18 @@ pub fn parse_installs(installed_json: &str) -> BTreeMap<String, Vec<PluginInstal
         .collect()
 }
 
-pub(crate) fn installed_target(
+pub(crate) fn installed_targets(
     rt: &crate::Runtime,
     deployment: &crate::dto::DeploymentDto,
     installs: &std::cell::OnceCell<BTreeMap<String, Vec<PluginInstall>>>,
-) -> Option<(String, String, Option<String>)> {
+) -> Vec<(String, String, Option<String>)> {
+    let Some(plugin) = deployment.plugin.as_ref() else {
+        return Vec::new();
+    };
     if !matches!(&deployment.root.kind, crate::identity::RootKind::PluginCache(id) if id.as_str() == "claude-code")
     {
-        return None;
+        return Vec::new();
     }
-    let plugin = deployment.plugin.as_ref()?;
     let fs = rt.ports.fs.as_ref();
     let rows = installs.get_or_init(|| {
         let path = rt
@@ -79,23 +81,32 @@ pub(crate) fn installed_target(
             .unwrap_or_default()
     });
     let id = format!("{}@{}", plugin.plugin, plugin.marketplace);
-    let live = fs.canonicalize(&deployment.path).ok()?;
-    let install = rows.get(&id)?.iter().find(|install| {
-        install.is_updatable(|path| {
-            fs.canonicalize(path)
-                .ok()
-                .filter(|path| rt.scope.contains(path))
-                .and_then(|path| fs.symlink_metadata(&path).ok())
-                .is_some_and(|facts| facts.kind == crate::ports::FileKind::Dir)
-        }) && install.install_path.as_ref().is_some_and(|p| {
-            live.starts_with(p) || fs.canonicalize(p).is_ok_and(|p| live.starts_with(p))
+    let Some(rows) = rows.get(&id) else {
+        return Vec::new();
+    };
+    let Ok(live) = fs.canonicalize(&deployment.path) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter(|install| {
+            install.is_updatable(|path| {
+                fs.canonicalize(path)
+                    .ok()
+                    .filter(|path| rt.scope.contains(path))
+                    .and_then(|path| fs.symlink_metadata(&path).ok())
+                    .is_some_and(|facts| facts.kind == crate::ports::FileKind::Dir)
+            }) && install.install_path.as_ref().is_some_and(|p| {
+                live.starts_with(p) || fs.canonicalize(p).is_ok_and(|p| live.starts_with(p))
+            })
         })
-    })?;
-    Some((
-        plugin.marketplace.clone(),
-        plugin.plugin.clone(),
-        install.version.clone(),
-    ))
+        .map(|install| {
+            (
+                plugin.marketplace.clone(),
+                plugin.plugin.clone(),
+                install.version.clone(),
+            )
+        })
+        .collect()
 }
 
 /// A marketplace entry's `source` that lives in a git repo.
@@ -321,7 +332,7 @@ fn read_plugin_json(fs: &dyn ScopeFs, path: &Path) -> Option<String> {
 struct LocalCatalog {
     root: PathBuf,
     entries: Value,
-    hosted: bool,
+    registered_local: bool,
 }
 
 /// Reads Claude Code's registered local catalogs once per check.
@@ -407,7 +418,7 @@ impl<'a> LocalPluginManifestLookup<'a> {
             Some(Arc::new(LocalCatalog {
                 root,
                 entries,
-                hosted: source.is_some() && !registered_local,
+                registered_local,
             }))
         })
     }
@@ -435,8 +446,8 @@ impl crate::skill_update_check::PluginManifestLookup for LocalPluginManifestLook
         let Some(catalog) = self.catalog(marketplace) else {
             return Ok(None);
         };
-        // Claude Code's checkout of a hosted marketplace can be older than its published catalog.
-        if catalog.hosted {
+        // A cached checkout alone cannot confirm a marketplace is still registered and local.
+        if !catalog.registered_local {
             return Ok(None);
         }
         let Some(release) = entry_release(&catalog.entries, plugin) else {

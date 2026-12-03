@@ -810,20 +810,15 @@ fn exercise(flow: &str, surface: Surface) {
             use skill_studio_core::testing::FixtureBuilder;
             let home = f.home.path().canonicalize().unwrap();
             let cache = ".claude/plugins/cache/vendor-1/plugin-1/build-cache";
+            let current = ".claude/plugins/cache/vendor-1/plugin-1/a-current";
             let market = "local-marketplace";
             FixtureBuilder::new()
                 .file(
                     ".claude/plugins/known_marketplaces.json",
                     json!({"vendor-1": {"source":{"source":"directory","path":home.join(market)}, "installLocation":home.join(market)}}).to_string().as_bytes()
                 )
-                .file(
-                    ".claude/plugins/installed_plugins.json",
-                    json!({"version": 2, "plugins": {"plugin-1@vendor-1": [{
-                        "scope": "user", "installPath": home.join(cache), "version": "1.0.0"
-                    }]}})
-                    .to_string()
-                    .as_bytes(),
-                )
+                .file(&format!("{current}/.claude-plugin/plugin.json"), br#"{"name":"plugin-1","version":"2.0.0"}"#)
+                .file(&format!("{current}/skills/example/SKILL.md"), Fixture::md("example", "A bundled skill").as_bytes())
                 .file(
                     &format!("{cache}/.claude-plugin/plugin.json"),
                     br#"{"name":"plugin-1","version":"1.0.0"}"#,
@@ -842,12 +837,24 @@ fn exercise(flow: &str, surface: Surface) {
                 )
                 .materialize(&home)
                 .unwrap();
-            let result = f.call(&["outdated"], "outdated", "outdated", &json!({}));
-            assert!(result["data"].get("gamma").is_some(), "{result}");
-            let plugin = &result["data"]["example"];
-            assert_eq!(plugin["currency"], "update_available", "{result}");
-            assert_eq!(plugin["installed_commit"], "1.0.0");
-            assert_eq!(plugin["latest_commit"], "2.0.0");
+            // Either the user or project copy can be the one still on the old release.
+            for (user_version, project_version) in [("2.0.0", "1.0.0"), ("1.0.0", "2.0.0")] {
+                let installed = json!({"version": 2, "plugins": {"plugin-1@vendor-1": [
+                    {"scope":"user","installPath":home.join(current),"version":user_version},
+                    {"scope":"project","projectPath":home.join(market),"installPath":home.join(cache),"version":project_version}
+                ]}});
+                std::fs::write(
+                    home.join(".claude/plugins/installed_plugins.json"),
+                    installed.to_string(),
+                )
+                .unwrap();
+                let result = f.call(&["outdated"], "outdated", "outdated", &json!({}));
+                assert!(result["data"].get("gamma").is_some(), "{result}");
+                let plugin = &result["data"]["example"];
+                assert_eq!(plugin["currency"], "update_available", "{result}");
+                assert_eq!(plugin["installed_commit"], "1.0.0");
+                assert_eq!(plugin["latest_commit"], "2.0.0");
+            }
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
