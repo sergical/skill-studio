@@ -405,13 +405,20 @@ fn write_launch_script(prefix: &str, script: String) -> Result<PathBuf, String> 
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let path = std::env::temp_dir().join(format!("{prefix}-{pid}-{nanos}.command"));
-    std::fs::write(&path, script).map_err(|e| format!("Failed to write launch script: {e}"))?;
     #[cfg(unix)]
-    {
+    let permissions = {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("Failed to make launch script executable: {e}"))?;
-    }
+        Some(std::fs::Permissions::from_mode(0o700))
+    };
+    #[cfg(not(unix))]
+    let permissions = None;
+    crate::atomic_file::replace(
+        &path,
+        script.as_bytes(),
+        permissions,
+        crate::atomic_file::Sync::None,
+    )
+    .map_err(|error| format!("Failed to write launch script: {error}"))?;
     Ok(path)
 }
 

@@ -406,6 +406,18 @@ pub fn record_command(
     }
 }
 
+/// Replacement during retention and rename during rotation must use the same
+/// lock as append, including when another desktop process uses this folder.
+fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// The rotation/append logic [`record_command`] drives, with the app data
 /// dir and rotation threshold as plain parameters so tests can point it at
 /// a temp dir and a small threshold.
@@ -422,6 +434,7 @@ fn append_record(
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(app_data)?;
     let log_path = app_data.join("timing.jsonl");
+    let _lock = lock_timing_file(&log_path)?;
     rotate_if_needed(&log_path, app_data, rotate_at_bytes)?;
 
     let record = TimingRecord {
@@ -539,6 +552,10 @@ fn trim_log_file(
     now: chrono::DateTime<chrono::Utc>,
     retain: std::time::Duration,
 ) -> std::io::Result<()> {
+    if !log_path.try_exists()? {
+        return Ok(());
+    }
+    let _lock = lock_timing_file(log_path)?;
     let text = match std::fs::read_to_string(log_path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -560,15 +577,17 @@ fn trim_log_file(
     if kept.len() == lines.len() {
         return Ok(()); // nothing dated old enough to drop
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log_path)?;
+    let mut trimmed = String::with_capacity(text.len());
     for line in kept {
-        writeln!(file, "{line}")?;
+        trimmed.push_str(line);
+        trimmed.push('\n');
     }
-    Ok(())
+    crate::atomic_file::replace(
+        log_path,
+        trimmed.as_bytes(),
+        Some(std::fs::metadata(log_path)?.permissions()),
+        crate::atomic_file::Sync::None,
+    )
 }
 
 #[cfg(test)]
@@ -915,7 +934,10 @@ mod tests {
         )
         .unwrap();
 
+        let reader = std::fs::File::open(&log_path).unwrap();
         trim_log_file(&log_path, now, RETAIN).unwrap();
+        let before = std::io::read_to_string(reader).unwrap();
+        assert!(before.contains(&old_ts) && before.contains(&recent_ts));
 
         let text = std::fs::read_to_string(&log_path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
