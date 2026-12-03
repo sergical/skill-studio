@@ -180,13 +180,13 @@ impl EventStatus {
         use EventStatus::{Done, Failed, Interrupted, Pending};
         match (self, to) {
             (_, Pending) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "finish must not set pending",
+                ErrorCode::Internal,
+                "Activity could not finish a change with pending status",
             )),
             (from, to) if from == to => Ok(to),
             (Pending, to) | (Interrupted, to @ (Done | Failed)) => Ok(to),
             (from, to) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::Internal,
                 format!(
                     "an event already {} cannot become {}",
                     from.as_str(),

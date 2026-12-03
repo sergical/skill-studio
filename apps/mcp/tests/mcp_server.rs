@@ -2259,7 +2259,7 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     let misspelled = call_tool_result(&client, "skill", serde_json::json!({"name": "gamm"})).await;
     assert_eq!(misspelled.is_error, Some(true));
     let error = schema_2_answer(&misspelled);
-    assert_eq!(error["error"]["code"], "invalid_request", "{error}");
+    assert_eq!(error["error"]["code"], "not_found", "{error}");
     assert_eq!(
         error["error"]["fix"],
         serde_json::json!({"tool": "skills", "args": {"query": "gamm"}})

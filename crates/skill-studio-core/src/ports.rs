@@ -742,14 +742,14 @@ pub trait HistoryStore: Send {
     fn doctor_pending(&self, _after: i64) -> Result<Vec<(i64, String, String)>, CoreError> {
         Err(CoreError::new(
             crate::error::ErrorCode::Unsupported,
-            "doctor history unavailable",
+            "The selected history store cannot check pending Activity changes",
         ))
     }
     /// Retention records in rowid order, at most 256 rows.
     fn doctor_retention(&self, _after: i64) -> Result<Vec<DoctorHistoryRow>, CoreError> {
         Err(CoreError::new(
             crate::error::ErrorCode::Unsupported,
-            "doctor history unavailable",
+            "The selected history store cannot check Activity backup retention",
         ))
     }
 
@@ -911,12 +911,12 @@ impl PlanStatus {
     pub fn settle(self, to: PlanStatus) -> Result<PlanStatus, CoreError> {
         match (self, to) {
             (_, PlanStatus::Pending) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "finish must not set Pending",
+                ErrorCode::Internal,
+                "Recovery could not finish a plan with pending status",
             )),
             (_, PlanStatus::Unknown) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "Unknown is only read from disk, never set",
+                ErrorCode::Internal,
+                "Recovery could not finish a plan with an unknown status",
             )),
             (PlanStatus::Pending, PlanStatus::Dropped) => Err(CoreError::new(
                 ErrorCode::InvalidRequest,
@@ -931,7 +931,7 @@ impl PlanStatus {
                 | PlanStatus::Dropped,
             ) => Ok(to),
             (from, to) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::Internal,
                 format!("a plan already {from:?} cannot become {to:?}"),
             )),
         }
@@ -1806,8 +1806,8 @@ impl MutationSession {
 
     /// Finds exactly one deployment by id in the fresh inventory.
     ///
-    /// Fails with [`ErrorCode::AmbiguousTarget`] when zero or more than one
-    /// deployment carries the id.
+    /// Returns [`ErrorCode::NotFound`] when the copy is missing and
+    /// [`ErrorCode::AmbiguousTarget`] when more than one deployment carries its id.
     pub fn resolve_exact(&self, id: &DeploymentId) -> Result<&DeploymentDto, CoreError> {
         let mut found = self
             .fresh
@@ -1817,10 +1817,9 @@ impl MutationSession {
             .filter(|d| &d.id == id);
         match (found.next(), found.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err(CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", id.as_str()),
-            )),
+            (None, _) => Err(self
+                .fresh
+                .missing_target(format_args!("copy with ID {}", id.as_str()))),
             (Some(_), Some(_)) => Err(CoreError::new(
                 ErrorCode::AmbiguousTarget,
                 format!("more than one copy matches {}", id.as_str()),

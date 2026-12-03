@@ -480,7 +480,12 @@ fn unpark_refuses_when_a_live_copy_already_sits_at_the_origin() {
     )
     .unwrap_err();
 
-    assert!(err.message.contains("already exists"), "{}", err.message);
+    let displayed = err.sanitized(&rt.scope).to_string();
+    assert!(
+        displayed.contains("already exists") && displayed.contains(".agents/skills/foo"),
+        "{displayed}"
+    );
+    assert!(!displayed.contains(home.to_str().unwrap()), "{displayed}");
     assert!(outcome.parked_path.join("SKILL.md").exists());
     assert!(live.join("SKILL.md").exists());
     std::fs::remove_dir_all(&home).ok();

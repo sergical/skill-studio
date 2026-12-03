@@ -2315,6 +2315,8 @@ export interface PackStep {
          */
         code:
           | "invalid_request"
+          | "not_found"
+          | "internal"
           | "invalid_scope"
           | "ambiguous_target"
           | "unsupported"
@@ -2809,6 +2811,8 @@ export interface ErrorEntry {
    */
   code:
     | "invalid_request"
+    | "not_found"
+    | "internal"
     | "invalid_scope"
     | "ambiguous_target"
     | "unsupported"

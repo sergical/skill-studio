@@ -1066,11 +1066,14 @@ fn remove_crash_mid_rename_leaves_disk_in_the_before_or_after_state_or_names_the
                 CrashPoint::Link => failing_fs.fail_next_remove_file(),
             }
             let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
-            assert_eq!(
-                err.code,
-                skill_studio_core::ErrorCode::Io,
-                "{kind:?} {point:?}"
-            );
+            let expected = match (kind, point) {
+                (
+                    LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::SkillsSh,
+                    CrashPoint::Tree,
+                ) => skill_studio_core::ErrorCode::ExecutionFailed,
+                _ => skill_studio_core::ErrorCode::Io,
+            };
+            assert_eq!(err.code, expected, "{kind:?} {point:?}");
 
             let original = home.join(UNIVERSAL_ROOT_RELATIVE).join(&skill);
             let quarantine_dir = home.join(UNIVERSAL_ROOT_RELATIVE).join(QUARANTINE_DIR_NAME);

@@ -21,9 +21,13 @@ use crate::scope::ScopePathDisplay;
 pub enum ErrorCode {
     /// The request itself is malformed (missing field, bad id syntax).
     InvalidRequest,
+    /// The requested skill, deployment, pack or event does not exist.
+    NotFound,
+    /// The operation encountered inconsistent internal state.
+    Internal,
     /// The scope cannot be used (missing home, override outside fixture mode).
     InvalidScope,
-    /// A target id matched more than one deployment or none after re-validation.
+    /// A target id matched more than one deployment.
     AmbiguousTarget,
     /// The harness has no support for the requested mechanism.
     Unsupported,
@@ -55,7 +59,8 @@ impl ErrorCode {
     /// Returns the process exit status for this code.
     ///
     /// `2` is a caller problem, `3` is a conflict the caller can retry,
-    /// `4` is a partial result, `130` is a cancellation.
+    /// `4` is a partial result, `5` is an external tool failure, `70` is
+    /// an internal error, `74` is an I/O failure and `130` is a cancellation.
     pub const fn exit_status(self) -> i32 {
         match self {
             ErrorCode::InvalidRequest
@@ -63,8 +68,10 @@ impl ErrorCode {
             | ErrorCode::AmbiguousTarget
             | ErrorCode::Unsupported
             | ErrorCode::BackupExpired
-            | ErrorCode::ExecutionFailed
-            | ErrorCode::Io => 2,
+            | ErrorCode::NotFound => 2,
+            ErrorCode::ExecutionFailed => 5,
+            ErrorCode::Internal => 70,
+            ErrorCode::Io => 74,
             ErrorCode::ScopeBusy
             | ErrorCode::StaleProposal
             | ErrorCode::DriftConflict
@@ -80,6 +87,8 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             ErrorCode::InvalidRequest => "invalid_request",
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::Internal => "internal",
             ErrorCode::InvalidScope => "invalid_scope",
             ErrorCode::AmbiguousTarget => "ambiguous_target",
             ErrorCode::Unsupported => "unsupported",
@@ -208,6 +217,14 @@ impl CoreError {
         self
     }
 
+    /// A requested Activity entry no longer exists in this scope.
+    pub fn missing_event(id: &str) -> Self {
+        Self::new(
+            ErrorCode::NotFound,
+            format!("No Activity event has id {id}"),
+        )
+    }
+
     /// Attaches the call that would work instead.
     #[must_use]
     pub fn with_fix(mut self, fix: FixCall) -> Self {
@@ -299,6 +316,9 @@ pub struct ErrorEntry {
 impl std::fmt::Display for ErrorEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&error_text(&self.message, self.detail.as_deref()))?;
+        if let Some(path) = &self.path {
+            write!(f, " ({path})")?;
+        }
         if let Some(holder) = self.busy {
             write!(
                 f,
@@ -319,6 +339,9 @@ mod tests {
     fn exit_statuses_match_the_table() {
         assert_eq!(ErrorCode::InvalidRequest.exit_status(), 2);
         assert_eq!(ErrorCode::ScopeBusy.exit_status(), 3);
+        assert_eq!(ErrorCode::ExecutionFailed.exit_status(), 5);
+        assert_eq!(ErrorCode::Internal.exit_status(), 70);
+        assert_eq!(ErrorCode::Io.exit_status(), 74);
         assert_eq!(ErrorCode::Incomplete.exit_status(), 4);
         assert_eq!(ErrorCode::Cancelled.exit_status(), 130);
     }
@@ -331,6 +354,8 @@ mod tests {
     fn as_str_equals_the_serde_json_string_for_every_variant() {
         let all = [
             ErrorCode::InvalidRequest,
+            ErrorCode::NotFound,
+            ErrorCode::Internal,
             ErrorCode::InvalidScope,
             ErrorCode::AmbiguousTarget,
             ErrorCode::Unsupported,
@@ -349,6 +374,8 @@ mod tests {
         for code in all {
             let exhaustive_name = match code {
                 ErrorCode::InvalidRequest => "invalid_request",
+                ErrorCode::NotFound => "not_found",
+                ErrorCode::Internal => "internal",
                 ErrorCode::InvalidScope => "invalid_scope",
                 ErrorCode::AmbiguousTarget => "ambiguous_target",
                 ErrorCode::Unsupported => "unsupported",

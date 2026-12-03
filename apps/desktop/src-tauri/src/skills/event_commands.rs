@@ -316,7 +316,7 @@ fn core_restore_event_at(
     if let Err(error) = &result {
         let message = serde_json::json!({
             "code": error.code.as_str(),
-            "message": error.message,
+            "message": error.sanitized(&rt.scope).to_string(),
         })
         .to_string();
         return Err(crate::timing_log::CommandError {
@@ -380,12 +380,9 @@ fn restore_desktop_event(
     force: bool,
     mutation: &WriteLeaseGuard,
 ) -> Result<bool, crate::timing_log::CommandError> {
-    let target = store.get(event_id)?.ok_or_else(|| {
-        crate::timing_log::CommandError::with_code(
-            skill_studio_core::error::ErrorCode::InvalidRequest,
-            format!("Event {event_id} not found"),
-        )
-    })?;
+    let target = store
+        .get(event_id)?
+        .ok_or_else(|| skill_studio_core::error::CoreError::missing_event(event_id))?;
     if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
         return Err(crate::timing_log::CommandError::with_code(
             skill_studio_core::error::ErrorCode::BackupExpired,
