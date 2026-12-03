@@ -313,10 +313,8 @@ fn write_plugin_versions(path: &Path, cache: &PluginVersionCache) -> Result<(), 
     let dir = path.parent().ok_or("plugin-versions.json has no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_string_pretty(cache).map_err(|e| e.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut temp, body.as_bytes()).map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::atomic_file::replace(path, body.as_bytes(), None, crate::atomic_file::Sync::None)
+        .map_err(|error| error.to_string())
 }
 
 /// Cache key of a remote source. `None` without a sha: nothing pins the

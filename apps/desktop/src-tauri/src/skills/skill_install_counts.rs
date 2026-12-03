@@ -192,10 +192,8 @@ fn save_fresh_entries(path: &Path, fresh: Cache) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    let _ =
+        crate::atomic_file::replace(path, text.as_bytes(), None, crate::atomic_file::Sync::None);
 }
 
 fn is_fresh(entry: &CacheEntry, now: u64) -> bool {

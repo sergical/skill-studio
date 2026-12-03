@@ -16,6 +16,7 @@
 // Skills.sh integration for skill discovery, installation, and management
 // ============================================================================
 
+mod atomic_file;
 pub mod skills;
 pub mod timing_log;
 
