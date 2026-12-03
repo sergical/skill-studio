@@ -692,8 +692,8 @@ enum Command {
         /// Operation in that result, if available (for example, update).
         #[arg(long, value_parser = parse_wire_name::<Operation>)]
         operation: Option<Operation>,
-        /// Stable error code in that result (for example, execution_failed).
-        #[arg(long, value_parser = parse_wire_name::<skill_studio_core::ErrorCode>)]
+        #[arg(long, value_parser = parse_wire_name::<skill_studio_core::ErrorCode>,
+            help = "Stable error code in that result (for example, execution_failed)")]
         error_code: Option<skill_studio_core::ErrorCode>,
         #[command(flatten)]
         scope: ScopeArgs,
