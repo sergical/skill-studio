@@ -440,7 +440,7 @@ pub fn recover_interrupted(
         release_restore_claim(guard, store, &claim)?;
     }
     for row in store.pending()? {
-        if completed_in_place_repair(fs, scope, &row.kind, &row.payload, row.inverse.as_ref()) {
+        if completed_in_place_repair(fs, scope, &row.kind, row.inverse.as_ref()) {
             store.finish(guard, &row.id, EventStatus::Done, None)?;
             report.completed.push(row.id);
         } else {
@@ -529,28 +529,46 @@ fn finish_file_fingerprint(hasher: sha2::Sha256) -> Fingerprint {
     Fingerprint::from_digest(hasher.finalize().into())
 }
 
+/// A repair and its Undo both address the physical file the repair backed up.
+pub(crate) fn bind_physical_repair_file(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    path: &Path,
+) -> Result<crate::ports::ScopedPath, CoreError> {
+    let scoped = crate::ports::confine(scope, fs, path)?;
+    let file_or_missing = match fs.symlink_metadata(path) {
+        Ok(facts) => facts.kind == FileKind::File,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(CoreError::io(path, error)),
+    };
+    if scoped.root().join(scoped.in_root()) != path || !file_or_missing {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The repaired file changed location. Return it to its original location before restoring.",
+        )
+        .at(path));
+    }
+    Ok(scoped)
+}
+
 /// Recognizes a completed single-file repair without replaying a write over a later edit.
 pub fn completed_in_place_repair(
     fs: &dyn ScopeFs,
     scope: &crate::scope::NormalizedScope,
     kind: &str,
-    payload: &serde_json::Value,
     inverse: Option<&serde_json::Value>,
 ) -> bool {
-    if kind != EventKind::RepairSkillFrontmatter.as_str() || payload["in_place_repair"] != true {
+    let Some(inverse) = inverse else {
+        return false;
+    };
+    if kind != EventKind::RepairSkillFrontmatter.as_str() || inverse["physical_repair_file"] != true
+    {
         return false;
     }
-    let Some((path, _, Some(post))) = inverse.and_then(parse_restore_backup_inverse) else {
+    let Some((path, _, Some(post))) = parse_restore_backup_inverse(inverse) else {
         return false;
     };
-    let Ok(scoped) = crate::ports::confine(scope, fs, &path) else {
-        return false;
-    };
-    if scoped.root().join(scoped.in_root()) != path
-        || !fs
-            .symlink_metadata(&path)
-            .is_ok_and(|f| f.kind == FileKind::File)
-    {
+    if bind_physical_repair_file(fs, scope, &path).is_err() {
         return false;
     }
     fingerprint_path(fs, &path)

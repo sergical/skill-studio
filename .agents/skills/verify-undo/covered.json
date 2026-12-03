@@ -19,7 +19,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "eeb636e06980ff985d8ae8d7c70b0d29a75a18a5e28dbf1e09e26ad30cc8976d"
+      "sha256": "7a3fdfad18cc8ceeb56a7f038f1e44efe066981e80bf668312e8c0c30ffe53d0"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -49,7 +49,7 @@
       "file": "crates/skill-studio-core/src/events.rs",
       "function": "recover_interrupted",
       "mirrors": ["RecoveryReleasesClaim", "RecoveryMarksRowInterrupted", "RecoveryDoneWithRows"],
-      "sha256": "44092fba38881170712b9091045c248f66012bfd4700681215bb6ad55870eae0"
+      "sha256": "562f8f709f7ce731527aad972cca75240fe277038992671755e71cec88f91258"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -278,7 +278,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "b63b0b85e963dc2411c86a39ed12220813a76e2a23638e18ce21e4d7710d3f2e"
+      "sha256": "022fb5c900944c3da9089009b270fc9aac83ea0b6b3d1ae90928e86b321e9da7"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

@@ -5153,7 +5153,8 @@ fn write_frontmatter_repair(
         .first()
         .and_then(|e| e.fingerprint.as_ref());
     let post = crate::events::regular_file_fingerprint(proposed_content.as_bytes());
-    let inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint, Some(&post));
+    let mut inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint, Some(&post));
+    inverse["physical_repair_file"] = true.into();
     let draft = crate::events::EventDraft {
         kind: crate::events::EventKind::RepairSkillFrontmatter,
         skill: skill.clone(),
@@ -5166,7 +5167,6 @@ fn write_frontmatter_repair(
         payload: serde_json::json!({
             "deployment_id": deployment.id.as_str(),
             "mode": mode,
-            "in_place_repair": true,
         }),
         inverse: Some(inverse),
         backup_dir: Some(manifest.backup_dir.clone()),
@@ -5711,11 +5711,18 @@ fn restore_event_body(
         return Err(CoreError::new(ErrorCode::Unsupported,
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
-    let original_repair = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
-        && session.store.bind_original_backup(&target)?;
-    let repair_file = (original_repair || inverse.get("repair_file_parent").is_some())
-        .then(|| bind_repair_file(rt, &path, inverse))
-        .transpose()?;
+    let repair_file = if inverse["physical_repair_file"] == true {
+        Some(crate::events::bind_physical_repair_file(
+            fs, &rt.scope, &path,
+        )?)
+    } else {
+        let original_repair = target.kind()
+            == Some(crate::events::EventKind::RepairSkillFrontmatter)
+            && session.store.bind_original_backup(&target)?;
+        (original_repair || inverse.get("repair_file_parent").is_some())
+            .then(|| bind_repair_file(rt, &path, inverse))
+            .transpose()?
+    };
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     if review.is_none() {
         let expected = post.as_deref().unwrap_or("absent");
@@ -6028,7 +6035,9 @@ fn restore_event_body(
         ),
         &removed_copies,
     );
-    if let Some(file) = &repair_file {
+    if inverse["physical_repair_file"] == true {
+        restore_inverse["physical_repair_file"] = true.into();
+    } else if let Some(file) = &repair_file {
         restore_inverse["repair_file_parent"] =
             serde_json::json!(file.root().join(file.in_root()).parent());
     }

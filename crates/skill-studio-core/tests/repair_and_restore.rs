@@ -975,17 +975,14 @@ fn repair_of_a_symlinked_skill_md_writes_the_shared_target_and_keeps_the_link_or
     let home = unique_temp_dir("repair_linked_skill_md");
     let target = home.join("shared").join("zeta.md");
     let link = repairable_home_with_linked_skill_md(&home, &target);
+    let original = std::fs::read(&target).unwrap();
     let rt = runtime_for(&home);
 
     let outcome = preview_and_apply(&rt).unwrap();
 
-    assert!(
-        matches!(
-            outcome,
-            skill_studio_core::dto::RepairOutcome::Applied { .. }
-        ),
-        "expected Applied, got {outcome:?}"
-    );
+    let skill_studio_core::dto::RepairOutcome::Applied { event_id, .. } = outcome else {
+        panic!("expected Applied, got {outcome:?}");
+    };
     assert!(
         std::fs::symlink_metadata(&link)
             .unwrap()
@@ -999,6 +996,44 @@ fn repair_of_a_symlinked_skill_md_writes_the_shared_target_and_keeps_the_link_or
         repaired.contains("description: |-"),
         "the shared target was not repaired: {repaired}"
     );
+    let undo = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&link).unwrap(), original);
+    let moved = target.with_extension("original");
+    std::fs::rename(&target, &moved).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    let refusal = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undo.restore_event_id.clone(),
+            force: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert!(!refusal.force_restorable);
+    assert!(target.is_dir());
+    std::fs::remove_dir(&target).unwrap();
+    std::fs::rename(&moved, &target).unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undo.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), repaired);
+    assert!(link.is_symlink());
 
     std::fs::remove_dir_all(&home).ok();
 }

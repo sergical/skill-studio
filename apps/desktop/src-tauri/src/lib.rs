@@ -74,7 +74,6 @@ fn reconcile_event_store_at_startup(
             &fs,
             scope,
             &row.kind,
-            &row.payload,
             row.inverse.as_ref(),
         )
     }) {
