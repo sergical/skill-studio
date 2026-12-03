@@ -1,0 +1,8 @@
+{
+  "installed": [
+    { "folder": ".claude/skills", "agent": "Claude Code", "name": "idle" },
+    { "folder": ".codex/skills", "agent": "Codex", "name": "unknown" }
+  ],
+  "history": { "agents_with_history": ["claude-code"], "invocations": [] },
+  "unused": ["idle"]
+}

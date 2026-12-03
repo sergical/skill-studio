@@ -5,6 +5,7 @@ import {
   ownSkillsWithPluginUpdates,
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
+import removedUsage from "../../../../../fixtures/removed-skill-usage.json";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
 import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
@@ -143,6 +144,26 @@ describe("homeCounts", () => {
     );
     expect(counts.broken).toEqual(["no-description"]);
     expect(counts.warnings).toEqual(["verify-skill-studio"]);
+  });
+
+  it("lists the same unused skills as the CLI and MCP after the recorded skill was removed", () => {
+    const skills = removedUsage.installed.map(({ agent, folder, name }) =>
+      skill({
+        name,
+        deployments: [deployment({ agent, scope: "global", path: `/home/${folder}/${name}` })],
+      }),
+    );
+    const snapshot = { ...buildHarnessSnapshot(), ...removedUsage.history, skills };
+    expect(homeCounts(snapshot, undefined).unused).toEqual(removedUsage.unused);
+    expect(
+      applySkillListFilter(
+        skills,
+        { ...defaultSkillListFilter(), usage: "unused-30d" },
+        undefined,
+        snapshot,
+      ).map((item) => item.name),
+    ).toEqual(removedUsage.unused);
+    expect(homeCounts(snapshot, ["codex"]).unused).toEqual([]);
   });
 
   it("counts unused from the kept agents' history, so Cursor turned off adds no Cursor-only skill", () => {

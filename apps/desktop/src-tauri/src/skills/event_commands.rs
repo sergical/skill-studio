@@ -1377,6 +1377,7 @@ mod tests {
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
+            agents_with_history: None,
             heatmap: skill_studio_core::skill_uses::InvocationHeatmap::default(),
             scanned_at: chrono::Utc::now().to_rfc3339(),
             update_check: Default::default(),

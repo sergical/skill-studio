@@ -29,7 +29,7 @@ const stats = (skill: string, byAgent: Record<string, number>): SkillInvocationS
   by_hour: [],
 });
 const dontFit = (listing: HarnessListing, invocations: SkillInvocationStats[]) =>
-  render(<DontFit row={listing} invocations={invocations} open={() => {}} canOpen={() => false} />);
+  render(<DontFit row={listing} history={{ invocations }} open={() => {}} canOpen={() => false} />);
 
 it("shows each skill's uses by this agent, and no readable history when the agent has none", () => {
   const { rerender } = dontFit(row("codex"), [
@@ -44,7 +44,7 @@ it("shows each skill's uses by this agent, and no readable history when the agen
   rerender(
     <DontFit
       row={row("codex")}
-      invocations={[stats("alpha", { "claude-code": 9 })]}
+      history={{ invocations: [stats("alpha", { "claude-code": 9 })] }}
       open={() => {}}
       canOpen={() => false}
     />,

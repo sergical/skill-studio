@@ -164,6 +164,21 @@ export function usesIn30DaysBySkill(
   );
 }
 
+export type SkillHistory = Pick<SkillSnapshot, "invocations" | "agents_with_history">;
+
+/** Older snapshots only recorded agents in the per-skill activity totals. */
+export function agentsWithHistory(history: SkillHistory): Set<string> {
+  if (history.agents_with_history != null) return new Set(history.agents_with_history);
+  const agents = new Set<string>();
+  for (const row of history.invocations) {
+    for (const [agent, count] of Object.entries(row.by_harness_30_days)) {
+      if (count > 0) agents.add(agent);
+    }
+    for (const hour of row.by_hour ?? []) agents.add(hour.harness);
+  }
+  return agents;
+}
+
 /** What the 30-day history can say about one skill. */
 export type SkillUsageIn30Days = "used" | "unused" | "no-readable-history";
 
@@ -176,18 +191,17 @@ export type SkillUsageIn30Days = "used" | "unused" | "no-readable-history";
  * skills reads `invocations` once.
  */
 export function skillUsageIn30Days(
-  invocations: SkillInvocationStats[],
+  history: SkillHistory,
   agents?: readonly string[],
 ): (skill: InstalledSkill) => SkillUsageIn30Days {
-  const counted = (agent: string) => !agents || agents.includes(agent);
-  const usesBySkill = usesIn30DaysBySkill(invocations, agents);
+  const usesBySkill = usesIn30DaysBySkill(history.invocations, agents);
+  const readable = agentsWithHistory(history);
   const withHistory = HARNESS_CATALOG.filter(
-    (row) =>
-      counted(row.id) && invocations.some((stat) => (stat.by_harness_30_days[row.id] ?? 0) > 0),
-  ).map((row) => row.id);
+    ({ id }) => readable.has(id) && (!agents || agents.includes(id)),
+  );
   return (skill) => {
     if ((usesBySkill.get(skill.name) ?? 0) > 0) return "used";
-    return withHistory.some((agent) => skillVisibleToAgent(skill, agent) !== "none")
+    return withHistory.some(({ id }) => skillVisibleToAgent(skill, id) !== "none")
       ? "unused"
       : "no-readable-history";
   };
@@ -201,10 +215,10 @@ export function skillUsageIn30Days(
  */
 export function unusedSkills(
   skills: InstalledSkill[],
-  invocations: SkillInvocationStats[],
+  history: SkillHistory,
   agents?: readonly string[],
 ): InstalledSkill[] {
-  const usage = skillUsageIn30Days(invocations, agents);
+  const usage = skillUsageIn30Days(history, agents);
   const own = ownSkillsView(skills).filter((skill) => usage(skill) === "unused");
 
   return own.sort((a, b) => {

@@ -24,7 +24,7 @@ use skill_studio_core::skill_uses::{history_start, SkillInvocation, SkillTrigger
 use skill_studio_core::view::ViewList;
 
 use crate::fs::RealFs;
-use crate::skill_uses::SkillInvocationIndex;
+use crate::skill_uses::{is_retained_usage, SkillInvocationIndex};
 
 /// The window `usage` and `skill_usage` use when the caller names none: the
 /// whole history.
@@ -408,7 +408,7 @@ impl SkillUsage {
         let selected: Vec<_> = self
             .index
             .all_uses()
-            .filter(|u| u.at >= history)
+            .filter(|u| is_retained_usage(u, history, &sources))
             .filter(|u| {
                 selection.harness.as_ref().is_none_or(|h| {
                     skill_studio_core::identity::AgentId::parse_harness(h)
@@ -422,7 +422,7 @@ impl SkillUsage {
             })
             .collect();
         let mut agents_with_history = BTreeSet::new();
-        for use_ in selected.iter().filter(|u| sources.is_enabled(&u.harness)) {
+        for use_ in &selected {
             agents_with_history.insert(use_.harness.as_str());
             if let Some(tally) =
                 installed_name(&use_.skill, installed).and_then(|name| by_skill.get_mut(name))
@@ -437,7 +437,6 @@ impl SkillUsage {
                 .into_iter()
                 .filter(|u| u.at >= cutoff && selection.until.is_none_or(|until| u.at < until)),
             installed,
-            &sources,
         ) {
             let Some(tally) =
                 installed_name(&use_.skill, installed).and_then(|name| by_skill.get_mut(name))
@@ -500,11 +499,10 @@ impl SkillUsage {
 fn session_uses<'a>(
     uses: impl IntoIterator<Item = &'a SkillInvocation>,
     installed: &BTreeSet<String>,
-    sources: &DiscoverySources,
 ) -> Vec<&'a SkillInvocation> {
     let mut kept = Vec::new();
     let mut by_session: BTreeMap<(&str, &str, &str), &SkillInvocation> = BTreeMap::new();
-    for use_ in uses.into_iter().filter(|u| sources.is_enabled(&u.harness)) {
+    for use_ in uses {
         let Some(skill) = installed_name(&use_.skill, installed) else {
             continue;
         };
@@ -1163,7 +1161,6 @@ mod tests {
     #[test]
     fn usage_counts_each_installed_skill_once_per_session_for_all_triggers() {
         let installed = BTreeSet::from(["write-tests".to_string()]);
-        let sources = DiscoverySources::default();
         let uses: Vec<_> = [
             ("write-tests", "parent", SkillTrigger::Agent),
             ("plugin:write-tests", "parent", SkillTrigger::User),
@@ -1182,7 +1179,7 @@ mod tests {
             trigger,
         })
         .collect();
-        let counted = session_uses(&uses, &installed, &sources);
+        let counted = session_uses(&uses, &installed);
         assert_eq!(counted.len(), 2);
         assert_eq!(
             counted
