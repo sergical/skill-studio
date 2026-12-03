@@ -9,42 +9,42 @@ use crate::ports::{confine, ExclusiveGuard, FileKind, MutationSession};
 use crate::{CoreError, ErrorCode, OpContext, Runtime};
 
 /// Revalidates the selected copy under the write lease before moving it back
-/// to the agent's skill root. A registry-owned copy has its own restore flow.
+/// to the agent's skill root. Registry-owned copies must keep their saved paths.
 pub fn restore_moved_deployment(
     rt: &Runtime,
     ctx: &OpContext,
     id: &DeploymentId,
-    expected_path: &Path,
 ) -> Result<PathBuf, CoreError> {
     let mut session = MutationSession::begin_for_deployment(rt, ctx, id)?;
     let copy = session.resolve_exact(id)?;
-    if copy.path != expected_path || copy.disabled_by != Some(DisabledBy::StudioMoved) {
+    let source = copy.path.clone();
+    if copy.disabled_by != Some(DisabledBy::StudioMoved) {
         return Err(CoreError::new(
             ErrorCode::StaleProposal,
             "The moved copy changed; refresh and try again",
         )
-        .at(expected_path));
+        .at(&source));
     }
     if copy.owner_kind == LifecycleOwnerKind::Copy {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            "Restore this Copy through its fork registry entry so its saved path stays current",
+            "The fork registry tracks this copy. Restore it by hand to keep its saved path current.",
         )
-        .at(expected_path));
+        .at(&source));
     }
-    let holding_dir = expected_path
+    let holding_dir = source
         .parent()
         .filter(|dir| dir.ends_with(MOVE_ASIDE_DIR_NAME));
     let destination = holding_dir
         .and_then(Path::parent)
-        .zip(expected_path.file_name())
+        .zip(source.file_name())
         .map(|(root, folder)| root.join(folder))
         .ok_or_else(|| {
             CoreError::new(
                 ErrorCode::StaleProposal,
                 format!("The selected copy is outside {MOVE_ASIDE_DIR_NAME}"),
             )
-            .at(expected_path)
+            .at(&source)
         })?;
     let event_id = rt.ports.ids.next_event_id();
     let name = id.skill_name().ok_or_else(|| {
@@ -63,12 +63,12 @@ pub fn restore_moved_deployment(
         harness: copy.harness.clone(),
         scope: Some(crate::ops::scope_label(&copy.root.scope).to_owned()),
         project_path,
-        payload: serde_json::json!({ "deployment_id": id, "from": expected_path, "to": destination }),
+        payload: serde_json::json!({ "deployment_id": id, "from": &source, "to": destination }),
         inverse: None,
         backup_dir: None,
     };
     session.store.record(&session.guard, &event_id, &draft)?;
-    let result = restore_path(rt, &session.guard, expected_path, &destination);
+    let result = restore_path(rt, &session.guard, &source, &destination);
     let status = if result.is_ok() {
         EventStatus::Done
     } else {
