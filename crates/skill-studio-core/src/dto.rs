@@ -1119,6 +1119,14 @@ pub enum InstallOutcome {
         #[serde(default)]
         harness_results: Vec<InstallHarnessResult>,
     },
+    /// This same install already completed and the requested copies are present.
+    AlreadyInstalled {
+        /// The skill already present.
+        skill: SkillName,
+        /// The existing installation's primary folder.
+        #[schemars(extend("x-untrusted" = true))]
+        deployment_path: PathBuf,
+    },
     /// `trust_identity` was set, is not yet trusted, and `trust_confirmed`
     /// was `false`. Nothing was written; retry with `trust_confirmed: true`
     /// once the user confirms.

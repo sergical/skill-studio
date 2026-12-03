@@ -43,6 +43,7 @@
 //! across a write. The shared registry writer owns the version check and
 //! the atomic replacement for CLI, MCP and desktop changes.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::dto::{
@@ -50,7 +51,7 @@ use crate::dto::{
     InstallRequest,
 };
 use crate::error::{CoreError, ErrorCode};
-use crate::events::{EventDraft, EventKind, EventStatus};
+use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
 use crate::fsops::{self, Root};
 use crate::identity::EventId;
 use crate::identity::{AgentId, RootScope, SkillDestination, SkillName};
@@ -412,7 +413,13 @@ fn install_group(
     let mut prepared: Vec<(usize, PreparedInstall)> = Vec::new();
     for (index, req) in batch.iter().enumerate() {
         match prepare_install(rt, &mut session, fs, &root, req) {
-            Ok(ready) => prepared.push((index, ready)),
+            Ok(InstallPreparation::Ready(ready)) => prepared.push((index, ready)),
+            Ok(InstallPreparation::AlreadyInstalled(path)) => {
+                results[index] = Some(Ok(InstallOutcome::AlreadyInstalled {
+                    skill: req.skill.clone(),
+                    deployment_path: path,
+                }))
+            }
             Err(e) => results[index] = Some(Err(e)),
         }
     }
@@ -463,7 +470,7 @@ fn install_group(
         if document != original_document {
             write_registry_document(&session.guard, fs, &root, document)?;
         }
-        if let Some(home_doc) = home_document {
+        if let Some(home_doc) = home_document.filter(|_| !prepared.is_empty()) {
             write_registry_document(&session.guard, fs, &home_root, home_doc)?;
         }
         Ok::<(), CoreError>(())
@@ -569,7 +576,15 @@ fn install_body(
     }
 
     let step_start = clock.monotonic();
-    let prepared = prepare_install(rt, &mut session, fs, &root, req)?;
+    let prepared = match prepare_install(rt, &mut session, fs, &root, req)? {
+        InstallPreparation::Ready(ready) => ready,
+        InstallPreparation::AlreadyInstalled(deployment_path) => {
+            return Ok(InstallOutcome::AlreadyInstalled {
+                skill: req.skill.clone(),
+                deployment_path,
+            })
+        }
+    };
     // F9: `ensure_dir_all`, the writes, the links, and the registry write
     // all share this one fallible step, so any of their failures - not just
     // the first write's - marks the row `Failed` instead of leaving it
@@ -589,6 +604,11 @@ fn install_body(
         vec![begin_step, write_step],
     ));
     Ok(outcome)
+}
+
+enum InstallPreparation {
+    Ready(PreparedInstall),
+    AlreadyInstalled(PathBuf),
 }
 
 /// What [`prepare_install`] decided for one request before its first
@@ -611,7 +631,7 @@ fn prepare_install(
     fs: &dyn ScopeFs,
     root: &Path,
     req: &InstallRequest,
-) -> Result<PreparedInstall, CoreError> {
+) -> Result<InstallPreparation, CoreError> {
     let per_harness = req.destination == SkillDestination::PerHarness;
     if per_harness && req.method != InstallMethod::Copy {
         return Err(CoreError::new(
@@ -673,18 +693,21 @@ fn prepare_install(
         })?
         .to_path_buf();
     let written_paths = plan.written_paths();
-    if let Some(existing) = written_paths
-        .iter()
-        .find(|p| fs.symlink_metadata(p).is_ok())
-    {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "a copy already exists at this destination; install does not overwrite one",
-        )
-        .at(existing));
-    }
     for path in &written_paths {
         confine_planned(rt, fs, path)?;
+    }
+    if let Some(existing) = written_paths
+        .iter()
+        .find(|path| fs.symlink_metadata(path).is_ok())
+    {
+        if installed_request_matches(rt, session, req, &plan, &destination, &written_paths)? {
+            return Ok(InstallPreparation::AlreadyInstalled(destination));
+        }
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "a different copy already exists at this destination; install does not overwrite one",
+        )
+        .at(existing));
     }
 
     let id = rt.ports.ids.next_event_id();
@@ -726,13 +749,170 @@ fn prepare_install(
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     session.store.record(&session.guard, &id, &draft)?;
-    Ok(PreparedInstall {
+    Ok(InstallPreparation::Ready(PreparedInstall {
         id,
         root: root.to_path_buf(),
         plan,
         destination,
         written_paths,
-    })
+    }))
+}
+
+/// An existing directory can belong to another source. Match the last successful
+/// install at this path and its on-disk results before treating a retry as done.
+fn installed_request_matches(
+    rt: &Runtime,
+    session: &MutationSession,
+    req: &InstallRequest,
+    plan: &InstallPlan,
+    destination: &Path,
+    paths: &[PathBuf],
+) -> Result<bool, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let Some(row) = last_install_at(fs, session, &req.skill, destination)? else {
+        return Ok(false);
+    };
+    let requested: BTreeSet<_> = install_targets::requested_harnesses(&req.harnesses)
+        .into_iter()
+        .collect();
+    let saved = serde_json::from_value::<BTreeSet<AgentId>>(row.payload["harnesses"].clone()).ok();
+    if row.payload["method"] != method_wire_name(req.method)
+        || row.payload["source"] != serde_json::json!(req.source)
+        || row.payload["link_mode"] != serde_json::json!(plan.mode)
+        || saved.as_ref() != Some(&requested)
+    {
+        return Ok(false);
+    }
+    let Some(inverse) = &row.inverse else {
+        return Ok(false);
+    };
+    let saved = crate::events::parse_restore_remove_copies(inverse);
+    if saved.len() + 1 != paths.len() {
+        return Ok(false);
+    }
+    for path in paths {
+        let expected = if path == destination {
+            inverse["post_fingerprint"].as_str()
+        } else {
+            saved
+                .iter()
+                .find(|(p, _)| same_install_entry(fs, p, path))
+                .map(|(_, hash)| hash.as_str())
+        };
+        let live = crate::events::fingerprint_path(fs, path)?;
+        if expected.is_none()
+            || live.as_ref().map(crate::identity::Fingerprint::bare_hex) != expected
+        {
+            return Ok(false);
+        }
+    }
+    if req.method != InstallMethod::Copy {
+        return Ok(true);
+    }
+    let scoped = ports::confine(&rt.scope, fs, destination)?;
+    let bound = scoped.root().join(scoped.in_root());
+    let Some(dir) = fs
+        .fsops_open_dir(&bound)
+        .map_err(|error| CoreError::io(destination, error))?
+    else {
+        return Ok(false);
+    };
+    let mut wanted: BTreeMap<_, _> = req
+        .files
+        .iter()
+        .map(|f| (f.relative_path.as_path(), f))
+        .collect();
+    if wanted.len() != req.files.len() {
+        return Ok(false);
+    }
+    let matches = copy_files_match(&*dir, Path::new(""), &mut wanted)
+        .map_err(|error| CoreError::io(destination, error))?;
+    Ok(matches && wanted.is_empty())
+}
+
+// Compare the leaf itself. Links in two agent folders can point to the same
+// target while representing different entries in the install receipt.
+fn same_install_entry(fs: &dyn ScopeFs, left: &Path, right: &Path) -> bool {
+    left == right
+        || (left.file_name() == right.file_name()
+            && left
+                .parent()
+                .and_then(|p| fs.canonicalize(p).ok())
+                .zip(right.parent().and_then(|p| fs.canonicalize(p).ok()))
+                .is_some_and(|(left, right)| left == right))
+}
+
+fn last_install_at(
+    fs: &dyn ScopeFs,
+    session: &MutationSession,
+    name: &SkillName,
+    destination: &Path,
+) -> Result<Option<EventRecord>, CoreError> {
+    let mut filter = crate::events::EventFilter {
+        skill: Some(name.clone()),
+        limit: 32,
+        after: None,
+    };
+    loop {
+        let rows = session.store.list(&filter)?;
+        for row in rows.iter().filter(|r| r.reverted_by.is_none()) {
+            let field = match row.kind() {
+                Some(EventKind::Install) => "destination",
+                Some(EventKind::Remove | EventKind::Split | EventKind::Park) => "from",
+                _ => continue,
+            };
+            if row.payload[field]
+                .as_str()
+                .is_some_and(|p| same_install_entry(fs, Path::new(p), destination))
+            {
+                return Ok((row.kind() == Some(EventKind::Install)
+                    && row.status == EventStatus::Done)
+                    .then(|| row.clone()));
+            }
+        }
+        if rows.len() < filter.limit as usize {
+            return Ok(None);
+        }
+        filter.after = rows.last().map(|v| v.id.clone());
+    }
+}
+
+fn copy_files_match(
+    dir: &dyn crate::ports::DirHandle,
+    relative: &Path,
+    wanted: &mut BTreeMap<&Path, &InstallFile>,
+) -> std::io::Result<bool> {
+    for entry in dir.entries()? {
+        let path = relative.join(&entry.name);
+        match entry.kind {
+            FileKind::Dir => {
+                if !copy_files_match(&*dir.open_dir(&entry.name)?, &path, wanted)? {
+                    return Ok(false);
+                }
+            }
+            FileKind::File => {
+                let Some(file) = wanted.remove(path.as_path()) else {
+                    return Ok(false);
+                };
+                let (bytes, mode) = match dir.read_file(&entry.name, file.contents.len() as u64) {
+                    Ok(result) => result,
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        return Ok(false)
+                    }
+                    Err(error) => return Err(error),
+                };
+                if bytes != file.contents
+                    || file
+                        .mode
+                        .is_some_and(|expected| mode & 0o777 != expected & 0o777)
+                {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 /// Marks `prepared`'s row `Done` with the fingerprints only a finished

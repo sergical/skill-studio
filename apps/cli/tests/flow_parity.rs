@@ -764,6 +764,28 @@ fn exercise(flow: &str, surface: Surface) {
         }
         "Install" => {
             assert_eq!(installed["data"]["skill"], "gamma");
+            let history =
+                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+            let before = history();
+            let retry = f.install("gamma");
+            assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+            assert!(retry["event_id"].is_null(), "{retry}");
+            assert_eq!(
+                retry["data"]["deployment_path"],
+                installed["data"]["deployment_path"]
+            );
+            let different = f.source("gamma", "Different request");
+            let refused = f.raw(
+                &["add", different.to_str().unwrap(), "--method", "copy", "--name", "gamma"],
+                "add", "install",
+                &json!({"skill":"gamma","method":"copy","scope":{"scope":"global"},"files":[{"relative_path":"SKILL.md","contents":Fixture::md("gamma","Different request").as_bytes()}]}),
+            );
+            assert_eq!(refused["status"], "error", "{refused}");
+            assert_eq!(
+                std::fs::read_to_string(f.path("gamma")).unwrap(),
+                Fixture::md("gamma", "Original")
+            );
+            assert_eq!(history(), before);
         }
         "First launch harness detect" => {
             let result = f.call(&["harnesses"], "harnesses", "harnesses", &json!({}));

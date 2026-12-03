@@ -436,7 +436,8 @@ impl Outcome for crate::dto::InstallOutcome {
         match self {
             // `NeedsTrust` wrote nothing, so it records no event.
             crate::dto::InstallOutcome::Installed { event_id, .. } => Some(event_id.clone()),
-            crate::dto::InstallOutcome::NeedsTrust { .. } => None,
+            crate::dto::InstallOutcome::AlreadyInstalled { .. }
+            | crate::dto::InstallOutcome::NeedsTrust { .. } => None,
         }
     }
 }

@@ -449,6 +449,11 @@ pub(crate) fn needs_trust_message(identity: &str) -> String {
 ///
 /// `pub(crate)`: shared with `skill_add_operation.rs`'s batch worker.
 pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> InstallAdapterOutcome {
+    let tool = match method {
+        AddMethod::Copy => "copy",
+        AddMethod::Dotagents => "dotagents",
+        AddMethod::SkillsSh => "skills-sh",
+    };
     let (skill, deployment_path, harness_results) = match outcome {
         InstallOutcome::Installed {
             skill,
@@ -456,6 +461,15 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
             harness_results,
             ..
         } => (skill, deployment_path, harness_results),
+        InstallOutcome::AlreadyInstalled { skill, .. } => {
+            return InstallAdapterOutcome::Result(AddSkillResult {
+                name: skill.0,
+                tool: tool.to_string(),
+                command: format!("ops::install ({tool})"),
+                deployments_created: Vec::new(),
+                warning: None,
+            });
+        }
         InstallOutcome::NeedsTrust { identity } => {
             return InstallAdapterOutcome::NeedsTrust { identity };
         }
@@ -491,11 +505,6 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
         }
     }
 
-    let tool = match method {
-        AddMethod::Copy => "copy",
-        AddMethod::Dotagents => "dotagents",
-        AddMethod::SkillsSh => "skills-sh",
-    };
     InstallAdapterOutcome::Result(AddSkillResult {
         name: skill.0,
         tool: tool.to_string(),
@@ -1218,6 +1227,19 @@ mod tests {
                 "{:?}",
                 result.as_ref().err()
             );
+        }
+        let repeated = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
+        assert_eq!(repeated.len(), requests.len());
+        for result in repeated {
+            let Ok(InstallAdapterOutcome::Result(receipt)) = result else {
+                panic!("a repeated Add should return the installed skill");
+            };
+            assert!(receipt.deployments_created.is_empty());
+            assert!(home
+                .join(".agents/skills")
+                .join(receipt.name)
+                .join("SKILL.md")
+                .is_file());
         }
         let calls = cli.calls.lock().unwrap().clone();
         assert_eq!(calls.len(), 1, "{calls:?}");
