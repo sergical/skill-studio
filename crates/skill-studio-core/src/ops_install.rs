@@ -1131,8 +1131,7 @@ pub(crate) fn check_registry_drift(
             .and_then(|map| map.get(id))
             .unwrap_or(&serde_json::Value::Null);
         if live != expected {
-            return Err(CoreError::new(
-                ErrorCode::DriftConflict,
+            return Err(CoreError::restore_conflict(
                 format!(
                     "the {key} registry row {id} changed since this event; pass force to restore anyway"
                 ),
@@ -1182,8 +1181,7 @@ pub(crate) fn restore_registry(
                     .and_then(|rows| rows.get(id))
                     .unwrap_or(&serde_json::Value::Null);
                 if live != expected {
-                    return Err(CoreError::new(
-                        ErrorCode::DriftConflict,
+                    return Err(CoreError::restore_conflict(
                         "the registry row changed during restore; pass force to retry",
                     )
                     .at(registry_path(&root)));

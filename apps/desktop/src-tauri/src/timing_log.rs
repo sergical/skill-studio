@@ -241,7 +241,7 @@ pub async fn time_command_blocking<T: Send + 'static>(
 #[derive(Debug)]
 pub(crate) struct CommandError {
     pub(crate) code: Option<ErrorCode>,
-    pub(crate) blocks_forced_restore: bool,
+    pub(crate) force_restorable: bool,
     pub(crate) message: String,
     pub(crate) failure: CommandFailure,
 }
@@ -252,8 +252,8 @@ impl CommandError {
             return self.message;
         };
         let mut error = serde_json::json!({"code": code.as_str(), "message": self.message});
-        if self.blocks_forced_restore {
-            error["force_restorable"] = false.into();
+        if code == ErrorCode::DriftConflict {
+            error["force_restorable"] = self.force_restorable.into();
         }
         error.to_string()
     }
@@ -263,7 +263,7 @@ impl CommandError {
         Self {
             message: message.into(),
             code: Some(code),
-            blocks_forced_restore: false,
+            force_restorable: false,
             failure: CommandFailure::Core(code),
         }
     }
@@ -279,7 +279,7 @@ impl From<CoreError> for CommandError {
     fn from(error: CoreError) -> Self {
         Self {
             code: Some(error.code),
-            blocks_forced_restore: error.blocks_forced_restore,
+            force_restorable: error.force_restorable,
             failure: CommandFailure::from_core(error.code, error.source.as_ref(), &error.message),
             message: error.message,
         }
@@ -305,7 +305,7 @@ impl From<String> for CommandError {
             message,
             failure,
             code: None,
-            blocks_forced_restore: false,
+            force_restorable: false,
         }
     }
 }

@@ -33,7 +33,10 @@ function event(forceRestorable: boolean): SkillEvent {
 describe("shouldOfferForceRestore", () => {
   it("does not offer force when an independent copy boundary makes it unsafe", () => {
     expect(
-      shouldOfferForceRestore(event(false), new SkillCommandError("edited", "drift_conflict")),
+      shouldOfferForceRestore(
+        event(false),
+        new SkillCommandError("edited", "drift_conflict", true),
+      ),
     ).toBe(false);
   });
 
@@ -46,7 +49,7 @@ describe("shouldOfferForceRestore", () => {
       ),
     ).toBe(false);
     expect(
-      shouldOfferForceRestore(event(true), new SkillCommandError("edited", "drift_conflict")),
+      shouldOfferForceRestore(event(true), new SkillCommandError("edited", "drift_conflict", true)),
     ).toBe(true);
   });
 });

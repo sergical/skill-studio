@@ -190,7 +190,7 @@ fn drift_refusal(path: &Path) -> CommandError {
         "{} has changed since the event that would be undone; use force to restore anyway (the current content will be backed up first)",
         path.display()
     );
-    CommandError::with_code(ErrorCode::DriftConflict, message)
+    skill_studio_core::CoreError::restore_conflict(message).into()
 }
 
 impl EventStore {
@@ -2245,6 +2245,7 @@ mod tests {
         let rejection: serde_json::Value =
             serde_json::from_str(&err).expect("structured IPC refusal");
         assert_eq!(rejection["code"], "drift_conflict");
+        assert_eq!(rejection["force_restorable"], true);
         assert!(rejection["message"]
             .as_str()
             .unwrap()

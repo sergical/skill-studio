@@ -2006,6 +2006,7 @@ export function installMockTauri(
             if (!force && harnessSkillContent.get(path) !== after) {
               throw JSON.stringify({
                 code: "drift_conflict",
+                force_restorable: true,
                 message: `${path}: the file changed since this event; pass force to restore anyway`,
               });
             }

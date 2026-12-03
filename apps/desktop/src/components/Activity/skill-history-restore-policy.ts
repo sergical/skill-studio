@@ -12,7 +12,7 @@ export function shouldOfferForceRestore(event: SkillEvent, cause: unknown): bool
     event.force_restorable &&
     cause instanceof SkillCommandError &&
     cause.code === "drift_conflict" &&
-    cause.forceRestorable !== false
+    cause.forceRestorable === true
   );
 }
 
