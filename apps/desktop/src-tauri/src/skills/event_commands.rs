@@ -119,27 +119,14 @@ fn backup_root_for(app_data: &Path, data_root: &Path, backup_dir: &str) -> Optio
 /// at one, would put a config file back from a backup, so neither gets an
 /// Undo button.
 fn is_agent_config_event(store: &EventStore, row: &EventRow) -> bool {
-    let mut kind = row.kind.clone();
-    let mut payload = row.payload.clone();
-    // The cap only stops a cycle of restore rows.
-    for _ in 0..64 {
-        match kind.as_str() {
-            "harness_disable" | "harness_enable" => return true,
-            "restore" => {}
-            _ => return false,
-        }
-        let Some(next) = payload.get("target_event").and_then(|v| v.as_str()) else {
-            return false;
-        };
-        match store.get(next) {
-            Ok(Some(target)) => {
-                kind = target.kind;
-                payload = target.payload;
-            }
-            _ => return false,
-        }
-    }
-    false
+    use skill_studio_core::events::UndoOrigin;
+    UndoOrigin::from_row(&row.kind, &row.payload)
+        .concerns_agent_settings(|id| {
+            store
+                .get(&id.0)
+                .map(|row| row.map(|r| UndoOrigin::from_row(&r.kind, &r.payload)))
+        })
+        .unwrap_or(true)
 }
 
 /// `pub` (not `pub(crate)`) so `tests/undo_activity_history.rs` can check
