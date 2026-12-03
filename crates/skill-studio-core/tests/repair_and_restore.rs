@@ -77,6 +77,47 @@ fn runtime_for(home: &Path) -> Runtime {
     Runtime::new(&scope, ports).unwrap()
 }
 
+#[test]
+fn redoing_a_retried_review_undo_preserves_a_later_clear() {
+    use skill_studio_core::review::{review, review_dates, ReviewRequest};
+    use skill_studio_core::testing::FailingFs;
+
+    let home = tempfile::tempdir().unwrap();
+    repairable_home(home.path());
+    let mut rt = runtime_for(home.path());
+    let fs = Arc::new(FailingFs::wrap(rt.ports.fs.clone()));
+    rt.ports.fs = fs.clone();
+    let set_date = |date: Option<&str>| {
+        review(
+            &rt,
+            &ctx(),
+            &ReviewRequest {
+                skill: "zeta-bad".to_owned(),
+                date: date.map(str::to_owned),
+            },
+        )
+        .unwrap()
+    };
+    let original = set_date(Some("2031-05-01")).event_id.unwrap();
+    let restore = |id, force| {
+        ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id: id,
+                force,
+            },
+        )
+    };
+    fs.fail_next_write_atomic();
+    assert!(restore(original.clone(), false).is_err());
+    set_date(None);
+
+    let retry = restore(original, true).unwrap();
+    restore(retry.restore_event_id, false).unwrap();
+    assert!(!review_dates(&rt, &ctx()).unwrap().contains_key("zeta-bad"));
+}
+
 /// preview -> apply -> list (drift clean) -> restore -> list (reverted),
 /// with the restored bytes matching the original byte for byte.
 #[test]

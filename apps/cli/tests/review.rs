@@ -6,15 +6,19 @@ mod test_home;
 use std::path::Path;
 
 fn run(home: &Path, args: &[&str]) -> serde_json::Value {
+    cli(home, "review", args)
+}
+
+fn cli(home: &Path, command: &str, args: &[&str]) -> serde_json::Value {
     let out = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
-        .arg("review")
+        .arg(command)
         .args(args)
         .args(["--home", home.to_str().unwrap(), "--json"])
         .env("HOME", home)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .output()
         .unwrap();
-    serde_json::from_slice(&out.stdout).expect("review returns an envelope")
+    serde_json::from_slice(&out.stdout).expect("CLI returns an envelope")
 }
 
 #[test]
@@ -54,6 +58,39 @@ fn review_set_due_counts_fixture_sessions_and_clear_removes_or_future_dates_leak
         run(home.path(), &["due"])["data"]["rows"],
         serde_json::json!([])
     );
+}
+
+#[test]
+fn undoing_one_review_date_preserves_a_later_date_for_another_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for skill in ["alpha", "bravo"] {
+        let path = home.join(".agents/skills").join(skill);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join("SKILL.md"),
+            format!("---\nname: {skill}\ndescription: Example.\n---\n"),
+        )
+        .unwrap();
+    }
+    let first = run(home, &["set", "alpha", "2030-05-01"]);
+    let original = first["event_id"]
+        .as_str()
+        .expect("a changed date has an Activity event");
+    let repeat = run(home, &["set", "alpha", "2030-05-01"]);
+    assert!(repeat["event_id"].is_null(), "{repeat}");
+    run(home, &["set", "bravo", "2031-01-02"]);
+    let history = cli(home, "events", &["--skill", "alpha", "--check-drift"]);
+    let rows = history["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], original);
+    assert_eq!(rows[0]["drift"], "clean");
+    let restored = cli(home, "restore", &["--event-id", original]);
+    assert_eq!(restored["status"], "ok", "{restored}");
+    let dates: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join(".agents/review-dates.json")).unwrap())
+            .unwrap();
+    assert_eq!(dates["dates"], serde_json::json!({"bravo": "2031-01-02"}));
 }
 
 #[test]

@@ -5092,17 +5092,18 @@ fn list_events_body(
     let step_start = clock.monotonic();
     if req.check_drift {
         let fs = rt.ports.fs.as_ref();
+        let mut review_dates = None;
         for (row, dto) in rows.iter().zip(dtos.iter_mut()) {
             let Some(inverse) = &row.inverse else {
                 continue;
             };
-            // Only the `restore_backup` shape (this PR's only writer) can be
-            // drift-checked without kind-specific knowledge of what else an
-            // event may have touched.
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
-            if obj.get("op").and_then(|v| v.as_str()) != Some("restore_backup") {
+            if !matches!(
+                obj.get("op").and_then(|v| v.as_str()),
+                Some("restore_backup" | crate::review::RESTORE_DATE)
+            ) {
                 continue;
             }
             let (Some(path), Some(post)) = (
@@ -5111,6 +5112,16 @@ fn list_events_body(
             ) else {
                 continue;
             };
+            if let Some(matches) =
+                crate::review::date_matches(rt, row, inverse, Path::new(path), &mut review_dates)?
+            {
+                dto.drift = if matches {
+                    DriftState::Clean
+                } else {
+                    DriftState::Drifted
+                };
+                continue;
+            }
             let live = crate::events::fingerprint_path(fs, Path::new(path))?;
             let live = live
                 .as_ref()
@@ -5540,16 +5551,19 @@ fn restore_event_body(
     let repair_file = (original_repair || inverse.get("repair_file_parent").is_some())
         .then(|| bind_repair_file(rt, &path, inverse))
         .transpose()?;
-    let expected = post.as_deref().unwrap_or("absent");
-    let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
-    let live = live_fingerprint
-        .as_ref()
-        .map_or("absent", super::identity::Fingerprint::bare_hex);
-    if live != expected && !req.force {
-        return Err(CoreError::restore_conflict(
-            "the file changed since this event; pass force to restore anyway",
-        )
-        .at(&path));
+    let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
+    if review.is_none() {
+        let expected = post.as_deref().unwrap_or("absent");
+        let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
+        let live = live_fingerprint
+            .as_ref()
+            .map_or("absent", super::identity::Fingerprint::bare_hex);
+        if live != expected && !req.force {
+            return Err(CoreError::restore_conflict(
+                "the file changed since this event; pass force to restore anyway",
+            )
+            .at(&path));
+        }
     }
     // `split`'s per-harness copies: each is drift-checked the same way as
     // `path`, so an edit made in a copy after the split is never deleted
@@ -5691,8 +5705,8 @@ fn restore_event_body(
         .map(|backup_dir| session.store.read_manifest(backup_dir))
         .transpose()?;
     let mut extra_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
-    let plan = if pre.is_none() {
-        RestorePlan::RemoveIfPresent
+    let original_content = if review.is_some() || pre.is_none() {
+        None
     } else {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
             CoreError::new(
@@ -5714,7 +5728,7 @@ fn restore_event_body(
                 )
                 .at(&path)
             })?;
-        RestorePlan::Restore(read_backup_content(
+        Some(read_backup_content(
             session.store.as_ref(),
             backup_dir,
             entry,
@@ -5752,12 +5766,19 @@ fn restore_event_body(
         }
     }
 
+    // A completed atomic date write can reuse the first attempt's backup. If
+    // the date has since changed, Redo must put back the value displaced now.
     let retry = if req.force {
         target
             .payload
             .get("restore_retry")
             .and_then(serde_json::Value::as_str)
-            .map(|id| session.store.get(&crate::identity::EventId(id.to_string())))
+            .filter(|id| {
+                review
+                    .as_ref()
+                    .is_none_or(|date| date.restored_by(&target.skill, id))
+            })
+            .map(|id| session.store.get(&EventId(id.to_owned())))
             .transpose()?
             .flatten()
     } else {
@@ -5845,6 +5866,10 @@ fn restore_event_body(
     if let Some(file) = &repair_file {
         restore_inverse["repair_file_parent"] =
             serde_json::json!(file.root().join(file.in_root()).parent());
+    }
+    if let Some(review) = &review {
+        restore_inverse["op"] = crate::review::RESTORE_DATE.into();
+        restore_inverse["review_date"] = review.mirror(&target.skill);
     }
     if let Some(edits) = inverse
         .get("registry_undo")
@@ -6023,8 +6048,14 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let content_result = match &plan {
-        RestorePlan::RemoveIfPresent => match fs.symlink_metadata(&path) {
+    let content_result = match (review, original_content) {
+        (Some(review), _) => review.apply(
+            rt,
+            &session.guard,
+            &target.skill,
+            retry.as_ref().map_or(&restore_id, |first| &first.id),
+        ),
+        (None, None) => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.
             Ok(facts) if facts.kind == FileKind::Dir => {
@@ -6044,9 +6075,7 @@ fn restore_event_body(
                 .map_err(|e| CoreError::io(&path, e)),
             Err(_) => Ok(()),
         },
-        RestorePlan::Restore(content) => {
-            apply_backup_content(rt, &session.guard, &path, &scoped, content)
-        }
+        (None, Some(content)) => apply_backup_content(rt, &session.guard, &path, &scoped, &content),
     };
     let mutation_result = content_result.and_then(|()| {
         if let Some(owner) = &fork_owner {
