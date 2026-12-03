@@ -4,8 +4,8 @@
 // used most in that week.
 // ============================================================================
 
-import type { HarnessListing, SkillInvocationStats, SkillSnapshot } from "@skill-studio/lib";
-import { hasBudgetEstimate, hasReadableHistory, listedEntries } from "../Listing/client-allocation";
+import type { HarnessListing, SkillSnapshot } from "@skill-studio/lib";
+import { hasBudgetEstimate, listedEntries } from "../Listing/client-allocation";
 
 export interface HomeAgent {
   id: string;
@@ -34,7 +34,7 @@ function namesIn(
 export function homeAgent(
   agent: { id: string; label: string },
   listing: HarnessListing | undefined,
-  invocations: SkillInvocationStats[],
+  hasHistory: boolean,
   weekUses: number[] | undefined,
 ): HomeAgent {
   const estimated = listing !== undefined && hasBudgetEstimate(listing);
@@ -54,9 +54,7 @@ export function homeAgent(
     noEstimate: listing !== undefined && !estimated,
     nameOnly: estimated ? namesIn(offered, "name_only") : null,
     notListed: estimated ? namesIn(offered, "omitted") : null,
-    uses: hasReadableHistory(invocations, agent.id)
-      ? (weekUses ?? []).reduce((a, b) => a + b, 0)
-      : null,
+    uses: hasHistory ? (weekUses ?? []).reduce((a, b) => a + b, 0) : null,
   };
 }
 

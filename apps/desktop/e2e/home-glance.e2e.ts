@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import removedUsage from "../../../fixtures/removed-skill-usage.json" with { type: "json" };
+import { deployment, HARNESS_HOME, skill } from "../src/dev/harness/skill-fixture";
 import { openSkillsPage } from "./app-harness";
 
 /** The clipboard keeps what was copied on the page, where the test can read it. */
@@ -67,7 +69,6 @@ test("Home offers to connect the MCP server beside Copy prompt when no agent has
 for (const { word, status } of [
   { word: "broken", status: "Broken" },
   { word: "updates", status: "Updates" },
-  { word: "unused", status: "Not used in 30 days" },
 ]) {
   test(`the ${word} count on Home opens Skills listing that many skills`, async ({ page }) => {
     const home = await openHome(page, "everything-wrong");
@@ -79,6 +80,39 @@ for (const { word, status } of [
     await expect(page.getByRole("button", { name: status, exact: true })).toBeVisible();
   });
 }
+
+test("the unused count on Home opens only the unused skill after the recorded skill was removed", async ({
+  page,
+}) => {
+  const home = await openHome(page, "everything-wrong");
+  const skills = removedUsage.installed.map(({ agent, folder, name }) =>
+    skill({
+      name,
+      deployments: [
+        deployment({ agent, scope: "global", path: `${HARNESS_HOME}/${folder}/${name}` }),
+      ],
+    }),
+  );
+  await page.evaluate(
+    async (update) => {
+      const harness = window.__harness;
+      if (!harness) throw new Error("dev harness missing");
+      await harness.publish({ ...harness.snapshot(), ...update });
+    },
+    { ...removedUsage.history, skills },
+  );
+
+  await home
+    .getByRole("button", { name: `${removedUsage.unused.length} unused`, exact: true })
+    .click();
+  expect(await skillsListed(page)).toBe(removedUsage.unused.length);
+  for (const name of removedUsage.unused) {
+    await expect(page.getByRole("gridcell", { name, exact: true })).toBeVisible();
+  }
+  await expect(
+    page.getByRole("button", { name: "Not used in 30 days", exact: true }),
+  ).toBeVisible();
+});
 
 test("a skill named under Needs attention on Home opens that skill's page", async ({ page }) => {
   const home = await openHome(page, "single-broken");

@@ -6,6 +6,7 @@
 // bar's controls and the list they drive never drift apart.
 // ============================================================================
 
+import type { SkillHistory } from "./home-summary";
 import { skillUsageIn30Days } from "./home-summary";
 import { attentionBySkill, attentionCategoryOf } from "./skill-attention";
 import type { AttentionFilter } from "./skill-attention";
@@ -13,13 +14,7 @@ import type { HealthIssueKind } from "./skill-health";
 import { agentsCoveredByDeployment, collectDashboardIssues } from "./skill-health";
 import { agentIdFromDeploymentLabel, skillReadByAgent } from "./skill-coverage";
 import { pluginDeployments } from "./skill-plugin-partition";
-import type {
-  AgentId,
-  Deployment,
-  InstalledSkill,
-  SkillInvocationStats,
-  SkillSourceKind,
-} from "./skill-types";
+import type { AgentId, Deployment, InstalledSkill, SkillSourceKind } from "./skill-types";
 
 /** Which own skills `applySkillListFilter` considers before the other fields narrow it further. */
 export type SkillListFilterScope = "all" | "global" | "parked" | { project: string };
@@ -129,16 +124,15 @@ function matchesQuery(skill: InstalledSkill, query: string): boolean {
  * query. `issues` should be `collectDashboardIssues(skills)` (or equivalent)
  * from the caller, computed once and shared - passed in rather than
  * recomputed here so a caller filtering a large list repeatedly doesn't pay
- * for it more than once per render. `invocations` is `SkillSnapshot.invocations`
- * (or equivalent), needed only when `filter.usage` is set; `agents` are the agents the user keeps,
- * so the unused list matches Home's count (see `skillUsageIn30Days`). `readerOf` gives a skill with
+ * for it more than once per render. Usage filters read the snapshot's history for the agents
+ * the user keeps, so the unused list matches Home's count (see `skillUsageIn30Days`). `readerOf` gives a skill with
  * its plugin copies, so the agent filter lists what the row's agent icons show (`skillReadByAgent`).
  */
 export function applySkillListFilter(
   skills: InstalledSkill[],
   filter: SkillListFilter,
   issues = collectDashboardIssues(skills),
-  invocations?: SkillInvocationStats[],
+  history?: SkillHistory,
   agents?: readonly string[],
   readerOf: (skill: InstalledSkill) => InstalledSkill = (skill) => skill,
 ): InstalledSkill[] {
@@ -146,7 +140,7 @@ export function applySkillListFilter(
     ? new Set(issues.filter((i) => i.kind === filter.issue).map((i) => i.skill.name))
     : null;
   const attention = filter.attention ? attentionBySkill(skills, issues) : null;
-  const usage = filter.usage ? skillUsageIn30Days(invocations ?? [], agents) : null;
+  const usage = filter.usage ? skillUsageIn30Days(history ?? { invocations: [] }, agents) : null;
   const harness = filter.harness ? agentIdFromDeploymentLabel(filter.harness) : undefined;
 
   return skills.filter((skill) => {

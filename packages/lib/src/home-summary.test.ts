@@ -172,12 +172,12 @@ describe("unusedSkills", () => {
         by_harness_30_days: { "claude-code": 4 },
       }),
     ];
-    const result = unusedSkills(skills, invocations);
+    const result = unusedSkills(skills, { invocations });
     expect(result.map((s) => s.name)).toEqual(["apple", "mango", "zebra"]);
   });
 
   it("calls nothing unused when no history could be read", () => {
-    expect(unusedSkills([fixtureSkill({ name: "apple" })], [])).toEqual([]);
+    expect(unusedSkills([fixtureSkill({ name: "apple" })], { invocations: [] })).toEqual([]);
   });
 
   it("calls a skill unused only when an agent that reads it has history", () => {
@@ -193,15 +193,15 @@ describe("unusedSkills", () => {
     const claudeHistory = [
       fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { "claude-code": 2 } }),
     ];
-    expect(unusedSkills([cursorOnly, shared, claude], claudeHistory).map((s) => s.name)).toEqual([
-      "claude",
-    ]);
+    expect(
+      unusedSkills([cursorOnly, shared, claude], { invocations: claudeHistory }).map((s) => s.name),
+    ).toEqual(["claude"]);
     const codexHistory = [
       fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { codex: 2 } }),
     ];
-    expect(unusedSkills([cursorOnly, shared, claude], codexHistory).map((s) => s.name)).toEqual([
-      "shared",
-    ]);
+    expect(
+      unusedSkills([cursorOnly, shared, claude], { invocations: codexHistory }).map((s) => s.name),
+    ).toEqual(["shared"]);
   });
 
   it("judges a skill by the history of an agent that reads it from another agent's folder", () => {
@@ -217,9 +217,9 @@ describe("unusedSkills", () => {
     const cursorHistory = [
       fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { cursor: 2 } }),
     ];
-    expect(unusedSkills([inCodexFolder, inPiFolder], cursorHistory).map((s) => s.name)).toEqual([
-      "in-codex-folder",
-    ]);
+    expect(
+      unusedSkills([inCodexFolder, inPiFolder], { invocations: cursorHistory }).map((s) => s.name),
+    ).toEqual(["in-codex-folder"]);
   });
 
   it("counts only the kept agents' history, so a turned-off agent's records add no unused skill", () => {
@@ -232,11 +232,15 @@ describe("unusedSkills", () => {
       fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { "claude-code": 2 } }),
       fixtureStats({ skill: "claude", last_30_days: 1, by_harness_30_days: { cursor: 1 } }),
     ];
-    expect(unusedSkills([cursorOnly, claude], history).map((s) => s.name)).toEqual(["cursor-only"]);
-    // With Cursor off, its use of "claude" no longer counts and its history reads nothing.
-    expect(unusedSkills([cursorOnly, claude], history, ["claude-code"]).map((s) => s.name)).toEqual(
-      ["claude"],
+    expect(unusedSkills([cursorOnly, claude], { invocations: history }).map((s) => s.name)).toEqual(
+      ["cursor-only"],
     );
+    // With Cursor off, its use of "claude" no longer counts and its history reads nothing.
+    expect(
+      unusedSkills([cursorOnly, claude], { invocations: history }, ["claude-code"]).map(
+        (s) => s.name,
+      ),
+    ).toEqual(["claude"]);
   });
 });
 

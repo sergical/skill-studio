@@ -7,13 +7,12 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { HARNESS_CATALOG } from "@skill-studio/lib";
+import { agentsWithHistory, HARNESS_CATALOG } from "@skill-studio/lib";
 import type { SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
 import { useAppStore } from "../../store/appStore";
-import { hasReadableHistory } from "../Listing/client-allocation";
 import { PageShell } from "../Shell/PageShell";
 import { dailyUses, homeAgent, mostUsed } from "./home-agents";
 import { cutHeadline, homeAsks, homeCounts, homeNeeds, NEEDS_FILTER } from "./home-asks";
@@ -135,16 +134,17 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
   const missing = HARNESS_CATALOG.filter((row) => !shown.has(row.id));
   const agentIds = setUp.map((row) => row.id);
   const days = dailyUses(snapshot, agentIds);
+  const readable = agentsWithHistory(snapshot);
   const agents = setUp.map((row) =>
     homeAgent(
       row,
       listings.find((r) => r.harness === row.id),
-      snapshot.invocations,
+      readable.has(row.id),
       days.byAgent.get(row.id),
     ),
   );
   // Only the kept agents' history counts: an agent turned off adds no use and no "unused".
-  const hasHistory = agentIds.some((id) => hasReadableHistory(snapshot.invocations, id));
+  const hasHistory = agentIds.some((id) => readable.has(id));
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);

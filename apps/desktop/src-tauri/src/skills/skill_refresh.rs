@@ -85,6 +85,9 @@ pub struct SkillSnapshot {
     pub skills: Vec<InstalledSkill>,
     pub projects: Vec<String>,
     pub invocations: Vec<SkillInvocationStats>,
+    /// Agents with retained usage records, including uses of skills since removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents_with_history: Option<BTreeSet<String>>,
     pub heatmap: InvocationHeatmap,
     pub scanned_at: String,
     /// The latest background update-check result - see `skill_update_check`.
@@ -863,6 +866,7 @@ fn rebuild_snapshot_with(
             .map(|s| &s.name)
             .ne(previous.skills.iter().map(|s| &s.name));
         built.invocations = previous.invocations;
+        built.agents_with_history = previous.agents_with_history;
         built.heatmap = previous.heatmap;
     }
     if reindex {
@@ -1281,7 +1285,7 @@ pub(crate) fn rebuild_invocations_at(
         known_skills: &known_skills,
         sources: &sources,
     };
-    let invocations = invocation_index.stats_at(now, &filter);
+    let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
     drop(invocation_index);
 
@@ -1307,6 +1311,7 @@ pub(crate) fn rebuild_invocations_at(
         }
         let mut built = snapshot.clone();
         built.invocations = invocations;
+        built.agents_with_history = Some(agents_with_history);
         built.heatmap = heatmap;
         built.scanned_at = now.to_rfc3339();
         built
@@ -2842,7 +2847,7 @@ fn build_snapshot_releasing(
     let skill_names: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
     let known_skills: BTreeSet<String> = skill_names.iter().cloned().collect();
     let invocations_start = Instant::now();
-    let (invocations, heatmap, report) = if let Some(index) = invocation_index {
+    let (stats, heatmap, report) = if let Some(index) = invocation_index {
         let sources = activity_sources_or_disabled(home);
         let report = index.refresh(home, &sources);
         if let Err(error) = index.save(cache_path) {
@@ -2853,17 +2858,18 @@ fn build_snapshot_releasing(
             sources: &sources,
         };
         (
-            index.stats_at(now, &filter),
+            index.stats_with_history_at(now, &filter),
             index.heatmap_at(now, &filter),
             report,
         )
     } else {
         (
-            Vec::new(),
+            (Vec::new(), BTreeSet::new()),
             InvocationHeatmap::default(),
             SkillUseRefreshReport::default(),
         )
     };
+    let (invocations, agents_with_history) = stats;
     let invocations_ms = invocations_start.elapsed().as_millis();
     let skill_count = skills.len();
 
@@ -2875,6 +2881,7 @@ fn build_snapshot_releasing(
             .map(|p| p.to_string_lossy().to_string())
             .collect(),
         invocations,
+        agents_with_history: Some(agents_with_history),
         heatmap,
         scanned_at: now.to_rfc3339(),
         update_check,
@@ -4909,6 +4916,7 @@ mod tests {
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
+            agents_with_history: None,
             heatmap: InvocationHeatmap::default(),
             scanned_at: Utc::now().to_rfc3339(),
             update_check: Default::default(),
@@ -5965,6 +5973,83 @@ resolved_commit = "old"
             }
             ClaudeLayout::NoClaudeFolder => write_skill_md(&universal, name),
         }
+    }
+
+    #[test]
+    fn desktop_and_headless_usage_keep_history_of_a_removed_skill() {
+        use serde_json::json;
+        use skill_studio_core::dto::ScanRequest;
+        use skill_studio_core::harness::HarnessCatalog;
+        use skill_studio_core::identity::CorrelationId;
+        use skill_studio_core::ports::{OpContext, Runtime};
+        use skill_studio_core::RuntimeScope;
+
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../fixtures/removed-skill-usage.json"
+        ))
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        for skill in fixture["installed"].as_array().unwrap() {
+            let name = skill["name"].as_str().unwrap();
+            write_skill_md(
+                &home.join(skill["folder"].as_str().unwrap()).join(name),
+                name,
+            );
+        }
+        let state = SkillRefreshState {
+            cache_path: tmp.path().join("invocations.json"),
+            update_check_path: tmp.path().join("updates.json"),
+            ..fixture_state()
+        };
+        rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+        let logs = home.join(".claude/projects/-project");
+        fs::create_dir_all(&logs).unwrap();
+        let read = json!({
+            "timestamp": Utc::now(), "type": "assistant", "sessionId": "session",
+            "message": {"content": [{"type": "tool_use", "name": "Read",
+                "input": {"file_path": home.join(".claude/skills/removed/SKILL.md")}}]}
+        });
+        fs::write(logs.join("session.jsonl"), format!("{read}\n")).unwrap();
+
+        let mut published = Vec::new();
+        let mut collect = |snapshot: &SkillSnapshot| {
+            published.push(json!({
+                "agents_with_history": snapshot.agents_with_history,
+                "invocations": snapshot.invocations
+            }));
+            Ok(())
+        };
+        rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        let changed = home.join(".claude/skills/idle/SKILL.md");
+        fs::write(
+            &changed,
+            "---\nname: idle\ndescription: Updated text.\n---\nBody.\n",
+        )
+        .unwrap();
+        let snapshot =
+            rebuild_watched_snapshot_at(&home, &state, Some(&BTreeSet::from([changed])), collect)
+                .unwrap();
+        assert!(snapshot
+            .skills
+            .iter()
+            .any(|s| s.name == "idle" && s.description.as_deref() == Some("Updated text.")));
+        assert_eq!(
+            published,
+            [fixture["history"].clone(), fixture["history"].clone()]
+        );
+
+        let scope = RuntimeScope::fixture(&home);
+        let ports = skill_studio_host::default_ports(
+            home.join(".leases"),
+            Arc::new(HarnessCatalog::builtin()),
+        );
+        let runtime = Runtime::new(&scope, ports).unwrap();
+        let ctx = OpContext::uncancellable(CorrelationId("usage-parity".into()));
+        let inventory =
+            skill_studio_core::ops::scan(&runtime, &ctx, &ScanRequest::default()).unwrap();
+        let usage = skill_studio_host::usage_report(&home, &inventory, 30, None);
+        assert_eq!(json!(usage.unused), fixture["unused"]);
     }
 
     fn snapshot_for_home(tmp: &Path, home: &Path) -> SkillSnapshot {

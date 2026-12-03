@@ -68,7 +68,7 @@ export function homeCounts(
     broken: skillNames(broken),
     warnings: skillNames(warnings),
     updates: updates.map((skill) => skill.name),
-    unused: unusedSkills(live, snapshot.invocations, agents).map((skill) => skill.name),
+    unused: unusedSkills(live, snapshot, agents).map((skill) => skill.name),
     why,
   };
 }

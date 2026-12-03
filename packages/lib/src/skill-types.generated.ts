@@ -976,6 +976,10 @@ export interface SkillSnapshot {
   skills: InstalledSkill[];
   projects: string[];
   invocations: SkillInvocationStats[];
+  /**
+   * Agents with retained usage records, including uses of skills since removed.
+   */
+  agents_with_history?: string[] | null;
   heatmap: InvocationHeatmap;
   scanned_at: string;
   update_check: UpdateCheckSummary;
