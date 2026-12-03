@@ -474,7 +474,7 @@ pub fn pack_switch_source(
             .collect();
         if !unknown.is_empty() {
             return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::NotFound,
                 format!(
                     "{} has no installed skill named {}",
                     req.source,

@@ -464,7 +464,7 @@ pub fn pack_show(
 
 pub(crate) fn no_pack(source: &str) -> CoreError {
     CoreError::new(
-        ErrorCode::AmbiguousTarget,
+        ErrorCode::NotFound,
         format!("no installed pack has source {source}; pack list shows the sources"),
     )
 }

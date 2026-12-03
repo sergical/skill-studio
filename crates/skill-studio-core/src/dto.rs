@@ -306,6 +306,22 @@ pub struct Inventory {
     pub timings: Vec<Timing>,
 }
 
+impl Inventory {
+    /// A missing match is conclusive only when the scan could read every requested root.
+    pub fn missing_target(&self, target: impl std::fmt::Display) -> crate::CoreError {
+        match self.completeness {
+            Completeness::Complete => crate::CoreError::new(
+                crate::ErrorCode::NotFound,
+                format!("The scan found no {target}."),
+            ),
+            Completeness::Partial => crate::CoreError::new(
+                crate::ErrorCode::Incomplete,
+                format!("The scan skipped some items and could not find {target}."),
+            ),
+        }
+    }
+}
+
 /// Request for `scan`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]

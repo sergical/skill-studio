@@ -107,12 +107,11 @@ impl CommandFailure {
             ) => SpanStatus::Aborted,
             Self::Core(ErrorCode::Cancelled) => SpanStatus::Cancelled,
             Self::Core(ErrorCode::Incomplete) => SpanStatus::Unavailable,
-            Self::Core(ErrorCode::Io | ErrorCode::ExecutionFailed) | Self::OtherIo => {
-                SpanStatus::InternalError
-            }
+            Self::Core(ErrorCode::Io | ErrorCode::ExecutionFailed | ErrorCode::Internal)
+            | Self::OtherIo => SpanStatus::InternalError,
             Self::PermissionDenied => SpanStatus::PermissionDenied,
             Self::TooManyOpenFiles => SpanStatus::ResourceExhausted,
-            Self::NotFound => SpanStatus::NotFound,
+            Self::NotFound | Self::Core(ErrorCode::NotFound) => SpanStatus::NotFound,
             Self::TimedOut => SpanStatus::DeadlineExceeded,
             Self::Unknown => SpanStatus::UnknownError,
         }
@@ -123,6 +122,7 @@ impl CommandFailure {
         match self {
             Self::Core(code) => match code {
                 ErrorCode::InvalidRequest
+                | ErrorCode::NotFound
                 | ErrorCode::InvalidScope
                 | ErrorCode::AmbiguousTarget
                 | ErrorCode::Unsupported
@@ -133,7 +133,8 @@ impl CommandFailure {
                 | ErrorCode::OwnershipChanged
                 | ErrorCode::AlreadyReverted
                 | ErrorCode::Cancelled => false,
-                ErrorCode::ExecutionFailed
+                ErrorCode::Internal
+                | ErrorCode::ExecutionFailed
                 | ErrorCode::Io
                 | ErrorCode::RecoveryPending
                 | ErrorCode::Incomplete => true,

@@ -18,7 +18,7 @@ use crate::agent::skill_facts::{
 use crate::agent::skills_list::skill_source;
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{CopyStatus, DeploymentDto, EventDto, InstalledSkillDto, RestoreCapability};
-use crate::error::{CoreError, ErrorCode, FixCall};
+use crate::error::{CoreError, FixCall};
 use crate::identity::{DeploymentId, RootKind};
 use crate::ops_invocation::InvocationMode;
 use crate::view::ViewList;
@@ -196,14 +196,13 @@ pub fn find_skill<'a>(
     if inputs.inventory.lock_only.iter().any(|e| e.name.0 == input) {
         return Ok(None);
     }
-    Err(CoreError::new(
-        ErrorCode::InvalidRequest,
-        format!("No skill named {input}."),
-    )
-    .with_fix(FixCall::new(
-        "skills",
-        serde_json::json!({ "query": input }),
-    )))
+    Err(inputs
+        .inventory
+        .missing_target(format_args!("skill named {input}"))
+        .with_fix(FixCall::new(
+            "skills",
+            serde_json::json!({ "query": input }),
+        )))
 }
 
 /// History and saved review date for this skill.

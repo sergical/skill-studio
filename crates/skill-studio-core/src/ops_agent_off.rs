@@ -401,10 +401,7 @@ fn plan_from_inventory(
         .iter()
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", req.deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", req.deployment_id.as_str()))
         })?;
     let fs = rt.ports.fs.as_ref();
     let agent_label = harness_label(rt, &req.agent);

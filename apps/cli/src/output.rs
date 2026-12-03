@@ -49,12 +49,7 @@ pub fn print_json<T: Serialize + Outcome>(
 
 pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
     for error in &envelope.errors {
-        let path = error
-            .path
-            .as_ref()
-            .map(|p| format!(" ({p})"))
-            .unwrap_or_default();
-        eprintln!("{}: {error}{path}", error.code.as_str());
+        eprintln!("{}: {error}", error.code.as_str());
     }
 }
 

@@ -178,6 +178,14 @@ fn park_with_an_unknown_name_says_so() {
     let park = run(&home, &["park", "nope"]);
     assert_eq!(park.status.code(), Some(2));
     assert!(text(&park.stderr).contains("nope"));
+
+    // An unreadable skill is a different answer from a misspelled name.
+    let unreadable = home.join(".agents/skills/nope/SKILL.md");
+    std::fs::create_dir_all(&unreadable).unwrap();
+    let park = run(&home, &["park", "nope", "--json"]);
+    assert_eq!(park.status.code(), Some(4));
+    let answer: serde_json::Value = serde_json::from_slice(&park.stdout).unwrap();
+    assert_eq!(answer["errors"][0]["code"], "incomplete");
 }
 
 /// Installs `name` into the home's shared folder, or into `project`'s when
