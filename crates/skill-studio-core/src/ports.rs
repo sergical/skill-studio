@@ -1817,10 +1817,9 @@ impl MutationSession {
             .filter(|d| &d.id == id);
         match (found.next(), found.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err(CoreError::new(
-                ErrorCode::NotFound,
-                format!("no copy matches {}", id.as_str()),
-            )),
+            (None, _) => Err(self
+                .fresh
+                .missing_target(format_args!("copy with ID {}", id.as_str()))),
             (Some(_), Some(_)) => Err(CoreError::new(
                 ErrorCode::AmbiguousTarget,
                 format!("more than one copy matches {}", id.as_str()),

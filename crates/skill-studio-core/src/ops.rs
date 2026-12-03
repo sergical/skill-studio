@@ -4671,10 +4671,7 @@ fn resolve_deployment<'a>(
     let mut matches = found.by_ref().filter(|(_, d)| &d.id == id);
     match (matches.next(), matches.next()) {
         (Some(one), None) => Ok(one),
-        (None, _) => Err(CoreError::new(
-            ErrorCode::NotFound,
-            format!("no copy matches {}", id.as_str()),
-        )),
+        (None, _) => Err(inventory.missing_target(format_args!("copy with ID {}", id.as_str()))),
         (Some(_), Some(_)) => Err(CoreError::new(
             ErrorCode::AmbiguousTarget,
             format!("more than one copy matches {}", id.as_str()),
@@ -4683,7 +4680,7 @@ fn resolve_deployment<'a>(
 }
 
 /// Reads `SKILL.md` under `dir`, fails with [`ErrorCode::Io`] when absent or
-/// unreadable, and with [`ErrorCode::ExecutionFailed`] when it is not UTF-8.
+/// unreadable, and with [`ErrorCode::InvalidRequest`] when it is not UTF-8.
 fn read_skill_md_text(
     fs: &dyn ScopeFs,
     dir: &Path,
@@ -4693,7 +4690,7 @@ fn read_skill_md_text(
         .read_capped(&path, SKILL_MD_MAX_BYTES)
         .map_err(|e| CoreError::io(&path, e))?;
     let text = String::from_utf8(bytes.clone()).map_err(|_| {
-        CoreError::new(ErrorCode::ExecutionFailed, "SKILL.md is not valid UTF-8").at(&path)
+        CoreError::new(ErrorCode::InvalidRequest, "SKILL.md is not valid UTF-8").at(&path)
     })?;
     Ok((path, bytes, text))
 }
@@ -5005,8 +5002,8 @@ fn apply_frontmatter_repair_body(
     // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
     let post_fingerprint = crate::events::fingerprint_path(fs, &path)?.ok_or_else(|| {
         CoreError::new(
-            ErrorCode::ExecutionFailed,
-            "the file just written is missing on the immediate re-read",
+            ErrorCode::Io,
+            "The repaired file disappeared before its contents could be verified",
         )
         .at(&path)
     })?;
@@ -6301,10 +6298,7 @@ pub(crate) fn resolve_skill<'a>(
         .iter()
         .find(|s| s.deployments.iter().any(|d| &d.id == deployment_id))
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::NotFound,
-                format!("no copy matches {}", deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", deployment_id.as_str()))
         })
 }
 
@@ -6501,12 +6495,7 @@ pub fn resolve_batch_names(
                 .skills
                 .iter()
                 .find(|s| s.name == *name)
-                .ok_or_else(|| {
-                    CoreError::new(
-                        ErrorCode::NotFound,
-                        format!("No skill named {name} was found."),
-                    )
-                })?;
+                .ok_or_else(|| inventory.missing_target(format_args!("skill named {name}")))?;
             resolve_scanned_batch_target(rt, skill, unpark)
         })();
         match resolved {
@@ -6521,7 +6510,7 @@ pub fn resolve_batch_names(
             ErrorCode::InvalidRequest,
             errors
                 .iter()
-                .map(|(name, error)| format!("{}: {}", name.0, error.message))
+                .map(|(name, error)| format!("{name}: {}", error.sanitized(&rt.scope)))
                 .collect::<Vec<_>>()
                 .join("\n"),
         )),
@@ -7525,10 +7514,7 @@ pub fn park_check(
         .iter()
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::NotFound,
-                format!("no copy matches {}", req.deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", req.deployment_id.as_str()))
         })?;
     let scope = deployment
         .parked_origin

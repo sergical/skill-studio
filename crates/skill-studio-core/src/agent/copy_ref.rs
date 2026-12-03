@@ -65,11 +65,10 @@ pub fn resolve_copy<'a>(
         [] => {
             let mut fix = FixCall::new("skills", serde_json::json!({}));
             fix.matches = Some(Vec::new());
-            Err(CoreError::new(
-                ErrorCode::NotFound,
-                format!("No copy has the ref or id `{input}`. Refs change when a copy moves."),
-            )
-            .with_fix(fix))
+            Err(inventory
+                .missing_target(format_args!("copy with ref or ID `{input}`"))
+                .with_detail("Refs change when a copy moves.")
+                .with_fix(fix))
         }
         several => {
             let mut names: Vec<&str> = several.iter().map(|(s, _)| s.name.0.as_str()).collect();

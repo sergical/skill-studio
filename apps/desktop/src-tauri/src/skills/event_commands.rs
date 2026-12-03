@@ -316,7 +316,7 @@ fn core_restore_event_at(
     if let Err(error) = &result {
         let message = serde_json::json!({
             "code": error.code.as_str(),
-            "message": error.message,
+            "message": error.sanitized(&rt.scope).to_string(),
         })
         .to_string();
         return Err(crate::timing_log::CommandError {

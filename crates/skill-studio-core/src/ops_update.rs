@@ -398,14 +398,17 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
         })
         .collect();
     if output.timed_out {
-        CoreError::new(ErrorCode::Io, format!("{command} failed: timed out"))
+        CoreError::new(
+            ErrorCode::ExecutionFailed,
+            format!("{command} failed: timed out"),
+        )
     } else if lines.is_empty() {
         CoreError::new(
-            ErrorCode::Io,
+            ErrorCode::ExecutionFailed,
             format!("{command} failed: exit status {:?}", output.status),
         )
     } else {
-        CoreError::new(ErrorCode::Io, format!("{command} failed"))
+        CoreError::new(ErrorCode::ExecutionFailed, format!("{command} failed"))
             .with_detail(lines[lines.len().saturating_sub(3)..].join(" "))
     }
 }
@@ -473,7 +476,7 @@ fn update_via_cli(
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.status != Some(0) {
+    if output.timed_out || output.status != Some(0) {
         let command = match (req.method, from_source) {
             (InstallMethod::Dotagents, _) => "dotagents install",
             (_, Some(_)) => "skills add",
@@ -2130,7 +2133,7 @@ fn run_skills_update(
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.status != Some(0) {
+    if output.timed_out || output.status != Some(0) {
         return Err(cli_failure("skills update", &output));
     }
     Ok(())

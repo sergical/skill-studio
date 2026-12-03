@@ -95,7 +95,7 @@ Error (`isError: true`):
   "untrusted": ["error.message"],
   "error": {
     "code": "not_found",
-    "message": "No skill named pdff.",
+    "message": "The scan found no skill named pdff.",
     "fix": { "tool": "skills", "args": { "query": "pdf" } }
   }
 }

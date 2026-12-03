@@ -2392,10 +2392,7 @@ fn resolve_target(
         },
     )?;
     let Some(skill) = inventory.skills.iter().find(|skill| skill.name.0 == name) else {
-        return Err(skill_studio_core::CoreError::new(
-            skill_studio_core::ErrorCode::NotFound,
-            format!("No skill named {name} was found."),
-        ));
+        return Err(inventory.missing_target(format_args!("skill named {name}")));
     };
     let matches: Vec<_> = skill
         .deployments

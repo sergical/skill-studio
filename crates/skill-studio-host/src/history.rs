@@ -787,8 +787,8 @@ impl HistoryStore for SqliteHistoryStore {
             );
             let fingerprint = Fingerprint::parse(&hex).map_err(|_| {
                 CoreError::new(
-                    ErrorCode::ExecutionFailed,
-                    "hash_entry did not return 64 lowercase hex chars",
+                    ErrorCode::Internal,
+                    "Activity could not fingerprint the backup entry",
                 )
                 .at(path)
             })?;

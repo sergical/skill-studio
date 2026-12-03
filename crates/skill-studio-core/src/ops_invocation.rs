@@ -95,10 +95,9 @@ pub fn invocation(
                 .cloned()
                 .collect();
             if targets.is_empty() {
-                return Err(CoreError::new(
-                    ErrorCode::NotFound,
-                    format!("No installed copy of {skill} matches the requested selection"),
-                ));
+                return Err(session
+                    .fresh
+                    .missing_target(format_args!("matching installed copy of {skill}")));
             }
             let fs = rt.ports.fs.as_ref();
             let mut edits = Vec::new();

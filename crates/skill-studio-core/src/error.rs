@@ -316,6 +316,9 @@ pub struct ErrorEntry {
 impl std::fmt::Display for ErrorEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&error_text(&self.message, self.detail.as_deref()))?;
+        if let Some(path) = &self.path {
+            write!(f, " ({path})")?;
+        }
         if let Some(holder) = self.busy {
             write!(
                 f,
