@@ -5997,6 +5997,12 @@ resolved_commit = "old"
                 name,
             );
         }
+        let state = SkillRefreshState {
+            cache_path: tmp.path().join("invocations.json"),
+            update_check_path: tmp.path().join("updates.json"),
+            ..fixture_state()
+        };
+        rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
         let logs = home.join(".claude/projects/-project");
         fs::create_dir_all(&logs).unwrap();
         let read = json!({
@@ -6006,11 +6012,33 @@ resolved_commit = "old"
         });
         fs::write(logs.join("session.jsonl"), format!("{read}\n")).unwrap();
 
-        let snapshot = snapshot_for_home(tmp.path(), &home);
+        let mut published = Vec::new();
+        let mut collect = |snapshot: &SkillSnapshot| {
+            published.push(json!({
+                "agents_with_history": snapshot.agents_with_history,
+                "invocations": snapshot.invocations
+            }));
+            Ok(())
+        };
+        rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        let changed = home.join(".claude/skills/idle/SKILL.md");
+        fs::write(
+            &changed,
+            "---\nname: idle\ndescription: Updated text.\n---\nBody.\n",
+        )
+        .unwrap();
+        let snapshot =
+            rebuild_watched_snapshot_at(&home, &state, Some(&BTreeSet::from([changed])), collect)
+                .unwrap();
+        assert!(snapshot
+            .skills
+            .iter()
+            .any(|s| s.name == "idle" && s.description.as_deref() == Some("Updated text.")));
         assert_eq!(
-            json!({"agents_with_history": snapshot.agents_with_history, "invocations": snapshot.invocations}),
-            fixture["history"],
+            published,
+            [fixture["history"].clone(), fixture["history"].clone()]
         );
+
         let scope = RuntimeScope::fixture(&home);
         let ports = skill_studio_host::default_ports(
             home.join(".leases"),
