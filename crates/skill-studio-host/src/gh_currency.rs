@@ -1,16 +1,10 @@
-//! Real `gh` CLI adapters for `skill_studio_core::skill_update_check`'s
-//! three currency ports. Read-only `gh api` calls through the user's own
-//! `gh` login, mirroring the desktop's `gh_cli.rs`; the app stores no
-//! tokens. Codex has no plugin CLI, so [`GhPluginManifestLookup`] is Claude
-//! Code marketplaces only.
+//! Read-only GitHub CLI lookups for source trees and commits, using the caller's login.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use skill_studio_core::error::{CoreError, ErrorCode};
-use skill_studio_core::skill_update_check::{
-    CommitInfo, CommitLookup, PluginManifestLookup, SourceTreeLookup,
-};
+use skill_studio_core::skill_update_check::{CommitInfo, CommitLookup, SourceTreeLookup};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -209,23 +203,6 @@ impl CommitLookup for GhCommitLookup {
         } else {
             Ok(Some(CommitInfo { sha, committed_at }))
         }
-    }
-}
-
-/// [`PluginManifestLookup`] over `gh api repos/<marketplace>/contents/...` -
-/// left unresolvable ([`Ok(None)`]) until a marketplace's real manifest
-/// layout is confirmed against a live account; see `issue-3.4-followup-a.md`.
-/// Never guesses a version, so a plugin currency check reads `Unknown`
-/// rather than a false "current" or "outdated".
-pub struct GhPluginManifestLookup;
-
-impl PluginManifestLookup for GhPluginManifestLookup {
-    fn marketplace_version(
-        &self,
-        _marketplace: &str,
-        _plugin: &str,
-    ) -> Result<Option<String>, CoreError> {
-        Ok(None)
     }
 }
 

@@ -648,6 +648,13 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_restored {
+        println!(
+            "{} was already restored by {}",
+            outcome.reverted_event_id.0, outcome.restore_event_id.0
+        );
+        return;
+    }
     println!(
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
@@ -715,12 +722,16 @@ pub fn print_batch_park_outcome_table(
 ) {
     if let Some(outcome) = &envelope.data {
         for item in &outcome.items {
-            println!(
-                "Parked {}. Event {}. Now in {}.",
-                item.deployment_id.as_str(),
-                item.event_id.0,
-                item.parked_path.display()
-            );
+            if let Some(event) = &item.event_id {
+                println!(
+                    "Parked {}. Event {}. Now in {}.",
+                    item.deployment_id.as_str(),
+                    event.0,
+                    item.parked_path.display()
+                );
+            } else {
+                println!("Already parked in {}.", item.parked_path.display());
+            }
         }
         for name in &outcome.not_tried {
             println!("Not tried: {}.", name.0);
@@ -733,6 +744,10 @@ pub fn print_park_outcome_table(envelope: &ResultEnvelope<ParkOutcome>) {
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_parked {
+        println!("Already parked in {}.", outcome.parked_path.display());
+        return;
+    }
     println!(
         "Parked. The skill is now in {}. Run `unpark` to turn it on again.",
         outcome.parked_path.display()

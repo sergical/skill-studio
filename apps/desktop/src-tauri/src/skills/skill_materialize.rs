@@ -1344,6 +1344,30 @@ mod tests {
             fs::canonicalize(&root).unwrap(),
             fs::canonicalize(home.join(".agents/skills")).unwrap()
         );
+        // The store finished the file restore, as it would just before the
+        // desktop was interrupted while clearing the conversion record.
+        let retry = || {
+            super::super::event_commands::restore_event_with_runtime(
+                &store,
+                &home,
+                &tmp.path().join("data"),
+                &explode_event.id,
+                false,
+            )
+        };
+        retry().unwrap();
+        assert!(store.materialized_root(&root).unwrap().is_none());
+        let next = explode_shared_dir(&store, &root, "claude-code").unwrap();
+        retry().unwrap();
+        assert_eq!(
+            store
+                .materialized_root(&root)
+                .unwrap()
+                .unwrap()
+                .created_by
+                .as_deref(),
+            Some(next.as_str())
+        );
     }
 
     #[test]

@@ -751,7 +751,7 @@ pub(crate) fn write_file_with_create_mode(
     root.revalidate()
 }
 
-/// Replaces one existing regular file whose original bytes and inverse are already in Activity.
+/// Publishes a regular file whose previous state is already backed up in Activity.
 pub(crate) fn replace_backed_up_file(
     root: &Root,
     name: &Path,
@@ -760,22 +760,63 @@ pub(crate) fn replace_backed_up_file(
 ) -> Result<(), FsOpsError> {
     root.revalidate()?;
     let path = root.confine(name)?;
-    let facts = root.fs.symlink_metadata(&path).fs_err(&path)?;
-    if facts.kind != FileKind::File {
-        return Err(FsOpsError::StaleRead { path });
-    }
+    let (kind, mode) = match root.fs.symlink_metadata(&path) {
+        Ok(facts) if facts.kind == FileKind::File => {
+            (Some(FileKind::File), facts.mode.unwrap_or(0o644))
+        }
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound && *expected == ReadStamp::Absent =>
+        {
+            (None, 0o644)
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(FsOpsError::io(&path, error))
+        }
+        _ => return Err(FsOpsError::StaleRead { path }),
+    };
     let temporary = path.with_file_name(format!(".skill-studio-repair-{}.tmp", unique_suffix()));
-    replace_checked(
-        root,
-        &path,
-        &temporary,
-        bytes,
-        facts.mode.unwrap_or(0o644),
-        Some(FileKind::File),
-        expected,
-    )?;
+    replace_checked(root, &path, &temporary, bytes, mode, kind, expected)?;
     fsync_up_to_root(root, path.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
+}
+
+/// Restores a backed-up absence using the same last-read check as file replacement.
+pub(crate) fn remove_backed_up_file(
+    root: &Root,
+    name: &Path,
+    expected: &ReadStamp,
+) -> Result<(), FsOpsError> {
+    let target = root.confine(name)?;
+    let kind = match expected {
+        ReadStamp::Absent => None,
+        ReadStamp::Present(_) => Some(FileKind::File),
+    };
+    check_file_unchanged(root, &target, kind, expected)?;
+    if kind.is_some() {
+        root.writer().fsops_remove_file(&target).fs_err(&target)?;
+        fsync_up_to_root(root, target.parent().unwrap_or(root.path()).to_owned())?;
+    }
+    root.revalidate()
+}
+
+fn check_file_unchanged(
+    root: &Root,
+    target: &Path,
+    kind: Option<FileKind>,
+    expected: &ReadStamp,
+) -> Result<(), FsOpsError> {
+    root.revalidate()?;
+    let live_kind = match root.fs.symlink_metadata(target) {
+        Ok(facts) => Some(facts.kind),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(FsOpsError::io(target, error)),
+    };
+    if live_kind != kind || &read_stamp(root.fs, target)? != expected {
+        return Err(FsOpsError::StaleRead {
+            path: target.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn replace_checked(
@@ -793,17 +834,7 @@ fn replace_checked(
         .fs_err(temporary)?;
     let commit = || {
         writer.fsops_fsync_file(temporary).fs_err(temporary)?;
-        root.revalidate()?;
-        let live_kind = match root.fs.symlink_metadata(target) {
-            Ok(facts) => Some(facts.kind),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(FsOpsError::io(target, error)),
-        };
-        if live_kind != kind || &read_stamp(root.fs, target)? != expected {
-            return Err(FsOpsError::StaleRead {
-                path: target.to_owned(),
-            });
-        }
+        check_file_unchanged(root, target, kind, expected)?;
         writer.fsops_rename(temporary, target).fs_err(target)
     };
     let result = commit();

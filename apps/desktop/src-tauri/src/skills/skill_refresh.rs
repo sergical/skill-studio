@@ -1185,6 +1185,7 @@ fn reconcile_skill_names_at(
     let update_store = skill_update_check::read_update_check_store_at(&state.update_check_path);
     apply_skill_snapshot_overlays(
         home,
+        &projects,
         &mut replacements,
         &fork_registry,
         &update_store,
@@ -2139,6 +2140,7 @@ fn park_event_times(db_path: &Path, paths: &[&str]) -> Result<BTreeMap<String, S
 /// half, without spinning up a real scan.
 pub(crate) fn apply_skill_snapshot_overlays(
     home: &Path,
+    projects: &[PathBuf],
     skills: &mut [InstalledSkill],
     fork_registry: &super::skill_fork_registry::ForkRegistry,
     update_store: &skill_update_check::UpdateCheckStore,
@@ -2248,7 +2250,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
             }
         }
     }
-    let plugin_updates = skill_plugin_update::read_plugin_updates(home, plugin_versions);
+    let plugin_updates = skill_plugin_update::read_plugin_updates(home, projects, plugin_versions);
     for skill in skills.iter_mut() {
         let mut seen_owners: Vec<&str> = Vec::new();
         for deployment in &skill.deployments {
@@ -2863,6 +2865,7 @@ fn build_snapshot_releasing(
     let overlays_start = Instant::now();
     apply_skill_snapshot_overlays(
         home,
+        &project_paths,
         &mut skills,
         &fork_registry,
         &update_store,
@@ -4218,7 +4221,7 @@ mod tests {
         let timestamp: String = db
             .query_row(
                 "SELECT ts FROM events WHERE id = ?1",
-                [parked.event_id.0],
+                [parked.event_id.unwrap().0],
                 |row| row.get(0),
             )
             .unwrap();
@@ -5764,6 +5767,7 @@ resolved_commit = "old"
 
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5823,6 +5827,7 @@ resolved_commit = "old"
 
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5846,6 +5851,7 @@ resolved_commit = "old"
         fs::remove_dir_all(plugins.join("marketplaces")).unwrap();
         apply_skill_snapshot_overlays(
             temp.path(),
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &skill_update_check::UpdateCheckStore::default(),
@@ -5904,6 +5910,7 @@ resolved_commit = "old"
         let all_owner_ids: Vec<String> = owners.iter().map(|(id, _)| (*id).to_string()).collect();
         apply_skill_snapshot_overlays(
             home,
+            &[],
             std::slice::from_mut(&mut skill),
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &store,

@@ -11,8 +11,12 @@
         "null"
       ]
     },
+    "already_restored": {
+      "description": "True when a previous call already restored this event.",
+      "type": "boolean"
+    },
     "restore_event_id": {
-      "description": "The new `restore` event.",
+      "description": "The completed restore, including the original receipt when this is a retry.",
       "$ref": "#/$defs/EventId"
     },
     "reverted_event_id": {

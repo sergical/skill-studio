@@ -922,6 +922,7 @@ mod tests {
         let mut skills = built.skills.clone();
         skill_refresh::apply_skill_snapshot_overlays(
             tmp.path(),
+            &[],
             &mut skills,
             &super::super::skill_fork_registry::ForkRegistry::default(),
             &refreshed_store,

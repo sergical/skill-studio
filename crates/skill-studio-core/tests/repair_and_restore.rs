@@ -234,36 +234,22 @@ fn apply_then_restore_round_trips_the_original_bytes() {
         skill_studio_core::dto::RestoreCapability::Reverted { .. }
     ));
 
-    // A second restore of the same row is refused, not silently repeated.
-    let second = ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: repair_event_id,
-            force: false,
-        },
-    );
-    assert_eq!(
-        second.unwrap_err().code,
-        skill_studio_core::ErrorCode::AlreadyReverted
-    );
-
     std::fs::remove_dir_all(&home).ok();
 }
 
+use skill_studio_core::identity::EventId;
+use skill_studio_core::ports::IdSource;
+
+struct EditorSave(std::path::PathBuf, Arc<dyn IdSource>);
+impl IdSource for EditorSave {
+    fn next_event_id(&self) -> EventId {
+        // The operation requests an Activity id after checking the current bytes.
+        std::fs::write(&self.0, "Work saved in the editor").unwrap();
+        self.1.next_event_id()
+    }
+}
 #[test]
 fn a_later_editor_save_survives_applying_a_frontmatter_repair() {
-    use skill_studio_core::identity::EventId;
-    use skill_studio_core::ports::IdSource;
-
-    struct EditorSave(std::path::PathBuf, FakeIds);
-    impl IdSource for EditorSave {
-        fn next_event_id(&self) -> EventId {
-            // The repair has verified the preview when it asks for its Activity id.
-            std::fs::write(&self.0, "Work saved in the editor").unwrap();
-            self.1.next_event_id()
-        }
-    }
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     repairable_home(home);
@@ -276,7 +262,7 @@ fn a_later_editor_save_survives_applying_a_frontmatter_repair() {
     let preview =
         ops::preview_frontmatter_repair(&rt, &ctx(), &RepairPreviewRequest { deployment_id })
             .unwrap();
-    rt.ports.ids = Arc::new(EditorSave(path.clone(), FakeIds::default()));
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), rt.ports.ids.clone()));
 
     let result = ops::apply_frontmatter_repair(
         &rt,
@@ -293,6 +279,59 @@ fn a_later_editor_save_survives_applying_a_frontmatter_repair() {
     assert_eq!(
         result.unwrap_err().code,
         skill_studio_core::ErrorCode::StaleProposal
+    );
+}
+
+#[test]
+fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let path = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let mut rt = runtime_for(temp.path());
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let preview = ops::preview_frontmatter_repair(
+        &rt,
+        &ctx(),
+        &RepairPreviewRequest {
+            deployment_id: inventory.skills[0].deployments[0].id.clone(),
+        },
+    )
+    .unwrap();
+    let skill_studio_core::dto::RepairOutcome::Applied { event_id, .. } =
+        ops::apply_frontmatter_repair(
+            &rt,
+            &ctx(),
+            &RepairApplyRequest {
+                preview,
+                mode: RepairApplyMode::ApplyFix,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("fixture should need repair");
+    };
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), rt.ports.ids.clone()));
+    let error = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "Work saved in the editor"
+    );
+    let rows = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    assert_eq!(
+        rows.iter().find(|e| e.id == event_id).unwrap().restore,
+        skill_studio_core::dto::RestoreCapability::Yes
     );
 }
 
@@ -628,7 +667,7 @@ fn a_restore_whose_write_fails_releases_the_claim_for_a_later_retry() {
     };
     let repaired_bytes = std::fs::read(&skill_md).unwrap();
 
-    failing_fs.fail_next_write_atomic();
+    failing_fs.fail_next_fsops_rename();
     let failed = ops::restore_event(
         &rt,
         &ctx(),
@@ -1192,6 +1231,22 @@ fn undo_of_an_old_harness_disable_event_refuses_and_leaves_the_config_byte_ident
     };
     std::fs::write(&config, b"model = \"o3\"\n# edited later by the user\n").unwrap();
     let before = std::fs::read(&config).unwrap();
+
+    // The original event is on the next page, outside this Activity response.
+    let rows = ops::list_events(
+        &rt,
+        &ctx(),
+        &ListEventsRequest {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rows[0].id, restore_id);
+    assert_eq!(
+        rows[0].restore,
+        skill_studio_core::dto::RestoreCapability::NoInverse
+    );
 
     let err = ops::restore_event(
         &rt,

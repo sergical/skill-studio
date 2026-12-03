@@ -147,7 +147,7 @@ GoTo(next) ==
 (***************************************************************************)
 
 (***************************************************************************)
-(* A core write session starts.  ports.rs `MutationSession::begin_for`:    *)
+(* A core write session starts.  ports.rs `MutationSession::begin_with_hold`:    *)
 (* recover_interrupted, then reconcile_scope_journal, then the write.      *)
 (***************************************************************************)
 
@@ -161,7 +161,7 @@ YouAskCoreToUndo ==
     /\ cur' = asked + 1
     /\ force' \in BOOLEAN
     /\ job' = "undo"
-    /\ pc' = "rec_release"
+    /\ pc' = IF revertedBy # None /\ row[revertedBy] = "done" THEN "core_read" ELSE "rec_release"
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, crashes, recovered>>
 
 \* Any other core write starts: park, install, update, remove, from the
@@ -251,9 +251,8 @@ RecoveryEnds ==
 (* Core undo.  ops.rs `restore_event_body`.                                *)
 (***************************************************************************)
 
-\* Reads only: `restore_capability` refuses a change that is already
-\* claimed (AlreadyReverted), and the drift check refuses files that are
-\* not as T left them unless force is given (DriftConflict).
+\* A completed claim returns its receipt. Other claims refuse the request.
+\* Neither case writes. Drift still requires force.
 CoreChecks ==
     /\ pc = "core_read"
     /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ ~force)
@@ -411,7 +410,7 @@ YouAskDesktopToUndo ==
     /\ pc' = "desk_read"
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, crashes, recovered>>
 
-\* `restore`: "Event ... was already restored" when `reverted_by` is set.
+\* An existing claim returns the completed receipt or refuses an unfinished Undo.
 DesktopChecksClaim ==
     /\ pc = "desk_read"
     /\ pc' = IF revertedBy # None

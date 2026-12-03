@@ -242,7 +242,11 @@ pub fn build_overview(
             row.blockers.push("read_only_scope".into());
         }
         if row.blockers.is_empty() {
-            if let Err(error) = crate::ops::resolve_scanned_batch_target(rt, f.skill, false) {
+            if let Err(error) = crate::ops::resolve_scanned_batch_target(
+                rt,
+                f.skill,
+                crate::ops::BatchAction::RecommendPark,
+            ) {
                 row.blockers.push(error.code.as_str().into());
             }
         }

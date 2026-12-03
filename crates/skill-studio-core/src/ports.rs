@@ -1760,7 +1760,15 @@ impl MutationSession {
         ctx: &OpContext,
         skills: &[crate::identity::SkillName],
     ) -> Result<Self, CoreError> {
-        let mut hold = WriteHold::take(rt, ctx)?;
+        Self::begin_with_hold(rt, ctx, skills, WriteHold::take(rt, ctx)?)
+    }
+
+    pub(crate) fn begin_with_hold(
+        rt: &Runtime,
+        ctx: &OpContext,
+        skills: &[crate::identity::SkillName],
+        mut hold: WriteHold,
+    ) -> Result<Self, CoreError> {
         let recovery = crate::events::recover_interrupted(
             &hold.guard,
             hold.store.as_mut(),

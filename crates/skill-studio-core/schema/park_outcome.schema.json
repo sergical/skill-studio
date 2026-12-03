@@ -5,8 +5,19 @@
   "type": "object",
   "properties": {
     "event_id": {
-      "description": "The `park` event.",
-      "$ref": "#/$defs/EventId"
+      "description": "The event written by this request. A copy that already lives in the\nparked folder needs no new event.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "already_parked": {
+      "description": "The requested copy was already in its parked folder.",
+      "type": "boolean"
     },
     "deployment_id": {
       "description": "The deployment that was parked.",
@@ -27,7 +38,6 @@
     }
   },
   "required": [
-    "event_id",
     "deployment_id",
     "parked_path"
   ],

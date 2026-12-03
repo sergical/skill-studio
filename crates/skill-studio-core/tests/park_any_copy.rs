@@ -1407,21 +1407,6 @@ fn parked_scan_keeps_the_project_owner_type_but_reports_the_current_git_location
 }
 
 #[test]
-fn park_git_check_failure_is_a_warning() {
-    let home = unique_temp_dir("park-git-warning");
-    std::fs::create_dir_all(&home).unwrap();
-    let rt = runtime(&home, &[]);
-    let id =
-        skill_studio_core::identity::DeploymentId::parse("dep:v1/g/-/universal/-/missing").unwrap();
-    let warning = ops::park_git_warning(&rt, &ctx(), &id).unwrap();
-    assert!(
-        warning.contains("Could not check whether git tracks"),
-        "{warning}"
-    );
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
 fn failed_git_probe_is_reported_in_park_result_warnings() {
     use skill_studio_core::testing::FakeProcessSpawner;
     let home = unique_temp_dir("park-probe-warning");

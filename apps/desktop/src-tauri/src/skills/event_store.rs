@@ -535,6 +535,24 @@ impl EventStore {
         self.get_event(id)
     }
 
+    /// The receipt for an Undo that finished and is still in effect.
+    pub(crate) fn completed_restore(&self, target: &EventRow) -> Result<Option<String>, String> {
+        let Some(by) = target.reverted_by.as_deref() else {
+            return Ok(None);
+        };
+        let row = self.get_event(by)?;
+        Ok(row
+            .filter(|r| {
+                skill_studio_core::events::active_restore_target(
+                    &r.kind,
+                    &r.status,
+                    r.reverted_by.is_some(),
+                    &r.payload,
+                ) == Some(target.id.as_str())
+            })
+            .map(|r| r.id))
+    }
+
     fn get_event(&self, id: &str) -> Result<Option<EventRow>, String> {
         #[cfg(test)]
         if let Some(observe) = &self.observe_history {
@@ -729,6 +747,9 @@ impl EventStore {
         let target = self.get_event(target_id)?.ok_or_else(|| {
             CommandError::with_code(ErrorCode::NotFound, format!("Event {target_id} not found"))
         })?;
+        if let Some(id) = self.completed_restore(&target)? {
+            return Ok(id);
+        }
         if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
             return Err(CommandError::with_code(
                 ErrorCode::BackupExpired,
@@ -1976,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_of_reverted_event_fails_and_restore_of_restore_round_trips() {
+    fn repeating_undo_returns_the_completed_receipt_and_redo_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store(tmp.path());
 
@@ -2013,8 +2034,10 @@ mod tests {
         let restore_id = store.restore(&lease, tmp.path(), &id, false).unwrap();
         assert_eq!(fingerprint_path(&path), fp_before);
 
-        let err = store.restore(&lease, tmp.path(), &id, false).unwrap_err();
-        assert!(err.contains("already restored"), "unexpected error: {err}");
+        assert_eq!(
+            store.restore(&lease, tmp.path(), &id, false).unwrap(),
+            restore_id
+        );
 
         // Restore-of-restore: brings the path back to "absent", the state
         // right before the first restore ran.
