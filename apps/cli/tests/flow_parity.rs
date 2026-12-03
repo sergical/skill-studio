@@ -807,13 +807,47 @@ fn exercise(flow: &str, surface: Surface) {
                 .any(|e| e["kind"] == "install"));
         }
         "Outdated check" => {
-            let result = f.call(
-                &["outdated", "--skill", "gamma"],
-                "outdated",
-                "outdated",
-                &json!({"skills":["gamma"]}),
-            );
+            use skill_studio_core::testing::FixtureBuilder;
+            let home = f.home.path().canonicalize().unwrap();
+            let cache = ".claude/plugins/cache/vendor-1/plugin-1/build-cache";
+            let market = "local-marketplace";
+            FixtureBuilder::new()
+                .file(
+                    ".claude/plugins/known_marketplaces.json",
+                    json!({"vendor-1": {"source":{"source":"directory","path":home.join(market)}, "installLocation":home.join(market)}}).to_string().as_bytes()
+                )
+                .file(
+                    ".claude/plugins/installed_plugins.json",
+                    json!({"version": 2, "plugins": {"plugin-1@vendor-1": [{
+                        "scope": "user", "installPath": home.join(cache), "version": "1.0.0"
+                    }]}})
+                    .to_string()
+                    .as_bytes(),
+                )
+                .file(
+                    &format!("{cache}/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"1.0.0"}"#,
+                )
+                .file(
+                    &format!("{cache}/skills/example/SKILL.md"),
+                    Fixture::md("example", "A bundled skill").as_bytes(),
+                )
+                .file(
+                    &format!("{market}/.claude-plugin/marketplace.json"),
+                    br#"{"plugins":[{"name":"plugin-1","source":"./plugin-1","version":"1.0.0"}]}"#,
+                )
+                .file(
+                    &format!("{market}/plugin-1/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"2.0.0"}"#,
+                )
+                .materialize(&home)
+                .unwrap();
+            let result = f.call(&["outdated"], "outdated", "outdated", &json!({}));
             assert!(result["data"].get("gamma").is_some(), "{result}");
+            let plugin = &result["data"]["example"];
+            assert_eq!(plugin["currency"], "update_available", "{result}");
+            assert_eq!(plugin["installed_commit"], "1.0.0");
+            assert_eq!(plugin["latest_commit"], "2.0.0");
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];

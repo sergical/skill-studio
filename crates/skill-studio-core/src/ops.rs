@@ -4192,10 +4192,15 @@ fn outdated_body(
     let clock = rt.ports.clock.as_ref();
     let start = clock.monotonic();
     let inventory = scan(rt, ctx, req)?;
+    let installs = std::cell::OnceCell::new();
     let targets: Vec<crate::skill_update_check::OutdatedTarget> = inventory
         .skills
         .iter()
-        .filter_map(outdated_target)
+        .filter_map(|skill| {
+            outdated_target(skill, |deployment| {
+                crate::plugin_release::installed_target(rt, deployment, &installs)
+            })
+        })
         .collect();
     let mut result = crate::skill_update_check::outdated(
         rt.ports.fs.as_ref(),
@@ -4234,7 +4239,10 @@ fn outdated_body(
 /// deliberately last in `SourceKind`'s `Ord` for unrelated precedence
 /// reasons elsewhere, so `min_by_key` alone would pick the wrong deployment
 /// here.
-fn outdated_target(skill: &InstalledSkillDto) -> Option<crate::skill_update_check::OutdatedTarget> {
+fn outdated_target(
+    skill: &InstalledSkillDto,
+    plugin_target: impl FnOnce(&DeploymentDto) -> Option<(String, String, Option<String>)>,
+) -> Option<crate::skill_update_check::OutdatedTarget> {
     let deployment = skill
         .deployments
         .iter()
@@ -4245,10 +4253,7 @@ fn outdated_target(skill: &InstalledSkillDto) -> Option<crate::skill_update_chec
                 .iter()
                 .min_by_key(|deployment| deployment.source_kind)
         })?;
-    let plugin = deployment
-        .plugin
-        .as_ref()
-        .map(|p| (p.marketplace.clone(), p.plugin.clone(), p.version.clone()));
+    let plugin = plugin_target(deployment);
     let project_path = match (deployment.source_kind, &deployment.root.scope) {
         (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
             Some(project.0.clone())
@@ -8579,7 +8584,8 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let target = outdated_target(&skill).expect("a deployed skill always yields a target");
+        let target =
+            outdated_target(&skill, |_| None).expect("a deployed skill always yields a target");
         assert_eq!(target.source_kind, SourceKind::Dotagents);
     }
 

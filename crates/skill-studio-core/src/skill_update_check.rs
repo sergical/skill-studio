@@ -127,10 +127,8 @@ pub struct OutdatedTarget {
     pub name: String,
     /// Which currency rule applies.
     pub source_kind: SourceKind,
-    /// `(marketplace, plugin, installed_version)` from the deployment's
-    /// [`crate::dto::PluginSourceDto`]. `Some` only when `source_kind` is
-    /// [`SourceKind::Plugin`]; `None` there too when the plugin cache path
-    /// carried no version directory.
+    /// Marketplace, plugin, and release recorded for a live Claude Code install.
+    /// An install without a recorded version can still have a versioned update.
     pub plugin: Option<(String, String, Option<String>)>,
     /// The project root, when `source_kind` is [`SourceKind::SkillsSh`] or
     /// [`SourceKind::Dotagents`] and the deployment deciding currency is
@@ -284,7 +282,7 @@ pub fn outdated(
 
 const LOOKUP_POOL_SIZE: usize = 4;
 
-struct LookupCache<K, V> {
+pub(crate) struct LookupCache<K, V> {
     entries: Mutex<HashMap<K, Arc<OnceLock<V>>>>,
 }
 
@@ -297,7 +295,7 @@ impl<K, V> Default for LookupCache<K, V> {
 }
 
 impl<K: Eq + std::hash::Hash, V: Clone> LookupCache<K, V> {
-    fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
+    pub(crate) fn get(&self, key: K, lookup: impl FnOnce() -> V) -> V {
         let entry = self
             .entries
             .lock()
@@ -492,25 +490,25 @@ fn plugin_currency(
     let Some((marketplace, plugin, installed_version)) = &target.plugin else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    let Some(installed) = installed_version else {
-        return OutdatedRecord::bare(Currency::Unknown);
-    };
-    let installed_commit = Some(installed.clone());
+    let installed_commit = installed_version.clone();
     match plugin_lookup(marketplace, plugin) {
-        Ok(Some(latest)) if &latest == installed => OutdatedRecord {
-            currency: Currency::UpToDate,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
-        Ok(Some(latest)) => OutdatedRecord {
-            currency: Currency::UpdateAvailable,
-            installed_commit,
-            latest_commit: Some(latest),
-            latest_commit_at: None,
-            error: None,
-        },
+        Ok(Some(latest)) => {
+            let matches = crate::plugin_release::installed_version_matches(
+                installed_version.as_deref(),
+                &latest,
+            );
+            OutdatedRecord {
+                currency: if matches {
+                    Currency::UpToDate
+                } else {
+                    Currency::UpdateAvailable
+                },
+                installed_commit,
+                latest_commit: Some(latest),
+                latest_commit_at: None,
+                error: None,
+            }
+        }
         Ok(None) => OutdatedRecord {
             currency: Currency::Unknown,
             installed_commit,
