@@ -683,7 +683,7 @@ fn pack_update_reports_each_owner_result_for_a_shared_skill_name() {
     let PackStepState::Failed { code, reason } = &dotagents.state else {
         panic!("dotagents did not report its failure: {dotagents:?}");
     };
-    assert_eq!(*code, ErrorCode::Io);
+    assert_eq!(*code, ErrorCode::ExecutionFailed);
     assert!(
         reason.contains("dotagents install failed") && reason.contains("update failed"),
         "{reason}"
