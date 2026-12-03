@@ -130,6 +130,8 @@ pub struct LeaseBusy {
 pub struct CoreError {
     /// Undoable Activity changes completed before this operation failed.
     pub(crate) completed_event_ids: Box<[crate::identity::EventId]>,
+    /// Whether retrying a drift refusal with force is forbidden.
+    pub blocks_forced_restore: bool,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message.
@@ -192,6 +194,7 @@ impl CoreError {
             path: self.path.clone(),
             source: None,
             completed_event_ids: self.completed_event_ids.clone(),
+            blocks_forced_restore: self.blocks_forced_restore,
             busy: self.busy.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
@@ -207,6 +210,7 @@ impl CoreError {
             source: None,
             busy: None,
             completed_event_ids: Box::default(),
+            blocks_forced_restore: false,
             detail: None,
             fix: None,
         }
@@ -268,6 +272,7 @@ impl CoreError {
             source: Some(source),
             busy: None,
             completed_event_ids: Box::default(),
+            blocks_forced_restore: false,
             detail: None,
             fix: None,
         }

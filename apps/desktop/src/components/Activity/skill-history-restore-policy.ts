@@ -9,7 +9,10 @@ export function canRestoreSkillEvent(event: SkillEvent): boolean {
 /** True only when the backend says bypassing this event's drift check is safe. */
 export function shouldOfferForceRestore(event: SkillEvent, cause: unknown): boolean {
   return (
-    event.force_restorable && cause instanceof SkillCommandError && cause.code === "drift_conflict"
+    event.force_restorable &&
+    cause instanceof SkillCommandError &&
+    cause.code === "drift_conflict" &&
+    cause.forceRestorable !== false
   );
 }
 

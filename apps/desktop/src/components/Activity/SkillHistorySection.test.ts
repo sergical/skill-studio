@@ -40,6 +40,12 @@ describe("shouldOfferForceRestore", () => {
   it("offers force for an ordinary drift refusal when the backend allows it", () => {
     expect(shouldOfferForceRestore(event(true), new Error("status drifted"))).toBe(false);
     expect(
+      shouldOfferForceRestore(
+        event(true),
+        new SkillCommandError("folder moved", "drift_conflict", false),
+      ),
+    ).toBe(false);
+    expect(
       shouldOfferForceRestore(event(true), new SkillCommandError("edited", "drift_conflict")),
     ).toBe(true);
   });

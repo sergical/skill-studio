@@ -5332,8 +5332,10 @@ fn bind_repair_file(
     inverse: &serde_json::Value,
 ) -> Result<ScopedPath, CoreError> {
     let refused = || {
-        CoreError::new(ErrorCode::DriftConflict,
-        "The skill file now points to a different location. Return it to its original location before restoring.").at(path)
+        let mut error = CoreError::new(ErrorCode::DriftConflict,
+            "The skill file now points to a different location. Return it to its original location before restoring.").at(path);
+        error.blocks_forced_restore = true;
+        error
     };
     let parent = path.parent().ok_or_else(refused)?;
     let recorded = inverse["repair_file_parent"]

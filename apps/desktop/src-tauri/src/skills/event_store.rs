@@ -2238,7 +2238,10 @@ mod tests {
         let lease = WriteLease::with_lease_root(tmp.path().join("leases"))
             .try_acquire(tmp.path())
             .unwrap();
-        let err = store.restore(&lease, tmp.path(), &id, false).unwrap_err();
+        let err = store
+            .restore_command(&lease, tmp.path(), &id, false)
+            .unwrap_err()
+            .into_ipc_rejection();
         let rejection: serde_json::Value =
             serde_json::from_str(&err).expect("structured IPC refusal");
         assert_eq!(rejection["code"], "drift_conflict");

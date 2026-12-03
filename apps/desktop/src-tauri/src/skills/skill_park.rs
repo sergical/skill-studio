@@ -328,14 +328,18 @@ mod tests {
     /// skill's name to be republished; a refused park changed nothing.
     #[test]
     fn written_names_skips_targets_whose_write_failed() {
-        let targets = [target(ALPHA), target(BETA)];
-        let results = [
-            BulkTargetResult { error: None },
-            BulkTargetResult {
-                error: Some("refused".to_string()),
+        let targets = [
+            target(ALPHA),
+            LifecycleTarget {
+                deployment_id: None,
+                owner_id: None,
             },
         ];
-
+        let results = BulkTargetResult::collect(&targets, |target| {
+            deployment_id_from_target(target, "Park")?;
+            Ok(())
+        });
+        assert_eq!(results[1].error.as_deref(), Some("Park requires a copy id"));
         assert_eq!(written_names(&targets, &results), vec!["alpha".to_string()]);
     }
 }

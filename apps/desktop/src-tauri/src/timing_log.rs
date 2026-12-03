@@ -241,16 +241,29 @@ pub async fn time_command_blocking<T: Send + 'static>(
 #[derive(Debug)]
 pub(crate) struct CommandError {
     pub(crate) code: Option<ErrorCode>,
+    pub(crate) blocks_forced_restore: bool,
     pub(crate) message: String,
     pub(crate) failure: CommandFailure,
 }
 
 impl CommandError {
+    pub(crate) fn into_ipc_rejection(self) -> String {
+        let Some(code) = self.code else {
+            return self.message;
+        };
+        let mut error = serde_json::json!({"code": code.as_str(), "message": self.message});
+        if self.blocks_forced_restore {
+            error["force_restorable"] = false.into();
+        }
+        error.to_string()
+    }
+
     /// Keeps a known refusal's code alongside its existing IPC text.
     pub(crate) fn with_code(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             code: Some(code),
+            blocks_forced_restore: false,
             failure: CommandFailure::Core(code),
         }
     }
@@ -266,6 +279,7 @@ impl From<CoreError> for CommandError {
     fn from(error: CoreError) -> Self {
         Self {
             code: Some(error.code),
+            blocks_forced_restore: error.blocks_forced_restore,
             failure: CommandFailure::from_core(error.code, error.source.as_ref(), &error.message),
             message: error.message,
         }
@@ -291,18 +305,14 @@ impl From<String> for CommandError {
             message,
             failure,
             code: None,
+            blocks_forced_restore: false,
         }
     }
 }
 
 impl From<CommandError> for String {
     fn from(error: CommandError) -> Self {
-        match error.code {
-            Some(code) => {
-                serde_json::json!({"code": code.as_str(), "message": error.message}).to_string()
-            }
-            None => error.message,
-        }
+        error.message
     }
 }
 
@@ -336,7 +346,7 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
         error,
         failure,
     );
-    result.map_err(String::from)
+    result.map_err(CommandError::into_ipc_rejection)
 }
 
 fn run_after_startup_recovery<T, E: From<String>>(

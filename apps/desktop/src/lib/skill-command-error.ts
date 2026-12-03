@@ -1,11 +1,16 @@
 import { z } from "zod";
 
-const commandFailure = z.object({ code: z.string(), message: z.string() });
+const commandFailure = z.object({
+  code: z.string(),
+  message: z.string(),
+  force_restorable: z.boolean().optional(),
+});
 
 export class SkillCommandError extends Error {
   constructor(
     message: string,
     readonly code: string,
+    readonly forceRestorable?: boolean,
   ) {
     super(message);
   }
@@ -17,7 +22,12 @@ export function normalizeCommandError(cause: unknown): Error {
   if (message.startsWith("{")) {
     try {
       const parsed = commandFailure.safeParse(JSON.parse(message));
-      if (parsed.success) return new SkillCommandError(parsed.data.message, parsed.data.code);
+      if (parsed.success)
+        return new SkillCommandError(
+          parsed.data.message,
+          parsed.data.code,
+          parsed.data.force_restorable,
+        );
     } catch {
       return new Error(message);
     }

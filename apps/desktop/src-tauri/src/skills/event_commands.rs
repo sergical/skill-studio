@@ -343,12 +343,14 @@ pub fn restore_event_with_runtime(
 ) -> Result<(), String> {
     let mutation = WriteLease::for_data_root(data_root).try_acquire(home)?;
     let desktop_restored =
-        restore_desktop_event(store, home, data_root, event_id, force, &mutation)?;
+        restore_desktop_event(store, home, data_root, event_id, force, &mutation)
+            .map_err(crate::timing_log::CommandError::into_ipc_rejection)?;
     drop(mutation);
     if desktop_restored {
         return Ok(());
     }
-    core_restore_event_at(home, data_root, event_id, force).map_err(String::from)
+    core_restore_event_at(home, data_root, event_id, force)
+        .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 // Returns false for a core-owned event. The caller releases both desktop
