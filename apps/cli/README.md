@@ -145,18 +145,20 @@ human-readable output prints that ID on stderr. Pass it to
 
 ### Exit statuses
 
-| Exit | Meaning                                                                                                                                                                                                                                            |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | `status: "ok"` with no findings. A `diagnose` result containing only informational notes (JSON severity `off`) also exits 0.                                                                                                                       |
-| 1    | `status: "ok"`, with findings. Examples include `diagnose` (warning or higher), `conflicts`, `doctor`, and `fix` (unrepaired items or conflicts). Also used when every item in a batch update fails (`status: "error"`, details in `data.errors`). |
-| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`).                                                                                        |
-| 3    | `status: "error"`, a concurrency conflict (`scope_busy`, `stale_proposal`, `drift_conflict`, `ownership_changed`, `already_reverted`, `recovery_pending`).                                                                                         |
-| 4    | `status: "partial"` when only some results are available, or `status: "error"` with code `incomplete` when a partial scan cannot resolve the requested target.                                                                                     |
-| 5    | An external tool could not complete the operation (`execution_failed`).                                                                                                                                                                            |
-| 69   | The npm launcher could not find, install or start the native package for this platform. It writes a diagnostic to stderr and produces no result.                                                                                                   |
-| 70   | An internal operation failed (`internal`), or the CLI could not serialize its result as JSON.                                                                                                                                                      |
-| 74   | Skill Studio could not read or write a file or database (`io`).                                                                                                                                                                                    |
-| 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                                                                                                            |
+| Exit | Meaning                                                                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `status: "ok"` with no findings. A `diagnose` result containing only informational notes (JSON severity `off`) also exits 0.                                   |
+| 1    | `status: "ok"`, with findings. Examples include `diagnose` (warning or higher), `conflicts`, `doctor`, and `fix` (unrepaired items or conflicts).              |
+| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`).    |
+| 3    | `status: "error"`, a concurrency conflict (`scope_busy`, `stale_proposal`, `drift_conflict`, `ownership_changed`, `already_reverted`, `recovery_pending`).     |
+| 4    | `status: "partial"` when only some results are available, or `status: "error"` with code `incomplete` when a partial scan cannot resolve the requested target. |
+| 5    | An external tool could not complete the operation (`execution_failed`).                                                                                        |
+| 69   | The npm launcher could not find, install or start the native package for this platform. It writes a diagnostic to stderr and produces no result.               |
+| 70   | An internal operation failed (`internal`), or the CLI could not serialize its result as JSON.                                                                  |
+| 74   | Skill Studio could not read or write a file or database (`io`).                                                                                                |
+| 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                        |
+
+A batch that updates some skills and fails on others exits 4. When every update fails, the first failure determines the exit status. Each failed item has its own `error`. The envelope’s `errors` list names each failed skill.
 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and
 [error codes](../../crates/skill-studio-core/src/error.rs) for the full rules.

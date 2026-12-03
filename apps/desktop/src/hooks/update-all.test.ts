@@ -263,11 +263,27 @@ describe("updateAllOutdatedSkills", () => {
       async () => {
         throw new Error("no forks in this batch");
       },
-      // The real backend resolves each target's skill name server-side;
-      // both owners here are "alpha", so `failAll`'s `errors` (keyed by
-      // name) collapses to one key while `items` keeps both entries -
-      // same as production.
-      async (targets) => failAll(targets.map(() => "alpha")),
+      async () => ({
+        items: [
+          {
+            skill: "alpha",
+            outcome: null,
+            error: { code: "stale_proposal", message: "Copy changed", path: null },
+          },
+          {
+            skill: "alpha",
+            outcome: null,
+            error: {
+              code: "execution_failed",
+              message: "Update failed",
+              detail: "Reference unavailable",
+              path: null,
+            },
+          },
+        ],
+        errors: { alpha: "Update failed: Reference unavailable" },
+        not_run: [],
+      }),
     );
 
     expect(tally).toEqual({
@@ -276,7 +292,7 @@ describe("updateAllOutdatedSkills", () => {
       failures: 2,
       skillsAttempted: 1,
       skillsSucceeded: 0,
-      errors: ["update failed"],
+      errors: ["Copy changed", "Update failed: Reference unavailable"],
       updated: [],
     });
   });

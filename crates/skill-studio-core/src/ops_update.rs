@@ -2245,12 +2245,14 @@ fn update_all_body(
         match result {
             Ok(outcome) => items.push(UpdateAllItem {
                 skill: req.skill.clone(),
+                error: None,
                 outcome: Some(outcome),
             }),
             Err(e) => {
                 errors.insert(req.skill.0.clone(), e.text());
                 items.push(UpdateAllItem {
                     skill: req.skill.clone(),
+                    error: Some(e.sanitized(&rt.scope)),
                     outcome: None,
                 });
             }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { UpdateAllItem } from "@skill-studio/lib";
 
 const commandFailure = z.object({ code: z.string(), message: z.string() });
 
@@ -35,4 +36,14 @@ export function invokeErrorMessage(cause: unknown): string {
   // and any other value as "Unknown error", not "[object Object]".
   const primitive = PRIMITIVE_REJECTION.safeParse(cause);
   return primitive.success ? String(primitive.data) : "Unknown error";
+}
+
+/** Older batch responses only carry the last message for each skill name. */
+export function updateFailureText(
+  item: Pick<UpdateAllItem, "skill" | "error">,
+  messages: Record<string, string>,
+): string {
+  if (!item.error) return messages[item.skill] ?? `${item.skill} failed`;
+  const { message, detail } = item.error;
+  return detail ? `${message}: ${detail}` : message;
 }

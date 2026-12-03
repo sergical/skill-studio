@@ -13,6 +13,7 @@ import type {
   LifecycleTarget,
   PullResult,
   Toast,
+  UpdateAllItem,
   UpdateAllOutcome,
 } from "@skill-studio/lib";
 import {
@@ -33,6 +34,7 @@ import {
   uniquePluginTargets,
   updatePluginTargets,
 } from "../../lib/skill-lifecycle-target";
+import { updateFailureText } from "../../lib/skill-command-error";
 import type { PluginInstallUpdater } from "../../lib/skill-lifecycle-target";
 import {
   INVOCATION_POLICY_OPTIONS,
@@ -170,19 +172,25 @@ export async function runBulkSequentially(
 }
 
 /**
- * Turns an batched update outcome into a run result: an item without an
+ * Turns a batched update outcome into a run result: an item without an
  * outcome failed, and a skill with several location items fails if any one did.
  */
 export function bulkUpdateResult(
   skills: InstalledSkill[],
-  outcome: { items: { skill: string; outcome: unknown }[]; errors: Record<string, string> },
+  outcome: {
+    items: (Pick<UpdateAllItem, "skill" | "error"> & { outcome: unknown })[];
+    errors: Record<string, string>;
+  },
 ): BulkRunResult {
   const result: BulkRunResult = { succeeded: [], failed: [] };
   for (const skill of skills) {
     const items = outcome.items.filter((item) => item.skill === skill.name);
-    const error = outcome.errors[skill.name];
-    if (error !== undefined || items.some((item) => item.outcome === null)) {
-      result.failed.push({ skill, error: error ?? "Update failed without an error message." });
+    const reasons = items
+      .filter((item) => item.outcome === null)
+      .map((item) => updateFailureText(item, outcome.errors));
+    const error = reasons.length ? [...new Set(reasons)].join("\n") : outcome.errors[skill.name];
+    if (error !== undefined) {
+      result.failed.push({ skill, error });
     } else if (items.length > 0) {
       result.succeeded.push(skill);
     } else {

@@ -318,7 +318,9 @@ impl Outcome for RestoreOutcome {
 }
 impl Outcome for crate::dto::BatchParkOutcome {
     fn status(&self) -> OpStatus {
-        if self.failure.is_some() {
+        if self.failure.is_some() && self.items.is_empty() {
+            OpStatus::Error
+        } else if self.failure.is_some() {
             OpStatus::Partial
         } else {
             OpStatus::Ok
@@ -337,7 +339,9 @@ impl Outcome for crate::dto::BatchParkOutcome {
 }
 impl Outcome for crate::dto::BatchUnparkOutcome {
     fn status(&self) -> OpStatus {
-        if self.failure.is_some() {
+        if self.failure.is_some() && self.items.is_empty() {
+            OpStatus::Error
+        } else if self.failure.is_some() {
             OpStatus::Partial
         } else {
             OpStatus::Ok
@@ -425,6 +429,17 @@ impl Outcome for crate::dto::UpdateAllOutcome {
         } else {
             OpStatus::Error
         }
+    }
+
+    fn errors(&self) -> Vec<ErrorEntry> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let mut error = item.error.clone()?;
+                error.message = format!("{}: {}", item.skill.0, error.message);
+                Some(error)
+            })
+            .collect()
     }
 
     fn found_issues(&self) -> bool {
@@ -538,12 +553,10 @@ impl<T: Outcome> ResultEnvelope<T> {
                 let event_ids = value.event_ids();
                 (status, Some(value), errors, event_ids)
             }
-            Err(err) => (
-                OpStatus::Error,
-                None,
-                vec![err.sanitized(scope)],
-                err.completed_event_ids.into_vec(),
-            ),
+            Err(err) => {
+                let (errors, event_ids) = err.into_entries(scope);
+                (OpStatus::Error, None, errors, event_ids)
+            }
         };
         let event_id = event_ids
             .last()
@@ -572,7 +585,10 @@ impl<T: Outcome> ResultEnvelope<T> {
             OpStatus::Ok if self.data.as_ref().is_some_and(Outcome::found_issues) => 1,
             OpStatus::Ok => 0,
             OpStatus::Partial => ErrorCode::Incomplete.exit_status(),
-            OpStatus::Error => self.errors.first().map_or(1, |e| e.code.exit_status()),
+            OpStatus::Error => self.errors.first().map_or_else(
+                || ErrorCode::Internal.exit_status(),
+                |error| error.code.exit_status(),
+            ),
         }
     }
 }
@@ -6508,14 +6524,22 @@ pub fn resolve_batch_names(
     match errors.len() {
         0 => Ok(ids),
         1 if names.len() == 1 => Err(errors.remove(0).1),
-        _ => Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            errors
+        _ => {
+            let failures: Vec<_> = errors
+                .into_iter()
+                .map(|(name, error)| {
+                    let mut entry = error.sanitized(&rt.scope);
+                    entry.message = format!("{}: {}", name.0, entry.message);
+                    entry
+                })
+                .collect();
+            let message = failures
                 .iter()
-                .map(|(name, error)| format!("{name}: {}", error.sanitized(&rt.scope)))
+                .map(ToString::to_string)
                 .collect::<Vec<_>>()
-                .join("\n"),
-        )),
+                .join("\n");
+            Err(CoreError::new(failures[0].code, message).with_batch_errors(failures))
+        }
     }
 }
 

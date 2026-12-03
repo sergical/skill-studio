@@ -128,8 +128,8 @@ pub struct LeaseBusy {
 #[derive(Debug, thiserror::Error)]
 #[error("{code:?}: {}", self.text())]
 pub struct CoreError {
-    /// Undoable Activity changes completed before this operation failed.
-    pub(crate) completed_event_ids: Box<[crate::identity::EventId]>,
+    /// Details for operations that affect more than one item.
+    batch: Option<Box<BatchErrorDetails>>,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message.
@@ -147,6 +147,12 @@ pub struct CoreError {
     /// schema 2 answers carry it; the schema 1 envelope leaves it out.
     /// Boxed, so every `Result<_, CoreError>` stays small.
     pub fix: Option<Box<FixCall>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct BatchErrorDetails {
+    completed_event_ids: Vec<crate::identity::EventId>,
+    errors: Vec<ErrorEntry>,
 }
 
 /// A suggested tool call that fixes the call an error came from: the
@@ -191,7 +197,7 @@ impl CoreError {
             message: self.message.clone(),
             path: self.path.clone(),
             source: None,
-            completed_event_ids: self.completed_event_ids.clone(),
+            batch: self.batch.clone(),
             busy: self.busy.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
@@ -206,14 +212,18 @@ impl CoreError {
             path: None,
             source: None,
             busy: None,
-            completed_event_ids: Box::default(),
+            batch: None,
             detail: None,
             fix: None,
         }
     }
 
     pub(crate) fn with_completed_events(mut self, ids: Vec<crate::identity::EventId>) -> Self {
-        self.completed_event_ids = ids.into_boxed_slice();
+        if !ids.is_empty() {
+            self.batch
+                .get_or_insert_with(Default::default)
+                .completed_event_ids = ids;
+        }
         self
     }
 
@@ -223,6 +233,28 @@ impl CoreError {
             ErrorCode::NotFound,
             format!("No Activity event has id {id}"),
         )
+    }
+
+    pub(crate) fn with_batch_errors(mut self, errors: Vec<ErrorEntry>) -> Self {
+        self.batch.get_or_insert_with(Default::default).errors = errors;
+        self
+    }
+
+    pub(crate) fn into_entries(
+        mut self,
+        scope: &impl ScopePathDisplay,
+    ) -> (Vec<ErrorEntry>, Vec<crate::identity::EventId>) {
+        let details = self
+            .batch
+            .take()
+            .map(|details| *details)
+            .unwrap_or_default();
+        let errors = if details.errors.is_empty() {
+            vec![self.sanitized(scope)]
+        } else {
+            details.errors
+        };
+        (errors, details.completed_event_ids)
     }
 
     /// Attaches the call that would work instead.
@@ -267,7 +299,7 @@ impl CoreError {
             path: Some(path),
             source: Some(source),
             busy: None,
-            completed_event_ids: Box::default(),
+            batch: None,
             detail: None,
             fix: None,
         }
@@ -311,6 +343,19 @@ pub struct ErrorEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub detail: Option<String>,
+}
+
+impl ErrorEntry {
+    /// A local refusal with no process output or lease information.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            path: None,
+            detail: None,
+            busy: None,
+        }
+    }
 }
 
 impl std::fmt::Display for ErrorEntry {

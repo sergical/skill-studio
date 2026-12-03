@@ -185,7 +185,10 @@ mod tests {
             super::super::skill_lifecycle::require_direct_deployment_mutable(&deployment, "Update")
                 .map_err(|message| UnresolvedUpdateTarget {
                     skill: SkillName(name.clone()),
-                    message,
+                    error: skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        message,
+                    ),
                 })?;
             Ok((
                 UpdateRequest {
@@ -216,6 +219,7 @@ mod tests {
                 for request in requests {
                     on_finished(&request.skill.0);
                     items.push(UpdateAllItem {
+                        error: None,
                         skill: request.skill.clone(),
                         outcome: Some(UpdateOutcome {
                             event_id: EventId("event".to_string()),
@@ -245,6 +249,10 @@ mod tests {
             .collect();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].skill.0, "read-only");
+        assert_eq!(
+            failed[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
         assert!(
             outcome.errors["read-only"].contains("wildcard-dotagents (read-only)"),
             "{:?}",
@@ -296,7 +304,10 @@ mod tests {
             |_| {
                 Err(UnresolvedUpdateTarget {
                     skill: skill_studio_core::identity::SkillName("only".to_string()),
-                    message: "Update is not available".to_string(),
+                    error: skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        "Update is not available",
+                    ),
                 })
             },
             |_, _| panic!("no request resolved, so nothing should run"),
@@ -307,6 +318,10 @@ mod tests {
         assert_eq!(outcome.items.len(), 1);
         assert!(outcome.items[0].outcome.is_none());
         assert_eq!(outcome.errors["only"], "Update is not available");
+        assert_eq!(
+            outcome.items[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
         assert!(owners.is_empty());
     }
 
@@ -1373,10 +1388,12 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("global", "/home/.agents/skills/alpha")),
                 },
                 UpdateAllItem {
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for(
                         "project",
@@ -1443,10 +1460,12 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    error: None,
                     skill: SkillName("beta".to_string()),
                     outcome: None,
                 },
                 UpdateAllItem {
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("alpha", "/home/.agents/skills/alpha")),
                 },
@@ -2317,7 +2336,7 @@ pub struct UpdateAllProgress {
 /// A target the update path refused before it could run.
 struct UnresolvedUpdateTarget {
     skill: skill_studio_core::identity::SkillName,
-    message: String,
+    error: skill_studio_core::ErrorEntry,
 }
 
 /// One target resolved to its request plus the row `owners_to_clear` needs.
@@ -2358,14 +2377,15 @@ fn run_update_all_batch(
                 requests.push(request);
                 owners.push(owner);
             }
-            Err(UnresolvedUpdateTarget { skill, message }) => {
+            Err(UnresolvedUpdateTarget { skill, error }) => {
                 on_progress(UpdateAllProgress {
                     done: refused_items.len() + 1,
                     total,
                     skill_name: skill.0.clone(),
                 });
-                refused_errors.insert(skill.0.clone(), message);
+                refused_errors.insert(skill.0.clone(), error.message.clone());
                 refused_items.push(skill_studio_core::dto::UpdateAllItem {
+                    error: Some(error),
                     skill,
                     outcome: None,
                 });
@@ -2519,14 +2539,20 @@ pub async fn update_all_skills(
         let (outcome, owners) = run_update_all_batch(
             &targets,
             |target| {
-                let unresolved = |message| UnresolvedUpdateTarget {
+                let unresolved = |error| UnresolvedUpdateTarget {
                     skill: unresolved_target_skill(&snapshot, target),
-                    message,
+                    error,
                 };
                 let (skill, deployment) =
-                    resolve_lifecycle_target(&snapshot, target, "Update").map_err(unresolved)?;
+                    skill_lifecycle::resolve_lifecycle_target_checked(&snapshot, target, "Update")
+                        .map_err(unresolved)?;
                 let mut request = build_update_request(&app_data, &snapshot, &skill, &deployment)
-                    .map_err(unresolved)?;
+                    .map_err(|message| {
+                    unresolved(skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        message,
+                    ))
+                })?;
                 request.expected_folders = Some(approved_folders.clone());
                 Ok((
                     request,

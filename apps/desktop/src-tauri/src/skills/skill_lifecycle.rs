@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use skill_studio_core::dotagents_ledger::DotagentsSkill;
+use skill_studio_core::{ErrorCode, ErrorEntry};
 
 use super::skill_deployment::{
     parse_deployment_id, BackingRelationship, DeploymentMutability, SkillDestination,
@@ -88,18 +89,25 @@ pub fn revalidate_deployment(deployment: &Deployment, expected_id: &str) -> Resu
 pub(super) fn revalidate_deployment_fingerprint(
     deployment: &Deployment,
     action: &str,
-) -> Result<(), String> {
+) -> Result<(), ErrorEntry> {
     if deployment.content_hash.is_empty() {
-        return Err(format!(
-            "{action} refused: {} has no verifiable content fingerprint",
-            deployment.path
+        return Err(ErrorEntry::new(
+            ErrorCode::StaleProposal,
+            format!(
+                "{action} refused: {} has no verifiable content fingerprint",
+                deployment.path
+            ),
         ));
     }
-    let live_hash = super::core_content_hash::live_skill_content_hash(Path::new(&deployment.path))?;
+    let live_hash = super::core_content_hash::live_skill_content_hash(Path::new(&deployment.path))
+        .map_err(|message| ErrorEntry::new(ErrorCode::Io, message))?;
     if live_hash != deployment.content_hash {
-        return Err(format!(
-            "{action} refused: {} changed during lifecycle resolution",
-            deployment.path
+        return Err(ErrorEntry::new(
+            ErrorCode::StaleProposal,
+            format!(
+                "{action} refused: {} changed during lifecycle resolution",
+                deployment.path
+            ),
         ));
     }
     Ok(())
@@ -141,23 +149,36 @@ pub fn resolve_lifecycle_target(
     target: &LifecycleTarget,
     action: &str,
 ) -> Result<(InstalledSkill, Deployment), String> {
+    resolve_lifecycle_target_checked(snapshot, target, action).map_err(|error| error.message)
+}
+
+pub(super) fn resolve_lifecycle_target_checked(
+    snapshot: &SkillSnapshot,
+    target: &LifecycleTarget,
+    action: &str,
+) -> Result<(InstalledSkill, Deployment), ErrorEntry> {
     match (&target.deployment_id, &target.owner_id) {
         (Some(id), None) => {
-            let (skill, deployment) = find_deployment(snapshot, id)?;
-            revalidate_deployment(deployment, id)?;
-            require_direct_deployment_mutable(deployment, action)?;
+            let (skill, deployment) = find_deployment(snapshot, id)
+                .map_err(|message| ErrorEntry::new(ErrorCode::NotFound, message))?;
+            revalidate_deployment(deployment, id)
+                .map_err(|message| ErrorEntry::new(ErrorCode::StaleProposal, message))?;
+            require_direct_deployment_mutable(deployment, action)
+                .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))?;
             revalidate_deployment_fingerprint(deployment, action)?;
             Ok((skill.clone(), deployment.clone()))
         }
         (None, Some(owner_id)) => {
             let affected = preview_owner_deployments(snapshot, owner_id)?;
             for affected_deployment in &affected {
-                let (_, deployment) = find_deployment(snapshot, &affected_deployment.id)?;
-                revalidate_deployment(deployment, &affected_deployment.id)?;
+                let (_, deployment) = find_deployment(snapshot, &affected_deployment.id)
+                    .map_err(|message| ErrorEntry::new(ErrorCode::NotFound, message))?;
+                revalidate_deployment(deployment, &affected_deployment.id)
+                    .map_err(|message| ErrorEntry::new(ErrorCode::StaleProposal, message))?;
                 if deployment.owner_id.as_deref() != Some(owner_id) {
-                    return Err(format!(
-                        "{action} refused: copy {} changed owner",
-                        deployment.id
+                    return Err(ErrorEntry::new(
+                        ErrorCode::OwnershipChanged,
+                        format!("{action} refused: copy {} changed owner", deployment.id),
                     ));
                 }
                 revalidate_deployment_fingerprint(deployment, action)?;
@@ -171,11 +192,16 @@ pub fn resolve_lifecycle_target(
                     )
                 })
                 .unwrap_or(&affected[0]);
-            let (skill, deployment) = find_deployment(snapshot, &selected.id)?;
-            require_owner_adapter_deployment_mutable(deployment, action)?;
+            let (skill, deployment) = find_deployment(snapshot, &selected.id)
+                .map_err(|message| ErrorEntry::new(ErrorCode::NotFound, message))?;
+            require_owner_adapter_deployment_mutable(deployment, action)
+                .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))?;
             Ok((skill.clone(), deployment.clone()))
         }
-        _ => Err("Lifecycle target must contain exactly one skill copy or one source".to_string()),
+        _ => Err(ErrorEntry::new(
+            ErrorCode::InvalidRequest,
+            "Lifecycle target must contain exactly one skill copy or one source",
+        )),
     }
 }
 
@@ -296,8 +322,13 @@ fn require_owner_adapter_deployment_mutable(
 pub fn preview_owner_deployments(
     snapshot: &SkillSnapshot,
     owner_id: &str,
-) -> Result<Vec<AffectedDeployment>, String> {
-    let parsed = parse_owner_id(owner_id).ok_or_else(|| format!("Not an owner id: {owner_id}"))?;
+) -> Result<Vec<AffectedDeployment>, ErrorEntry> {
+    let parsed = parse_owner_id(owner_id).ok_or_else(|| {
+        ErrorEntry::new(
+            ErrorCode::InvalidRequest,
+            format!("Not an owner id: {owner_id}"),
+        )
+    })?;
     let mut out = Vec::new();
     for skill in &snapshot.skills {
         if skill.name != parsed.name {
@@ -318,8 +349,9 @@ pub fn preview_owner_deployments(
         }
     }
     if out.is_empty() {
-        return Err(format!(
-            "Owner {owner_id} has no matching copies in the current snapshot"
+        return Err(ErrorEntry::new(
+            ErrorCode::NotFound,
+            format!("Owner {owner_id} has no matching copies in the current snapshot"),
         ));
     }
     Ok(out)

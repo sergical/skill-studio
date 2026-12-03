@@ -24,6 +24,7 @@ import {
   uniquePluginTargets,
   updatePluginTargets,
 } from "../lib/skill-lifecycle-target";
+import { updateFailureText } from "../lib/skill-command-error";
 import type { PluginInstallUpdater, PluginUpdateTarget } from "../lib/skill-lifecycle-target";
 
 interface UpdateAllTally {
@@ -263,8 +264,8 @@ export async function updateAllOutdatedSkills(
       for (const item of failedItems) {
         failedSkillNames.add(item.skill);
         copyFailedNames.add(item.skill);
+        fail(1, updateFailureText(item, outcome.errors));
       }
-      for (const item of failedItems) fail(1, outcome.errors[item.skill] ?? `${item.skill} failed`);
     } catch (error) {
       // Every skill in the rejected batch failed, including a forked skill's other copies.
       for (const skill of skills) {

@@ -82,9 +82,11 @@ fn batch_park_refuses_every_bad_name_before_moving_a_valid_copy_on_cli_and_mcp()
         skill(home.path(), "alpha");
         let result = park(home.path(), surface, &["alpha", "missing", "absent"]);
         assert_eq!(result["status"], "error", "{surface}: {result}");
-        let message = result["errors"][0]["message"].as_str().unwrap();
-        for name in ["missing", "absent"] {
-            assert!(message.contains(name), "{surface}: {result}");
+        let entries = result["errors"].as_array().unwrap();
+        assert_eq!(entries.len(), 2, "{surface}: {result}");
+        for (entry, name) in entries.iter().zip(["missing", "absent"]) {
+            assert!(entry["message"].as_str().unwrap().starts_with(name));
+            assert_eq!(entry["code"], "not_found");
         }
         assert!(home.path().join(".agents/skills/alpha/SKILL.md").exists());
         assert!(!home
@@ -139,9 +141,14 @@ fn batch_park_refuses_ambiguous_link_and_plugin_names_before_any_move() {
             &["alpha", "duplicate", "linked", "bundled", "occupied"],
         );
         assert_eq!(result["status"], "error", "{surface}: {result}");
-        let message = result["errors"][0]["message"].as_str().unwrap();
-        for name in ["duplicate", "linked", "bundled", "occupied"] {
-            assert!(message.contains(name), "{surface}: {result}");
+        let entries = result["errors"].as_array().unwrap();
+        assert_eq!(entries.len(), 4, "{surface}: {result}");
+        assert_eq!(entries[0]["code"], "ambiguous_target");
+        for (entry, name) in entries
+            .iter()
+            .zip(["duplicate", "linked", "bundled", "occupied"])
+        {
+            assert!(entry["message"].as_str().unwrap().starts_with(name));
         }
         assert!(home.path().join(".agents/skills/alpha/SKILL.md").exists());
         assert!(other.join("SKILL.md").exists());
@@ -169,8 +176,8 @@ fn batch_unpark_refuses_bad_names_before_restoring_any_copy_on_cli_and_mcp() {
             cli(home.path(), &["unpark", "alpha", "missing", "absent"])
         };
         assert_eq!(refused["status"], "error", "{refused}");
-        for name in ["missing", "absent"] {
-            assert!(refused["errors"][0]["message"]
+        for (index, name) in ["missing", "absent"].into_iter().enumerate() {
+            assert!(refused["errors"][index]["message"]
                 .as_str()
                 .unwrap()
                 .contains(name));

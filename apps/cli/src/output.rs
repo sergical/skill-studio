@@ -684,6 +684,8 @@ pub fn print_update_all_outcome_table(envelope: &ResultEnvelope<UpdateAllOutcome
                 "updated {} (event {}): {} -> {}",
                 item.skill.0, o.event_id.0, o.tree_hash_before, o.tree_hash_after
             );
+        } else if let Some(error) = &item.error {
+            println!("failed to update {}: {error}", item.skill.0);
         } else {
             let message = outcome
                 .errors
