@@ -702,7 +702,7 @@ pub async fn add_skill(
         add_skill_with_runtime(super::core_runtime::build_runtime_write, request, github),
     )
     .await
-    .map_err(String::from)
+    .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 #[cfg(test)]

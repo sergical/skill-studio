@@ -1575,7 +1575,7 @@ pub async fn remove_skill(
         ),
     )
     .await
-    .map_err(String::from)
+    .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 /// The command body, kept apart so the test that pins `ops::remove` to

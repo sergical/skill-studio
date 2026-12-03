@@ -220,8 +220,7 @@ impl LockRowUndo {
         crate::ports::confine_write_through(scope, fs, &self.path)?;
         let current = read_lock_entry_value(fs, &self.path, &self.skill)?;
         if !force && current != self.expected {
-            return Err(CoreError::new(
-                ErrorCode::DriftConflict,
+            return Err(CoreError::restore_conflict(
                 "the skill's lock row changed since this event; pass force to restore anyway",
             )
             .at(&self.path));
