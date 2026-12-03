@@ -2143,7 +2143,7 @@ mod tests {
         home: &Path,
         skills: &StdBTreeSet<String>,
         now: DateTime<Utc>,
-    ) -> crate::usage_report::UsageReport {
+    ) -> crate::usage_report::UsageHistory {
         let inventory = skill_studio_core::dto::Inventory {
             lock_only: Vec::new(),
             skills: Vec::new(),
@@ -2153,7 +2153,7 @@ mod tests {
             unread_roots: Vec::new(),
             timings: Vec::new(),
         };
-        crate::usage_report::SkillUsage::default().report_named(
+        crate::usage_report::SkillUsage::default().history(
             home,
             &inventory,
             30,

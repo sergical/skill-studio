@@ -2671,9 +2671,7 @@ fn run_usage(
                 step_start,
             ));
             let step_start = clock.monotonic();
-            usage.set_codex_home(rt.scope.codex_home.clone());
-            let report =
-                usage.report_filtered(&rt.scope.home.canonical, &inventory, days, now, &filter);
+            let report = usage.report_for_runtime(&rt, &inventory, days, now, &filter);
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "history_refresh_and_tally",
