@@ -80,7 +80,6 @@ fn gather_agent_read_data(
 
     let now = rt.ports.clock.now();
     let mut usage = SkillUsage::load_read_only(cache);
-    usage.set_codex_home(rt.scope.codex_home.clone());
     let names = inventory
         .skills
         .iter()
@@ -88,8 +87,8 @@ fn gather_agent_read_data(
         .chain(inventory.lock_only.iter().map(|entry| &entry.name))
         .map(|name| name.0.clone())
         .collect();
-    let window = usage.history(
-        &rt.scope.home.canonical,
+    let window = usage.history_for_scope(
+        &rt.scope,
         &inventory,
         window_days,
         now,
