@@ -2653,7 +2653,7 @@ resolved_commit = "{commit}"
         )))]);
         let store = run_update_check_with_projects(
             &home,
-            &[project],
+            std::slice::from_ref(&project),
             &data,
             &lookup,
             &UnusedTreeLookup,
@@ -2661,13 +2661,15 @@ resolved_commit = "{commit}"
         );
         assert_eq!(lookup.call_count(), 1);
         assert_eq!(store.owners.len(), 2);
-        for owner in store.owners.values() {
-            assert_eq!(owner.latest_commit.as_deref(), Some("current"));
-            assert_eq!(
-                has_update(owner),
-                owner.installed_commit.as_deref() == Some("old")
-            );
-        }
+        let global = &store.owners["owner:v1/global/shared"];
+        let project =
+            &store.owners[&owner_id_for(&load_ownership_ledgers(&home, &[project])[1], "shared")];
+        assert_eq!(global.installed_commit.as_deref(), Some("old"));
+        assert_eq!(global.latest_commit.as_deref(), Some("current"));
+        assert!(has_update(global));
+        assert_eq!(project.installed_commit.as_deref(), Some("current"));
+        assert_eq!(project.latest_commit.as_deref(), Some("current"));
+        assert!(!has_update(project));
     }
 
     #[test]

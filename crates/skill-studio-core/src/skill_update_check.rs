@@ -293,7 +293,13 @@ pub fn outdated(
             })
             .collect::<Vec<_>>()
     });
-    records.sort_unstable_by_key(|(index, _, record)| (record.currency.action_priority(), *index));
+    records.sort_unstable_by_key(|(index, _, record)| {
+        (
+            record.currency.action_priority(),
+            source_precedence(&targets[*index].source_kind),
+            *index,
+        )
+    });
     let mut result = BTreeMap::new();
     for (_, name, record) in records {
         result.entry(name).or_insert(record);
@@ -336,6 +342,11 @@ pub fn normalize_repo_key(repo: &str) -> String {
         .strip_suffix(".git")
         .unwrap_or(stripped)
         .to_string()
+}
+
+/// A fork records its own upstream independently of the original install method.
+pub(crate) fn source_precedence(kind: &SourceKind) -> (bool, SourceKind) {
+    (*kind != SourceKind::Fork, *kind)
 }
 
 /// The remote revisions observed during one update check. Owners sharing a source
@@ -714,6 +725,17 @@ resolved_commit = "new"
                     project_path: None,
                 }),
         );
+        // A plugin copy in another scope has the same verdict as the dotagents
+        // install. Even when it is scanned first, the response keeps the ledger pin.
+        targets.insert(
+            0,
+            OutdatedTarget {
+                name: "first".into(),
+                source_kind: SourceKind::Plugin,
+                plugins: vec![("market".into(), "shared".into(), Some("plugin-pin".into()))],
+                project_path: None,
+            },
+        );
         let lookup = CountedLookups::default();
         let results = outdated(
             &fs,
@@ -726,6 +748,7 @@ resolved_commit = "new"
         assert_eq!(*lookup.commits.lock().unwrap(), 1);
         assert_eq!(*lookup.plugins.lock().unwrap(), 1);
         assert_eq!(results["first"].currency, Currency::UpdateAvailable);
+        assert_eq!(results["first"].installed_commit.as_deref(), Some("old"));
         assert_eq!(results["second"].currency, Currency::UpToDate);
         assert_eq!(results["plugin-old"].currency, Currency::UpdateAvailable);
         assert_eq!(results["plugin-new"].currency, Currency::UpToDate);
