@@ -332,7 +332,6 @@ fn read_plugin_json(fs: &dyn ScopeFs, path: &Path) -> Option<String> {
 struct LocalCatalog {
     root: PathBuf,
     entries: Value,
-    registered_local: bool,
 }
 
 /// Reads Claude Code's registered local catalogs once per check.
@@ -377,7 +376,19 @@ impl<'a> LocalPluginManifestLookup<'a> {
         serde_json::from_str(&read_plugin_json(self.fs, &resolved)?).ok()
     }
 
-    fn catalog(&self, marketplace: &str) -> Option<Arc<LocalCatalog>> {
+    fn catalog(&self, marketplace: &str, allow_cached_checkout: bool) -> Option<Arc<LocalCatalog>> {
+        let known = self
+            .known
+            .get_or_init(|| self.read_json(&self.plugins.join("known_marketplaces.json")));
+        let entry = known.as_ref().and_then(|doc| doc.get(marketplace));
+        let source = entry
+            .and_then(|entry| entry.pointer("/source/source"))
+            .and_then(Value::as_str);
+        let registered_local = matches!(source, Some("directory" | "file"));
+        // A hosted or unregistered checkout cannot establish the current release by itself.
+        if !registered_local && !allow_cached_checkout {
+            return None;
+        }
         self.catalogs.get(marketplace.to_owned(), || {
             let mut components = Path::new(marketplace).components();
             if !matches!(components.next(), Some(Component::Normal(_)))
@@ -385,14 +396,6 @@ impl<'a> LocalPluginManifestLookup<'a> {
             {
                 return None;
             }
-            let known = self
-                .known
-                .get_or_init(|| self.read_json(&self.plugins.join("known_marketplaces.json")));
-            let entry = known.as_ref().and_then(|doc| doc.get(marketplace));
-            let source = entry
-                .and_then(|entry| entry.pointer("/source/source"))
-                .and_then(Value::as_str);
-            let registered_local = matches!(source, Some("directory" | "file"));
             let location = if registered_local {
                 PathBuf::from(entry?.get("installLocation")?.as_str()?)
             } else {
@@ -415,22 +418,18 @@ impl<'a> LocalPluginManifestLookup<'a> {
                 return None;
             }
             let entries = serde_json::from_str(&read_plugin_json(self.fs, &file)?).ok()?;
-            Some(Arc::new(LocalCatalog {
-                root,
-                entries,
-                registered_local,
-            }))
+            Some(Arc::new(LocalCatalog { root, entries }))
         })
     }
 
     /// The release described by the local catalog, including a hosted marketplace's checkout.
     pub fn release(&self, marketplace: &str, plugin: &str) -> Option<MarketplaceRelease> {
-        entry_release(&self.catalog(marketplace)?.entries, plugin)
+        entry_release(&self.catalog(marketplace, true)?.entries, plugin)
     }
 
     /// The manifest under the same registered root that supplied the catalog.
     pub fn manifest(&self, marketplace: &str, relative: &str) -> ManifestVersion {
-        self.catalog(marketplace)
+        self.catalog(marketplace, true)
             .map_or(ManifestVersion::Unknown, |catalog| {
                 local_manifest_version(self.fs, &catalog.root, relative)
             })
@@ -443,13 +442,9 @@ impl crate::skill_update_check::PluginManifestLookup for LocalPluginManifestLook
         marketplace: &str,
         plugin: &str,
     ) -> Result<Option<String>, crate::CoreError> {
-        let Some(catalog) = self.catalog(marketplace) else {
+        let Some(catalog) = self.catalog(marketplace, false) else {
             return Ok(None);
         };
-        // A cached checkout alone cannot confirm a marketplace is still registered and local.
-        if !catalog.registered_local {
-            return Ok(None);
-        }
         let Some(release) = entry_release(&catalog.entries, plugin) else {
             return Ok(None);
         };
