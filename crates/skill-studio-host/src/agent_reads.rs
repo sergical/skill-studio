@@ -627,7 +627,7 @@ mod tests {
         let home = home(true);
         let rt = runtime(&home);
         let error = skill_answer(&rt, &ctx(), "pdff", AnswerDetail::Default, None).unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(error.code, ErrorCode::NotFound);
         let fix = error.fix.unwrap();
         assert_eq!(
             (fix.tool.as_str(), &fix.args["query"]),
