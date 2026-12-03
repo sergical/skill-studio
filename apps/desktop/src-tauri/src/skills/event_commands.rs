@@ -141,14 +141,14 @@ pub fn dto_from_row(
     let expired = skill_studio_core::backup_retention::backup_is_expired(&row.payload);
     let restorable = row.restorable
         && !expired
-        && !is_agent_config_event(store, &row)
         && row.inverse.is_some()
         && row
             .payload
             .get(skill_studio_core::events::ROLLED_BACK_PAYLOAD_KEY)
             .is_none()
         && row.reverted_by.is_none()
-        && matches!(row.status.as_str(), "done" | "failed" | "interrupted");
+        && matches!(row.status.as_str(), "done" | "failed" | "interrupted")
+        && !is_agent_config_event(store, &row);
     let backup_path = row.backup_dir.as_ref().map(|dir| {
         backup_root_for(&store.app_data, data_root, dir)
             // Neither root has a manifest yet (e.g. a `pending`/`interrupted`
