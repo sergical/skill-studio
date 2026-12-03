@@ -922,120 +922,88 @@ mod tests {
         );
     }
 
-    /// `update_on_a_migrated_v1_store_keeps_the_badge_off_or_names_the_resurrected_owner`
-    /// (B2, review round 2): round 1's `clear_owner_after_update` removed the
-    /// `owners` entry, which did nothing when a migrated v1 store's
-    /// background loop hadn't run against this owner yet - the only record
-    /// was `legacy_skills["alpha"]`, still holding the pre-update pair, and
-    /// `state_for_owner`'s sole-Global-owner fallback kept serving it. Seeds
-    /// exactly that: an empty `owners` map and a `legacy_skills` entry for
-    /// the sole Global owner. Without B2's fix (falling back to the legacy
-    /// record and writing it into `owners[owner_id]` with
-    /// `installed_commit = latest_commit`), the rebuilt overlay below
-    /// recomputes `has_update = true` from the untouched legacy pair and
-    /// this is the assertion that fails.
     #[test]
-    fn update_on_a_migrated_v1_store_keeps_the_badge_off_or_names_the_resurrected_owner() {
+    fn a_saved_update_for_linked_deployments_is_visible_once_and_clears_after_update() {
         let tmp = tempfile::tempdir().unwrap();
         let app_data = tmp.path().join("app-data");
-        std::fs::create_dir_all(&app_data).unwrap();
-
-        // A real `owner:v1/...` id, not the shorthand the sibling test
-        // above uses - `state_for_owner`'s legacy fallback only fires for
-        // an id `parse_owner_id` can actually parse.
-        let owner_id = "owner:v1/global/alpha";
-        let mut skill = installed_skill_fixture("alpha");
-        skill.deployments = vec![super::super::skill_dto::Deployment {
-            owner_id: Some(owner_id.to_string()),
-            agent: "shared".to_string(),
-            scope: "global".to_string(),
-            path: tmp.path().join("alpha").to_string_lossy().to_string(),
-            ..Default::default()
-        }];
-        // Fixture's default is two owners - trim to the sole owner this
-        // test's single deployment actually has.
-        skill.update_owner_ids = vec![owner_id.to_string()];
-        skill
-            .update_owners
-            .retain(|update| update.owner_id == owner_id);
-        let snapshot = skill_refresh::SkillSnapshot {
-            revision: 0,
-            skills: vec![skill],
-            projects: Vec::new(),
-            invocations: Vec::new(),
-            agents_with_history: None,
-            heatmap: Default::default(),
-            scanned_at: chrono::Utc::now().to_rfc3339(),
-            update_check: Default::default(),
-            opencode_config_kind: None,
-            scan_partial: false,
-            scan_observations: Vec::new(),
-            unread_roots: Vec::new(),
-        };
-        let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
-        // The sole owner, the way `update_skill`/`update_all_skills` pass the
-        // fresh snapshot's own owner ids rather than re-reading `refresh_state`.
-        let current_owner_ids = vec![owner_id.to_string()];
-
-        // A genuine migrated v1 store on disk: no top-level `"owners"` key,
-        // only the legacy name-keyed pair - the same shape
-        // `read_update_check_store_at` detects and migrates into
-        // `legacy_skills`. Building this via `UpdateCheckStore` and
-        // `serde_json::to_string` would not do, since `legacy_skills` is
-        // `#[serde(skip)]` and would round-trip empty.
-        let update_check_path = skill_update_check::update_check_path(&app_data);
-        std::fs::create_dir_all(update_check_path.parent().unwrap()).unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        let mut lock_rows = serde_json::Map::new();
+        let mut saved_checks = serde_json::Map::new();
+        let timestamp = "2026-01-01T00:00:00Z";
+        for name in ["foo", "bar"] {
+            let folder = home.join(".agents/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Example.\n---\nBody."),
+            )
+            .unwrap();
+            let link = home.join(".claude/skills").join(name);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&folder, link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&folder, link).unwrap();
+            lock_rows.insert(
+                name.into(),
+                serde_json::json!({
+                    "source": "example/skills", "sourceType": "github",
+                    "sourceUrl": "https://github.com/example/skills",
+                    "skillPath": format!("skills/{name}/SKILL.md"),
+                    "skillFolderHash": "old", "installedAt": timestamp, "updatedAt": timestamp
+                }),
+            );
+            saved_checks.insert(
+                name.into(),
+                serde_json::json!({
+                    "repo": "example/skills", "path": format!("skills/{name}"),
+                    "installed_commit": "old", "latest_commit": "new", "checked_at": timestamp
+                }),
+            );
+        }
         std::fs::write(
-            &update_check_path,
-            serde_json::json!({
-                "checked_at": "2026-01-01T00:00:00Z",
-                "gh_status": {"kind": "ok"},
-                "skills": {
-                    "alpha": {
-                        "repo": "obra/write-tests",
-                        "path": "skills/alpha",
-                        "installed_commit": "old-a",
-                        "latest_commit": "new-a",
-                        "latest_commit_at": null,
-                        "checked_at": "2026-01-01T00:00:00Z",
-                        "error": null
-                    }
-                }
-            })
-            .to_string(),
+            home.join(".agents/.skill-lock.json"),
+            serde_json::json!({"version": 3, "skills": lock_rows}).to_string(),
         )
         .unwrap();
-
-        let built = clear_outdated_state(
-            &app_data,
-            &refresh_state,
-            "alpha",
-            Some(owner_id),
-            &current_owner_ids,
-        )
-        .unwrap()
-        .expect("a snapshot existed to patch");
-        assert!(!built.skills[0].has_update);
-
-        // Rebuild overlays straight from the store, the way the next full
-        // `get_installed_skills` would - the sole-Global-owner fallback
-        // `state_for_owner` runs needs the owner id present in
-        // `current_owner_ids` to count it as the only matching owner.
-        let refreshed_store = skill_update_check::read_update_check_store(&app_data);
-        let mut skills = built.skills.clone();
-        skill_refresh::apply_skill_snapshot_overlays(
-            tmp.path(),
-            &mut skills,
-            &super::super::skill_fork_registry::ForkRegistry::default(),
-            &refreshed_store,
-            &super::super::skill_plugin_update::PluginVersionCache::default(),
-            &[owner_id.to_string()],
+        let path = skill_update_check::update_check_path(&app_data);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({"gh_status": {"kind": "ok"}, "checked_at": timestamp, "skills": saved_checks}).to_string(),
         )
         .unwrap();
-        assert!(
-            !skills[0].has_update,
-            "the pre-update legacy pair must not resurrect the badge on the next full rebuild"
-        );
+        let snapshot = || {
+            skill_refresh::build_snapshot(
+                &home,
+                &mut Default::default(),
+                skill_refresh::BuildPaths::new(&home.join("uses.json"), &path),
+                chrono::Utc::now(),
+            )
+            .unwrap()
+            .0
+        };
+        let pending = |snapshot: &skill_refresh::SkillSnapshot| {
+            let mut owners: Vec<_> = snapshot
+                .skills
+                .iter()
+                .flat_map(|skill| skill.update_owner_ids.iter().cloned())
+                .collect();
+            owners.sort();
+            owners
+        };
+        let before = snapshot();
+        let foo = "owner:v1/global/foo".to_string();
+        let bar = "owner:v1/global/bar".to_string();
+        assert_eq!(pending(&before), [bar.clone(), foo.clone()]);
+        let current_owner_ids = skill_refresh::snapshot_owner_ids(&before.skills);
+        let state = skill_refresh::SkillRefreshState::fixture(before);
+        let after = clear_outdated_state(&app_data, &state, "foo", Some(&foo), &current_owner_ids)
+            .unwrap()
+            .unwrap();
+        let remaining = [bar];
+        assert_eq!(pending(&after), remaining);
+        assert_eq!(pending(&snapshot()), remaining);
     }
 
     /// `update_for_a_project_owner_does_not_write_a_global_legacy_record_or_names_the_borrowed_state`
