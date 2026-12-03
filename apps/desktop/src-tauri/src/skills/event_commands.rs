@@ -309,21 +309,6 @@ fn core_restore_event_at(
             force,
         },
     );
-    if let Err(error) = &result {
-        let message = serde_json::json!({
-            "code": error.code.as_str(),
-            "message": error.sanitized(&rt.scope).to_string(),
-        })
-        .to_string();
-        return Err(crate::timing_log::CommandError {
-            failure: skill_studio_host::telemetry::CommandFailure::from_core(
-                error.code,
-                error.source.as_ref(),
-                &error.message,
-            ),
-            message,
-        });
-    }
     super::core_runtime::finish_core_command(
         skill_studio_core::ops::Operation::RestoreEvent,
         &rt,
@@ -358,12 +343,14 @@ pub fn restore_event_with_runtime(
 ) -> Result<(), String> {
     let mutation = WriteLease::for_data_root(data_root).try_acquire(home)?;
     let desktop_restored =
-        restore_desktop_event(store, home, data_root, event_id, force, &mutation)?;
+        restore_desktop_event(store, home, data_root, event_id, force, &mutation)
+            .map_err(crate::timing_log::CommandError::into_ipc_rejection)?;
     drop(mutation);
     if desktop_restored {
         return Ok(());
     }
-    core_restore_event_at(home, data_root, event_id, force).map_err(String::from)
+    core_restore_event_at(home, data_root, event_id, force)
+        .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 // Returns false for a core-owned event. The caller releases both desktop
@@ -414,7 +401,7 @@ fn restore_desktop_event(
         return Ok(false);
     }
 
-    store.restore(mutation, home, event_id, force)?;
+    store.restore_command(mutation, home, event_id, force)?;
     store.retain_backups(mutation.as_exclusive_guard());
     if target.kind == "explode_shared_dir" {
         if let Some(root) = target.payload.get("root").and_then(|v| v.as_str()) {

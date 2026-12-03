@@ -5333,7 +5333,7 @@ fn bind_repair_file(
 ) -> Result<ScopedPath, CoreError> {
     let refused = || {
         CoreError::new(ErrorCode::DriftConflict,
-        "The skill file now points to a different location. Return it to its original location before restoring.").at(path)
+            "The skill file now points to a different location. Return it to its original location before restoring.").at(path)
     };
     let parent = path.parent().ok_or_else(refused)?;
     let recorded = inverse["repair_file_parent"]
@@ -5537,8 +5537,7 @@ fn restore_event_body(
         .as_ref()
         .map_or("absent", super::identity::Fingerprint::bare_hex);
     if live != expected && !req.force {
-        return Err(CoreError::new(
-            ErrorCode::DriftConflict,
+        return Err(CoreError::restore_conflict(
             "the file changed since this event; pass force to restore anyway",
         )
         .at(&path));
@@ -5557,8 +5556,7 @@ fn restore_event_body(
             && expected != crate::events::UNREADABLE_FINGERPRINT
             && !req.force
         {
-            return Err(CoreError::new(
-                ErrorCode::DriftConflict,
+            return Err(CoreError::restore_conflict(
                 "a split copy changed since this event; pass force to restore anyway",
             )
             .at(copy));
@@ -5601,8 +5599,7 @@ fn restore_event_body(
                 }
             };
             if !intact {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "a link this restore created changed since; pass force to restore anyway",
                 )
                 .at(link));
@@ -5611,8 +5608,7 @@ fn restore_event_body(
         for copy in &write_back {
             let is_recorded_link = remove_links.iter().any(|(link, _)| link == copy);
             if !is_recorded_link && fs.symlink_metadata(copy).is_ok() {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "something now sits where this restore removed a copy; pass force to restore anyway",
                 )
                 .at(copy));
@@ -5627,8 +5623,7 @@ fn restore_event_body(
                 .as_ref()
                 .map_or("absent", super::identity::Fingerprint::bare_hex);
             if live != expected {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
+                return Err(CoreError::restore_conflict(
                     "a file this event also changed was edited since; pass force to restore anyway",
                 )
                 .at(secondary));

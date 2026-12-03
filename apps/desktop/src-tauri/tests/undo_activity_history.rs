@@ -804,9 +804,25 @@ fn cli_restores_a_desktop_repair_whose_backup_still_lives_in_app_data() {
     };
     let undone = restore(&event_id);
     assert_eq!(std::fs::read(&skill_md).unwrap(), original);
+    let redo_id = undone["data"]["restore_event_id"].as_str().unwrap();
+    let root = skill_md.parent().unwrap();
+    let moved = root.with_file_name("moved-skill");
+    std::fs::rename(root, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, root).unwrap();
+    let store = open_event_store_at(&app_data, &data.join("skill-studio")).unwrap();
+    let refusal =
+        restore_event_with_runtime(&store, &home, &data.join("skill-studio"), redo_id, false)
+            .unwrap_err();
+    let refusal: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+    assert_eq!(refusal["code"], "drift_conflict");
+    assert_eq!(refusal["force_restorable"], false);
+    assert_eq!(std::fs::read(&skill_md).unwrap(), original);
+    drop(store);
+    std::fs::remove_file(root).unwrap();
+    std::fs::rename(&moved, root).unwrap();
     // An independent desktop upgrade cannot invalidate the shared redo backup.
     std::fs::write(app_data.join("schema_version"), b"999\n").unwrap();
-    restore(undone["data"]["restore_event_id"].as_str().unwrap());
+    restore(redo_id);
     assert_eq!(std::fs::read(&skill_md).unwrap(), repaired);
     assert!(app_data
         .join("backups")

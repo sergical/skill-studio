@@ -414,15 +414,14 @@ pub async fn fork_skill(
     app: tauri::AppHandle,
 ) -> Result<ForkRecord, String> {
     let state = app.clone();
-    crate::timing_log::time_command_blocking(&app, trace, "fork_skill", move || {
+    crate::timing_log::time_core_command_blocking(&app, trace, "fork_skill", move || {
         use skill_studio_core::ops::Operation;
         let request = fork_target(&target)?;
         let rt = super::core_runtime::build_runtime_write()?;
         let ctx = fork_context();
         let result = skill_studio_host::fork(&rt, &ctx, &request);
-        let record = super::core_runtime::finish_core_command(Operation::Fork, &rt, &ctx, result)
-            .map_err(|e| e.to_string())?
-            .fork;
+        let record =
+            super::core_runtime::finish_core_command(Operation::Fork, &rt, &ctx, result)?.fork;
         super::skill_park::emit_snapshot_for_names(&state, "fork_skill", vec![request.skill.0]);
         Ok(record)
     })
@@ -440,37 +439,45 @@ pub async fn pull_fork_upstream(
     app: tauri::AppHandle,
 ) -> Result<PullResult, String> {
     let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(&timing_app, trace, "pull_fork_upstream", move || {
-        use skill_studio_core::ops::Operation;
-        let request = fork_target(&target)?;
-        let rt = super::core_runtime::build_runtime_write()?;
-        let ctx = fork_context();
-        let result = skill_studio_core::ops_fork::pull_upstream(&rt, &ctx, &request);
-        let mut report =
-            super::core_runtime::finish_core_command(Operation::PullUpstream, &rt, &ctx, result)
-                .map_err(|e| e.to_string())?;
-        if !report.conflicts.is_empty() {
-            let home = &rt.scope.home.lexical;
-            let folder = home.join(".agents/skills").join(&request.skill.0);
-            let files: Vec<_> = report
-                .conflicts
-                .iter()
-                .map(|name| folder.join(name))
-                .collect();
-            if let Err(error) = super::skill_editor::open_paths_in_editor(home, &files) {
-                report.message = Some(format!(
-                    "Conflict in {}. Could not open editor: {error}",
-                    report.conflicts.join(", ")
-                ));
+    crate::timing_log::time_core_command_blocking(
+        &timing_app,
+        trace,
+        "pull_fork_upstream",
+        move || {
+            use skill_studio_core::ops::Operation;
+            let request = fork_target(&target)?;
+            let rt = super::core_runtime::build_runtime_write()?;
+            let ctx = fork_context();
+            let result = skill_studio_core::ops_fork::pull_upstream(&rt, &ctx, &request);
+            let mut report = super::core_runtime::finish_core_command(
+                Operation::PullUpstream,
+                &rt,
+                &ctx,
+                result,
+            )?;
+            if !report.conflicts.is_empty() {
+                let home = &rt.scope.home.lexical;
+                let folder = home.join(".agents/skills").join(&request.skill.0);
+                let files: Vec<_> = report
+                    .conflicts
+                    .iter()
+                    .map(|name| folder.join(name))
+                    .collect();
+                if let Err(error) = super::skill_editor::open_paths_in_editor(home, &files) {
+                    report.message = Some(format!(
+                        "Conflict in {}. Could not open editor: {error}",
+                        report.conflicts.join(", ")
+                    ));
+                }
             }
-        }
-        super::skill_park::emit_snapshot_for_names(
-            &app,
-            "pull_fork_upstream",
-            vec![request.skill.0],
-        );
-        Ok(report)
-    })
+            super::skill_park::emit_snapshot_for_names(
+                &app,
+                "pull_fork_upstream",
+                vec![request.skill.0],
+            );
+            Ok(report)
+        },
+    )
     .await
 }
 
@@ -485,14 +492,13 @@ pub async fn unfork_skill(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(&timing_app, trace, "unfork_skill", move || {
+    crate::timing_log::time_core_command_blocking(&timing_app, trace, "unfork_skill", move || {
         use skill_studio_core::ops::Operation;
         let request = fork_target(&target)?;
         let rt = super::core_runtime::build_runtime_write()?;
         let ctx = fork_context();
         let result = skill_studio_core::ops_fork::unfork(&rt, &ctx, &request);
-        super::core_runtime::finish_core_command(Operation::Unfork, &rt, &ctx, result)
-            .map_err(|e| e.to_string())?;
+        super::core_runtime::finish_core_command(Operation::Unfork, &rt, &ctx, result)?;
         super::skill_park::emit_snapshot_for_names(&app, "unfork_skill", vec![request.skill.0]);
         Ok(())
     })

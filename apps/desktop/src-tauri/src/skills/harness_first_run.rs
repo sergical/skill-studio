@@ -60,7 +60,7 @@ pub async fn detect_harnesses(
         detect_harnesses_with_runtime(super::core_runtime::build_runtime_detect),
     )
     .await
-    .map_err(String::from)
+    .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 /// The command body, kept apart so the test that pins the probes to
@@ -73,7 +73,7 @@ pub async fn detect_with_runtime(
 ) -> Result<HarnessReport, String> {
     detect_harnesses_with_runtime(build_runtime)
         .await
-        .map_err(String::from)
+        .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 async fn detect_harnesses_with_runtime(
