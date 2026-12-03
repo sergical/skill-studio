@@ -2297,6 +2297,15 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
+    let mut targets = catalog_skill_targets(rt);
+    match cache {
+        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
+        None => targets.extend(parked_scan_targets(rt)),
+    }
+    targets
+}
+
+fn catalog_skill_targets(rt: &Runtime) -> Vec<ScanTarget> {
     let mut seen: HashSet<(RootScope, RootKind, PathBuf)> = HashSet::new();
     let mut targets = Vec::new();
     for facts in &rt.ports.catalog.facts {
@@ -2337,10 +2346,6 @@ fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarge
                 }
             }
         }
-    }
-    match cache {
-        Some(roots) => targets.extend_from_slice(roots.parked_targets(rt)),
-        None => targets.extend(parked_scan_targets(rt)),
     }
     targets
 }
@@ -5351,11 +5356,16 @@ fn bind_repair_file(
     };
     let original_parent = anchored(parent);
     let expected = recorded.map_or(original_parent.as_path(), Path::new);
-    let targets = scan_targets(rt, None);
+    let roots = catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| target.path)
+        .chain(std::iter::once(
+            rt.scope.home.lexical.join(PARKED_ROOT_RELATIVE),
+        ));
     let mut approved_destination = false;
     let mut approved_name = false;
-    for target in targets {
-        let root = anchored(&target.path);
+    for root in roots {
+        let root = anchored(&root);
         approved_destination |= expected.starts_with(&root);
         if let Ok(suffix) = original_parent.strip_prefix(&root) {
             approved_name = true;
