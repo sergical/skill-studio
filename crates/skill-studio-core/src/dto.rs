@@ -278,6 +278,26 @@ pub struct InstalledSkillDto {
     pub deployments: Vec<DeploymentDto>,
 }
 
+impl InstalledSkillDto {
+    /// Live folders eligible for Park. When requested, a name with no live
+    /// candidate can resolve to its parked copy so a retry can acknowledge it.
+    pub fn park_candidates(&self, include_already_parked: bool) -> Vec<&DeploymentDto> {
+        let live: Vec<_> = self
+            .deployments
+            .iter()
+            .filter(|d| crate::ops::refuse_unparkable(d).is_ok())
+            .collect();
+        if include_already_parked && live.is_empty() {
+            self.deployments
+                .iter()
+                .filter(|d| d.root.kind == crate::identity::RootKind::Parked)
+                .collect()
+        } else {
+            live
+        }
+    }
+}
+
 /// Result of `scan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Inventory {
@@ -779,7 +799,7 @@ pub struct BatchParkRequest {
     pub skills: Vec<SkillName>,
 }
 
-/// Results in the requested order. Each item has its own event id.
+/// Results in the requested order. Each newly parked copy has its own event id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BatchParkOutcome {
     /// One normal park result per skill.
@@ -835,8 +855,13 @@ pub struct ParkCheck {
 /// Result of `park`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ParkOutcome {
-    /// The `park` event.
-    pub event_id: EventId,
+    /// The event written by this request. A copy that already lives in the
+    /// parked folder needs no new event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<EventId>,
+    /// The requested copy was already in its parked folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_parked: bool,
     /// The deployment that was parked.
     pub deployment_id: DeploymentId,
     /// Where the directory now lives, under the parked root.

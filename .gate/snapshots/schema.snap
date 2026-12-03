@@ -6611,13 +6611,24 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Result of `park`.",
     "properties": {
+      "already_parked": {
+        "description": "The requested copy was already in its parked folder.",
+        "type": "boolean"
+      },
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",
         "description": "The deployment that was parked."
       },
       "event_id": {
-        "$ref": "#/$defs/EventId",
-        "description": "The `park` event."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EventId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The event written by this request. A copy that already lives in the\nparked folder needs no new event."
       },
       "parked_path": {
         "description": "Where the directory now lives, under the parked root.",
@@ -6634,7 +6645,6 @@
       }
     },
     "required": [
-      "event_id",
       "deployment_id",
       "parked_path"
     ],

@@ -4220,7 +4220,7 @@ mod tests {
         let timestamp: String = db
             .query_row(
                 "SELECT ts FROM events WHERE id = ?1",
-                [parked.event_id.0],
+                [parked.event_id.unwrap().0],
                 |row| row.get(0),
             )
             .unwrap();

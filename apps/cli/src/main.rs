@@ -2350,40 +2350,40 @@ fn latest_undo_request(
 #[derive(Clone, Copy)]
 enum TargetKind {
     Park,
+    TurnOff,
     Unpark,
     Remove,
 }
 
 impl TargetKind {
-    /// Mirrors the first checks `ops::park`, `ops::unpark` and `ops::remove`
-    /// make, so a name never picks a copy the op then refuses.
-    fn accepts(self, deployment: &skill_studio_core::dto::DeploymentDto) -> bool {
+    fn candidates(
+        self,
+        skill: &skill_studio_core::dto::InstalledSkillDto,
+    ) -> Vec<&skill_studio_core::dto::DeploymentDto> {
         use skill_studio_core::identity::{BackingRelationship, RootKind};
         match self {
-            TargetKind::Park => {
-                // `refuse_unparkable`'s rule: a real folder, not a link, not a
-                // plugin copy. An agent's own folder scans as `Independent`.
-                let is_agent_symlink =
-                    deployment.is_symlink && deployment.root.kind != RootKind::Universal;
-                matches!(
-                    deployment.root.kind,
-                    RootKind::Universal | RootKind::Harness(_)
-                ) && deployment.backing != BackingRelationship::LinkedTo
-                    && !is_agent_symlink
-                    && deployment.plugin.is_none()
-            }
-            TargetKind::Remove => {
-                deployment.root.kind == RootKind::Universal
-                    && deployment.backing == BackingRelationship::Canonical
-                    && deployment.owner_kind.is_mutable()
-            }
-            TargetKind::Unpark => deployment.root.kind == RootKind::Parked,
+            TargetKind::Park => skill.park_candidates(true),
+            TargetKind::TurnOff => skill.park_candidates(false),
+            TargetKind::Remove => skill
+                .deployments
+                .iter()
+                .filter(|copy| {
+                    copy.root.kind == RootKind::Universal
+                        && copy.backing == BackingRelationship::Canonical
+                        && copy.owner_kind.is_mutable()
+                })
+                .collect(),
+            TargetKind::Unpark => skill
+                .deployments
+                .iter()
+                .filter(|copy| copy.root.kind == RootKind::Parked)
+                .collect(),
         }
     }
 
     fn past_tense(self) -> &'static str {
         match self {
-            TargetKind::Park => "parked",
+            TargetKind::Park | TargetKind::TurnOff => "parked",
             TargetKind::Unpark => "unparked",
             TargetKind::Remove => "removed",
         }
@@ -2416,12 +2416,8 @@ fn resolve_target(
     let Some(skill) = inventory.skills.iter().find(|skill| skill.name.0 == name) else {
         return Err(inventory.missing_target(format_args!("skill named {name}")));
     };
-    let matches: Vec<_> = skill
-        .deployments
-        .iter()
-        .filter(|deployment| kind.accepts(deployment))
-        .collect();
-    if matches.is_empty() && matches!(kind, TargetKind::Park) {
+    let matches = kind.candidates(skill);
+    if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff) {
         if let Some(plugin) = skill.deployments.iter().find(|d| d.plugin.is_some()) {
             return Err(skill_studio_core::CoreError::new(
                 skill_studio_core::ErrorCode::Unsupported,
@@ -3073,7 +3069,7 @@ fn run_turn_off(
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let request = || {
-        resolve_target(&rt, &ctx, target, TargetKind::Park).and_then(|deployment_id| {
+        resolve_target(&rt, &ctx, target, TargetKind::TurnOff).and_then(|deployment_id| {
             Ok(AgentOffRequest {
                 deployment_id,
                 agent: AgentId::parse_harness(agent)?,

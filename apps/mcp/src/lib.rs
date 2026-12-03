@@ -1290,7 +1290,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Turn skills off for every agent by moving them aside. Pass skills as a list of up to 100 names, or deployment_id for one copy. All names are checked before any move. Each result has an event_id. Undo with unpark.",
+        description = "Turn skills off for every agent. Pass up to 100 skills or one deployment_id. All names are checked first. Moves return event_id. Repeats return already_parked and parked_path. Undo with unpark.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn park(
