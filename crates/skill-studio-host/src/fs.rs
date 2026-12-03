@@ -37,6 +37,13 @@ fn open_root(path: &ScopedPath) -> io::Result<Dir> {
     Dir::open_ambient_dir(path.root(), ambient_authority())
 }
 
+/// Hold the already-resolved parent while replacing or deleting its leaf.
+/// A directory redirected after scope validation cannot redirect the operation.
+fn open_file_parent(path: &ScopedPath) -> io::Result<(Dir, &std::ffi::OsStr)> {
+    let (relative_parent, name) = split_leaf(path.in_root())?;
+    Ok((open_confined_dir(&path.root().join(relative_parent))?, name))
+}
+
 fn dot_if_empty(path: &Path) -> &Path {
     if path.as_os_str().is_empty() {
         Path::new(".")
@@ -175,21 +182,22 @@ impl ScopeFs for RealFs {
         path: &ScopedPath,
         bytes: &[u8],
     ) -> io::Result<()> {
-        let root = open_root(path)?;
-        let path = path.in_root();
-        let (parent, file_name) = split_leaf(path)?;
+        let (parent, file_name) = open_file_parent(path)?;
         let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = parent.join(format!(
+        let tmp_path = PathBuf::from(format!(
             ".{}.tmp-{}-{counter}",
             file_name.to_string_lossy(),
             std::process::id()
         ));
-        let existing_mode = root.metadata(path).ok().map(|m| m.permissions().mode());
-        root.write(&tmp_path, bytes)?;
+        let existing_mode = parent
+            .metadata(file_name)
+            .ok()
+            .map(|m| m.permissions().mode());
+        parent.write(&tmp_path, bytes)?;
         if let Some(mode) = existing_mode {
-            root.set_permissions(&tmp_path, cap_std::fs::Permissions::from_mode(mode))?;
+            parent.set_permissions(&tmp_path, cap_std::fs::Permissions::from_mode(mode))?;
         }
-        root.rename(&tmp_path, &root, path)
+        parent.rename(&tmp_path, &parent, file_name)
     }
 
     fn rename(
@@ -202,7 +210,8 @@ impl ScopeFs for RealFs {
     }
 
     fn remove_file(&self, _guard: &ExclusiveGuard, path: &ScopedPath) -> io::Result<()> {
-        open_root(path)?.remove_file(path.in_root())
+        let (parent, name) = open_file_parent(path)?;
+        parent.remove_file(name)
     }
 
     fn create_dir_all(&self, _guard: &ExclusiveGuard, path: &ScopedPath) -> io::Result<()> {

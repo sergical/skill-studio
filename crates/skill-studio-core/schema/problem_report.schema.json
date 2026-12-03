@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProblemReport",
+  "description": "Where to find the saved report.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Local report file. The user chooses whether to share it.",
+      "type": "string",
+      "x-untrusted": true
+    }
+  },
+  "required": [
+    "path"
+  ]
+}

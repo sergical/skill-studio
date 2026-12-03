@@ -256,6 +256,8 @@ export interface EditorChoices {
  * update" button is the only caller of.
  */
 export type UpdateStatus =
+  | { status: "not-checked" }
+  | { status: "available"; version: string }
   | { status: "up-to-date" }
   | { status: "checking" }
   | { status: "downloading"; version: string }

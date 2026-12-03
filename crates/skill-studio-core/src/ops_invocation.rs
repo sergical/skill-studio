@@ -63,6 +63,10 @@ pub struct InvocationReport {
 }
 impl Outcome for InvocationReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/skill"])];
+
+    fn event_ids(&self) -> Vec<EventId> {
+        self.event_ids.clone()
+    }
 }
 
 /// Check invocation, or set both skill-owned controls under the write lease.
@@ -71,8 +75,9 @@ pub fn invocation(
     ctx: &OpContext,
     req: &InvocationRequest,
 ) -> Result<InvocationReport, CoreError> {
+    let mut event_ids = Vec::new();
     rt.run(Operation::Invocation, ctx, || {
-        let event_ids = if let Some(policy) = req.policy {
+        if let Some(policy) = req.policy {
             let skill = req.skill.clone().ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::InvalidRequest,
@@ -90,10 +95,9 @@ pub fn invocation(
                 .cloned()
                 .collect();
             if targets.is_empty() {
-                return Err(CoreError::new(
-                    ErrorCode::InvalidRequest,
-                    "no installed copy matches",
-                ));
+                return Err(session
+                    .fresh
+                    .missing_target(format_args!("matching installed copy of {skill}")));
             }
             let fs = rt.ports.fs.as_ref();
             let mut edits = Vec::new();
@@ -135,6 +139,17 @@ pub fn invocation(
                 if edits.iter().any(|(path, _, _)| path == &dir) {
                     continue;
                 }
+                let agents = dir.join("agents");
+                if fs
+                    .symlink_metadata(&agents)
+                    .is_ok_and(|facts| facts.kind == crate::ports::FileKind::Symlink)
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::Unsupported,
+                        "Agent settings are linked; edit their owner.",
+                    )
+                    .at(&agents));
+                }
                 let md = dir.join("SKILL.md");
                 let yaml = dir.join("agents/openai.yaml");
                 let root = crate::fsops::Root::open(fs, dir.clone())
@@ -164,8 +179,9 @@ pub fn invocation(
                         Err(e) if !is_md && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
                         Err(e) => return Err(CoreError::io(&path, e)),
                     };
-                    let text = String::from_utf8(bytes)
-                        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+                    let text = String::from_utf8(bytes).map_err(|e| {
+                        CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path)
+                    })?;
                     let updated = if is_md {
                         crate::invocation::rewrite_invocation_frontmatter(&text, policy)
                     } else {
@@ -181,7 +197,6 @@ pub fn invocation(
                 }
                 edits.push((dir, owner.clone(), writes));
             }
-            let mut ids = Vec::new();
             for (dir, d, writes) in edits {
                 let Some(((primary, _, primary_text), secondary)) = writes.split_first() else {
                     continue;
@@ -205,7 +220,7 @@ pub fn invocation(
                         )
                     })
                     .collect();
-                let inverse = crate::events::with_secondary_post(
+                let mut inverse = crate::events::with_secondary_post(
                     crate::events::restore_backup_inverse(
                         primary,
                         fingerprint,
@@ -213,14 +228,13 @@ pub fn invocation(
                     ),
                     &post,
                 );
+                inverse["invocation_files"] = true.into();
                 session.store.record(
                     &session.guard,
                     &id,
                     &crate::events::EventDraft {
                         kind: crate::events::EventKind::InvocationChange,
-                        skill: req.skill.clone().ok_or_else(|| {
-                            CoreError::new(ErrorCode::InvalidRequest, "choose a skill")
-                        })?,
+                        skill: skill.clone(),
                         harness: d.harness,
                         scope: None,
                         project_path: None,
@@ -273,13 +287,10 @@ pub fn invocation(
                     crate::events::EventStatus::Done,
                     None,
                 )?;
-                ids.push(id);
+                event_ids.push(id);
             }
             session.finish(rt, ctx);
-            ids
-        } else {
-            Vec::new()
-        };
+        }
         let inventory = crate::ops::scan(
             rt,
             ctx,
@@ -289,24 +300,27 @@ pub fn invocation(
                 ..Default::default()
             },
         )?;
-        let mut report = InvocationReport {
-            skills: Vec::new(),
-            event_ids,
-        };
+        let mut skills = Vec::new();
         for skill in inventory.skills {
             let mut rows = Vec::new();
             for d in skill.deployments {
-                rows.extend(deployment_invocation(rt, &d)?);
+                for read in deployment_invocation(rt, &d) {
+                    rows.push(read?);
+                }
             }
             let reads = |mode| rows.iter().any(|row| row.mode == mode);
-            report.skills.push(SkillInvocationReport {
+            skills.push(SkillInvocationReport {
                 skill: skill.name,
                 mismatch: reads(InvocationMode::Manual) && reads(InvocationMode::Auto),
                 deployments: rows,
             });
         }
-        Ok(report)
+        Ok(InvocationReport {
+            skills,
+            event_ids: std::mem::take(&mut event_ids),
+        })
     })
+    .map_err(|error| error.with_completed_events(event_ids))
 }
 
 pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
@@ -327,16 +341,70 @@ pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
         .map_or(manual, |auto| !auto)
 }
 
-pub(crate) fn deployment_invocation(
+pub(crate) fn deployment_invocation<'a>(
+    rt: &'a Runtime,
+    d: &'a crate::dto::DeploymentDto,
+) -> impl Iterator<Item = Result<InvocationDeployment, CoreError>> + 'a {
+    let harnesses = d.harness.clone().map_or_else(
+        || {
+            rt.ports
+                .catalog
+                .facts
+                .iter()
+                .filter(|facts| facts.reads_universal_root.is_yes())
+                .map(|h| h.id.clone())
+                .collect()
+        },
+        |h| vec![h],
+    );
+    harnesses
+        .into_iter()
+        .map(move |harness| invocation_for_reader(rt, d, harness))
+}
+
+/// Reads each reader's own mode independently, so a bad control file
+/// affects only readers that use it.
+pub(crate) fn copy_reader_modes<'a>(
+    rt: &'a Runtime,
+    d: &'a crate::dto::DeploymentDto,
+) -> impl Iterator<Item = Result<InvocationDeployment, CoreError>> + 'a {
+    rt.ports
+        .catalog
+        .facts
+        .iter()
+        .filter(move |facts| crate::ops_skill_links::agent_loads_copy(d, facts))
+        .map(move |facts| invocation_for_reader(rt, d, facts.id.clone()))
+}
+
+fn invocation_for_reader(
     rt: &Runtime,
     d: &crate::dto::DeploymentDto,
-) -> Result<Vec<InvocationDeployment>, CoreError> {
-    let mut rows = Vec::new();
-    let manual = d
-        .frontmatter
-        .as_ref()
-        .is_some_and(|f| f.disable_model_invocation == Some(true));
-    let opencode_manual = opencode_manual_only(d);
+    harness: AgentId,
+) -> Result<InvocationDeployment, CoreError> {
+    let manual = match harness.as_str() {
+        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => Some(
+            d.frontmatter
+                .as_ref()
+                .is_some_and(|f| f.disable_model_invocation == Some(true)),
+        ),
+        AgentId::OPEN_CODE => Some(opencode_manual_only(d)),
+        AgentId::CODEX => Some(codex_manual_only(rt, d)?),
+        _ => None,
+    };
+    let mode = match manual {
+        Some(true) => InvocationMode::Manual,
+        Some(false) => InvocationMode::Auto,
+        None => InvocationMode::Unsupported,
+    };
+    Ok(InvocationDeployment {
+        deployment_id: d.id.clone(),
+        harness,
+        path: d.path.clone(),
+        mode,
+    })
+}
+
+fn codex_manual_only(rt: &Runtime, d: &crate::dto::DeploymentDto) -> Result<bool, CoreError> {
     let bytes = match rt.ports.fs.read_capped(
         &d.path.join("agents/openai.yaml"),
         crate::ops::SKILL_MD_MAX_BYTES,
@@ -352,56 +420,11 @@ pub(crate) fn deployment_invocation(
         crate::yaml::from_str(&text)
             .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&d.path))?
     };
-    let codex_manual = codex
+    Ok(codex
         .get("policy")
         .and_then(|p| p.get("allow_implicit_invocation"))
         .and_then(serde_json::Value::as_bool)
-        == Some(false);
-    let harnesses = d.harness.clone().map_or_else(
-        || {
-            rt.ports
-                .catalog
-                .facts
-                .iter()
-                .filter(|facts| facts.reads_universal_root.is_yes())
-                .map(|h| h.id.clone())
-                .collect()
-        },
-        |h| vec![h],
-    );
-    for harness in harnesses {
-        let mode = match harness.as_str() {
-            AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => {
-                if manual {
-                    InvocationMode::Manual
-                } else {
-                    InvocationMode::Auto
-                }
-            }
-            AgentId::OPEN_CODE => {
-                if opencode_manual {
-                    InvocationMode::Manual
-                } else {
-                    InvocationMode::Auto
-                }
-            }
-            AgentId::CODEX => {
-                if codex_manual {
-                    InvocationMode::Manual
-                } else {
-                    InvocationMode::Auto
-                }
-            }
-            _ => InvocationMode::Unsupported,
-        };
-        rows.push(InvocationDeployment {
-            deployment_id: d.id.clone(),
-            harness,
-            path: d.path.clone(),
-            mode,
-        });
-    }
-    Ok(rows)
+        == Some(false))
 }
 
 fn is_link(d: &crate::dto::DeploymentDto) -> bool {

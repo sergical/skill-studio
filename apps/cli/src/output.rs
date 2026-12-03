@@ -18,7 +18,7 @@ use skill_studio_core::ops::{Outcome, ResultEnvelope};
 use skill_studio_core::skill_update_check::{Currency, OutdatedRecord};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_host::{SkillUsageRow, UsageReport};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Prints one envelope, with `view` applied, as a single JSON document with
 /// a trailing newline, and returns its exit status. `timings` is kept only
@@ -47,14 +47,12 @@ pub fn print_json<T: Serialize + Outcome>(
     }
 }
 
-fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
+pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
     for error in &envelope.errors {
-        let path = error
-            .path
-            .as_ref()
-            .map(|p| format!(" ({p})"))
-            .unwrap_or_default();
-        eprintln!("{}: {error}{path}", error.code.as_str());
+        eprintln!("{}: {error}", error.code.as_str());
+    }
+    if !envelope.errors.is_empty() {
+        eprintln!("Correlation ID: {}", envelope.correlation_id.0);
     }
 }
 
@@ -128,7 +126,6 @@ const COVERS_ESTIMATE: &str = "Estimated from skill folders and recorded session
 
 /// Prints `scan`'s table: one line per skill, then each copy's path and id.
 pub fn print_scan_table(envelope: &ResultEnvelope<Inventory>) {
-    print_errors(envelope);
     if let Some(inventory) = &envelope.data {
         println!("{COVERS_FOLDERS}");
         print_inventory(inventory);
@@ -136,7 +133,6 @@ pub fn print_scan_table(envelope: &ResultEnvelope<Inventory>) {
 }
 
 pub fn print_invocation_mismatches(envelope: &ResultEnvelope<InvocationMismatches>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -162,7 +158,6 @@ pub fn print_invocation_mismatches(envelope: &ResultEnvelope<InvocationMismatche
 
 /// Prints `diagnose`'s table: the inventory, then one line per issue.
 pub fn print_diagnose_table(envelope: &ResultEnvelope<Diagnosis>) {
-    print_errors(envelope);
     let Some(diagnosis) = &envelope.data else {
         return;
     };
@@ -218,7 +213,6 @@ fn doctor_check_words(invariant: DoctorInvariant) -> &'static str {
 
 /// Prints `capabilities`'s table: one line per harness, one per tool.
 pub fn print_capabilities_table(envelope: &ResultEnvelope<Capabilities>) {
-    print_errors(envelope);
     let Some(caps) = &envelope.data else {
         return;
     };
@@ -244,7 +238,6 @@ pub fn print_capabilities_table(envelope: &ResultEnvelope<Capabilities>) {
 /// A fact the probe could not prove prints the literal word `Unknown`
 /// rather than an empty field.
 pub fn print_harnesses_table(envelope: &ResultEnvelope<HarnessReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -267,7 +260,6 @@ pub fn print_harnesses_table(envelope: &ResultEnvelope<HarnessReport>) {
 
 /// Prints `preview-repair`'s table: the proposal id, the reason, and a diff.
 pub fn print_repair_preview_table(envelope: &ResultEnvelope<FrontmatterRepairPreview>) {
-    print_errors(envelope);
     let Some(preview) = &envelope.data else {
         return;
     };
@@ -277,7 +269,6 @@ pub fn print_repair_preview_table(envelope: &ResultEnvelope<FrontmatterRepairPre
 
 /// Prints `apply-repair`'s table: one line naming what happened.
 pub fn print_repair_outcome_table(envelope: &ResultEnvelope<RepairOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -303,7 +294,6 @@ pub fn print_repair_outcome_table(envelope: &ResultEnvelope<RepairOutcome>) {
 /// issue it could not repair, then one line per conflict it found (fix never
 /// writes into a conflict; it only names both paths).
 pub fn print_fix_outcome_table(envelope: &ResultEnvelope<FixSkillOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -337,7 +327,6 @@ pub fn print_fix_outcome_table(envelope: &ResultEnvelope<FixSkillOutcome>) {
 /// Prints `conflicts`'s table: one line per differing copy pair, naming
 /// both paths.
 pub fn print_conflict_report_table(envelope: &ResultEnvelope<ConflictReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -359,7 +348,6 @@ pub fn print_conflict_report_table(envelope: &ResultEnvelope<ConflictReport>) {
 /// Prints `doctor`'s table: every violation found, one line each, or a
 /// healthy-home confirmation naming how many skills were checked.
 pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -451,12 +439,16 @@ fn print_requirements(requirements: &[skill_studio_core::requirements::Requireme
 /// Prints `usage`'s table: skills not used in the window first, then the
 /// used ones, then a count of the unused ones.
 pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
     println!("{COVERS_USES}");
-    let (unused, used): (Vec<_>, Vec<_>) = report.rows.iter().partition(|row| row.recent_uses == 0);
+    let (zero_uses, used): (Vec<_>, Vec<_>) =
+        report.rows.iter().partition(|row| row.recent_uses == 0);
+    let candidates: BTreeSet<_> = report.unused.iter().map(String::as_str).collect();
+    let (unused, unknown): (Vec<_>, Vec<_>) = zero_uses
+        .into_iter()
+        .partition(|row| candidates.contains(row.skill.as_str()));
     let width = report
         .rows
         .iter()
@@ -469,8 +461,21 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
             println!("  {:width$}  last used {}", row.skill, last_used(row));
         }
     }
-    if !used.is_empty() {
+    if !unknown.is_empty() {
         if !unused.is_empty() {
+            println!();
+        }
+        println!("Usage unknown ({}):", report.window);
+        for row in &unknown {
+            if row.last_used.is_some() {
+                println!("  {:width$}  last used {}", row.skill, last_used(row));
+            } else {
+                println!("  {}", row.skill);
+            }
+        }
+    }
+    if !used.is_empty() {
+        if !unused.is_empty() || !unknown.is_empty() {
             println!();
         }
         println!("Used ({}):", report.window);
@@ -498,11 +503,20 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
         || report.window.to_string(),
         |days| format!("in {days} days"),
     );
-    println!(
-        "{} of {} skills not used {window}",
-        report.unused.len(),
-        report.rows.len()
-    );
+    if unknown.is_empty() {
+        println!(
+            "{} of {} skills not used {window}",
+            unused.len(),
+            report.rows.len()
+        );
+    } else {
+        println!(
+            "{} used, {} unused, {} with unknown usage {window}",
+            used.len(),
+            unused.len(),
+            unknown.len()
+        );
+    }
     if report.partial {
         println!("Partial report. Some counts may be low:");
         for observation in &report.observations {
@@ -520,7 +534,6 @@ fn last_used(row: &SkillUsageRow) -> &str {
 
 /// Prints `install`'s table: what got installed, or the trust prompt.
 pub fn print_install_outcome_table(envelope: &ResultEnvelope<InstallOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -573,7 +586,6 @@ fn install_harness_line(result: &InstallHarnessResult) -> String {
 /// `add` pre-selects, and whether they were saved by an earlier install or
 /// derived from the environment.
 pub fn print_install_preferences_table(envelope: &ResultEnvelope<InstallPreferences>) {
-    print_errors(envelope);
     let Some(preferences) = &envelope.data else {
         return;
     };
@@ -601,7 +613,6 @@ pub fn print_install_preferences_table(envelope: &ResultEnvelope<InstallPreferen
 
 /// Prints `events`'s table: one line per event, newest first.
 pub fn print_events_table(envelope: &ResultEnvelope<Vec<EventDto>>) {
-    print_errors(envelope);
     let Some(events) = &envelope.data else {
         return;
     };
@@ -634,10 +645,16 @@ pub fn print_events_table(envelope: &ResultEnvelope<Vec<EventDto>>) {
 
 /// Prints `restore`'s table: which paths were put back.
 pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_restored {
+        println!(
+            "{} was already restored by {}",
+            outcome.reverted_event_id.0, outcome.restore_event_id.0
+        );
+        return;
+    }
     println!(
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
@@ -653,7 +670,6 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
 /// Prints `update`'s table: the deployment refreshed and its tree hash
 /// before and after.
 pub fn print_update_outcome_table(envelope: &ResultEnvelope<UpdateOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -666,7 +682,6 @@ pub fn print_update_outcome_table(envelope: &ResultEnvelope<UpdateOutcome>) {
 /// Prints `update`'s batch table: one line per skill, `outcome` when it
 /// succeeded, the matching `errors` entry when it did not.
 pub fn print_update_all_outcome_table(envelope: &ResultEnvelope<UpdateAllOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -689,7 +704,6 @@ pub fn print_update_all_outcome_table(envelope: &ResultEnvelope<UpdateAllOutcome
 /// Prints `remove`'s table: the skill removed and, when the deployment was
 /// `Copy`/`Fork` (quarantined rather than deleted), where its bytes landed.
 pub fn print_remove_outcome_table(envelope: &ResultEnvelope<RemoveOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -706,15 +720,18 @@ pub fn print_remove_outcome_table(envelope: &ResultEnvelope<RemoveOutcome>) {
 pub fn print_batch_park_outcome_table(
     envelope: &ResultEnvelope<skill_studio_core::dto::BatchParkOutcome>,
 ) {
-    print_errors(envelope);
     if let Some(outcome) = &envelope.data {
         for item in &outcome.items {
-            println!(
-                "Parked {}. Event {}. Now in {}.",
-                item.deployment_id.as_str(),
-                item.event_id.0,
-                item.parked_path.display()
-            );
+            if let Some(event) = &item.event_id {
+                println!(
+                    "Parked {}. Event {}. Now in {}.",
+                    item.deployment_id.as_str(),
+                    event.0,
+                    item.parked_path.display()
+                );
+            } else {
+                println!("Already parked in {}.", item.parked_path.display());
+            }
         }
         for name in &outcome.not_tried {
             println!("Not tried: {}.", name.0);
@@ -724,10 +741,13 @@ pub fn print_batch_park_outcome_table(
 
 /// Prints `park`'s table: the deployment and where its directory now lives.
 pub fn print_park_outcome_table(envelope: &ResultEnvelope<ParkOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_parked {
+        println!("Already parked in {}.", outcome.parked_path.display());
+        return;
+    }
     println!(
         "Parked. The skill is now in {}. Run `unpark` to turn it on again.",
         outcome.parked_path.display()
@@ -736,7 +756,6 @@ pub fn print_park_outcome_table(envelope: &ResultEnvelope<ParkOutcome>) {
 
 /// Prints `split`'s table: one line per copy, then the update note.
 pub fn print_split_outcome_table(envelope: &ResultEnvelope<skill_studio_core::dto::SplitOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -754,7 +773,6 @@ pub fn print_split_outcome_table(envelope: &ResultEnvelope<skill_studio_core::dt
 pub fn print_batch_unpark_outcome_table(
     envelope: &ResultEnvelope<skill_studio_core::dto::BatchUnparkOutcome>,
 ) {
-    print_errors(envelope);
     if let Some(outcome) = &envelope.data {
         for item in &outcome.items {
             println!(
@@ -771,7 +789,6 @@ pub fn print_batch_unpark_outcome_table(
 
 /// Prints `unpark`'s table: the deployment and where its directory now lives.
 pub fn print_unpark_outcome_table(envelope: &ResultEnvelope<UnparkOutcome>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -787,7 +804,6 @@ pub fn print_unpark_outcome_table(envelope: &ResultEnvelope<UnparkOutcome>) {
 /// dotagents commit SHA or a skills.sh tree SHA - or `-` when the check
 /// never resolved one.
 pub fn print_outdated_table(envelope: &ResultEnvelope<BTreeMap<String, OutdatedRecord>>) {
-    print_errors(envelope);
     let Some(outcome) = &envelope.data else {
         return;
     };
@@ -811,7 +827,6 @@ pub fn print_outdated_table(envelope: &ResultEnvelope<BTreeMap<String, OutdatedR
 /// success just confirms the sweep ran; errors already went to stderr via
 /// `print_errors`.
 pub fn print_sweep_quarantine_table(envelope: &ResultEnvelope<()>) {
-    print_errors(envelope);
     if envelope.data.is_some() {
         println!("quarantine swept");
     }
@@ -999,6 +1014,12 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("doctor_request", || {
             schemars::schema_for!(skill_studio_core::dto::DoctorRequest)
         }),
+        ("problem_report_request", || {
+            schemars::schema_for!(skill_studio_core::problem_report::ProblemReportRequest)
+        }),
+        ("problem_report", || {
+            schemars::schema_for!(skill_studio_core::problem_report::ProblemReport)
+        }),
         ("review_request", || {
             schemars::schema_for!(skill_studio_core::review::ReviewRequest)
         }),
@@ -1063,7 +1084,6 @@ pub fn print_links_table(
 ) {
     use skill_studio_core::ops_skill_links::LinkState;
     use skill_studio_core::skill_links::LinkStrength;
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1130,7 +1150,6 @@ pub fn print_links_table(
 }
 
 pub fn print_extras_table(envelope: &ResultEnvelope<skill_studio_core::extras::ExtrasReport>) {
-    print_errors(envelope);
     if let Some(report) = &envelope.data {
         for row in &report.entries {
             let scope = row
@@ -1155,7 +1174,6 @@ pub fn print_listing_table(
     envelope: &ResultEnvelope<skill_studio_core::listing_visibility::ListingReport>,
 ) {
     use skill_studio_core::listing_visibility::{ListingEvidence, ListingState};
-    print_errors(envelope);
     let Some(report) = &envelope.data else { return };
     println!("{COVERS_ESTIMATE}");
     for row in &report.listings {
@@ -1246,7 +1264,6 @@ pub fn print_sessions_table(
     envelope: &ResultEnvelope<skill_studio_core::skill_sessions::SkillSessionsReport>,
 ) {
     use skill_studio_core::skill_sessions::{SessionRecords, SkillSessionFlag};
-    print_errors(envelope);
     let Some(report) = &envelope.data else { return };
     println!("Described: the model sees the name and the description, so it can pick the skill from your words.");
     println!(
@@ -1359,7 +1376,6 @@ fn state_label(state: skill_studio_core::listing_visibility::ListingState) -> &'
 pub fn print_invocation_table(
     envelope: &ResultEnvelope<skill_studio_core::ops_invocation::InvocationReport>,
 ) {
-    print_errors(envelope);
     if let Some(report) = &envelope.data {
         for skill in &report.skills {
             for d in &skill.deployments {
@@ -1386,13 +1402,15 @@ pub fn print_review(envelope: &ResultEnvelope<skill_studio_core::review::ReviewO
             data.skill,
             data.review_date.as_deref().unwrap_or("review date cleared")
         );
+        if let Some(id) = &data.event_id {
+            println!("Undo: skill-studio restore --event-id {}", id.0);
+        }
     }
 }
 pub fn print_pack_action(
     envelope: &ResultEnvelope<skill_studio_core::pack_action::PackActionReport>,
 ) {
     use skill_studio_core::pack_action::{PackStepAction, PackStepState};
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1421,7 +1439,6 @@ pub fn print_pack_action(
 pub fn print_pack_export(
     envelope: &ResultEnvelope<skill_studio_core::pack_export::PackExportReport>,
 ) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1438,7 +1455,6 @@ pub fn print_pack_export(
 }
 
 pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1498,7 +1514,6 @@ pub fn print_packs(envelope: &ResultEnvelope<skill_studio_core::pack::PackReport
 }
 
 pub fn print_recovery(envelope: &ResultEnvelope<skill_studio_core::ops_recovery::RecoveryReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1515,7 +1530,6 @@ pub fn print_recovery(envelope: &ResultEnvelope<skill_studio_core::ops_recovery:
 pub fn print_recovery_drop(
     envelope: &ResultEnvelope<skill_studio_core::ops_recovery::RecoveryDropOutcome>,
 ) {
-    print_errors(envelope);
     if let Some(outcome) = &envelope.data {
         println!("Dropped. Event: {}", outcome.event_id.0);
         print_recovery_plan(&outcome.plan);
@@ -1561,7 +1575,6 @@ pub fn print_review_due(envelope: &ResultEnvelope<skill_studio_core::review::Rev
 }
 
 pub fn print_library(envelope: &ResultEnvelope<skill_studio_core::library::LibraryReport>) {
-    print_errors(envelope);
     let Some(report) = &envelope.data else {
         return;
     };
@@ -1641,7 +1654,6 @@ pub fn served_skills(server: &str, url: &str, json: bool) -> ExitCode {
 }
 /// Where the local fork lives and which Activity event can return it to its owner.
 pub fn print_fork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::ForkOutcome>) {
-    print_errors(envelope);
     if let Some(result) = &envelope.data {
         println!(
             "Forked {} at {}. Undo with skill-studio restore --event-id {}.",
@@ -1654,7 +1666,6 @@ pub fn print_fork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::ForkOut
 
 /// Merge upstream changes into the fork and return paths to resolve.
 pub fn print_pull_upstream(envelope: &ResultEnvelope<skill_studio_core::ops_fork::PullResult>) {
-    print_errors(envelope);
     if let Some(result) = &envelope.data {
         println!("{} → {}", result.from_commit, result.to_commit);
         for path in &result.conflicts {
@@ -1671,7 +1682,6 @@ pub fn print_pull_upstream(envelope: &ResultEnvelope<skill_studio_core::ops_fork
 
 /// Reinstall the fork from its original source and restore its original installer.
 pub fn print_unfork(envelope: &ResultEnvelope<skill_studio_core::ops_fork::UnforkOutcome>) {
-    print_errors(envelope);
     if let Some(result) = &envelope.data {
         println!(
             "Reinstalled {}. Undo with skill-studio restore --event-id {}.",

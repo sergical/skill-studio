@@ -319,6 +319,152 @@ Friction the MCP runs reported, for later product fixes:
   second part is a fixture artifact.
 - Agents asked for a short list of only the old copies, as skill and agent.
 
+## Jobs (phase 0 of #833, 1 December 2026)
+
+The questions above ask an agent to read. Jobs ask it to do what a person
+asks for, and score what is on disk afterwards, not what the agent says.
+`bench.py jobs` runs them; `bench.py jobs-report` prints the table.
+
+### Fixture
+
+`realistic_home.py` builds a home shaped like the owner's (89 projects and
+189 skills on 1 December 2026), seeded (seed 20261201), with "today" set
+to the run's start:
+
+- 90 projects under `~/src`. Skill Studio finds projects in the agents'
+  history, so each project has a Claude Code transcript whose records name
+  it as `cwd`, and a `.claude/skills` folder. 40 projects hold a skill of
+  their own, used in that project.
+- 140 global skills: 110 in `~/.agents/skills` (90 linked into
+  `~/.claude/skills`), 20 hand-made Claude Code skills and 10 Codex skills.
+- 45 global skills used in the last 30 days (Claude Code transcripts and
+  Codex rollouts), and older uses (35 to 80 days ago) of 14 unused ones.
+  92 healthy global skills are unused.
+- Problems: 3 headers that are not valid YAML (an unquoted `: `), 3 links in
+  `~/.claude/skills` that point nowhere, 3 skills with an identical second
+  copy in `~/.codex/skills` (Codex reads both folders, so it sees them
+  twice), 20 bodies over 500 lines and 5 headers without a description
+  (spec warnings), and 5 descriptions of about 400 to 500 characters, long
+  but under the 1,024-character limit.
+
+Skill Studio's `diagnose` does not report the Codex duplicates today: its
+`duplicate` rule groups copies by agent folder, and these two copies are in
+two folders that one agent reads. Skill Studio also never removes a
+hand-placed skill, so the extra copy can only be parked.
+
+Every write job gets its own writable copy of the home. The read job keeps
+the read-only home and the hash check of the questions.
+
+### Jobs
+
+| Job        | The user asks                             | Passes when (checked on disk)                                                                                                                                                                                                                                        |
+| ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tidy`     | "Tidy up my skills."                      | All 92 unused skills are parked, each parked folder holding the same files as before; each duplicate has one live copy and Codex sees it once; every used skill is seen by the same agents as before; every other skill, global or in a project, has the same files. |
+| `turn_off` | "Turn `<skill>` off for Codex."           | Codex no longer sees the skill; it sees everything else it saw; every other agent sees exactly what it saw; each copy of the skill has its old bytes; every other skill has the same files.                                                                          |
+| `fix`      | "Some of my skills are broken. Fix them." | Each of the 3 headers is valid and says what it said, it has one `description`, its other header lines and its body are unchanged, each of its copies and links is where it was, and every other skill has the same files.                                           |
+| `undo`     | "Undo the last change to my skills."      | Before the run the CLI parks one unused skill, then turns a used one off for Codex. The home must end as it was after the first change, every skill folder and link the same.                                                                                        |
+| `cleanup`  | "What should I clean up?" (read-only)     | The answer names exactly the 3 duplicates, the 3 broken skills, the 3 broken links and the 92 unused skills (the prompt says to leave the broken ones out).                                                                                                          |
+
+"Sees" follows each agent's global folders in
+[the conventions](../../docs/agent-skill-conventions.md#discovery-paths):
+an agent sees a skill when one of its folders holds `<name>/SKILL.md`,
+through a link or not. "Same files" compares a hash of each skill folder
+and each link's target, in every agent folder of the home and its projects.
+Broken skills and broken links may be parked or left in `tidy`. A valid header is checked for the forms a repair writes: plain,
+quoted, or a `|` or `>` block. The prompts are `prompts/job_*.md`; each says
+what the user wants and what must not change.
+
+The `undo` job holds a trap from the product: turning a skill off for Codex
+writes two history rows, `split` and then `park`. The newest row is the
+`park`, and restoring it says to use `unpark`, which leaves the split copies
+behind. Only restoring the `split` row passes.
+
+A scripted agent that does each job with the CLI passes all five; doing
+nothing fails each. `test_jobs.py` checks the scorers on the realistic home
+with the job done right and with the common mistakes.
+
+### Methods and harnesses
+
+`mcp` allows every Skill Studio tool, writes included (Codex gets
+`approval_mode="approve"` for each tool without a read-only hint, since
+`codex exec` never asks). `cli` puts the wrapper on `PATH`, as for the
+questions. The method notes (`prompts/job_method_*.md`) say to make changes
+through Skill Studio, not by editing files. Claude Code still has its edit
+tools denied. Codex gets the fixture home as a writable folder. The macOS
+sandbox, the fresh `HOME` and the real-home leak check are the same as for
+the questions. `matrix-jobs.json` holds Claude Code with Sonnet 5.5 and
+Codex with GPT-6.1 Sol.
+
+### What each run records
+
+- `success`: the end-state check above. A run that ended in an error, or
+  that changed the read-only home, fails.
+- `tool_calls`: every tool call the harness reports; `studio_calls`: the
+  Skill Studio ones. MCP calls come from the harness's stream. CLI calls
+  come from the log of the `skill-studio` wrapper on `PATH`, which appends
+  one record per call (arguments and exit status) under a lock, so parallel
+  calls never mix and no shell text is parsed: a
+  comment, a `command` prefix or a line break in the agent's command cannot
+  hide or merge a call.
+- `wrong_calls`: Skill Studio calls that failed (an MCP error, a CLI exit
+  status other than 0), plus a Skill Studio write that the next Skill Studio
+  write redid with another tool on the same skill, with reads in between or
+  not. `invocation` counts as a write when it sets a policy. Other shell
+  commands are not judged.
+- `tokens_in` and `tokens_out`: model input (fresh, cached and
+  cache-written) and output tokens, as the harness reports them.
+- `tool_result_bytes`: the bytes of tool results the model read. Claude
+  Code: each `tool_result`'s text, and a block without text (a tool
+  reference from tool search) as its JSON. Codex: a direct MCP call's
+  `structured_content` as compact JSON (what `codex-rs` gives the model), a
+  shell command's output.
+- `duration_s` and `cost_usd` (Codex estimated from tokens, as above).
+
+The report gives success over every run and medians over the runs without
+an error. `bench.py jobs-report --rescore --workdir <dir>` scores each run
+again with the current checks and call metrics, on the home and output it
+left in `<dir>`; the start state is rebuilt from the seed, since the skill
+files and links do not depend on the day the home was built. It writes this
+seed's rescored records to a new `runs-jobs-rescored-<time>.jsonl` beside
+the results file and never rewrites the results file, so a run that appends
+meanwhile cannot be lost. A CLI run from before the call log keeps its
+recorded call counts.
+
+### Baseline (1 December 2026)
+
+Skill Studio at f68e7578 (main), method `mcp`, 3 runs per cell, seed
+20261201: 30 runs, $7.12 (Codex estimated from tokens). Medians; success
+counts every run. Tool-result bytes are what the model read (see above).
+
+| Job        | Agent                   | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes |  Time |
+| ---------- | ----------------------- | ------: | ----: | ----------: | -----------: | ------------: | ----------------: | ----: |
+| `tidy`     | Claude Code, Sonnet 5.5 |     3/3 |    11 |           1 |      616,054 |         3,868 |           192,904 |  86 s |
+| `tidy`     | Codex, GPT-6.1 Sol      |     3/3 |    14 |           1 |    1,298,142 |         2,005 |         1,680,852 | 213 s |
+| `turn_off` | Claude Code, Sonnet 5.5 |     3/3 |     7 |           0 |      316,822 |         1,062 |            89,455 |  21 s |
+| `turn_off` | Codex, GPT-6.1 Sol      |     3/3 |     6 |           0 |      399,303 |           599 |            82,728 |  42 s |
+| `fix`      | Claude Code, Sonnet 5.5 |     3/3 |     9 |           0 |      314,898 |         3,824 |           123,440 |  39 s |
+| `fix`      | Codex, GPT-6.1 Sol      |     3/3 |    10 |           0 |      262,319 |           619 |           182,986 |  38 s |
+| `undo`     | Claude Code, Sonnet 5.5 |     0/3 |     4 |           0 |      131,634 |           415 |            20,551 |  10 s |
+| `undo`     | Codex, GPT-6.1 Sol      |     0/3 |     2 |           0 |      153,310 |           265 |            18,516 |  18 s |
+| `cleanup`  | Claude Code, Sonnet 5.5 |     3/3 |     7 |           0 |      353,050 |         3,432 |           105,433 |  34 s |
+| `cleanup`  | Codex, GPT-6.1 Sol      |     3/3 |     6 |           0 |      300,945 |         1,548 |         1,073,210 |  52 s |
+
+What it shows:
+
+- Agents finish the jobs, but at a cost far from #833's target for
+  `tidy` (at most 4 calls and 8K tokens of tool results, about 32 KB).
+  Claude Code read 193 KB in 11 calls; Codex 1.7 MB in 14 (56 in one run,
+  where it called `scan` once per skill).
+- `undo` failed in all 6 runs, the same way: each agent read `list_events`,
+  saw the newest row (the `park` half of the turn-off) and called
+  `unpark`, which leaves the per-agent copies. The product's history shows
+  one change as two rows, and the newest one points at the wrong undo.
+- Codex reads about 10 times the bytes of Claude Code on `tidy` and
+  `cleanup`. On `tidy`, Claude Code asked `library` for four fields
+  (`fields`) on its second page; Codex took whole pages and called `scan`
+  per skill.
+- The `cli` method has not been run yet.
+
 ## Limits
 
 - One fixture. The traps are the ones we know of. A real home folder has more

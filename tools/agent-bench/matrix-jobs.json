@@ -1,0 +1,19 @@
+{
+  "runs": 3,
+  "methods": ["mcp", "cli"],
+  "jobs": ["tidy", "turn_off", "fix", "undo", "cleanup"],
+  "cells": [
+    {
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "label": "Sonnet 5.5",
+      "price_id": "anthropic/claude-sonnet-5.5"
+    },
+    {
+      "harness": "codex",
+      "model": "gpt-6.1-sol",
+      "label": "GPT-6.1 Sol",
+      "price_id": "openai/gpt-6.1-sol"
+    }
+  ]
+}

@@ -90,12 +90,34 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
     assert_eq!(backups(), saved);
     assert_eq!(repeated["status"], "ok", "{repeated}");
     assert_eq!(repeated["data"]["event_ids"], json!([]));
-    for id in result["data"]["event_ids"].as_array().unwrap() {
+    assert_eq!(result["event_ids"], result["data"]["event_ids"]);
+    assert_eq!(result["event_ids"].as_array().unwrap().len(), 2);
+    let sidecar = home.path().join(".codex/skills/gamma/agents/openai.yaml");
+    let configured = std::fs::read(&sidecar).unwrap();
+    std::fs::write(&sidecar, "# later edit").unwrap();
+    let drift = headless::cli(home.path(), &["events", "--check-drift"]);
+    assert_eq!(
+        drift["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["drift"] == "drifted")
+            .count(),
+        1,
+        "{drift}"
+    );
+    std::fs::write(&sidecar, configured).unwrap();
+    for id in result["event_ids"].as_array().unwrap() {
         let undo = headless::cli(
             home.path(),
             &["restore", "--event-id", id.as_str().unwrap()],
         );
         assert_eq!(undo["status"], "ok", "{undo}");
+        let paths = undo["data"]["restored_paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2, "{undo}");
+        assert!(paths
+            .iter()
+            .any(|p| p.as_str().unwrap().ends_with("agents/openai.yaml")));
     }
     for root in [".claude/skills", ".codex/skills"] {
         let dir = home.path().join(root).join("gamma");
@@ -123,6 +145,15 @@ fn undo_of_a_sidecar_only_change_keeps_a_later_edit_to_the_skill() {
     std::fs::write(&md, &edited).unwrap();
     let sibling = dir.join("agents/notes.txt");
     std::fs::write(&sibling, "notes from the editor").unwrap();
+    let settings = dir.join("agents");
+    let moved = dir.join("previous-agent-settings");
+    std::fs::rename(&settings, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &settings).unwrap();
+    let refused = headless::cli(home.path(), &["restore", "--event-id", event]);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert!(moved.join("openai.yaml").is_file());
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::rename(&moved, &settings).unwrap();
     let undo = headless::cli(home.path(), &["restore", "--event-id", event]);
     assert_eq!(undo["status"], "ok", "{undo}");
     assert_eq!(std::fs::read_to_string(md).unwrap(), edited);
@@ -145,6 +176,8 @@ fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
     );
     let mcp = &rpc["result"]["structuredContent"];
     assert_eq!(mcp["status"], cli["status"], "{rpc}");
+    assert_eq!(mcp["event_ids"], mcp["data"]["event_ids"]);
+    assert_eq!(mcp["event_ids"].as_array().unwrap().len(), 2);
     assert_eq!(mcp["data"]["skills"][0]["mismatch"], false, "{rpc}");
     for root in [".claude/skills", ".codex/skills"] {
         for file in ["SKILL.md", "agents/openai.yaml"] {
@@ -155,6 +188,35 @@ fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
             );
         }
     }
+}
+
+#[test]
+fn targeted_invocation_keeps_the_undo_id_if_another_agents_settings_cannot_be_read() {
+    let home = fixture();
+    let broken = home.path().join(".codex/skills/gamma/agents/openai.yaml");
+    std::fs::write(&broken, "policy: [").unwrap();
+    let scan = headless::cli(home.path(), &["scan"]);
+    let claude = scan["data"]["skills"][0]["deployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["harness"] == "claude-code")
+        .unwrap();
+    let rpc = headless::mcp(
+        home.path(),
+        "invocation",
+        &json!({"skill":"gamma","policy":"user-only","deployment_id":claude["id"]}),
+    );
+    let error = &rpc["result"]["structuredContent"];
+    assert_eq!(error["errors"][0]["code"], "invalid_request");
+    let ids = error["event_ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 1);
+    let path = home.path().join(".claude/skills/gamma/SKILL.md");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), MD);
+    let restored = headless::mcp(home.path(), "restore_event", &json!({"event_id":ids[0]}));
+    assert_eq!(restored["result"]["structuredContent"]["status"], "ok");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MD);
+    assert_eq!(std::fs::read_to_string(broken).unwrap(), "policy: [");
 }
 
 #[test]

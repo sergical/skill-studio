@@ -164,7 +164,7 @@ pub fn recovery_drop(
             .find(|plan| plan.id == req.plan_id)
             .ok_or_else(|| {
                 CoreError::new(
-                    ErrorCode::InvalidRequest,
+                    ErrorCode::NotFound,
                     format!("no recovery plan has the ID {}", req.plan_id.0),
                 )
             })?;

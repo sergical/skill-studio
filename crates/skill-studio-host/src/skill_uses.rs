@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::identity::AgentId;
 use skill_studio_core::skill_uses::{
-    local_command_parent, parse_claude_code_uses_checked, LOCAL_COMMAND_MARKER,
+    history_start, local_command_parent, parse_claude_code_uses_checked, LOCAL_COMMAND_MARKER,
 };
 use skill_studio_core::skill_uses::{
     parse_codex_uses_checked, parse_cursor_uses_checked, parse_grok_uses_checked,
@@ -44,6 +44,15 @@ use crate::discovery::{cursor_workspace_folders, grok_session_cwd, MAX_GROK_SESS
 use crate::opencode_db::opencode_databases;
 
 mod opencode;
+
+/// The recording agent is known even when the skill named in the record is no longer installed.
+pub(crate) fn is_retained_usage(
+    record: &SkillInvocation,
+    start: DateTime<Utc>,
+    sources: &DiscoverySources,
+) -> bool {
+    record.at >= start && sources.is_enabled(&record.harness)
+}
 
 /// A single line examined while parsing a transcript is capped at this many
 /// bytes; a line that overruns the cap is drained and skipped (not parsed,
@@ -1866,6 +1875,24 @@ impl SkillInvocationIndex {
         skill_stats(self.all_uses(), filter, now)
     }
 
+    /// Count installed skills' activity and identify the agents whose retained history
+    /// was readable, including records for skills that have since been removed.
+    pub fn stats_with_history_at(
+        &self,
+        now: DateTime<Utc>,
+        filter: &SkillUseFilter,
+    ) -> (Vec<SkillInvocationStats>, BTreeSet<String>) {
+        let start = history_start(now);
+        let mut agents = BTreeSet::new();
+        let records = self.all_uses().inspect(|record| {
+            if is_retained_usage(record, start, filter.sources) {
+                agents.insert(record.harness.as_str());
+            }
+        });
+        let stats = skill_stats(records, filter, now);
+        (stats, agents.into_iter().map(str::to_owned).collect())
+    }
+
     /// Per-day use counts over the last 30 days, relative to `now`, over uses
     /// `filter` counts.
     pub fn heatmap_at(&self, now: DateTime<Utc>, filter: &SkillUseFilter) -> InvocationHeatmap {
@@ -2143,7 +2170,7 @@ mod tests {
         home: &Path,
         skills: &StdBTreeSet<String>,
         now: DateTime<Utc>,
-    ) -> crate::usage_report::UsageReport {
+    ) -> crate::usage_report::UsageHistory {
         let inventory = skill_studio_core::dto::Inventory {
             lock_only: Vec::new(),
             skills: Vec::new(),
@@ -2153,7 +2180,7 @@ mod tests {
             unread_roots: Vec::new(),
             timings: Vec::new(),
         };
-        crate::usage_report::SkillUsage::default().report_named(
+        crate::usage_report::SkillUsage::default().history(
             home,
             &inventory,
             30,

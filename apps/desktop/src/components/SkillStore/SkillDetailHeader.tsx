@@ -19,6 +19,7 @@ import { TooltipControl } from "../ui/TooltipControl";
 
 interface SkillDetailHeaderProps {
   skill: SkillWithStatus;
+  catalogDomain: string | null;
   resolvedTopSource: string | null;
   onClose: () => void;
 }
@@ -57,7 +58,12 @@ function safeHostname(url: string): string | null {
   }
 }
 
-export function SkillDetailHeader({ skill, resolvedTopSource, onClose }: SkillDetailHeaderProps) {
+export function SkillDetailHeader({
+  skill,
+  catalogDomain,
+  resolvedTopSource,
+  onClose,
+}: SkillDetailHeaderProps) {
   const specProblems = (skill.installed_info?.spec_violations ?? []).filter(
     (v) => specViolationSeverity(v) !== "note",
   );
@@ -144,11 +150,11 @@ export function SkillDetailHeader({ skill, resolvedTopSource, onClose }: SkillDe
       <div className="mb-3 flex flex-wrap items-center gap-2.5 border-b border-border px-5 py-3">
         {/* Source display - handle both GitHub (owner/repo) and well-known (URL) sources */}
         {(() => {
-          // For installed well-known skills, show the domain from source_url
+          const catalogUrl = catalogDomain && `https://${catalogDomain}`;
           const wellKnownUrl =
             skill.installed_info?.source_url && skill.installed_info.source_type === "well-known"
               ? skill.installed_info.source_url
-              : null;
+              : catalogUrl;
           const wellKnownHostname = wellKnownUrl ? safeHostname(wellKnownUrl) : null;
 
           if (wellKnownUrl && wellKnownHostname) {

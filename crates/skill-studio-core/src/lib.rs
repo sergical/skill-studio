@@ -29,6 +29,7 @@
 // out.
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod answers;
 pub mod backup_retention;
 pub mod discovery_sources;
@@ -67,6 +68,7 @@ pub mod ops_invocation;
 mod ops_park_dotagents;
 pub mod ops_recovery;
 mod ops_remove;
+pub mod ops_restore_moved;
 pub mod ops_skill_links;
 pub mod ops_split;
 mod ops_update;
@@ -78,12 +80,15 @@ pub mod pack_original;
 pub mod pack_restore;
 mod park_layout;
 mod park_move;
+pub mod plugin_release;
 pub mod ports;
+pub mod problem_report;
 pub mod registry;
 pub mod requirements;
 pub mod review;
 pub mod scan_memo;
 pub mod scope;
+pub mod skill_health;
 pub mod skill_links;
 pub mod skill_sessions;
 pub mod skill_update_check;
@@ -112,7 +117,7 @@ pub mod bench_estate;
 /// meaning changes. Adding an optional field does not change it.
 pub const SCHEMA_VERSION: u32 = 1;
 
-pub use error::{CoreError, ErrorCode, ErrorEntry};
+pub use error::{CoreError, ErrorCode, ErrorEntry, FixCall};
 pub use ops::{OpStatus, Outcome, ResultEnvelope};
 pub use ops_update::{SplitCopiesOutcome, SplitCopiesUpdate};
 pub use ports::{OpContext, Ports, Runtime};

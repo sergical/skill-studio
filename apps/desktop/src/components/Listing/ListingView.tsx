@@ -12,7 +12,7 @@ import type {
   ListingReport,
   ListingRequest,
   ListingState,
-  SkillInvocationStats,
+  SkillHistory,
   SkillSnapshot,
 } from "@skill-studio/lib";
 import { useClientRows } from "../../hooks/useClientRows";
@@ -350,18 +350,18 @@ function parkPrompt(agent: string, names: string[]) {
  * budget estimate on a known model window, nothing can be called cut. */
 export function DontFit({
   row,
-  invocations,
+  history,
   open,
   canOpen,
 }: {
   row: HarnessListing;
-  invocations: SkillInvocationStats[];
+  history: SkillHistory;
   open: (entry: ListingEntry) => void;
   canOpen: (entry: ListingEntry) => boolean;
 }) {
   const [all, setAll] = useState(false);
   // This agent's own uses: another agent's uses say nothing about what this one needs.
-  const uses = agentUses30Days(invocations, row.harness);
+  const uses = agentUses30Days(history, row.harness);
   const out = row.entries.filter((e) => e.state === "name_only" || e.state === "omitted");
   if (uses) out.sort((a, b) => (uses.get(a.name) ?? 0) - (uses.get(b.name) ?? 0));
   if (!out.length || !hasBudgetEstimate(row)) return null;
@@ -762,7 +762,7 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
           {preview && row.budget !== null && (
             <DontFit
               row={row}
-              invocations={snapshot?.invocations ?? []}
+              history={snapshot ?? { invocations: [] }}
               open={(entry) => {
                 const owner = entry.path && byPath.get(entry.path);
                 if (owner && entry.path)

@@ -36,6 +36,7 @@ pub(crate) fn fork_test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+pub mod agent_reads;
 mod builder;
 mod clock;
 mod data_folder_version;
@@ -86,9 +87,7 @@ pub use fork_remote::{fork, with_fork_remote};
 pub use fs::{
     copy_confined_entry, open_confined_child, open_confined_dir, write_confined_file, RealFs,
 };
-pub use gh_currency::{
-    parse_tree_response, GhCommitLookup, GhPluginManifestLookup, GhSourceTreeLookup,
-};
+pub use gh_currency::{parse_tree_response, GhCommitLookup, GhSourceTreeLookup};
 pub use gh_unavailable::NoGhLookup;
 pub use harness_detect::{child_path, resolve_program, spawn_retrying_busy, RealProcessSpawner};
 pub use history::{

@@ -72,6 +72,15 @@ class Run:
     wrapper_dir: Path
     # Runs inside `sandboxed`, where an agent's own macOS sandbox cannot start.
     sandboxed: bool = False
+    # Jobs: every Skill Studio tool, writes included, and a home the agent may change.
+    jobs: bool = False
+
+
+def allowed_tools(run: "Run") -> tuple[list[str], list[str]]:
+    """(allowed, denied) Skill Studio MCP tools: the read tools for the
+    questions, every tool for the jobs."""
+    read_tools, write_tools = mcp_tools(run.skill_studio)
+    return (read_tools + write_tools, []) if run.jobs else (read_tools, write_tools)
 
 
 def which(name: str, *fallbacks: str) -> str:
@@ -94,25 +103,43 @@ def skill_studio_env(run: Run) -> dict[str, str]:
     }
 
 
+CALL_LOG = "calls.log"
+
+
 def write_cli_wrapper(run: Run) -> None:
-    """A `skill-studio` on PATH that always reads the fixture home."""
+    """A `skill-studio` on PATH that always reads the fixture home, and logs
+    each call it runs to `calls.log` beside it: the exit status, then each
+    argument, separated by 0x1f, one call per 0x1e. The job scorer counts
+    Skill Studio CLI calls from this log, not by parsing shell commands."""
     run.wrapper_dir.mkdir(parents=True, exist_ok=True)
     env = " ".join(f'{k}="{v}"' for k, v in skill_studio_env(run).items())
     script = f"""#!/bin/sh
 export {env}
 unset OPENCODE_DB OPENCODE_CONFIG_DIR CLAUDE_CONFIG_DIR
 BIN="{run.skill_studio}"
-for arg in "$@"; do case "$arg" in --home|--home=*) exec "$BIN" "$@" ;; esac; done
+LOG="{run.wrapper_dir / CALL_LOG}"
+run() {{
+  "$BIN" "$@"; status=$?
+  perl -MFcntl=:flock -e '
+    flock(STDOUT, LOCK_EX) or die "lock call log: $!";
+    print join(chr(31), @ARGV), chr(30) or die "write call log: $!";
+    close(STDOUT) or die "flush call log: $!";
+  ' -- "$status" "$@" >> "$LOG" || exit 1
+  exit "$status"
+}}
+for arg in "$@"; do case "$arg" in --home|--home=*) run "$@" ;; esac; done
 case "$1" in
-  ""|-*|help|mcp) exec "$BIN" "$@" ;;
-  review) sub="$1"; shift; case "$1" in ""|-*) exec "$BIN" "$sub" "$@" ;; esac
-          act="$1"; shift; exec "$BIN" "$sub" "$act" --home "{run.home}" "$@" ;;
-  *) sub="$1"; shift; exec "$BIN" "$sub" --home "{run.home}" "$@" ;;
+  ""|-*|help|mcp) run "$@" ;;
+  review) sub="$1"; shift; case "$1" in ""|-*) run "$sub" "$@" ;; esac
+          act="$1"; shift; run "$sub" "$act" --home "{run.home}" "$@" ;;
+  *) sub="$1"; shift; run "$sub" --home "{run.home}" "$@" ;;
 esac
 """
     path = run.wrapper_dir / "skill-studio"
     path.write_text(script)
     path.chmod(0o755)
+    # Rescoring distinguishes zero calls from a run recorded before call logging.
+    (run.wrapper_dir / CALL_LOG).touch()
 
 
 def base_env(run: Run) -> dict[str, str]:
@@ -177,7 +204,7 @@ def claude_command(run: Run):
     config_path = run.runtime / "mcp.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(config))
-    read_tools, write_tools = mcp_tools(run.skill_studio)
+    read_tools, write_tools = allowed_tools(run)
     allowed = SHELL_TOOLS_CLAUDE + ([f"mcp__skill-studio__{t}" for t in read_tools] if run.method == "mcp" else [])
     denied = DENIED_CLAUDE + [f"mcp__skill-studio__{t}" for t in write_tools]
     argv = [
@@ -241,7 +268,7 @@ def codex_command(run: Run):
     argv = [
         which("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
         "--skip-git-repo-check", "--sandbox", "danger-full-access" if run.sandboxed else "workspace-write", "-C", str(run.cwd),
-        "--add-dir", str(run.home / ".skill-studio"),
+        "--add-dir", str(run.home if run.jobs else run.home / ".skill-studio"),
         "--disable", "plugins", "--disable", "apps", "-m", run.model,
     ]
     if run.method == "mcp":
@@ -250,10 +277,12 @@ def codex_command(run: Run):
             "-c", f"mcp_servers.skill-studio.command={json.dumps(server['command'])}",
             "-c", 'mcp_servers.skill-studio.args=["mcp"]',
             "-c", "mcp_servers.skill-studio.env={" + ",".join(f"{k}={json.dumps(v)}" for k, v in server["env"].items()) + "}",
-            "-c", f"mcp_servers.skill-studio.enabled_tools={json.dumps(mcp_tools(run.skill_studio)[0])}",
-            # `invocation` has no read-only hint, and `codex exec` never asks, so it would always fail.
-            "-c", 'mcp_servers.skill-studio.tools.invocation.approval_mode="approve"',
+            "-c", f"mcp_servers.skill-studio.enabled_tools={json.dumps(allowed_tools(run)[0])}",
         ]
+        # `codex exec` never asks, so a tool without a read-only hint would always fail:
+        # `invocation` for the questions, every write tool for the jobs.
+        for tool in [t for t in allowed_tools(run)[0] if t not in mcp_tools(run.skill_studio)[0]] + ["invocation"]:
+            argv += ["-c", f'mcp_servers.skill-studio.tools.{tool}.approval_mode="approve"']
     argv.append(run.prompt)
     env = base_env(run)
     env.update(HOME=str(run.runtime), CODEX_HOME=str(codex_home))

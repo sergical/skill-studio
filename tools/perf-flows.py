@@ -5,13 +5,20 @@ with the real `npx skills` and a local pack in a temporary home.
     cargo build --workspace --all-features --bins
     python3 tools/perf-flows.py --cli target/debug/skill-studio --label "$(git rev-parse --short HEAD)" --check
 
-For each step it records `npx` calls, journal events written and answer bytes
-(the `deterministic` metrics, the same on every run) and wall time (median
-and p95, the `timings`). `--check` exits 1 when a deterministic metric is
+The home has the shape of a real one (`tools/agent-bench/realistic_home.py`:
+90 projects, 180 skills, duplicates, broken headers and links, 30 days of
+uses), plus 2 skills with broken YAML for Fix and 8 from one local pack.
+
+For each step it records `npx` calls, journal events written, answer bytes
+and, for MCP, model bytes (the `deterministic` metrics, the same on every
+run) and wall time (median and p95, the `timings`). Each MCP run also
+records what connecting costs: `tools/list` bytes, the tool count and the
+server instructions' bytes. `--check` exits 1 when a deterministic metric is
 higher than `docs/perf/flows-baseline.json`. `--compare <earlier JSON>`
 prints the timing change and never fails. See docs/perf/README.md.
 """
 import argparse
+import datetime
 import importlib.util
 import json
 import math
@@ -34,41 +41,38 @@ BASELINE = REPO / "docs/perf/flows-baseline.json"
 _spec = importlib.util.spec_from_file_location("perf_writes", REPO / "tools/perf-writes.py")
 pw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pw)
+_spec = importlib.util.spec_from_file_location("realistic_home", REPO / "tools/agent-bench/realistic_home.py")
+realistic_home = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(realistic_home)
 
-# perf:baseline's middle fixture: between a new user's 20 and the owner's 529
-# skills, and large enough that the scan each command runs shows in its time.
-FILLER_SKILLS = 378
-FILLER_ROOTS = [(".agents/skills", 240), (".claude/skills", 90), (".codex/skills", 48)]
+# Bump when the workload changes, including the fixture created by realistic_home.
+FIXTURE_VERSION = "realistic-home-v1"
 # The pack: the CLI steps use the first four skills, the MCP steps the last four.
 PACK_SKILLS = 8
-METRICS = ("npx_calls", "journal_events", "answer_bytes")
+FIX_SKILLS = ("broken-yaml-cli", "broken-yaml-mcp")
 # Answers name the home and the pack; these stand in for the temp path and
 # the loopback URL, so answer bytes are those of a typical home and pack.
 STAND_IN_HOME = "/Users/someone"
 STAND_IN_PACK = "http://127.0.0.1:65535/pack"
 STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
+# Read answers fill a byte budget per page with the real paths, before the
+# runner normalises them, so a shorter temporary path fits more rows on the
+# first page. Each home sits at a path of this many characters on every
+# machine (macOS and Linux temporary folders differ in length).
+HOME_PATH_CHARS = 64
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
-def make_home(home):
-    """Hand-made filler skills with fixed names and bodies, so scan cost and
-    answer bytes are the same on every run."""
-    index = 0
-    for root, count in FILLER_ROOTS:
-        for _ in range(count):
-            name = f"filler-skill-{index:03d}"
-            folder = home / root / name
-            folder.mkdir(parents=True)
-            words = " ".join(["Covers one part of the everyday work."] * (1 + index % 4))
-            (folder / "SKILL.md").write_text(
-                f"---\nname: {name}\ndescription: Use for filler task {index}. {words}\n---\n\n"
-                f"# {name}\n\n1. Read the request.\n2. Do the work.\n3. Report back.\n")
-            index += 1
-    for name in ("broken-yaml-cli", "broken-yaml-mcp"):
+def make_home(home, now):
+    """The realistic home (seeded, so scan cost and answer bytes are the same
+    on every run) and the two headers Fix repairs. Returns its skill count."""
+    truth = realistic_home.build(home, now)
+    for name in FIX_SKILLS:
         folder = home / ".agents/skills" / name
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(
             f"---\nname: {name}\ndescription: Use when: the user asks: for things\n---\n\nBody.\n")
+    return truth["skills"] + len(FIX_SKILLS)
 
 
 class Normaliser:
@@ -92,6 +96,15 @@ class Normaliser:
             sys.exit(f"an answer still names the temporary folder {self.run_folder}, so its "
                      f"size would depend on the temp path; normalise that form too:\n{text[:800]}")
         return TIMESTAMP.sub(STAND_IN_TIME, text)
+
+
+def model_view(result):
+    """What Claude Code, VS Code and Codex direct calls give the model:
+    `structuredContent` as compact JSON, or the text block on an error (as
+    Claude Code does) or when there is no structured copy."""
+    if result.get("isError") or result.get("structuredContent") is None:
+        return "".join(c.get("text", "") for c in result.get("content", []))
+    return json.dumps(result["structuredContent"], separators=(",", ":"), ensure_ascii=False)
 
 
 def journal_rows(home):
@@ -130,8 +143,8 @@ class Mcp:
         threading.Thread(target=self._read, daemon=True).start()
         # Three-digit ids, so the id adds the same bytes to every answer.
         self.next_id = 100
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                    "clientInfo": {"name": "perf-flows", "version": "1"}})
+        self.init, _ = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                   "clientInfo": {"name": "perf-flows", "version": "1"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def _read(self):
@@ -171,11 +184,11 @@ class Run:
     """One temporary home: filler skills, the pack added and tracked, and an
     `npx` wrapper that logs each call."""
 
-    def __init__(self, cli, root, index, names, source, env, log):
+    def __init__(self, cli, root, index, names, source, env, log, now):
         self.binary, self.env, self.log, self.names = cli, env, log, names
-        self.home = root / f"home-{index}"
+        self.home = root / f"home-{index:02d}"
         self.home.mkdir()
-        make_home(self.home)
+        self.skills = make_home(self.home, now) + len(names)
         pw.warm_cache(self.home, root / "warm-template", env)
         self.cli_json(["pack", "add", source, *[f for n in names for f in ("--skill", n)]])
         pw.write_lock_rows(self.home, names, source, pw.skills_folder_hashes(self.home, names))
@@ -191,7 +204,7 @@ class Run:
             sys.exit(f"{' '.join(args)} printed no JSON:\n{done.stdout!r}\n{done.stderr!r}")
         if envelope.get("status") != "ok":
             sys.exit(f"{' '.join(args)} ended with status {envelope.get('status')}: "
-                     f"{json.dumps(envelope)[:800]}")
+                     f"{json.dumps(envelope.get('errors'))[:800]} {json.dumps(envelope.get('data'))[:800]}")
         return envelope, done.stdout
 
     def deployment(self, skill):
@@ -203,21 +216,40 @@ class Run:
             sys.exit(f"{skill} has no copy in the shared folder")
         return ids[0]
 
+    def size(self, text):
+        return len(self.normalise(text).encode())
+
     def measure(self, step, call):
-        """Times `call`, which returns (envelope, answer bytes as sent), and
-        records its npx calls, journal rows and normalised answer size."""
+        """Times `call`, which returns (envelope, answer bytes as sent, and
+        for MCP the text the model sees), and records its npx calls, journal
+        rows and normalised answer sizes."""
         self.log.write_text("")
         before = journal_rows(self.home)
         start = time.perf_counter()
-        envelope, raw = call()
+        envelope, raw, *model = call()
         elapsed = (time.perf_counter() - start) * 1000
         self.samples[step] = {
             "ms": round(elapsed, 1),
             "npx_calls": len([l for l in self.log.read_text().splitlines() if l.strip()]),
             "journal_events": journal_rows(self.home) - before,
-            "answer_bytes": len(self.normalise(raw.decode()).encode()),
+            "answer_bytes": self.size(raw.decode()),
+            **({"model_bytes": self.size(model[0])} if model else {}),
         }
         return envelope
+
+    def connect(self, server):
+        """What an agent pays before its first call: the tool definitions
+        (the `tools` list as compact JSON) and the server instructions."""
+        start = time.perf_counter()
+        result, _ = server.request("tools/list", {})
+        elapsed = (time.perf_counter() - start) * 1000
+        tools = json.dumps(result["tools"], separators=(",", ":"), ensure_ascii=False)
+        self.samples["mcp.connect"] = {
+            "ms": round(elapsed, 1),
+            "tools": len(result["tools"]),
+            "tools_list_bytes": self.size(tools),
+            "instructions_bytes": len((server.init.get("instructions") or "").encode()),
+        }
 
     def cli(self, step, args):
         return self.measure(f"cli.{step}", lambda: self.cli_json(args))
@@ -230,11 +262,15 @@ class Run:
             envelope = result.get("structuredContent")
             if envelope is None:
                 envelope = json.loads("".join(c.get("text", "") for c in result["content"]))
-            return envelope, raw
+            return envelope, raw, model_view(result)
         return self.measure(f"mcp.{step}", call)
 
     def cli_steps(self):
         a, b, c, d = self.names[:4]
+        # The reads an agent starts a tidy-up with (issue #833).
+        self.cli("library", ["library"])
+        self.cli("diagnose", ["diagnose"])
+        self.cli("diagnose_counts", ["diagnose", "--limit", "0", "--count-by", "kind"])
         out = self.cli("remove", ["remove", a])
         self.cli("remove_restore", ["restore", "--event-id", event_ids(out)[0]])
         self.cli("turn_off_check", ["turn-off", b, "--agent", "codex", "--check"])
@@ -250,6 +286,10 @@ class Run:
 
     def mcp_steps(self, server):
         a, b, c, d = self.names[4:8]
+        self.connect(server)
+        self.mcp(server, "library", "library", {})
+        self.mcp(server, "diagnose", "diagnose", {})
+        self.mcp(server, "diagnose_counts", "diagnose", {"limit": 0, "count_by": "kind"})
         out = self.mcp(server, "remove", "remove", {"deployment_id": self.deployment(a)})
         self.mcp(server, "remove_restore", "restore_event", {"event_id": event_ids(out)[0]})
         dep = self.deployment(b)
@@ -272,11 +312,12 @@ def p95(samples):
 
 
 def summarise(runs):
-    """Splits per-run samples into deterministic metrics (the highest value
-    seen, and every value when runs disagree) and timings."""
+    """Splits per-run samples into deterministic metrics (every count and
+    size a step records: the highest value seen, and every value when runs
+    disagree) and timings."""
     deterministic, varies, timings = {}, {}, {}
     for step in runs[0]:
-        for metric in METRICS:
+        for metric in (m for m in runs[0][step] if m != "ms"):
             values = sorted({run[step][metric] for run in runs})
             deterministic[f"{step}.{metric}"] = values[-1]
             if len(values) > 1:
@@ -294,21 +335,32 @@ def regressions(baseline, current):
 
 
 def markdown(result):
-    lines = [f"{result['label']}: {result['home_skills']} skills in the home "
-             f"({FILLER_SKILLS} filler, 2 with broken YAML, {PACK_SKILLS} from one local pack), "
-             f"{result['runs']} runs, {result['skills_cli']}, {result['machine']}.", "",
-             "| Step | `npx` calls | Journal events | Answer bytes | Tokens (estimate) | Median | p95 |",
-             "| --- | --: | --: | --: | --: | --: | --: |"]
+    lines = [f"{result['label']}: {result['home_skills']} skills and {realistic_home.PROJECTS} "
+             f"projects in the home (the realistic home, 2 with broken YAML for Fix, {PACK_SKILLS} "
+             f"from one local pack), {result['runs']} runs, {result['skills_cli']}, {result['machine']}.", ""]
     det = result["deterministic"]
+    if "mcp.connect.tools" in det:
+        defs, notes = det["mcp.connect.tools_list_bytes"], det["mcp.connect.instructions_bytes"]
+        lines += [f"MCP connect: {det['mcp.connect.tools']} tools, `tools/list` {defs:,} bytes "
+                  f"(~{defs // 4:,} tokens), instructions {notes:,} bytes (~{notes // 4:,} tokens).", ""]
+    lines += ["| Step | `npx` calls | Journal events | Model bytes | Model tokens (estimate) | "
+              "Whole answer bytes | Median | p95 |",
+              "| --- | --: | --: | --: | --: | --: | --: | --: |"]
     for step, timing in result["timings"].items():
+        if step == "mcp.connect":
+            continue
         size = det[f"{step}.answer_bytes"]
+        # The model reads the CLI's stdout whole.
+        seen = det.get(f"{step}.model_bytes", size)
         lines.append(f"| {step} | {det[f'{step}.npx_calls']} | {det[f'{step}.journal_events']} | "
-                     f"{size:,} | ~{size // 4:,} | {timing['median_ms']:,.0f} ms | "
+                     f"{seen:,} | ~{seen // 4:,} | {size:,} | {timing['median_ms']:,.0f} ms | "
                      f"{timing['p95_ms']:,.0f} ms |")
-    lines += ["", "Tokens are an estimate: answer bytes / 4. Answer bytes count the CLI's raw "
-              "`--json` stdout and the whole MCP `tools/call` response line the server writes, "
-              "with the temporary home path, pack URL and times replaced by a fixed home "
-              f"(`{STAND_IN_HOME}`), URL and time."]
+    lines += ["", "Model bytes are what the model reads: for MCP the `structuredContent` as compact "
+              "JSON (Claude Code, VS Code, Codex direct calls; the text block on an error), for the "
+              "CLI its raw `--json` stdout. Whole answer bytes are the whole MCP `tools/call` "
+              "response line, the most a model can read (Codex code mode, ChatGPT Apps read both "
+              "copies). Tokens are an estimate: bytes / 4. Sizes are counted with the temporary "
+              f"home path, pack URL and times replaced by a fixed home (`{STAND_IN_HOME}`), URL and time."]
     if result["varies"]:
         lines += ["", "Differed between runs (the table shows the highest): " +
                   ", ".join(f"{m} {v}" for m, v in result["varies"].items())]
@@ -316,6 +368,8 @@ def markdown(result):
 
 
 def compare_timings(earlier, result):
+    if not result.get("fixture_version") or result["fixture_version"] != earlier.get("fixture_version"):
+        return "CLI/MCP timings skipped: the fixture versions differ or are missing."
     lines = ["", f"Timings against {earlier.get('label')} (reported, never a failure):", "",
              "| Step | Median before → now | Change | p95 before → now | Change |",
              "| --- | --: | --: | --: | --: |"]
@@ -335,8 +389,15 @@ def compare_timings(earlier, result):
 
 
 def measure(cli, runs):
-    with tempfile.TemporaryDirectory(prefix="skill-studio-flows-") as tmp:
-        root = Path(tmp)
+    # Under /tmp, not $TMPDIR: macOS's is 50 characters long, and a long home
+    # path breaks `npx` (Unix socket paths are limited to about 100 bytes).
+    with tempfile.TemporaryDirectory(prefix="skill-studio-flows-", dir="/tmp") as tmp:
+        real = Path(tmp).resolve()
+        padding = HOME_PATH_CHARS - len(f"{real}/") - len("/home-00")
+        if padding < 1:
+            sys.exit(f"the temporary folder {real} is too long for a {HOME_PATH_CHARS}-character home path")
+        root = real / ("p" * padding)
+        root.mkdir()
         names = pw.make_pack(root, PACK_SKILLS)
         server, base = pw.serve_git(root / "srv")
         source = f"{base}/pack.git"
@@ -344,10 +405,10 @@ def measure(cli, runs):
         pw.npx_wrapper(root / "bin", log)
         env = pw.clean_env(root / "unused-home")
         env.update(PATH=f"{root / 'bin'}{os.pathsep}{env['PATH']}", SKILL_STUDIO_TELEMETRY="0")
-        samples = []
+        samples, now = [], datetime.datetime.now(datetime.timezone.utc)
         try:
             for index in range(runs):
-                run = Run(cli, root, index, names, source, env, log)
+                run = Run(cli, root, index, names, source, env, log, now)
                 run.cli_steps()
                 mcp = Mcp(cli, {**env, "HOME": str(run.home), "SKILL_STUDIO_HOME": str(run.home)})
                 try:
@@ -355,10 +416,11 @@ def measure(cli, runs):
                 finally:
                     mcp.close()
                 samples.append(run.samples)
+                home_skills = run.skills
                 print(f"run {index + 1}/{runs} done", file=sys.stderr, flush=True)
         finally:
             server.shutdown()
-    return samples
+    return samples, home_skills
 
 
 def main():
@@ -385,13 +447,14 @@ def main():
         result = json.loads(args.from_results.read_text())
     else:
         started = time.monotonic()
-        runs = measure(args.cli.resolve(), args.runs)
+        runs, home_skills = measure(args.cli.resolve(), args.runs)
         deterministic, varies, timings = summarise(runs)
         result = {
             "label": args.label, "runs": args.runs, "skills_cli": pw.SKILLS_CLI,
             "cli": str(args.cli),
             "machine": f"{platform.system()} {platform.release()} {platform.machine()}",
-            "home_skills": FILLER_SKILLS + 2 + PACK_SKILLS,
+            "fixture_version": FIXTURE_VERSION,
+            "home_skills": home_skills, "home_projects": realistic_home.PROJECTS,
             "duration_s": round(time.monotonic() - started, 1),
             "deterministic": deterministic, "varies": varies, "timings": timings,
             "samples": runs,
@@ -405,13 +468,19 @@ def main():
     if args.compare:
         print(compare_timings(json.loads(args.compare.read_text()), result))
     if args.update_baseline:
+        if not result.get("fixture_version"):
+            parser.error("Cannot update the baseline from results without a fixture version.")
         args.baseline.write_text(json.dumps(
             {"label": result["label"], "skills_cli": result["skills_cli"],
-             "home_skills": result["home_skills"], "metrics": result["deterministic"]},
+             "fixture_version": result["fixture_version"], "home_skills": result["home_skills"], "metrics": result["deterministic"]},
             indent=2) + "\n")
         print(f"wrote {args.baseline}")
     if args.check:
-        baseline = json.loads(args.baseline.read_text())["metrics"]
+        saved = json.loads(args.baseline.read_text())
+        if not result.get("fixture_version") or result["fixture_version"] != saved.get("fixture_version"):
+            print("Cannot check deterministic costs: the fixture versions differ or are missing. Measure a matching baseline.")
+            return 1
+        baseline = saved["metrics"]
         worse = regressions(baseline, result["deterministic"])
         missing = sorted(set(result["deterministic"]) - set(baseline))
         if missing:

@@ -13,14 +13,19 @@ published by default and its input schema:
 add  apply_frontmatter_repair  diagnose  diagnose_conflict
 doctor  extras  fix  invocation
 invocation_mismatches  library  list_events  listing
-outdated  pack_add  pack_export  pack_list
+outdated  overview  pack_add  pack_export  pack_list
 pack_remove  pack_show  pack_switch_source  pack_update
 park  preview_frontmatter_repair  recovery_drop  recovery_list
-remove  restore_event  review_clear  review_due
-review_set  scan  skill_sessions  skill_usage
-split  turn_off_check  turn_off_for_agent  unpark
+remove  report_problem  restore_event  review_clear  review_due
+review_set  scan  skill  skill_sessions  skill_usage
+skills  split  turn_off_check  turn_off_for_agent  unpark
 update  update_all
 ```
+
+Use `report_problem` with a failed call’s correlation ID to save its diagnostic
+details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
+and in the MCP response metadata. The report contains the ID, binary
+version, and any supplied operation and error code.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine` and `install_preferences`.
@@ -33,24 +38,68 @@ The text block carries the same JSON, as the MCP spec recommends for
 clients that read only `content`. Each client gives its model a different
 part of the result. Measured on 2026-11-16 with a probe server whose two
 channels held different words, and for Gemini CLI read from its source
-(`packages/core/src/tools/mcp-tool.ts`):
+(`packages/core/src/tools/mcp-tool.ts`). The two Codex 0.172 rows were added
+on 2026-12-01: direct calls from Codex's source
+(`codex-rs/protocol/src/models.rs`, `as_function_call_output_payload`), code
+mode from a probe server on 2026-12-01 whose two channels held different
+words: both words reached the model.
 
-| Client              | Success: the model sees         | Error: the model sees |
-| ------------------- | ------------------------------- | --------------------- |
-| Claude Code 2.1.326 | `structured_content` only       | text block only       |
-| Codex 0.169.0       | the whole result, both channels | the whole result      |
-| OpenCode 2.3.0      | `structured_content` only       | not measured          |
-| Gemini CLI (main)   | text block only                 | the whole result      |
+| Client                             | Success: the model sees                               | Error: the model sees |
+| ---------------------------------- | ----------------------------------------------------- | --------------------- |
+| Claude Code 2.1.326                | `structured_content` only                             | text block only       |
+| Codex 0.169.0                      | the whole result, both channels                       | the whole result      |
+| Codex 0.172, direct tool call      | `structured_content` only                             | not measured          |
+| Codex 0.172, code mode (JS `exec`) | what the script prints; the script gets both channels | not measured          |
+| OpenCode 2.3.0                     | `structured_content` only                             | not measured          |
+| Gemini CLI (main)                  | text block only                                       | the whole result      |
 
-So Codex reads each answer twice, and Gemini CLI loses the data if the text
-block does not hold the JSON. Keep both copies. To make Codex read less,
-make the envelope smaller; do not shorten the text block or branch on the
-client name.
+In code mode, Codex calls tools from a JavaScript `exec` script. The script
+gets the whole result, and when it prints the result, the model reads both
+copies. A direct call gives the model `structured_content` only. So Codex in
+code mode, like ChatGPT Apps, can read each answer twice, and Gemini CLI loses
+the data if the text block does not hold the JSON. Keep both copies. To make
+an agent read less, make the envelope smaller; do not shorten the text block
+or branch on the client name. The Cost check measures both: `model_bytes`
+(`structured_content` only) and `answer_bytes` (the whole response), see
+[docs/perf/README.md](../../docs/perf/README.md#cleanup-flows).
 
 The server gives write calls, `list_events` and `outdated` access to
-SQLite history. Core operations use the same lease rules as the CLI and
+SQLite history. The schema 2 `skill` read also opens existing history for its three latest changes. Core operations use the same lease rules as the CLI and
 desktop app. A call that cannot acquire its lease in time returns
 `scope_busy`.
+
+## Schema 2 reads: `overview`, `skills`, `skill`
+
+These three tools answer in schema 2, the lean answer the
+[agent surface spec](../../docs/spec-agent-surface.md) describes. The other
+tools keep the schema 1 envelope until later slices replace them.
+
+- `overview` (loaded up front through `_meta["anthropic/alwaysLoad"]`):
+  counts over 30 days, Broken, Warnings and Updates, and up to 10
+  candidates per job (unused, duplicate, broken) with uses, `where`,
+  dependents and blockers. The suggested `park` call includes only shown
+  skills with a single eligible target, complete scan, link and usage evidence,
+  and no strong dependents or Git changes to consider. Duplicate rows identify
+  extra copies visible to the same agent. Broken rows identify the problem
+  for inspection with `skill`. Updates count skills with
+  agent copies that missed the library's last update. The `outdated` tool
+  checks tracked sources.
+- `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
+  `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
+- `skill`: one skill by name or by a copy's `ref`.
+
+Each answer is `structuredContent` with `untrusted` first (only the paths
+that hold a value in this answer), then the result's fields; `page` only
+when a list was cut. `partial` marks incomplete reads, and `notes` explain missing or shortened content. An error is `{"error": {"code", "message",
+"fix"}}` with `isError: true`, where `fix` is a call that would work. The
+text block is the same compact JSON. `_meta` holds `skill-studio/schema`
+(2), `skill-studio/correlation_id` and `skill-studio/scope` (id, kind and
+home, never the project list). Answers stay under 4 KB of compact JSON;
+`detail: "full"` allows 32 KB and adds every field. A copy's `ref` is the
+first 8 hex characters of the SHA-256 of its full id; `where` reads
+`global`, `global/codex`, `project:app` or `project:app/codex`. Each of the
+three tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` and
+an `outputSchema`.
 
 ## Bounded answers
 

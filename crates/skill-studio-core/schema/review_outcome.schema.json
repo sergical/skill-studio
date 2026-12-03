@@ -4,6 +4,17 @@
   "description": "Saved review date after a set or clear.",
   "type": "object",
   "properties": {
+    "event_id": {
+      "description": "Activity event for this change. Omitted when the date was already set or clear.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "skill": {
       "description": "Installed skill name.",
       "type": "string",
@@ -19,5 +30,11 @@
   },
   "required": [
     "skill"
-  ]
+  ],
+  "$defs": {
+    "EventId": {
+      "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
+      "type": "string"
+    }
+  }
 }

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { hasSkillsShSource } from "../components/SkillDetail/skill-source-line";
-import { getInstallCounts } from "../lib/skill-api";
+import { getInstallCounts, reportBackgroundFailure } from "../lib/skill-api";
 
 /** The install count, or null until it loads and when it is unknown or offline. */
 export function useSkillInstalls(skill: InstalledSkill): number | null {
@@ -19,9 +19,13 @@ export function useSkillInstalls(skill: InstalledSkill): number | null {
     let cancelled = false;
     getInstallCounts([{ source, name }])
       .then(([result]) => {
-        if (!cancelled && result?.installs != null) setCount({ id, installs: result.installs });
+        if (!cancelled)
+          setCount(result?.installs != null ? { id, installs: result.installs } : null);
       })
-      .catch(() => {});
+      .catch((cause) => {
+        void reportBackgroundFailure("read_counts", cause);
+        if (!cancelled) setCount(null);
+      });
     return () => {
       cancelled = true;
     };

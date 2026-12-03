@@ -274,6 +274,7 @@ async fn a_nonexistent_fixture_maps_to_an_invalid_scope_envelope() {
     let envelope = result.structured_content.expect("error envelope payload");
     assert_eq!(envelope["status"], "error");
     assert_eq!(envelope["errors"][0]["code"], "invalid_scope");
+    assert_eq!(envelope["errors"][0]["path"], "~/");
 }
 
 /// A call with a progress token receives at least one progress
@@ -665,15 +666,30 @@ fn live_home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
+fn record_claude_skill_use(home: &Path, skill: &str) {
+    let transcripts = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"assistant","sessionId":"s1","timestamp":yesterday,"cwd":"/work",
+                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":skill}}]}})
+        ),
+    )
+    .unwrap();
+}
+
 /// Calls one tool by name and returns its envelope, the way `call_scan`
 /// does for `scan`.
 async fn call_tool(
     client: &RunningService<RoleClient, CountingClient>,
-    tool: &'static str,
+    tool: &str,
     arguments: serde_json::Value,
 ) -> serde_json::Value {
-    let params =
-        CallToolRequestParams::new(tool).with_arguments(arguments.as_object().unwrap().clone());
+    let params = CallToolRequestParams::new(tool.to_owned())
+        .with_arguments(arguments.as_object().unwrap().clone());
     let result = client.call_tool(params).await.unwrap_or_else(|e| {
         panic!("call_tool({tool}) should reach the tool, not error at the transport layer: {e}")
     });
@@ -821,6 +837,7 @@ async fn deployment_id_via_mcp(
 #[tokio::test]
 async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
     let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "manual-only");
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
     let library = call_tool(&client, "library", serde_json::json!({})).await;
@@ -1143,6 +1160,9 @@ async fn skill_usage_counts_a_transcript_use_and_lists_the_unused_skill() {
 /// The tools an agent sees by default, read-only ones first. A change to
 /// this list changes what every client loads into context.
 const READ_TOOLS: &[&str] = &[
+    "overview",
+    "skills",
+    "skill",
     "extras",
     "listing",
     "skill_links",
@@ -1181,6 +1201,7 @@ const WRITE_TOOLS: &[&str] = &[
     "unpark",
     "review_set",
     "review_clear",
+    "report_problem",
     "pack_add",
     "pack_update",
     "pack_remove",
@@ -1315,6 +1336,10 @@ async fn every_input_schema_is_self_contained_with_a_properties_object() {
             "{} schema has a $ref: {schema}",
             tool.name
         );
+        if let Some(output) = &tool.output_schema {
+            let output = serde_json::Value::Object((**output).clone());
+            assert!(!has_ref(&output), "{} output schema has a $ref", tool.name);
+        }
         assert!(
             schema["properties"].is_object(),
             "{} schema has no properties object: {schema}",
@@ -1863,7 +1888,7 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
             serde_json::json!({"skill":"missing", "date":"2000-01-01"}),
         ),
     ] {
-        let mcp = call_tool(&client, tool, input).await;
+        let mut mcp = call_tool(&client, tool, input).await;
         if tool == "review_due" {
             assert_eq!(mcp["data"]["rows"][0]["sessions"], 1);
             assert_eq!(mcp["data"]["partial"], true);
@@ -1880,6 +1905,14 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
         .output()
         .unwrap();
         let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+        // Both clients share this home. The second write repeats the first.
+        if matches!(tool, "review_set" | "review_clear") && mcp["status"] == "ok" {
+            assert!(mcp["event_id"].is_string(), "{mcp}");
+            assert_eq!(mcp["event_id"], mcp["data"]["event_id"]);
+            assert!(cli["event_id"].is_null(), "{cli}");
+            mcp["event_id"] = serde_json::Value::Null;
+            mcp["data"].as_object_mut().unwrap().remove("event_id");
+        }
         assert_eq!(normalize(mcp), normalize(cli), "{tool}");
     }
     client.cancel().await.unwrap();
@@ -2098,4 +2131,262 @@ async fn third_party_text_is_labelled_in_tool_results_and_instructions() {
     let message = error["errors"][0]["message"].as_str().unwrap();
     assert!(!message.contains("Ignore prior instructions"), "{error}");
     client.cancel().await.unwrap();
+}
+
+/// Calls one tool and returns the whole result: `structuredContent`, the
+/// text block, `isError` and `_meta`.
+async fn call_tool_result(
+    client: &RunningService<RoleClient, CountingClient>,
+    tool: &'static str,
+    arguments: serde_json::Value,
+) -> rmcp::model::CallToolResult {
+    let params =
+        CallToolRequestParams::new(tool).with_arguments(arguments.as_object().unwrap().clone());
+    client
+        .call_tool(params)
+        .await
+        .unwrap_or_else(|e| panic!("call_tool({tool}) should reach the tool: {e}"))
+}
+
+/// The answer of a schema 2 tool: checks the shape every answer shares
+/// (`untrusted` first, the text block an identical compact copy, `_meta`
+/// with schema 2 and no project list) and returns `structuredContent`.
+fn schema_2_answer(result: &rmcp::model::CallToolResult) -> serde_json::Value {
+    let structured = result.structured_content.clone().unwrap();
+    assert_eq!(
+        structured
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .map(String::as_str),
+        Some("untrusted"),
+        "{structured}"
+    );
+    let text = result.content[0].as_text().unwrap().text.clone();
+    assert_eq!(
+        text,
+        structured.to_string(),
+        "the text block is the same compact JSON"
+    );
+    let meta = serde_json::to_value(result.meta.as_ref().unwrap()).unwrap();
+    assert_eq!(meta["skill-studio/schema"], 2, "{meta}");
+    assert!(meta["skill-studio/correlation_id"].is_string(), "{meta}");
+    let scope = &meta["skill-studio/scope"];
+    assert!(
+        scope["id"].is_string() && scope["home"].is_string(),
+        "{meta}"
+    );
+    assert!(scope.get("projects").is_none(), "{meta}");
+    structured
+}
+
+/// Flow: an agent tidies up through the schema 2 reads: `overview`, then
+/// `skills` for the unused ones, then `skill` by name and by a copy's ref,
+/// then a misspelled name.
+/// Expectation: lean answers under 4 KB with the candidates and the call
+/// that acts on them, refs that read the same skill, and an error whose
+/// `fix` is a call that works.
+/// A failure means an agent pays for or misreads the first answers of
+/// every job.
+#[tokio::test]
+async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
+    let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "gamma");
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+
+    {
+        use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
+        let leases = skill_studio_host::FileLease::new(home.join(".skill-studio/leases"));
+        let _writer = leases
+            .acquire(
+                &[LeaseKey {
+                    canonical_root: home.clone(),
+                }],
+                LeaseMode::Exclusive,
+                std::time::Duration::ZERO,
+            )
+            .unwrap();
+        let blocked = call_tool_result(&client, "overview", serde_json::json!({})).await;
+        assert_eq!(blocked.is_error, Some(true));
+        let answer = schema_2_answer(&blocked);
+        assert_eq!(
+            answer["error"]["busy"]["pid"],
+            std::process::id(),
+            "{answer}"
+        );
+    }
+    let overview =
+        schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
+    assert!(overview.to_string().len() <= 4096, "{overview}");
+    assert_eq!(overview["counts"]["skills"], 2, "{overview}");
+    assert_eq!(overview["counts"]["used"], 1, "{overview}");
+    assert_eq!(overview["counts"]["unused"], 1, "{overview}");
+    assert_eq!(
+        overview["unused"]["skills"][0]["name"], "manual-only",
+        "{overview}"
+    );
+    assert_eq!(
+        overview["unused"]["call"],
+        serde_json::json!({"tool": "park", "args": {"skills": ["manual-only"]}})
+    );
+    let untrusted: Vec<String> = serde_json::from_value(overview["untrusted"].clone()).unwrap();
+    assert!(
+        untrusted.contains(&"unused.skills[].name".to_owned()),
+        "{untrusted:?}"
+    );
+    assert!(
+        !untrusted.iter().any(|p| p.starts_with("broken.")),
+        "{untrusted:?}"
+    );
+
+    let unused = schema_2_answer(
+        &call_tool_result(&client, "skills", serde_json::json!({"unused": 30})).await,
+    );
+    assert_eq!(unused["skills"][0]["name"], "manual-only", "{unused}");
+    assert_eq!(unused["count"], 1, "{unused}");
+
+    let gamma = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name": "gamma"})).await,
+    );
+    assert_eq!(gamma["uses"], 1, "{gamma}");
+    let mut places: Vec<&str> = gamma["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["where"].as_str().unwrap())
+        .collect();
+    places.sort_unstable();
+    assert_eq!(places, ["global", "global/claude-code"], "{gamma}");
+    let copy_ref = gamma["copies"][0]["ref"].as_str().unwrap();
+    assert_eq!(copy_ref.len(), 8);
+    let by_ref = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name": copy_ref})).await,
+    );
+    assert_eq!(by_ref["name"], "gamma");
+
+    let misspelled = call_tool_result(&client, "skill", serde_json::json!({"name": "gamm"})).await;
+    assert_eq!(misspelled.is_error, Some(true));
+    let error = schema_2_answer(&misspelled);
+    assert_eq!(error["error"]["code"], "not_found", "{error}");
+    assert_eq!(
+        error["error"]["fix"],
+        serde_json::json!({"tool": "skills", "args": {"query": "gamm"}})
+    );
+    assert_eq!(
+        error["untrusted"],
+        serde_json::json!(["error.message", "error.fix.args"])
+    );
+    let suggested = &overview["unused"]["call"];
+    let parked = call_tool(
+        &client,
+        suggested["tool"].as_str().unwrap(),
+        suggested["args"].clone(),
+    )
+    .await;
+    assert_eq!(parked["status"], "ok", "{parked}");
+    assert!(!home.join(".claude/skills/manual-only").exists());
+
+    let other = home.join("import/manual-only");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(
+        Path::new(parked["data"]["parked_path"].as_str().unwrap()).join("SKILL.md"),
+        other.join("SKILL.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
+    let overview =
+        schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
+    let candidate = &overview["unused"]["skills"][0];
+    assert_eq!(candidate["name"], "manual-only", "{overview}");
+    assert_eq!(
+        candidate["blockers"],
+        serde_json::json!(["unsupported"]),
+        "{overview}"
+    );
+    assert!(overview["unused"].get("call").is_none(), "{overview}");
+
+    let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
+    assert_eq!(parked["status"], "ok", "{parked}");
+    let gamma = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name":"gamma"})).await,
+    );
+    assert!(gamma["status"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("parked")));
+    assert_eq!(gamma["uses_by_agent"]["claude-code"], 1, "{gamma}");
+    let repair_dir = home.join(".claude/skills/broken-header");
+    std::fs::create_dir(&repair_dir).unwrap();
+    let path = repair_dir.join("SKILL.md");
+    let broken =
+        "---\nname: broken-header\ndescription: Use when: inspecting a header\n---\nBody.\n";
+    std::fs::write(&path, broken).unwrap();
+    let before = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "skill",
+            serde_json::json!({"name":"broken-header"}),
+        )
+        .await,
+    );
+    let fix = before["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|problem| problem.get("fix"))
+        .unwrap();
+    let repaired = call_tool(&client, fix["tool"].as_str().unwrap(), fix["args"].clone()).await;
+    assert_eq!(repaired["status"], "ok", "{repaired}");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
+    let after = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "skill",
+            serde_json::json!({"name":"broken-header"}),
+        )
+        .await,
+    );
+    assert!(
+        after["problems"].as_array().is_none_or(Vec::is_empty),
+        "{after}"
+    );
+    client.cancel().await.ok();
+}
+
+/// Flow: list tools and read the three schema 2 reads' definitions.
+/// Expectation: each has a title, read-only and closed-world hints and an
+/// object `outputSchema`; `overview` alone is loaded up front.
+/// A failure means a client defers `overview`, or rejects an answer or a
+/// definition.
+#[tokio::test]
+async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
+    let home = materialized_fixture("basic");
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let tools = client.list_all_tools().await.expect("list tools");
+    client.cancel().await.ok();
+    for name in ["overview", "skills", "skill"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        assert!(
+            tool.title.as_deref().is_some_and(|t| !t.is_empty()),
+            "{name}"
+        );
+        let hints = tool.annotations.as_ref().unwrap();
+        assert_eq!(hints.read_only_hint, Some(true), "{name}");
+        assert_eq!(hints.open_world_hint, Some(false), "{name}");
+        let output = tool.output_schema.as_ref().unwrap();
+        assert_eq!(output["type"], "object", "{name}");
+        assert!(output["properties"]["untrusted"].is_object(), "{name}");
+        let always_load = tool
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.0.get("anthropic/alwaysLoad"))
+            .cloned();
+        assert_eq!(
+            always_load,
+            (name == "overview").then_some(serde_json::Value::Bool(true)),
+            "{name}"
+        );
+    }
+    std::fs::remove_dir_all(&home).ok();
 }

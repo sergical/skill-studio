@@ -742,14 +742,14 @@ pub trait HistoryStore: Send {
     fn doctor_pending(&self, _after: i64) -> Result<Vec<(i64, String, String)>, CoreError> {
         Err(CoreError::new(
             crate::error::ErrorCode::Unsupported,
-            "doctor history unavailable",
+            "The selected history store cannot check pending Activity changes",
         ))
     }
     /// Retention records in rowid order, at most 256 rows.
     fn doctor_retention(&self, _after: i64) -> Result<Vec<DoctorHistoryRow>, CoreError> {
         Err(CoreError::new(
             crate::error::ErrorCode::Unsupported,
-            "doctor history unavailable",
+            "The selected history store cannot check Activity backup retention",
         ))
     }
 
@@ -808,6 +808,12 @@ pub trait HistoryStore: Send {
     /// listed. Reads only the ids and the target kind, so a row whose other
     /// columns an older build wrote still lists.
     fn held_restore_claims(&self) -> Result<Vec<HeldRestoreClaim>, CoreError>;
+    /// Selects a prior desktop backup for reading if the event has no shared
+    /// backup. Held for this restore and excluded from retention.
+    fn bind_original_backup(&mut self, _event: &EventRecord) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+
     /// Reads back the manifest a prior [`Self::backup_paths`] call wrote for
     /// `backup_dir` (an [`EventRecord::backup_dir`] value). A restore uses
     /// this to find, for the path it is putting back, whether the backup
@@ -911,12 +917,12 @@ impl PlanStatus {
     pub fn settle(self, to: PlanStatus) -> Result<PlanStatus, CoreError> {
         match (self, to) {
             (_, PlanStatus::Pending) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "finish must not set Pending",
+                ErrorCode::Internal,
+                "Recovery could not finish a plan with pending status",
             )),
             (_, PlanStatus::Unknown) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "Unknown is only read from disk, never set",
+                ErrorCode::Internal,
+                "Recovery could not finish a plan with an unknown status",
             )),
             (PlanStatus::Pending, PlanStatus::Dropped) => Err(CoreError::new(
                 ErrorCode::InvalidRequest,
@@ -931,7 +937,7 @@ impl PlanStatus {
                 | PlanStatus::Dropped,
             ) => Ok(to),
             (from, to) => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::Internal,
                 format!("a plan already {from:?} cannot become {to:?}"),
             )),
         }
@@ -1582,15 +1588,16 @@ impl Runtime {
         drop(depth_guard);
         let depth_after = ctx.depth.load(std::sync::atomic::Ordering::SeqCst);
 
-        let filed = ctx.take_timing();
-        let mut timing = filed.unwrap_or_else(|| crate::timing::OpTiming {
-            op: String::new(),
+        // A body can file steps for just its mutation. Target lookup, including
+        // any nested scans, still occupies part of this operation's interval.
+        let timing = crate::timing::OpTiming {
+            op: op_snake_case_name(operation),
             elapsed_ms: clock.monotonic().saturating_sub(start).as_millis() as u64,
-            steps: Vec::new(),
-        });
-        // The operation this `run` call was given decides the name, never
-        // whatever string a nested call (or the body itself) filed.
-        timing.op = op_snake_case_name(operation);
+            steps: ctx
+                .take_timing()
+                .map(|timing| timing.steps)
+                .unwrap_or_default(),
+        };
 
         let outcome = match &result {
             Ok(_) => OpOutcome::Ok,
@@ -1750,7 +1757,15 @@ impl MutationSession {
         ctx: &OpContext,
         skills: &[crate::identity::SkillName],
     ) -> Result<Self, CoreError> {
-        let mut hold = WriteHold::take(rt, ctx)?;
+        Self::begin_with_hold(rt, ctx, skills, WriteHold::take(rt, ctx)?)
+    }
+
+    pub(crate) fn begin_with_hold(
+        rt: &Runtime,
+        ctx: &OpContext,
+        skills: &[crate::identity::SkillName],
+        mut hold: WriteHold,
+    ) -> Result<Self, CoreError> {
         let recovery = crate::events::recover_interrupted(
             &hold.guard,
             hold.store.as_mut(),
@@ -1806,8 +1821,8 @@ impl MutationSession {
 
     /// Finds exactly one deployment by id in the fresh inventory.
     ///
-    /// Fails with [`ErrorCode::AmbiguousTarget`] when zero or more than one
-    /// deployment carries the id.
+    /// Returns [`ErrorCode::NotFound`] when the copy is missing and
+    /// [`ErrorCode::AmbiguousTarget`] when more than one deployment carries its id.
     pub fn resolve_exact(&self, id: &DeploymentId) -> Result<&DeploymentDto, CoreError> {
         let mut found = self
             .fresh
@@ -1817,10 +1832,9 @@ impl MutationSession {
             .filter(|d| &d.id == id);
         match (found.next(), found.next()) {
             (Some(one), None) => Ok(one),
-            (None, _) => Err(CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", id.as_str()),
-            )),
+            (None, _) => Err(self
+                .fresh
+                .missing_target(format_args!("copy with ID {}", id.as_str()))),
             (Some(_), Some(_)) => Err(CoreError::new(
                 ErrorCode::AmbiguousTarget,
                 format!("more than one copy matches {}", id.as_str()),

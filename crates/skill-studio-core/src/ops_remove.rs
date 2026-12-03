@@ -336,12 +336,8 @@ fn remove_via_cli(
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.status != Some(0) {
-        return Err(CoreError::new(
-            ErrorCode::Io,
-            format!("npx exited with {:?}", output.status),
-        )
-        .with_detail(output.stderr));
+    if output.timed_out || output.status != Some(0) {
+        return Err(crate::ops_update::cli_failure("npx", &output));
     }
     if rt.ports.fs.symlink_metadata(path).is_ok() {
         return Err(CoreError::new(
@@ -583,7 +579,18 @@ pub fn remove(
     ctx: &OpContext,
     req: &RemoveRequest,
 ) -> Result<RemoveOutcome, CoreError> {
-    rt.run(Operation::Remove, ctx, || remove_body(rt, ctx, req))
+    remove_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn remove_with_request<R: std::borrow::Borrow<RemoveRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<RemoveOutcome, CoreError> {
+    rt.run(Operation::Remove, ctx, || {
+        remove_body(rt, ctx, request()?.borrow())
+    })
 }
 
 fn remove_body(

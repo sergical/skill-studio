@@ -6,18 +6,14 @@ export function canRestoreSkillEvent(event: SkillEvent): boolean {
   return event.restorable;
 }
 
-/** The backend's drift-guard refusal names the drifted path and ends in this phrase - see event_store.rs. */
-function isDriftRefusal(message: string): boolean {
-  return message.includes("changed since") || message.includes("drifted");
-}
-
 /** True only when the backend says bypassing this event's drift check is safe. */
 export function shouldOfferForceRestore(event: SkillEvent, cause: unknown): boolean {
-  const conflict =
-    cause instanceof SkillCommandError
-      ? cause.code === "drift_conflict"
-      : isDriftRefusal(cause instanceof Error ? cause.message : String(cause));
-  return event.force_restorable && conflict;
+  return (
+    event.force_restorable &&
+    cause instanceof SkillCommandError &&
+    cause.code === "drift_conflict" &&
+    cause.forceRestorable === true
+  );
 }
 
 /**
@@ -54,6 +50,7 @@ const EVENT_LABELS = new Map([
   ["repair_relink_link", "Link repaired"],
   ["make_independent_copy", "Independent copy created"],
   ["repair_skill_frontmatter", "Frontmatter repaired"],
+  ["review_date_change", "Review date changed"],
   ["restore", "Restored"],
   ["quarantine_prune", "Quarantine pruned"],
   ["split", "Split into agent copies"],

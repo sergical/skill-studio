@@ -473,14 +473,11 @@ impl SentryTelemetry {
     }
 }
 
-/// `Ok` -> `SpanStatus::Ok`, `Err` -> `SpanStatus::InternalError` - shared by
-/// a transaction's root trace context and (for `record`) nothing else: step
-/// spans always report `Ok`, since a step that ran at all completed.
-fn outcome_status(ok: bool) -> SpanStatus {
+fn outcome_status(ok: bool, failure: Option<CommandFailure>) -> SpanStatus {
     if ok {
         SpanStatus::Ok
     } else {
-        SpanStatus::InternalError
+        failure.map_or(SpanStatus::UnknownError, CommandFailure::span_status)
     }
 }
 
@@ -696,7 +693,10 @@ impl Telemetry for SentryTelemetry {
                 description: Some(operation_name(*operation)),
                 start_timestamp: nested_start,
                 timestamp: Some(nested_start + nested_elapsed),
-                status: Some(outcome_status(nested_ok)),
+                status: Some(outcome_status(
+                    nested_ok,
+                    CommandFailure::from_op_outcome(outcome),
+                )),
                 ..Default::default()
             });
             spans.extend(step_spans(
@@ -712,6 +712,17 @@ impl Telemetry for SentryTelemetry {
         let error_code = failure.map(CommandFailure::as_str);
         let tags = outcome_tags(self.surface, ok, error_code);
 
+        // CorrelationId can contain arbitrary text in an embedded runtime.
+        // Only a canonical ULID may leave it.
+        let mut data = Map::new();
+        if let OpOutcome::Err { code, .. } = &record.outcome {
+            data.insert("operation_error_code".to_owned(), code.as_str().into());
+        }
+        if ulid::Ulid::from_string(&record.correlation_id.0)
+            .is_ok_and(|id| id.to_string() == record.correlation_id.0)
+        {
+            data.insert("correlation_id".to_owned(), record.correlation_id.0.into());
+        }
         let mut contexts = Map::new();
         contexts.insert(
             "trace".to_string(),
@@ -720,7 +731,8 @@ impl Telemetry for SentryTelemetry {
                 span_id: root_span_id,
                 parent_span_id: command.map(|command| command.span_id),
                 op: Some(op.clone()),
-                status: Some(outcome_status(ok)),
+                status: Some(outcome_status(ok, failure)),
+                data,
                 ..Default::default()
             })),
         );
@@ -793,6 +805,52 @@ pub fn port(surface: Surface, app_version: &str) -> Arc<dyn Telemetry> {
     }
 }
 
+/// A call rejected by an adapter has no core operation timing. Record only
+/// its public code and the generated ID the caller can copy from the answer.
+pub fn record_early_refusal(
+    surface: Surface,
+    operation: Operation,
+    correlation_id: &skill_studio_core::identity::CorrelationId,
+    code: skill_studio_core::ErrorCode,
+) {
+    if Hub::current().client().is_none() {
+        return;
+    }
+    port(surface, env!("CARGO_PKG_VERSION")).record(OpRecord {
+        operation,
+        correlation_id: correlation_id.clone(),
+        outcome: OpOutcome::Err {
+            code,
+            io_cause: None,
+        },
+        timing: skill_studio_core::timing::OpTiming {
+            op: operation_name(operation),
+            elapsed_ms: 0,
+            steps: Vec::new(),
+        },
+        nested: Vec::new(),
+        scanned_skill_counts: Vec::new(),
+    });
+}
+
+/// The core already reported every operation with a timing, including
+/// errors. Refusals before entering it have no timing and no operation trace.
+pub fn record_unstarted_error<T>(
+    surface: Surface,
+    answer: &skill_studio_core::ops::ResultEnvelope<T>,
+) {
+    if answer.status == skill_studio_core::ops::OpStatus::Error && answer.timings.is_none() {
+        if let Some(error) = answer.errors.first() {
+            record_early_refusal(
+                surface,
+                answer.operation,
+                &answer.correlation_id,
+                error.code,
+            );
+        }
+    }
+}
+
 /// One transaction per desktop Tauri command or background refresh step,
 /// plus one issue event for a reportable failure within the trace sample.
 pub fn record_command(
@@ -830,7 +888,7 @@ pub fn record_command(
         span,
         Duration::from_millis(elapsed_ms),
         outcome_tags(surface, ok, failure.map(CommandFailure::as_str)),
-        issue.map(|failure| (surface, failure)),
+        failure.map(|failure| (surface, failure)),
     );
 }
 
@@ -841,7 +899,7 @@ fn send_timing(
     span: CommandSpan,
     elapsed: Duration,
     tags: Map<String, String>,
-    issue: Option<(Surface, CommandFailure)>,
+    failure: Option<(Surface, CommandFailure)>,
 ) {
     if !span.sampled {
         return;
@@ -858,14 +916,14 @@ fn send_timing(
             span_id: span.span_id,
             parent_span_id: span.parent_span_id,
             op: Some(op.to_string()),
-            status: Some(outcome_status(ok)),
+            status: Some(outcome_status(ok, failure.map(|(_, failure)| failure))),
             ..Default::default()
         })),
     );
 
     let release = client.options().release.clone();
     let environment = client.options().environment.clone();
-    if let Some((surface, failure)) = issue {
+    if let Some((surface, failure)) = failure.filter(|(_, f)| f.opens_issue()) {
         capture_command_failure(client, name, surface, failure, &contexts);
     }
     let transaction = Transaction {
@@ -1083,7 +1141,7 @@ mod tests {
     fn a_failed_op_record_carries_the_error_code_tag_and_error_status() {
         let record = OpRecord {
             operation: Operation::Install,
-            correlation_id: CorrelationId("c-fail".into()),
+            correlation_id: CorrelationId("01ARZ3NDEKTSV4RRFFQ69G5FAV".into()),
             outcome: OpOutcome::Err {
                 code: ErrorCode::InvalidRequest,
                 io_cause: None,
@@ -1109,15 +1167,10 @@ mod tests {
             transaction.tags.get("error_code").map(String::as_str),
             Some("invalid_request")
         );
-        let trace_status = transaction
-            .contexts
-            .get("trace")
-            .and_then(|context| match context {
-                Context::Trace(trace) => Some(trace.status),
-                _ => None,
-            })
-            .expect("trace context missing");
-        assert_eq!(trace_status, Some(SpanStatus::InternalError));
+        let trace = trace_context(&transaction);
+        assert_eq!(transaction.release.as_deref(), Some("skill-studio@9.9.9"));
+        assert_eq!(trace.status, Some(SpanStatus::InvalidArgument));
+        assert_eq!(trace.data["correlation_id"], "01ARZ3NDEKTSV4RRFFQ69G5FAV");
     }
 
     /// guards: a nested op sent as its own root transaction instead of a
@@ -2412,6 +2465,10 @@ mod tests {
             .expect("operation transaction");
         assert_eq!(event.contexts["trace"], transaction.contexts["trace"]);
         assert_eq!(transaction.tags["error_code"], "too_many_open_files");
+        assert_eq!(
+            trace_context(transaction).data["operation_error_code"],
+            "io"
+        );
         assert!(envelopes.iter().flat_map(Envelope::items).any(|item| {
             matches!(item, EnvelopeItem::ItemContainer(ItemContainer::Logs(logs))
                 if logs.iter().any(|log| log.body == "Command failed"
@@ -2454,7 +2511,12 @@ mod tests {
             );
         });
         assert!(envelopes.iter().all(|envelope| envelope.event().is_none()));
-        assert_eq!(transaction_from(&envelopes[0]).tags["outcome"], "error");
+        let transaction = transaction_from(&envelopes[0]);
+        assert_eq!(transaction.tags["outcome"], "error");
+        assert_eq!(
+            trace_context(&transaction).status,
+            Some(SpanStatus::InvalidArgument)
+        );
     }
 
     /// Flow: the webview invokes a command that runs a core op. Expectation:

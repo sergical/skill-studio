@@ -245,7 +245,7 @@ pub async fn create_pasted_skill(
     };
     crate::timing_log::time_command_async(&app, trace, "create_pasted_skill", work)
         .await
-        .map_err(String::from)
+        .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 #[cfg(test)]

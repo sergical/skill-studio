@@ -269,6 +269,28 @@ fn diagnose_with_warnings_exits_1() {
 }
 
 #[test]
+fn diagnose_reports_a_cosmetic_header_note_and_exits_0() {
+    let home = materialized_fixture("malformed_frontmatter");
+    let result = run(&[
+        "diagnose",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--skill",
+        "UpperCase",
+        "--json",
+    ]);
+    std::fs::remove_dir_all(home).unwrap();
+
+    assert_eq!(result.status, 0);
+    let issues = result.json["data"]["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|issue| {
+        issue["skill"] == "UpperCase"
+            && issue["kind"] == "spec_violation"
+            && issue["severity"] == "off"
+    }));
+}
+
+#[test]
 fn a_zero_scan_budget_forces_a_partial_scan_that_exits_4() {
     let home = materialized_fixture("basic");
     let run = run(&[
@@ -293,6 +315,7 @@ fn a_nonexistent_fixture_exits_2() {
         "--json",
     ]);
     assert_eq!(run.status, 2);
+    assert_eq!(run.json["errors"][0]["path"], "~/");
     assert_eq!(run.json["status"], "error");
     assert_eq!(run.json["data"], serde_json::Value::Null);
 }
@@ -321,7 +344,14 @@ fn a_lease_held_by_another_process_exits_3() {
     ]);
     assert_eq!(run.status, 3);
     assert_eq!(run.json["status"], "error");
-    assert_eq!(run.json["errors"][0]["code"], "scope_busy");
+    let error = &run.json["errors"][0];
+    assert_eq!(error["code"], "scope_busy");
+    assert_eq!(error["busy"]["pid"], std::process::id());
+    let age: Duration = serde_json::from_value(error["busy"]["age"].clone()).unwrap();
+    assert!(
+        age >= Duration::from_millis(50),
+        "holder age at the 100 ms timeout: {age:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -653,6 +683,10 @@ fn skill_studio_undo_reverses_an_apply_repair_or_names_the_change_it_left() {
     let home = undoable_live_home();
     let zeta_skill_md = home.join(".claude/skills/zeta-bad/SKILL.md");
     let original_zeta_content = std::fs::read(&zeta_skill_md).unwrap();
+
+    let empty = run(&["undo", "--home", home.to_str().unwrap(), "--json", "--time"]);
+    assert_eq!(empty.json["errors"][0]["code"], "not_found");
+    assert_eq!(empty.json["timings"]["op"], "restore_event");
 
     apply_zeta_repair(&home);
     assert_ne!(
