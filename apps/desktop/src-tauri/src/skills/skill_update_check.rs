@@ -78,9 +78,9 @@ pub struct UpdateCheckStore {
     /// the fork's `owner/repo`. Informational only; never counted as an update.
     #[serde(default)]
     pub upstream_ahead: BTreeMap<String, UpstreamAhead>,
-    /// Version 1 used skill names as keys. It is read only as a conservative
-    /// migration source and is never serialized again.
-    #[serde(skip)]
+    /// Checks saved before owners were recorded. A partial write keeps the
+    /// entries it did not replace so other pending updates survive a reload.
+    #[serde(default, rename = "skills", skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) legacy_skills: BTreeMap<String, SkillUpdateState>,
 }
 
@@ -164,49 +164,21 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     let Ok(content) = std::fs::read_to_string(path) else {
         return UpdateCheckStore::default();
     };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(value) => value,
+    match serde_json::from_str::<UpdateCheckStore>(&content) {
+        Ok(mut store) => {
+            if store.version == 1 {
+                store.version = update_store_version();
+            }
+            store
+        }
         Err(e) => {
             eprintln!(
                 "skill update check: failed to parse {}: {e}",
                 path.display()
             );
-            return UpdateCheckStore::default();
+            UpdateCheckStore::default()
         }
-    };
-    if value.get("owners").is_some() {
-        return serde_json::from_value(value).unwrap_or_else(|e| {
-            eprintln!(
-                "skill update check: failed to parse {}: {e}",
-                path.display()
-            );
-            UpdateCheckStore::default()
-        });
     }
-    #[derive(Deserialize)]
-    struct LegacyStore {
-        checked_at: Option<String>,
-        gh_status: GhStatus,
-        #[serde(default)]
-        skills: BTreeMap<String, SkillUpdateState>,
-    }
-    serde_json::from_value::<LegacyStore>(value).map_or_else(
-        |e| {
-            eprintln!(
-                "skill update check: failed to parse {}: {e}",
-                path.display()
-            );
-            UpdateCheckStore::default()
-        },
-        |legacy| UpdateCheckStore {
-            version: update_store_version(),
-            checked_at: legacy.checked_at,
-            gh_status: legacy.gh_status,
-            owners: BTreeMap::new(),
-            upstream_ahead: BTreeMap::new(),
-            legacy_skills: legacy.skills,
-        },
-    )
 }
 
 /// Counter appended to `write_store`'s temp file name, so two writers (e.g.
@@ -1400,6 +1372,17 @@ fn run_update_check_impl(
     let computed = computed
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut legacy_skills = previous.legacy_skills;
+    if only_owner_ids.is_none() && sources.errors.is_empty() {
+        legacy_skills.clear();
+    } else if !legacy_skills.is_empty() {
+        for candidate in all_candidates {
+            if candidate.scope == InstallScope::Global && computed.contains_key(&candidate.owner_id)
+            {
+                legacy_skills.remove(&candidate.name);
+            }
+        }
+    }
     let mut owners = if only_owner_ids.is_some() {
         let mut merged = previous.owners.clone();
         merged.extend(computed);
@@ -1424,7 +1407,7 @@ fn run_update_check_impl(
         gh_status,
         owners,
         upstream_ahead,
-        legacy_skills: BTreeMap::new(),
+        legacy_skills,
     };
     let persistence_error = write_store(app_data, &store).err();
     UpdateCheckOutcome {
@@ -1762,9 +1745,9 @@ pub fn clear_owner_after_update(
 ) -> Result<(), String> {
     let path = update_check_path(app_data);
     let mut store = read_update_check_store_at(&path);
-    let existing = store.owners.get(owner_id).cloned().or_else(|| {
+    let existing = store.owners.remove(owner_id).or_else(|| {
         legacy_fallback_name(owner_id, current_owner_ids)
-            .and_then(|name| store.legacy_skills.get(&name).cloned())
+            .and_then(|name| store.legacy_skills.remove(&name))
     });
     if let Some(mut state) = existing {
         state.installed_commit.clone_from(&state.latest_commit);
@@ -2815,7 +2798,17 @@ resolved_commit = "{commit}"
         )
         .unwrap();
 
-        let store = run_update_check(&home, &app_data, &AlwaysErrorLookup, &UnusedTreeLookup);
+        write_skill_lock(&home, "other", "org/other", "skills/other/SKILL.md", "old");
+        let trees = FakeTreeLookup::default();
+        run_update_check_for_owners(
+            &home,
+            &[],
+            &app_data,
+            &AlwaysErrorLookup,
+            &trees,
+            &["owner:v1/global/other".to_owned()],
+        );
+        let store = run_update_check(&home, &app_data, &AlwaysErrorLookup, &trees);
         let state = store.owners.get("owner:v1/global/find-bugs").unwrap();
         assert_eq!(state.latest_commit.as_deref(), Some("legacy-latest"));
         let persisted: serde_json::Value =

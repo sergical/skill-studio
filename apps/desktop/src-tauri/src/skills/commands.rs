@@ -926,70 +926,84 @@ mod tests {
     fn a_saved_update_for_linked_deployments_is_visible_once_and_clears_after_update() {
         let tmp = tempfile::tempdir().unwrap();
         let app_data = tmp.path().join("app-data");
-        let (mut snapshot, target) = single_owner_target_fixture(tmp.path());
-        let owner_id = target.owner_id.as_deref().unwrap();
-        let deployments = &mut snapshot.skills[0].deployments;
-        let shared = &deployments[0];
-        deployments.push(super::super::skill_dto::Deployment {
-            path: tmp.path().join(".claude/skills/foo").display().to_string(),
-            agent: "Claude Code".to_string(),
-            is_symlink: true,
-            owner_id: shared.owner_id.clone(),
-            scope: shared.scope.clone(),
-            ..Default::default()
-        });
-        let current_owner_ids = skill_refresh::snapshot_owner_ids(&snapshot.skills);
-        // Older checks recorded the skill name before they recorded installation owners.
-        let update_check_path = skill_update_check::update_check_path(&app_data);
-        std::fs::create_dir_all(update_check_path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &update_check_path,
-            serde_json::json!({
-                "checked_at": "2026-01-01T00:00:00Z",
-                "gh_status": {"kind": "ok"},
-                "skills": {
-                    "foo": {
-                        "repo": "obra/write-tests",
-                        "path": "skills/foo",
-                        "installed_commit": "old-a",
-                        "latest_commit": "new-a",
-                        "latest_commit_at": null,
-                        "checked_at": "2026-01-01T00:00:00Z",
-                        "error": null
-                    }
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let apply_saved_check = |skills: &mut [super::super::skill_dto::InstalledSkill]| {
-            skill_refresh::apply_skill_snapshot_overlays(
-                tmp.path(),
-                skills,
-                &Default::default(),
-                &skill_update_check::read_update_check_store(&app_data),
-                &Default::default(),
-                &current_owner_ids,
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        let mut lock_rows = serde_json::Map::new();
+        let mut saved_checks = serde_json::Map::new();
+        let timestamp = "2026-01-01T00:00:00Z";
+        for name in ["foo", "bar"] {
+            let folder = home.join(".agents/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Example.\n---\nBody."),
             )
             .unwrap();
-        };
-        apply_saved_check(&mut snapshot.skills);
-        assert_eq!(snapshot.skills[0].update_owner_ids, [owner_id]);
-
-        let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
-        let mut built = clear_outdated_state(
-            &app_data,
-            &refresh_state,
-            "foo",
-            Some(owner_id),
-            &current_owner_ids,
+            let link = home.join(".claude/skills").join(name);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&folder, link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&folder, link).unwrap();
+            lock_rows.insert(
+                name.into(),
+                serde_json::json!({
+                    "source": "example/skills", "sourceType": "github",
+                    "sourceUrl": "https://github.com/example/skills",
+                    "skillPath": format!("skills/{name}/SKILL.md"),
+                    "skillFolderHash": "old", "installedAt": timestamp, "updatedAt": timestamp
+                }),
+            );
+            saved_checks.insert(
+                name.into(),
+                serde_json::json!({
+                    "repo": "example/skills", "path": format!("skills/{name}"),
+                    "installed_commit": "old", "latest_commit": "new", "checked_at": timestamp
+                }),
+            );
+        }
+        std::fs::write(
+            home.join(".agents/.skill-lock.json"),
+            serde_json::json!({"version": 3, "skills": lock_rows}).to_string(),
         )
-        .unwrap()
         .unwrap();
-        assert!(!built.skills[0].has_update);
-        apply_saved_check(&mut built.skills);
-        assert!(!built.skills[0].has_update);
+        let path = skill_update_check::update_check_path(&app_data);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({"gh_status": {"kind": "ok"}, "checked_at": timestamp, "skills": saved_checks}).to_string(),
+        )
+        .unwrap();
+        let snapshot = || {
+            skill_refresh::build_snapshot(
+                &home,
+                &mut Default::default(),
+                skill_refresh::BuildPaths::new(&home.join("uses.json"), &path),
+                chrono::Utc::now(),
+            )
+            .unwrap()
+            .0
+        };
+        let pending = |snapshot: &skill_refresh::SkillSnapshot| {
+            let mut owners: Vec<_> = snapshot
+                .skills
+                .iter()
+                .flat_map(|skill| skill.update_owner_ids.iter().cloned())
+                .collect();
+            owners.sort();
+            owners
+        };
+        let before = snapshot();
+        let foo = "owner:v1/global/foo".to_string();
+        let bar = "owner:v1/global/bar".to_string();
+        assert_eq!(pending(&before), [bar.clone(), foo.clone()]);
+        let current_owner_ids = skill_refresh::snapshot_owner_ids(&before.skills);
+        let state = skill_refresh::SkillRefreshState::fixture(before);
+        let after = clear_outdated_state(&app_data, &state, "foo", Some(&foo), &current_owner_ids)
+            .unwrap()
+            .unwrap();
+        let remaining = [bar];
+        assert_eq!(pending(&after), remaining);
+        assert_eq!(pending(&snapshot()), remaining);
     }
 
     /// `update_for_a_project_owner_does_not_write_a_global_legacy_record_or_names_the_borrowed_state`
