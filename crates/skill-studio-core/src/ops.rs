@@ -4244,7 +4244,7 @@ fn outdated_targets(
             let kind = deployments
                 .iter()
                 .map(|deployment| deployment.source_kind)
-                .min_by_key(crate::skill_update_check::source_precedence)?;
+                .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
             let plugins = if kind == SourceKind::Plugin {
                 deployments
                     .into_iter()

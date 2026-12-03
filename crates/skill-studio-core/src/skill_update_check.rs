@@ -221,11 +221,13 @@ pub fn outdated(
         })
     };
     let commits = |repo: &str, path: &str, installed: &str| {
-        repositories.commit(repo, path, Some(installed), || {
-            commit_lookup
-                .latest_commit(repo, path)
-                .map_err(|e| e.message)
-        })
+        repositories
+            .commit(repo, path, Some(installed), || {
+                commit_lookup
+                    .latest_commit(repo, path)
+                    .map_err(|e| e.message)
+            })?
+            .ok_or_else(|| format!("no commits for {path} in {repo}"))
     };
     let plugins = |marketplace: &str, plugin: &str| {
         plugin_cache.get((marketplace.to_string(), plugin.to_string()), || {
@@ -296,7 +298,7 @@ pub fn outdated(
     records.sort_unstable_by_key(|(index, _, record)| {
         (
             record.currency.action_priority(),
-            source_precedence(&targets[*index].source_kind),
+            source_precedence(targets[*index].source_kind),
             *index,
         )
     });
@@ -345,8 +347,8 @@ pub fn normalize_repo_key(repo: &str) -> String {
 }
 
 /// A fork records its own upstream independently of the original install method.
-pub(crate) fn source_precedence(kind: &SourceKind) -> (bool, SourceKind) {
-    (*kind != SourceKind::Fork, *kind)
+pub(crate) fn source_precedence(kind: SourceKind) -> (bool, SourceKind) {
+    (kind != SourceKind::Fork, kind)
 }
 
 /// The remote revisions observed during one update check. Owners sharing a source
@@ -388,24 +390,19 @@ impl RepositoryCheck {
         ))
     }
 
-    /// Looks up the latest commit once per source path and compares this owner's pin.
+    /// Compares this owner's pin with the latest commit for its source path.
+    /// A successful lookup with no commits returns `Ok(None)`.
     pub fn commit(
         &self,
         repo: &str,
         path: &str,
         installed: Option<&str>,
         fetch: impl FnOnce() -> Result<Option<CommitInfo>, String>,
-    ) -> Result<OutdatedRecord, String> {
+    ) -> Result<Option<OutdatedRecord>, String> {
         let latest = self
             .commits
             .get((normalize_repo_key(repo), path.to_owned()), fetch)?;
-        Ok(match latest {
-            Some(latest) => compare_revision(installed, latest),
-            None => OutdatedRecord::unknown_with_error(
-                installed.map(str::to_owned),
-                format!("no commits for {path} in {repo}"),
-            ),
-        })
+        Ok(latest.map(|latest| compare_revision(installed, latest)))
     }
 }
 

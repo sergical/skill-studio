@@ -1166,11 +1166,12 @@ fn check_candidate(
                 skill_folder_hash,
                 || lookups.tree.tree_shas_at_head_uncached(&candidate.repo),
             );
-            (Some(skill_folder_hash.as_str()), checked)
+            (Some(skill_folder_hash.as_str()), checked.map(Some))
         }
     };
     let (latest_commit, latest_commit_at, error) = match checked {
-        Ok(record) => (record.latest_commit, record.latest_commit_at, record.error),
+        Ok(Some(record)) => (record.latest_commit, record.latest_commit_at, record.error),
+        Ok(None) => (None, None, None),
         Err(message) => {
             let (latest, date) = previous_metadata_if_same_generation(previous, installed);
             let date = match &candidate.kind {
@@ -3914,15 +3915,16 @@ resolved_commit = "{commit}"
             checked_at_seen: StdMutex::new(Vec::new()),
         };
 
-        let returned = run_update_check_with_forks(
+        let outcome = run_update_check_with_forks(
             &home,
             &[],
             &app_data,
             &FakeLookup::with_answers(vec![Ok(None)]),
             &UnusedTreeLookup,
             &forks,
-        )
-        .store;
+        );
+        update_check_result(&outcome).expect("a path without commits is a completed check");
+        let returned = outcome.store;
 
         assert_eq!(*forks.checked_at_seen.lock().unwrap(), vec![None]);
         let stored = read_update_check_store(&app_data);
