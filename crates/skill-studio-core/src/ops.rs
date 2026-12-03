@@ -4159,7 +4159,7 @@ fn issue_path(diagnosis: &Diagnosis, issue: &Issue) -> PathBuf {
 /// Runs `scan` and checks every deployment's currency against its install
 /// method's source - skills.sh by lock hash against tree hash, dotagents by
 /// pinned commit against newest commit, plugin by cache version against the
-/// marketplace manifest, manual/in-repo/fork never. One entry per skill
+/// marketplace manifest, and a fork against its pinned upstream commit. One entry per skill
 /// name; see [`crate::skill_update_check`] for the rule each method follows.
 ///
 /// Preconditions: same as [`scan`]. Ports for skills.sh, dotagents, and
@@ -4196,8 +4196,8 @@ fn outdated_body(
     let targets: Vec<crate::skill_update_check::OutdatedTarget> = inventory
         .skills
         .iter()
-        .filter_map(|skill| {
-            outdated_target(skill, |deployment| {
+        .flat_map(|skill| {
+            outdated_targets(skill, |deployment| {
                 crate::plugin_release::installed_targets(rt, deployment, &installs)
             })
         })
@@ -4225,58 +4225,51 @@ fn outdated_body(
     Ok(result)
 }
 
-/// Picks the deployment that decides `skill`'s currency rule, and builds the
-/// `OutdatedTarget` for it. A skill deployed by more than one install method
-/// is classified by provenance precedence (dotagents beats plugin beats
-/// skills-sh beats in-repo beats manual, via `SourceKind`'s derived `Ord`),
-/// not by whichever deployment `scan` happened to list first - matching
-/// `apps/desktop`'s `provenance::classify_source_kind` precedence.
-///
-/// `Fork` is checked first, ahead of that `Ord`-driven pick: a fork detaches
-/// a skill from whatever ledger/link it was cut from, so a per-harness link
-/// left behind (classified `Manual`) or a same-named dotagents/skills-sh row
-/// must never outrank the fork's own pinned-commit currency rule. `Fork` is
-/// deliberately last in `SourceKind`'s `Ord` for unrelated precedence
-/// reasons elsewhere, so `min_by_key` alone would pick the wrong deployment
-/// here.
-fn outdated_target(
+/// Ownership precedence applies within a scope. A fork supersedes its old ledger
+/// or links there, while a different project's copy still needs its own check.
+fn outdated_targets(
     skill: &InstalledSkillDto,
     plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
-) -> Option<crate::skill_update_check::OutdatedTarget> {
-    let deployment = skill
-        .deployments
-        .iter()
-        .find(|deployment| deployment.source_kind == SourceKind::Fork)
-        .or_else(|| {
-            skill
-                .deployments
+) -> Vec<crate::skill_update_check::OutdatedTarget> {
+    let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
+    for deployment in &skill.deployments {
+        scopes
+            .entry(&deployment.root.scope)
+            .or_default()
+            .push(deployment);
+    }
+    scopes
+        .into_iter()
+        .filter_map(|(scope, deployments)| {
+            let kind = deployments
                 .iter()
-                .min_by_key(|deployment| deployment.source_kind)
-        })?;
-    let plugins = if deployment.source_kind == SourceKind::Plugin {
-        skill
-            .deployments
-            .iter()
-            .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
-            .flat_map(plugin_targets)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let project_path = match (deployment.source_kind, &deployment.root.scope) {
-        (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
-            Some(project.0.clone())
-        }
-        _ => None,
-    };
-    Some(crate::skill_update_check::OutdatedTarget {
-        name: skill.name.0.clone(),
-        source_kind: deployment.source_kind,
-        plugins,
-        project_path,
-    })
+                .map(|deployment| deployment.source_kind)
+                .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
+            let plugins = if kind == SourceKind::Plugin {
+                deployments
+                    .into_iter()
+                    .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
+                    .flat_map(&plugin_targets)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let project_path = match (kind, scope) {
+                (SourceKind::SkillsSh | SourceKind::Dotagents, RootScope::Project(project)) => {
+                    Some(project.0.clone())
+                }
+                _ => None,
+            };
+            Some(crate::skill_update_check::OutdatedTarget {
+                name: skill.name.0.clone(),
+                source_kind: kind,
+                plugins,
+                project_path,
+            })
+        })
+        .collect()
 }
 
 /// Pure(ish) issue derivation over an [`Inventory`]; see [`diagnose`] for the
@@ -8529,7 +8522,7 @@ mod tests {
         }
     }
 
-    /// Minimal `DeploymentDto` for `outdated_target` precedence tests - only
+    /// Minimal `DeploymentDto` for `outdated_targets` precedence tests - only
     /// `source_kind` and `plugin` matter to that function; every other field
     /// takes a placeholder value no test here reads.
     fn minimal_deployment(
@@ -8578,7 +8571,7 @@ mod tests {
 
     /// Flow: a skill deployed by both skills-sh and dotagents (the plan's
     /// scan order does not put dotagents first).
-    /// Expectation: `outdated_target` classifies it as `SourceKind::Dotagents`,
+    /// Expectation: `outdated_targets` classifies it as `SourceKind::Dotagents`,
     /// the higher-precedence method, not whichever deployment is first in
     /// `skill.deployments`.
     /// A failure here means precedence reverted to `deployments.first()`, or
@@ -8595,8 +8588,10 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let target = outdated_target(&skill, |_| Vec::new())
-            .expect("a deployed skill always yields a target");
+        let targets = outdated_targets(&skill, |_| Vec::new());
+        let [target] = targets.as_slice() else {
+            panic!("expected one global owner")
+        };
         assert_eq!(target.source_kind, SourceKind::Dotagents);
     }
 
