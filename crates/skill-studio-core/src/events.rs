@@ -845,7 +845,10 @@ pub(crate) fn parse_restore_backup_inverse(
     inverse: &serde_json::Value,
 ) -> Option<(PathBuf, Option<String>, Option<String>)> {
     let obj = inverse.as_object()?;
-    if obj.get("op").and_then(|v| v.as_str()) != Some("restore_backup") {
+    if !matches!(
+        obj.get("op")?.as_str()?,
+        "restore_backup" | crate::review::RESTORE_DATE
+    ) {
         return None;
     }
     let path = PathBuf::from(obj.get("path")?.as_str()?);

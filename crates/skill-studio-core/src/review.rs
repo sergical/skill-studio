@@ -78,6 +78,8 @@ impl ReviewStore {
     }
 }
 
+pub(crate) const RESTORE_DATE: &str = "restore_review_date";
+
 #[derive(Deserialize, Serialize)]
 struct ReviewEdit {
     restore: Option<NaiveDate>,
@@ -96,9 +98,9 @@ impl ReviewEdit {
         inverse: &serde_json::Value,
         path: &std::path::Path,
     ) -> Result<Option<Self>, CoreError> {
-        let Some(value) = inverse.get("review_date") else {
+        if inverse["op"] != RESTORE_DATE {
             return Ok(None);
-        };
+        }
         if path != review_path(rt)
             || !matches!(
                 target.kind(),
@@ -109,7 +111,7 @@ impl ReviewEdit {
                 CoreError::new(ErrorCode::InvalidRequest, "Invalid review date restore").at(path),
             );
         }
-        serde_json::from_value(value.clone())
+        serde_json::from_value(inverse["review_date"].clone())
             .map(Some)
             .map_err(|_| {
                 CoreError::new(
@@ -162,6 +164,10 @@ impl ReviewUndo {
             .at(path));
         }
         Ok(Some(Self { current, edit }))
+    }
+
+    pub(crate) fn already_restored(&self, skill: &SkillName) -> bool {
+        self.current.dates.get(&skill.0).copied() == self.edit.restore
     }
 
     pub(crate) fn mirror(&self, skill: &SkillName) -> serde_json::Value {
@@ -244,6 +250,7 @@ pub fn review(
             .first()
             .and_then(|entry| entry.fingerprint.as_ref());
         let mut inverse = crate::events::restore_backup_inverse(&path, before, None);
+        inverse["op"] = RESTORE_DATE.into();
         inverse["review_date"] = serde_json::json!(ReviewEdit {
             restore: previous,
             expected: date

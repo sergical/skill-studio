@@ -5097,13 +5097,13 @@ fn list_events_body(
             let Some(inverse) = &row.inverse else {
                 continue;
             };
-            // Only the `restore_backup` shape (this PR's only writer) can be
-            // drift-checked without kind-specific knowledge of what else an
-            // event may have touched.
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
-            if obj.get("op").and_then(|v| v.as_str()) != Some("restore_backup") {
+            if !matches!(
+                obj.get("op").and_then(|v| v.as_str()),
+                Some("restore_backup" | crate::review::RESTORE_DATE)
+            ) {
                 continue;
             }
             let (Some(path), Some(post)) = (
@@ -5552,16 +5552,18 @@ fn restore_event_body(
         .then(|| bind_repair_file(rt, &path, inverse))
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
-    let expected = post.as_deref().unwrap_or("absent");
-    let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
-    let live = live_fingerprint
-        .as_ref()
-        .map_or("absent", super::identity::Fingerprint::bare_hex);
-    if review.is_none() && live != expected && !req.force {
-        return Err(CoreError::restore_conflict(
-            "the file changed since this event; pass force to restore anyway",
-        )
-        .at(&path));
+    if review.is_none() {
+        let expected = post.as_deref().unwrap_or("absent");
+        let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
+        let live = live_fingerprint
+            .as_ref()
+            .map_or("absent", super::identity::Fingerprint::bare_hex);
+        if live != expected && !req.force {
+            return Err(CoreError::restore_conflict(
+                "the file changed since this event; pass force to restore anyway",
+            )
+            .at(&path));
+        }
     }
     // `split`'s per-harness copies: each is drift-checked the same way as
     // `path`, so an edit made in a copy after the split is never deleted
@@ -5703,8 +5705,8 @@ fn restore_event_body(
         .map(|backup_dir| session.store.read_manifest(backup_dir))
         .transpose()?;
     let mut extra_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
-    let plan = if pre.is_none() {
-        RestorePlan::RemoveIfPresent
+    let original_content = if review.is_some() || pre.is_none() {
+        None
     } else {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {
             CoreError::new(
@@ -5726,7 +5728,7 @@ fn restore_event_body(
                 )
                 .at(&path)
             })?;
-        RestorePlan::Restore(read_backup_content(
+        Some(read_backup_content(
             session.store.as_ref(),
             backup_dir,
             entry,
@@ -5764,7 +5766,13 @@ fn restore_event_body(
         }
     }
 
-    let retry = if req.force {
+    // A completed atomic date write can reuse the first attempt's backup. If
+    // the date has since changed, Redo must put back the value displaced now.
+    let retry = if req.force
+        && review
+            .as_ref()
+            .is_none_or(|date| date.already_restored(&target.skill))
+    {
         target
             .payload
             .get("restore_retry")
@@ -5859,6 +5867,7 @@ fn restore_event_body(
             serde_json::json!(file.root().join(file.in_root()).parent());
     }
     if let Some(review) = &review {
+        restore_inverse["op"] = crate::review::RESTORE_DATE.into();
         restore_inverse["review_date"] = review.mirror(&target.skill);
     }
     if let Some(edits) = inverse
@@ -6038,34 +6047,29 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let content_result = if let Some(review) = review {
-        review.apply(rt, &session.guard, &target.skill)
-    } else {
-        match &plan {
-            RestorePlan::RemoveIfPresent => match fs.symlink_metadata(&path) {
-                // An install's folder: the drift check above already matched
-                // its whole tree, or `force` was given and the backup holds it.
-                Ok(facts) if facts.kind == FileKind::Dir => {
-                    crate::ops_remove::remove_tree_best_effort(fs, &path);
-                    if fs.symlink_metadata(&path).is_ok() {
-                        Err(CoreError::new(
-                            ErrorCode::Io,
-                            "could not remove the folder this event wrote",
-                        )
-                        .at(&path))
-                    } else {
-                        Ok(())
-                    }
+    let content_result = match (review, original_content) {
+        (Some(review), _) => review.apply(rt, &session.guard, &target.skill),
+        (None, None) => match fs.symlink_metadata(&path) {
+            // An install's folder: the drift check above already matched
+            // its whole tree, or `force` was given and the backup holds it.
+            Ok(facts) if facts.kind == FileKind::Dir => {
+                crate::ops_remove::remove_tree_best_effort(fs, &path);
+                if fs.symlink_metadata(&path).is_ok() {
+                    Err(CoreError::new(
+                        ErrorCode::Io,
+                        "could not remove the folder this event wrote",
+                    )
+                    .at(&path))
+                } else {
+                    Ok(())
                 }
-                Ok(_) => fs
-                    .remove_file(&session.guard, &scoped)
-                    .map_err(|e| CoreError::io(&path, e)),
-                Err(_) => Ok(()),
-            },
-            RestorePlan::Restore(content) => {
-                apply_backup_content(rt, &session.guard, &path, &scoped, content)
             }
-        }
+            Ok(_) => fs
+                .remove_file(&session.guard, &scoped)
+                .map_err(|e| CoreError::io(&path, e)),
+            Err(_) => Ok(()),
+        },
+        (None, Some(content)) => apply_backup_content(rt, &session.guard, &path, &scoped, &content),
     };
     let mutation_result = content_result.and_then(|()| {
         if let Some(owner) = &fork_owner {
