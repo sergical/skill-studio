@@ -386,6 +386,19 @@ pub fn record_command(
         elapsed_ms,
         failure,
     );
+    record_local(app, command, elapsed_ms, steps, thread, outcome, error);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_local(
+    app: &AppHandle,
+    command: &'static str,
+    elapsed_ms: u64,
+    steps: &[StepTiming],
+    thread: &str,
+    outcome: &str,
+    error: Option<String>,
+) {
     if !crate::skills::data_folder_status::data_folder_writable(app) {
         return;
     }
@@ -416,6 +429,48 @@ fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path.with_extension("lock"))?;
     lock.lock()?;
     Ok(lock)
+}
+
+/// A task that already reports to telemetry keeps the diagnostic in the local log.
+pub(crate) fn record_local_background_failure(
+    app: &AppHandle,
+    task: &'static str,
+    elapsed_ms: u64,
+    message: &str,
+) {
+    record_local(
+        app,
+        task,
+        elapsed_ms,
+        &[],
+        "worker",
+        "error",
+        Some(first_line_capped(message)),
+    );
+}
+
+/// Keeps details in the local timing log and sends only a classified failure to telemetry.
+pub(crate) fn record_background_error(
+    app: &AppHandle,
+    operation: &'static str,
+    mut error: CoreError,
+) {
+    if let Some(path) = &error.path {
+        error.message = format!("{} ({})", error.message, path.display());
+    }
+    let result: Result<(), CommandError> = Err(error.into());
+    let (outcome, error) = result.outcome();
+    record_command(
+        app,
+        operation,
+        CommandSpan::start(Trigger::Background, None),
+        0,
+        &[],
+        "worker",
+        outcome,
+        error,
+        result.failure(),
+    );
 }
 
 /// The rotation/append logic [`record_command`] drives, with the app data

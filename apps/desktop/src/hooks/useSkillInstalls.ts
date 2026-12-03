@@ -19,9 +19,13 @@ export function useSkillInstalls(skill: InstalledSkill): number | null {
     let cancelled = false;
     getInstallCounts([{ source, name }])
       .then(([result]) => {
-        if (!cancelled && result?.installs != null) setCount({ id, installs: result.installs });
+        if (!cancelled)
+          setCount(result?.installs != null ? { id, installs: result.installs } : null);
       })
-      .catch(() => {});
+      // The native command records the failure. Clear any prior count for this view.
+      .catch(() => {
+        if (!cancelled) setCount(null);
+      });
     return () => {
       cancelled = true;
     };

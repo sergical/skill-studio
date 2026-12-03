@@ -4,6 +4,7 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
+import { captureException } from "@sentry/react";
 import {
   getBackgroundStatus,
   onBackgroundStatus,
@@ -137,7 +138,13 @@ export function useSkillSnapshot(): UseSkillSnapshotResult {
         return;
       }
       apply(await getBackgroundStatus());
-    })().catch(() => undefined);
+    })().catch((error) => {
+      // Native records failed status reads. Only a failed listener registration reaches this report.
+      if (cancelled || unlisten) return;
+      // eslint-disable-next-line no-console
+      console.error("Could not subscribe to background task status", error);
+      captureException(new Error("Could not subscribe to background task status"));
+    });
     return () => {
       cancelled = true;
       unlisten?.();

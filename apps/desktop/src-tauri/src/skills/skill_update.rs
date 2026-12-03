@@ -255,7 +255,6 @@ impl<U: UpdaterPort> UpdateEngine<U> {
                     self.set_status(&UpdateStatus::Error { message }, &mut on_change);
                 }
                 CheckTrigger::Background => {
-                    eprintln!("[skill_update] background check failed: {message}");
                     self.set_status(&UpdateStatus::CheckFailed { message }, &mut on_change);
                 }
             },
@@ -479,6 +478,7 @@ async fn run_check_and_emit(
     engine: &UpdateEngine<TauriUpdaterPort>,
     trigger: CheckTrigger,
 ) -> UpdateStatus {
+    let started = std::time::Instant::now();
     let app_for_emit = app.clone();
     let emit = move |status: &UpdateStatus| {
         // Best-effort, matching every other `emit` in this crate - a
@@ -501,6 +501,14 @@ async fn run_check_and_emit(
         }
     }
     let status = engine.status();
+    if let UpdateStatus::Error { message } | UpdateStatus::CheckFailed { message } = &status {
+        crate::timing_log::record_local_background_failure(
+            app,
+            "check_for_update",
+            started.elapsed().as_millis() as u64,
+            message,
+        );
+    }
     let outcome = match &status {
         UpdateStatus::NotChecked => "not_checked",
         UpdateStatus::Available { .. } => "available",
@@ -523,7 +531,7 @@ async fn run_check_and_emit(
 /// scheduler's first `due()` call is always true), then rechecks every
 /// `UPDATE_CHECK_INTERVAL`. Both the launch check and every four-hour
 /// recheck run as `CheckTrigger::Background`, so a failure (offline, or no
-/// non-pre-release release published yet) is logged here and does not stop
+/// non-pre-release release published yet) is recorded by the check and does not stop
 /// the loop, surface the manual click's hard `Error`, or block the rest of
 /// startup - `run_check` reports it as `CheckFailed`, which Settings shows
 /// without claiming the app is up to date.
@@ -533,11 +541,7 @@ pub fn spawn_update_check_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             if scheduler.due() {
-                if let UpdateStatus::Error { message } =
-                    run_check_and_emit(&app, &engine, CheckTrigger::Background).await
-                {
-                    eprintln!("[skill_update] check failed: {message}");
-                }
+                run_check_and_emit(&app, &engine, CheckTrigger::Background).await;
             }
             tokio::time::sleep(LOOP_POLL_INTERVAL).await;
         }
