@@ -2740,11 +2740,14 @@ export interface ConflictSummary {
  */
 export interface ParkOutcome {
   /**
-   * History event id (ULID string).
-   *
-   * Invariant: lexical order equals creation order inside one store.
+   * The event written by this request. A copy that already lives in the
+   * parked folder needs no new event.
    */
-  event_id: string;
+  event_id?: EventId | null;
+  /**
+   * The requested copy was already in its parked folder.
+   */
+  already_parked?: boolean;
   /**
    * Opaque deployment id.
    *
@@ -2772,7 +2775,7 @@ export interface BatchParkRequest {
   skills: SkillName[];
 }
 /**
- * Results in the requested order. Each item has its own event id.
+ * Results in the requested order. Each newly parked copy has its own event id.
  */
 export interface BatchParkOutcome {
   /**

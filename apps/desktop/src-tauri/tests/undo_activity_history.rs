@@ -381,7 +381,7 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
     let store = desktop_store(&home, &data_root);
     for (label, id) in [
         ("install", &install_outcome_id(&event_id)),
-        ("park", &park_outcome.event_id.0),
+        ("park", &park_outcome.event_id.as_ref().unwrap().0),
         ("unpark", &unpark_outcome.event_id.0),
     ] {
         let rows = store.list(200, None).unwrap();

@@ -356,7 +356,7 @@ impl Outcome for crate::dto::BatchUnparkOutcome {
 }
 impl Outcome for ParkOutcome {
     fn event_id(&self) -> Option<EventId> {
-        Some(self.event_id.clone())
+        self.event_id.clone()
     }
 }
 impl Outcome for crate::dto::DiscardOutcome {
@@ -6540,9 +6540,8 @@ pub use crate::pack_export::pack_export;
 ///
 /// Preconditions: exclusive lease; the deployment must resolve exactly once
 /// and hold its own bytes: the Universal folder or an agent's own folder, at
-/// global or project scope. A plugin copy, a link, and a copy that is already
-/// parked are refused ([`refuse_unparkable`]), as is a copy whose origin
-/// already has a parked copy of this skill. Undo is not implemented by this
+/// global or project scope. A parked copy needs no new write. A link, a plugin,
+/// or a copy whose origin already has another parked copy is refused. Undo is not implemented by this
 /// build: the event's `inverse` is `None`, and `restore_event` refuses it
 /// ([`ErrorCode::Unsupported`]); use `unpark` instead.
 ///
@@ -6551,7 +6550,7 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req))
+    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req, false))
 }
 
 /// Resolves the caller's target and checks git before moving it. The scan,
@@ -6562,11 +6561,10 @@ pub fn park_with_git_warning(
     target: impl FnOnce() -> Result<DeploymentId, CoreError>,
 ) -> Result<ParkOutcome, CoreError> {
     rt.run(Operation::Park, ctx, || {
-        let deployment_id = target()?;
-        let warning = park_git_warning(rt, ctx, &deployment_id);
-        let mut outcome = park_body(rt, ctx, &ParkRequest { deployment_id })?;
-        outcome.warnings.extend(warning);
-        Ok(outcome)
+        let req = ParkRequest {
+            deployment_id: target()?,
+        };
+        park_body(rt, ctx, &req, true)
     })
 }
 
@@ -6707,17 +6705,15 @@ pub(crate) fn resolve_scanned_batch_target(
     unpark: bool,
 ) -> Result<DeploymentId, CoreError> {
     let name = &skill.name;
-    let copies: Vec<_> = skill
-        .deployments
-        .iter()
-        .filter(|d| {
-            if unpark {
-                d.root.kind == RootKind::Parked
-            } else {
-                refuse_unparkable(d).is_ok()
-            }
-        })
-        .collect();
+    let copies: Vec<_> = if unpark {
+        skill
+            .deployments
+            .iter()
+            .filter(|d| d.root.kind == RootKind::Parked)
+            .collect()
+    } else {
+        skill.park_candidates(true)
+    };
     let deployment = match copies.as_slice() {
         [] => {
             return Err(CoreError::new(
@@ -6738,7 +6734,7 @@ pub(crate) fn resolve_scanned_batch_target(
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
     };
-    if unpark {
+    if deployment.root.kind == RootKind::Parked {
         let store = rt
             .ports
             .history
@@ -6749,7 +6745,11 @@ pub(crate) fn resolve_scanned_batch_target(
             }
             None => None,
         };
-        unpark_destination(rt, deployment, name, row.as_ref())?;
+        if unpark {
+            unpark_destination(rt, deployment, name, row.as_ref())?;
+        } else {
+            check_previous_park(row.as_ref(), deployment, name)?;
+        }
     } else {
         park_destination(rt, deployment, name)?;
         crate::ops_park_dotagents::plan_park(rt, deployment, name)?;
@@ -6757,7 +6757,78 @@ pub(crate) fn resolve_scanned_batch_target(
     Ok(deployment.id.clone())
 }
 
-fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
+fn check_previous_park(
+    row: Option<&crate::events::EventRecord>,
+    copy: &DeploymentDto,
+    name: &SkillName,
+) -> Result<(), CoreError> {
+    if row.is_some_and(|event| event.status != crate::events::EventStatus::Done) {
+        return Err(CoreError::new(
+            ErrorCode::RecoveryPending,
+            format!("The previous Park of {name} did not finish. Unpark the copy before retrying."),
+        )
+        .at(&copy.path));
+    }
+    Ok(())
+}
+
+/// After a move, the original id only matches through the Park row for the copy
+/// on disk. An unrelated parked folder cannot acknowledge that request.
+fn resolve_park_target<'a>(
+    rt: &Runtime,
+    session: &'a crate::ports::MutationSession,
+    id: &DeploymentId,
+) -> Result<&'a DeploymentDto, CoreError> {
+    let previous_error = match session.resolve_exact(id) {
+        Ok(copy) if copy.root.kind != RootKind::Parked => return Ok(copy),
+        Ok(_) => None,
+        Err(error) if error.code == ErrorCode::NotFound => Some(error),
+        Err(error) => return Err(error),
+    };
+    let name = id.skill_name();
+    for skill in &session.fresh.skills {
+        if name.as_ref().is_some_and(|name| name != &skill.name) {
+            continue;
+        }
+        for copy in skill
+            .deployments
+            .iter()
+            .filter(|d| d.root.kind == RootKind::Parked)
+        {
+            let current_id = copy.id == *id;
+            if !current_id && previous_error.is_none() {
+                continue;
+            }
+            let row = find_active_park_row(
+                session.store.as_ref(),
+                &skill.name,
+                &copy.path,
+                rt.ports.fs.as_ref(),
+            )?;
+            if !current_id
+                && !row.as_ref().is_some_and(|event| {
+                    event.payload["deployment_id"].as_str() == Some(id.as_str())
+                })
+            {
+                continue;
+            }
+            check_previous_park(row.as_ref(), copy, &skill.name)?;
+            return Ok(copy);
+        }
+    }
+    Err(previous_error.unwrap_or_else(|| {
+        session
+            .fresh
+            .missing_target(format_args!("copy with ID {}", id.as_str()))
+    }))
+}
+
+fn park_body(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ParkRequest,
+    include_git_warning: bool,
+) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
@@ -6766,12 +6837,27 @@ fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOut
     ctx.take_timing();
     let mut session = session?;
 
-    let deployment = session.resolve_exact(&req.deployment_id)?.clone();
+    let deployment = resolve_park_target(rt, &session, &req.deployment_id)?.clone();
+    if deployment.root.kind == RootKind::Parked {
+        session.finish(rt, ctx);
+        return Ok(ParkOutcome {
+            event_id: None,
+            already_parked: true,
+            deployment_id: req.deployment_id.clone(),
+            parked_path: deployment.path,
+            warnings: Vec::new(),
+        });
+    }
     refuse_unparkable(&deployment)?;
     let skill = resolve_skill(&session.fresh, &deployment.id)?.clone();
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
 
     let step_start = clock.monotonic();
+    let warning = if include_git_warning {
+        git_tracking_warning(git_tracks_folder(rt, ctx, &deployment.path))
+    } else {
+        None
+    };
     let parked = park_found_copy(rt, ctx, &mut session, &deployment, &skill)?;
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "remove_link_and_rename", step_start);
@@ -6782,10 +6868,11 @@ fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOut
         vec![begin_step, write_step],
     ));
     Ok(ParkOutcome {
-        event_id: parked.event_id,
+        event_id: Some(parked.event_id),
+        already_parked: false,
         deployment_id: deployment.id,
         parked_path: parked.parked_dir,
-        warnings: Vec::new(),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -7748,15 +7835,21 @@ pub fn park_git_warning(
         )
     })();
     match check {
-        Err(error) => Some(format!("Could not check whether git tracks this skill folder: {error}")),
-        Ok(check) => match check.git_tracked {
-            Some(true) => Some(
-                "git tracks this skill folder, so the move shows as deleted files in the repository"
-                    .to_string(),
-            ),
-            Some(false) => None,
-            None => Some("Could not check whether git tracks this skill folder.".to_string()),
-        },
+        Err(error) => Some(format!(
+            "Could not check whether git tracks this skill folder: {error}"
+        )),
+        Ok(check) => git_tracking_warning(check.git_tracked),
+    }
+}
+
+fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
+    match tracked {
+        Some(true) => Some(
+            "git tracks this skill folder, so the move shows as deleted files in the repository"
+                .to_string(),
+        ),
+        Some(false) => None,
+        None => Some("Could not check whether git tracks this skill folder.".to_string()),
     }
 }
 

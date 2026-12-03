@@ -47,6 +47,8 @@ Run `skill-studio <command> --help` for each command's flags.
 - `park`, `unpark` and `remove` take a skill name. When the name matches
   more than one copy, the command lists each copy's path and id and exits 2;
   run it again with `--id`. `scan` prints the id of each copy.
+- Repeating `park` on a copy already parked returns its parked path and
+  `already_parked: true`. Only a copy moved by this request gets a new event id.
 - `usage` lists skills not used in the last `--days` (default and maximum 30) when an agent that loads them has readable history. With no such
   history, the skill stays in the report under “Usage unknown.”
 - `mcp` serves the Skill Studio MCP server over stdio.

@@ -106,16 +106,6 @@ impl Fixture {
             .unwrap()
             .to_string()
     }
-    fn park(&self) {
-        let id = self.deployment("universal");
-        self.call(
-            &["park", "--id", &id],
-            "park",
-            "park",
-            &json!({"deployment_id":id}),
-        );
-        assert!(!self.path("gamma").exists());
-    }
 }
 
 /// A teammate has installed a skill-bearing npm dependency, but has no project lock yet.
@@ -860,8 +850,38 @@ fn exercise(flow: &str, surface: Surface) {
             }
         }
         "Park / unpark" | "Park for every agent" => {
-            f.park();
+            let live = f.deployment("universal");
+            let first = f.call(
+                &["park", "--id", &live],
+                "park",
+                "park",
+                &json!({"deployment_id":live}),
+            );
             let id = f.deployment("parked");
+            let history =
+                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+            let before = history();
+            let retry = if flow == "Park / unpark" {
+                f.call(
+                    &["park", "gamma"],
+                    "park",
+                    "park",
+                    &json!({"skills":["gamma"]}),
+                )
+            } else {
+                f.call(
+                    &["park", "--id", &live],
+                    "park",
+                    "park",
+                    &json!({"deployment_id":live}),
+                )
+            };
+            assert_eq!(retry["data"]["already_parked"], true, "{retry}");
+            assert!(retry["event_id"].is_null(), "{retry}");
+            assert_eq!(retry["data"]["parked_path"], first["data"]["parked_path"]);
+            assert!(retry["data"].get("warnings").is_none(), "{retry}");
+            assert!(!f.path("gamma").exists());
+            assert_eq!(history(), before);
             f.call(
                 &["unpark", "--id", &id],
                 "unpark",
