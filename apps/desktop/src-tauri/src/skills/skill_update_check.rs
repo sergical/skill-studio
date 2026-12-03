@@ -17,12 +17,13 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::skill_update_check::{CommitInfo, RepositoryCheck};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::executable_path::{is_executable_file, pick_executable_line};
@@ -384,47 +385,9 @@ impl CommitLookup for GhCommitLookup {
 /// worker pool.
 pub trait TreeLookup: Sync {
     /// Returns every subtree path in `repo` mapped to its git tree SHA at
-    /// HEAD (uncached - callers go through `tree_shas_cached` for the
+    /// HEAD (uncached - the shared `RepositoryCheck` provides the
     /// one-call-per-repo guarantee).
     fn tree_shas_at_head_uncached(&self, repo: &str) -> Result<HashMap<String, String>, String>;
-}
-
-/// Per-run cache of `TreeLookup` results, keyed by the normalised repo name
-/// (`normalize_repo_key`). Each repo gets its own `OnceLock` so two different
-/// repos' `gh api` calls run in parallel;
-/// only two threads racing the *same* repo serialize, on that repo's cell.
-type TreeCache = Mutex<HashMap<String, Arc<OnceLock<Result<HashMap<String, String>, String>>>>>;
-
-/// Looks up `repo`'s tree, reusing an already-cached result (or error) for
-/// this run instead of calling `gh` again. The outer `cache` lock is held
-/// only long enough to fetch-or-create `repo`'s cell, not across the network
-/// call - so a worker checking a different repo never waits on this one's
-/// `gh api` round trip. Two worker threads racing the same uncached repo
-/// still make exactly one call: `OnceLock::get_or_init` blocks the second
-/// caller on the first's initialization instead of both running it.
-///
-/// The cache is keyed by `normalize_repo_key(repo)` (shared with the core
-/// crate's own tree cache) so two spellings of the same source - a
-/// different case, most often - cost one `gh api` call rather than one
-/// each; the lookup itself still receives the caller's original `repo`
-/// spelling, which the GitHub API accepts case-insensitively.
-fn tree_shas_cached(
-    tree_lookup: &dyn TreeLookup,
-    cache: &TreeCache,
-    repo: &str,
-) -> Result<HashMap<String, String>, String> {
-    let key = skill_studio_core::skill_update_check::normalize_repo_key(repo);
-    let cell = {
-        let mut guard = cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .entry(key)
-            .or_insert_with(|| Arc::new(OnceLock::new()))
-            .clone()
-    };
-    cell.get_or_init(|| tree_lookup.tree_shas_at_head_uncached(repo))
-        .clone()
 }
 
 /// Real `TreeLookup` backed by the `gh` CLI, over the same
@@ -1136,13 +1099,11 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
     }
 }
 
-/// The two source lookups `check_candidate` needs, bundled so the function
-/// stays under clippy's argument-count limit: a dotagents commit lookup and
-/// a skills.sh tree-SHA lookup (with its per-repo cache).
+/// Per-run source lookups shared by the update workers.
 struct Lookups<'a> {
     commit: &'a dyn CommitLookup,
     tree: &'a dyn TreeLookup,
-    tree_cache: &'a TreeCache,
+    repositories: &'a RepositoryCheck,
 }
 
 /// On a lookup failure, the previous run's `latest_commit`/`latest_commit_at`
@@ -1179,79 +1140,56 @@ fn check_candidate(
         return None;
     }
 
-    let mut error: Option<String> = None;
-
-    let (installed_commit, latest_commit, latest_commit_at) = match &candidate.kind {
+    let (installed, checked) = match &candidate.kind {
         CandidateKind::Dotagents { installed_commit } => {
-            match lookups
-                .commit
-                .latest_commit(&candidate.repo, &candidate.path, None)
-            {
-                Ok(Some((sha, date))) => (installed_commit.clone(), Some(sha), Some(date)),
-                Ok(None) => (installed_commit.clone(), None, None),
-                Err(e) if is_not_logged_in(&e) => {
-                    stop.store(true, Ordering::SeqCst);
-                    *not_logged_in_message
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
-                    let (latest_commit, latest_commit_at) =
-                        previous_metadata_if_same_generation(previous, installed_commit.as_deref());
-                    (installed_commit.clone(), latest_commit, latest_commit_at)
-                }
-                Err(e) => {
-                    error = Some(e);
-                    let (latest_commit, latest_commit_at) =
-                        previous_metadata_if_same_generation(previous, installed_commit.as_deref());
-                    (installed_commit.clone(), latest_commit, latest_commit_at)
-                }
-            }
+            let installed = installed_commit.as_deref();
+            let checked =
+                lookups
+                    .repositories
+                    .commit(&candidate.repo, &candidate.path, installed, || {
+                        lookups
+                            .commit
+                            .latest_commit(&candidate.repo, &candidate.path, None)
+                            .map(|entry| {
+                                entry.map(|(sha, date)| CommitInfo {
+                                    sha,
+                                    committed_at: Some(date),
+                                })
+                            })
+                    });
+            (installed, checked)
         }
         CandidateKind::SkillsSh { skill_folder_hash } => {
-            match tree_shas_cached(lookups.tree, lookups.tree_cache, &candidate.repo) {
-                Ok(shas) => {
-                    if let Some(sha) = shas.get(&candidate.path) {
-                        (Some(skill_folder_hash.clone()), Some(sha.clone()), None)
-                    } else {
-                        // The tree call itself succeeded, so a missing path
-                        // isn't a lookup failure - it means the folder this
-                        // skill was installed from is gone from the repo's
-                        // current tree. Name it rather than read as "no
-                        // update" (`shas.get` returning `None` used to look
-                        // identical to "already current" to `has_update`)
-                        // (`a_skill_folder_missing_from_the_source_tree_reports_unknown_with_the_folder_named_or_names_the_silent_row`).
-                        // `latest_commit` is dropped here rather than reused
-                        // from a same-generation previous row: a stale
-                        // "Update available" next to "not found" would read
-                        // as two contradictory signals for the same row.
-                        error = Some(format!(
-                            "{} not found in {}'s source tree",
-                            candidate.path, candidate.repo
-                        ));
-                        (Some(skill_folder_hash.clone()), None, None)
-                    }
-                }
-                Err(e) if is_not_logged_in(&e) => {
-                    stop.store(true, Ordering::SeqCst);
-                    *not_logged_in_message
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
-                    let (latest_commit, _) = previous_metadata_if_same_generation(
-                        previous,
-                        Some(skill_folder_hash.as_str()),
-                    );
-                    (Some(skill_folder_hash.clone()), latest_commit, None)
-                }
-                Err(e) => {
-                    error = Some(e);
-                    let (latest_commit, _) = previous_metadata_if_same_generation(
-                        previous,
-                        Some(skill_folder_hash.as_str()),
-                    );
-                    (Some(skill_folder_hash.clone()), latest_commit, None)
-                }
-            }
+            let checked = lookups.repositories.folder(
+                &candidate.repo,
+                &candidate.path,
+                skill_folder_hash,
+                || lookups.tree.tree_shas_at_head_uncached(&candidate.repo),
+            );
+            (Some(skill_folder_hash.as_str()), checked)
         }
     };
+    let (latest_commit, latest_commit_at, error) = match checked {
+        Ok(record) => (record.latest_commit, record.latest_commit_at, record.error),
+        Err(message) => {
+            let (latest, date) = previous_metadata_if_same_generation(previous, installed);
+            let date = match &candidate.kind {
+                CandidateKind::SkillsSh { .. } => None,
+                CandidateKind::Dotagents { .. } => date,
+            };
+            let error = if is_not_logged_in(&message) {
+                stop.store(true, Ordering::SeqCst);
+                *not_logged_in_message
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message);
+                None
+            } else {
+                Some(message)
+            };
+            (latest, date, error)
+        }
+    };
+    let installed_commit = installed.map(str::to_owned);
 
     Some(SkillUpdateState {
         repo: candidate.repo.clone(),
@@ -1299,7 +1237,7 @@ fn run_update_check_impl(
     let not_logged_in_message: Mutex<Option<String>> = Mutex::new(None);
     let queue: Mutex<VecDeque<Candidate>> = Mutex::new(candidates.into_iter().collect());
     let computed: Mutex<BTreeMap<String, SkillUpdateState>> = Mutex::new(BTreeMap::new());
-    let tree_cache: TreeCache = Mutex::new(HashMap::new());
+    let repositories = RepositoryCheck::default();
 
     std::thread::scope(|scope| {
         for _ in 0..LOOKUP_POOL_SIZE {
@@ -1324,7 +1262,7 @@ fn run_update_check_impl(
                 let lookups = Lookups {
                     commit: lookup,
                     tree: tree_lookup,
-                    tree_cache: &tree_cache,
+                    repositories: &repositories,
                 };
                 if let Some(state) = check_candidate(
                     &candidate,
@@ -2699,6 +2637,37 @@ resolved_commit = "{commit}"
             Some("b".repeat(40).as_str())
         );
         assert_eq!(reloaded.gh_status, GhStatus::Ok);
+    }
+
+    #[test]
+    fn a_global_and_project_install_compare_their_own_pins_with_one_remote_result() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        let data = tmp.path().join("data");
+        write_agents_lock(&home, "shared", "org/pack", "skills/shared", "old");
+        write_project_agents_lock(&project, "shared", "org/pack", "skills/shared", "current");
+        let lookup = FakeLookup::with_answers(vec![Ok(Some((
+            "current".to_owned(),
+            "2026-01-01T12:00:00Z".to_owned(),
+        )))]);
+        let store = run_update_check_with_projects(
+            &home,
+            &[project],
+            &data,
+            &lookup,
+            &UnusedTreeLookup,
+            None,
+        );
+        assert_eq!(lookup.call_count(), 1);
+        assert_eq!(store.owners.len(), 2);
+        for owner in store.owners.values() {
+            assert_eq!(owner.latest_commit.as_deref(), Some("current"));
+            assert_eq!(
+                has_update(owner),
+                owner.installed_commit.as_deref() == Some("old")
+            );
+        }
     }
 
     #[test]
