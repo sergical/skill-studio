@@ -1029,6 +1029,19 @@ export async function checkForUpdate(): Promise<UpdateStatus> {
   return callCommand("check_for_update");
 }
 
+interface AutomaticUpdates {
+  enabled: boolean;
+  environmentDisabled: boolean;
+}
+
+export function getAutomaticUpdates(): Promise<AutomaticUpdates> {
+  return callCommand("get_automatic_updates");
+}
+
+export function setAutomaticUpdates(enabled: boolean): Promise<AutomaticUpdates> {
+  return callCommand("set_automatic_updates", { enabled });
+}
+
 /** Catch-up read for the Settings "Version" card on mount or remount. */
 export async function getUpdateStatus(): Promise<UpdateStatus> {
   return callCommand("get_update_status");
