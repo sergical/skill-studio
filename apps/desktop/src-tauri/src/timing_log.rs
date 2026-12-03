@@ -552,15 +552,20 @@ fn trim_log_file(
     now: chrono::DateTime<chrono::Utc>,
     retain: std::time::Duration,
 ) -> std::io::Result<()> {
-    if !log_path.try_exists()? {
-        return Ok(());
-    }
-    let _lock = lock_timing_file(log_path)?;
     let text = match std::fs::read_to_string(log_path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
+    trim_log_snapshot(log_path, &text, now, retain)
+}
+
+fn trim_log_snapshot(
+    log_path: &Path,
+    text: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    retain: std::time::Duration,
+) -> std::io::Result<()> {
     let lines: Vec<&str> = text.lines().collect();
     // One-row-at-a-time so the same `trim_rows` a caller passes a whole log
     // to decides each line's fate individually, while this rewrite keeps
@@ -582,9 +587,25 @@ fn trim_log_file(
         trimmed.push_str(line);
         trimmed.push('\n');
     }
+    let mut trimmed = trimmed.into_bytes();
+    let _lock = lock_timing_file(log_path)?;
+    let current = match std::fs::read(log_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // Commands can append while startup parses old rows. Keep their exact bytes.
+    // Rotation or a concurrent trim may replace the snapshot altogether.
+    let Some(appended) = current.strip_prefix(text.as_bytes()) else {
+        return Ok(());
+    };
+    if !appended.is_empty() && !text.ends_with('\n') {
+        return Ok(());
+    }
+    trimmed.extend_from_slice(appended);
     crate::atomic_file::replace(
         log_path,
-        trimmed.as_bytes(),
+        &trimmed,
         Some(std::fs::metadata(log_path)?.permissions()),
         crate::atomic_file::Sync::None,
     )
@@ -935,13 +956,26 @@ mod tests {
         .unwrap();
 
         let reader = std::fs::File::open(&log_path).unwrap();
-        trim_log_file(&log_path, now, RETAIN).unwrap();
+        let snapshot = std::fs::read_to_string(&log_path).unwrap();
+        append_record(
+            temp.path(),
+            "startup_scan",
+            2,
+            &[],
+            "worker",
+            "ok",
+            None,
+            ROTATE_AT_BYTES,
+        )
+        .unwrap();
+        trim_log_snapshot(&log_path, &snapshot, now, RETAIN).unwrap();
         let before = std::io::read_to_string(reader).unwrap();
         assert!(before.contains(&old_ts) && before.contains(&recent_ts));
 
         let text = std::fs::read_to_string(&log_path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "the 45-day-old row is dropped");
+        assert_eq!(lines.len(), 3, "the 45-day-old row is dropped");
+        assert_eq!(record_to_row(lines[2]).unwrap().command, "startup_scan");
         assert!(lines[0].contains(&recent_ts));
         assert_eq!(
             lines[1], "not json",
