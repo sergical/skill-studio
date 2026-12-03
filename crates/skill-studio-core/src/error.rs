@@ -119,6 +119,8 @@ pub struct LeaseBusy {
 #[derive(Debug, thiserror::Error)]
 #[error("{code:?}: {}", self.text())]
 pub struct CoreError {
+    /// Undoable Activity changes completed before this operation failed.
+    pub(crate) completed_event_ids: Box<[crate::identity::EventId]>,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message.
@@ -129,7 +131,7 @@ pub struct CoreError {
     #[source]
     pub source: Option<std::io::Error>,
     /// Who holds the lease, set only on [`ErrorCode::ScopeBusy`].
-    pub busy: Option<LeaseBusy>,
+    pub busy: Option<Box<LeaseBusy>>,
     /// Third-party text behind the error, such as child process stderr.
     pub detail: Option<String>,
     /// A call that would work instead, when Skill Studio knows one. Only
@@ -180,7 +182,8 @@ impl CoreError {
             message: self.message.clone(),
             path: self.path.clone(),
             source: None,
-            busy: self.busy,
+            completed_event_ids: self.completed_event_ids.clone(),
+            busy: self.busy.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
         }
@@ -194,9 +197,15 @@ impl CoreError {
             path: None,
             source: None,
             busy: None,
+            completed_event_ids: Box::default(),
             detail: None,
             fix: None,
         }
+    }
+
+    pub(crate) fn with_completed_events(mut self, ids: Vec<crate::identity::EventId>) -> Self {
+        self.completed_event_ids = ids.into_boxed_slice();
+        self
     }
 
     /// Attaches the call that would work instead.
@@ -216,7 +225,7 @@ impl CoreError {
     /// Attaches the lease holder for a [`ErrorCode::ScopeBusy`] error.
     #[must_use]
     pub fn with_busy(mut self, busy: LeaseBusy) -> Self {
-        self.busy = Some(busy);
+        self.busy = Some(Box::new(busy));
         self
     }
 
@@ -241,6 +250,7 @@ impl CoreError {
             path: Some(path),
             source: Some(source),
             busy: None,
+            completed_event_ids: Box::default(),
             detail: None,
             fix: None,
         }
@@ -253,7 +263,7 @@ impl CoreError {
             code: self.code,
             message: self.message.clone(),
             path: self.path.as_deref().map(|path| scope.display_path(path)),
-            busy: self.busy,
+            busy: self.busy.as_deref().copied(),
             detail: self.detail.clone(),
         }
     }

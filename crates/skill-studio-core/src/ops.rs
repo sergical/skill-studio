@@ -230,6 +230,11 @@ pub trait Outcome {
         false
     }
 
+    /// All undoable events when this operation can write one event per skill copy.
+    fn event_ids(&self) -> Vec<EventId> {
+        Vec::new()
+    }
+
     /// The history event this outcome created, when it created one.
     ///
     /// Every surface builds its envelope through `from_result`, so an
@@ -237,7 +242,7 @@ pub trait Outcome {
     /// way for the CLI, the MCP server and the desktop. An outcome that
     /// writes nothing keeps the default.
     fn event_id(&self) -> Option<EventId> {
-        None
+        self.event_ids().pop()
     }
 }
 
@@ -372,14 +377,11 @@ impl Outcome for crate::dto::FixSkillOutcome {
         !self.unrepaired.is_empty() || !self.conflicts.is_empty()
     }
 
-    fn event_id(&self) -> Option<EventId> {
-        // A fix can apply several repairs, each its own event; the envelope
-        // names only the last one it wrote, matching the "what this call
-        // itself created" convention every other outcome follows.
-        self.applied.last().map(|applied| {
-            let crate::dto::FixApplied::FrontmatterRepair { event_id, .. } = applied;
-            event_id.clone()
-        })
+    fn event_ids(&self) -> Vec<EventId> {
+        self.applied
+            .iter()
+            .map(|applied| applied.event_id().clone())
+            .collect()
     }
 }
 impl Outcome for crate::dto::ConflictReport {
@@ -469,6 +471,9 @@ pub struct ResultEnvelope<T> {
     pub correlation_id: CorrelationId,
     /// History event created by the call, when one was.
     pub event_id: Option<EventId>,
+    /// Every undoable event for a fix or invocation policy change, in write order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_ids: Vec<EventId>,
     /// This call's timing, taken from `ctx` at envelope-building time.
     /// `None` only when the call failed before an op function ran at all (a
     /// scope that failed to normalize), since every op that runs records its
@@ -499,6 +504,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             errors: vec![error.sanitized(scope)],
             correlation_id,
             event_id: None,
+            event_ids: Vec::new(),
             timings: None,
         }
     }
@@ -510,7 +516,7 @@ impl<T: Outcome> ResultEnvelope<T> {
         ctx: &OpContext,
         result: Result<T, CoreError>,
     ) -> Self {
-        let (status, data, errors) = match result {
+        let (status, data, errors, event_ids) = match result {
             Ok(value) => {
                 let status = value.status();
                 let reported_errors = value.errors();
@@ -527,11 +533,20 @@ impl<T: Outcome> ResultEnvelope<T> {
                 } else {
                     Vec::new()
                 };
-                (status, Some(value), errors)
+                let event_ids = value.event_ids();
+                (status, Some(value), errors, event_ids)
             }
-            Err(err) => (OpStatus::Error, None, vec![err.sanitized(scope)]),
+            Err(err) => (
+                OpStatus::Error,
+                None,
+                vec![err.sanitized(scope)],
+                err.completed_event_ids.into_vec(),
+            ),
         };
-        let event_id = data.as_ref().and_then(Outcome::event_id);
+        let event_id = event_ids
+            .last()
+            .cloned()
+            .or_else(|| data.as_ref().and_then(Outcome::event_id));
         ResultEnvelope {
             schema_version: SCHEMA_VERSION,
             operation,
@@ -541,6 +556,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             errors,
             correlation_id: ctx.correlation_id.clone(),
             event_id,
+            event_ids,
             timings: ctx.take_timing(),
         }
     }
@@ -3991,7 +4007,14 @@ fn fix_skill_body(
             },
         );
         ctx.take_timing();
-        after?
+        after.map_err(|error| {
+            error.with_completed_events(
+                applied
+                    .iter()
+                    .map(|repair| repair.event_id().clone())
+                    .collect(),
+            )
+        })?
     };
     // `BrokenLink` issues are named by `check_link_resolves_in_root`
     // (invariant 1) below instead of here, so a dangling link is reported
