@@ -6,7 +6,12 @@ use std::process::{Command, Output};
 use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::skill_update_check::{CommitInfo, CommitLookup, SourceTreeLookup};
 
-use std::collections::HashMap;
+use skill_studio_core::plugin_release::hosted::{
+    CommitLookup as PluginCommitLookup, ManifestFetch, PluginRemote, PublishedPlugins,
+};
+use skill_studio_core::plugin_release::LocalPluginManifestLookup;
+use skill_studio_core::{OpContext, Runtime};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Runs `gh` and returns its raw `Output`, or the `std::io::Error` from
@@ -68,6 +73,101 @@ fn run_gh(runner: &dyn GhRunner, args: &[&str]) -> Result<Vec<u8>, CoreError> {
         format!("gh exited with {:?}", output.status.code())
     };
     Err(CoreError::new(ErrorCode::Unsupported, message))
+}
+
+/// Checks installed skills against their registered sources with the caller's scoped tools.
+pub fn check_for_updates(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &skill_studio_core::dto::ScanRequest,
+) -> Result<BTreeMap<String, skill_studio_core::skill_update_check::OutdatedRecord>, CoreError> {
+    let Some(binary) = rt
+        .ports
+        .tools
+        .as_ref()
+        .and_then(|tools| tools.find_binary("gh"))
+    else {
+        let local = LocalPluginManifestLookup::for_runtime(rt);
+        return skill_studio_core::ops::outdated(
+            rt,
+            ctx,
+            req,
+            &crate::NoGhLookup,
+            &crate::NoGhLookup,
+            &local,
+        );
+    };
+    let remote = GhPluginRemote {
+        binary: &binary,
+        rt,
+        ctx,
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+    };
+    let published = PublishedPlugins::new(rt, &remote);
+    skill_studio_core::ops::outdated(
+        rt,
+        ctx,
+        req,
+        &GhSourceTreeLookup::new(binary.clone()),
+        &GhCommitLookup::new(binary.clone()),
+        &published,
+    )
+}
+
+/// Fetches a published Claude marketplace or plugin manifest through the caller's bounded process runner.
+struct GhPluginRemote<'a> {
+    binary: &'a std::path::Path,
+    rt: &'a Runtime,
+    ctx: &'a OpContext,
+    deadline: std::time::Instant,
+}
+
+impl GhPluginRemote<'_> {
+    fn query(&self, path: &str, field: &str) -> Result<String, String> {
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("GitHub check timed out".into());
+        }
+        let process = self
+            .rt
+            .ports
+            .spawner
+            .as_ref()
+            .ok_or("GitHub CLI is unavailable")?;
+        let result = process
+            .run(
+                &skill_studio_core::ports::ProcessSpec {
+                    program: self.binary.to_string_lossy().into_owned(),
+                    args: vec!["api".into(), path.into(), "--jq".into(), field.into()],
+                    cwd: Some(self.rt.scope.home.lexical.clone()),
+                    env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
+                    timeout_ms: u64::try_from(left.as_millis()).unwrap_or(30_000),
+                },
+                self.ctx.cancel.as_ref(),
+            )
+            .map_err(|error| error.message)?;
+        if result.timed_out {
+            return Err("GitHub check timed out".into());
+        }
+        if result.status == Some(0) {
+            Ok(result.stdout)
+        } else {
+            Err(result.stderr)
+        }
+    }
+}
+
+impl PluginRemote for GhPluginRemote<'_> {
+    fn manifest(&self, path: &str) -> ManifestFetch {
+        ManifestFetch::from_gh(self.query(path, ".content"))
+    }
+    fn commit_sha(&self, owner: &str, repo: &str, git_ref: &str) -> PluginCommitLookup {
+        PluginCommitLookup::from_gh(
+            self.query(&format!("repos/{owner}/{repo}/commits/{git_ref}"), ".sha"),
+        )
+    }
 }
 
 /// [`SourceTreeLookup`] over `gh api repos/<repo>/git/trees/HEAD?recursive=1`,

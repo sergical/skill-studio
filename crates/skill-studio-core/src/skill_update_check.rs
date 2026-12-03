@@ -25,6 +25,7 @@ use crate::dotagents_ledger::{self, DotagentsSkill};
 use crate::error::CoreError;
 use crate::identity::SourceKind;
 use crate::lock_file::{self, SkillLockFile};
+use crate::plugin_release::{InstalledPlugin, PluginUpdateVerdict, PublishedRevision};
 use crate::ports::ScopeFs;
 
 /// One skill's currency, keyed by name in [`outdated`]'s result. Wire-visible:
@@ -143,7 +144,7 @@ pub struct OutdatedTarget {
     pub source_kind: SourceKind,
     /// Marketplace, plugin, and release recorded for a live Claude Code install.
     /// An install without a recorded version can still have a versioned update.
-    pub plugins: Vec<(String, String, Option<String>)>,
+    pub plugins: Vec<InstalledPlugin>,
     /// Project owning the dotagents or skills.sh install. Global installs use
     /// the home ledger. Project installs use their own ledger and may only
     /// have a compact skills.sh lock that identifies the skill without a tree SHA.
@@ -178,6 +179,16 @@ pub trait PluginManifestLookup: Send + Sync {
         marketplace: &str,
         plugin: &str,
     ) -> Result<Option<String>, CoreError>;
+
+    /// Also returns commit identities for sources with no published version.
+    fn marketplace_revision(
+        &self,
+        marketplace: &str,
+        plugin: &str,
+    ) -> Result<Option<PublishedRevision>, CoreError> {
+        self.marketplace_version(marketplace, plugin)
+            .map(|found| found.map(PublishedRevision::Version))
+    }
 }
 
 struct SkillsShLock {
@@ -232,7 +243,7 @@ pub fn outdated(
     let plugins = |marketplace: &str, plugin: &str| {
         plugin_cache.get((marketplace.to_string(), plugin.to_string()), || {
             plugin_lookup
-                .marketplace_version(marketplace, plugin)
+                .marketplace_revision(marketplace, plugin)
                 .map_err(Arc::new)
         })
     };
@@ -513,12 +524,12 @@ fn fork_currency(
 
 fn plugin_currency(
     target: &OutdatedTarget,
-    plugin_lookup: &impl Fn(&str, &str) -> Result<Option<String>, Arc<CoreError>>,
+    plugin_lookup: &impl Fn(&str, &str) -> Result<Option<PublishedRevision>, Arc<CoreError>>,
 ) -> OutdatedRecord {
     let mut best = None;
-    for (marketplace, plugin, version) in &target.plugins {
+    for install in &target.plugins {
         let record =
-            plugin_version_currency(version.as_deref(), plugin_lookup(marketplace, plugin));
+            plugin_version_currency(install, plugin_lookup(&install.marketplace, &install.name));
         if record.currency == Currency::UpdateAvailable {
             return record;
         }
@@ -531,22 +542,22 @@ fn plugin_currency(
 }
 
 fn plugin_version_currency(
-    installed_version: Option<&str>,
-    latest: Result<Option<String>, Arc<CoreError>>,
+    install: &InstalledPlugin,
+    latest: Result<Option<PublishedRevision>, Arc<CoreError>>,
 ) -> OutdatedRecord {
-    let installed_commit = installed_version.map(str::to_owned);
+    let installed_commit = install.version.clone();
     match latest {
         Ok(Some(latest)) => {
-            let matches =
-                crate::plugin_release::installed_version_matches(installed_version, &latest);
+            let (installed, verdict) =
+                latest.compare(install.version.as_deref(), install.commit.as_deref());
             OutdatedRecord {
-                currency: if matches {
-                    Currency::UpToDate
-                } else {
-                    Currency::UpdateAvailable
+                currency: match verdict {
+                    PluginUpdateVerdict::Available => Currency::UpdateAvailable,
+                    PluginUpdateVerdict::Current => Currency::UpToDate,
+                    PluginUpdateVerdict::NoClaim => Currency::Unknown,
                 },
-                installed_commit,
-                latest_commit: Some(latest),
+                installed_commit: installed.map(str::to_owned),
+                latest_commit: Some(latest.as_str().to_owned()),
                 latest_commit_at: None,
                 error: None,
             }
@@ -567,6 +578,15 @@ mod tests {
     use super::*;
     use crate::testing::FixtureBuilder;
     use std::sync::Mutex;
+
+    fn fixture_plugin(marketplace: &str, name: &str, version: &str) -> InstalledPlugin {
+        InstalledPlugin {
+            marketplace: marketplace.to_owned(),
+            name: name.to_owned(),
+            version: Some(version.to_owned()),
+            commit: None,
+        }
+    }
 
     /// Scripted `SourceTreeLookup`: one answer per repo, and a call counter
     /// so tests can assert "one call per repo" directly.
@@ -635,7 +655,7 @@ mod tests {
             .map(|name| OutdatedTarget {
                 name: name.into(),
                 source_kind: SourceKind::Plugin,
-                plugins: vec![("market".into(), name.into(), Some("old".into()))],
+                plugins: vec![fixture_plugin("market", name, "old")],
                 project_path: None,
             })
             .collect();
@@ -718,7 +738,7 @@ resolved_commit = "new"
                 .map(|(name, version)| OutdatedTarget {
                     name: name.into(),
                     source_kind: SourceKind::Plugin,
-                    plugins: vec![("market".into(), "shared".into(), Some(version.into()))],
+                    plugins: vec![fixture_plugin("market", "shared", version)],
                     project_path: None,
                 }),
         );
@@ -729,7 +749,7 @@ resolved_commit = "new"
             OutdatedTarget {
                 name: "first".into(),
                 source_kind: SourceKind::Plugin,
-                plugins: vec![("market".into(), "shared".into(), Some("plugin-pin".into()))],
+                plugins: vec![fixture_plugin("market", "shared", "plugin-pin")],
                 project_path: None,
             },
         );
@@ -1078,10 +1098,10 @@ resolved_commit = "new"
         let targets = vec![OutdatedTarget {
             name: "openai-templates".to_string(),
             source_kind: SourceKind::Plugin,
-            plugins: vec![(
-                "anthropic-plugins".to_string(),
-                "openai-templates".to_string(),
-                Some("1.0.0".to_string()),
+            plugins: vec![fixture_plugin(
+                "anthropic-plugins",
+                "openai-templates",
+                "1.0.0",
             )],
             project_path: None,
         }];

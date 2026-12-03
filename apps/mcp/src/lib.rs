@@ -459,8 +459,6 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
     }
 }
 
-use skill_studio_host::NoGhLookup;
-
 #[tool_router]
 impl SkillStudioServer {
     #[tool(
@@ -1421,21 +1419,7 @@ impl SkillStudioServer {
             &view,
             &req,
             &context,
-            |rt, ctx| {
-                let plugins =
-                    skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(rt);
-                match rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh")) {
-                    Some(gh_bin) => ops::outdated(
-                        rt,
-                        ctx,
-                        &req,
-                        &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
-                        &skill_studio_host::GhCommitLookup::new(gh_bin),
-                        &plugins,
-                    ),
-                    None => ops::outdated(rt, ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
-                }
-            },
+            |rt, ctx| skill_studio_host::check_for_updates(rt, ctx, &req),
         )
         .await
     }

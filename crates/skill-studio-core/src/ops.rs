@@ -4229,7 +4229,7 @@ fn outdated_body(
 /// or links there, while a different project's copy still needs its own check.
 fn outdated_targets(
     skill: &InstalledSkillDto,
-    plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
+    plugin_targets: impl Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>,
 ) -> Vec<crate::skill_update_check::OutdatedTarget> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
     for deployment in &skill.deployments {

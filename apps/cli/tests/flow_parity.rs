@@ -855,6 +855,43 @@ fn exercise(flow: &str, surface: Surface) {
                 assert_eq!(plugin["installed_commit"], "1.0.0");
                 assert_eq!(plugin["latest_commit"], "2.0.0");
             }
+            // A hosted marketplace can publish a release ahead of Claude's local checkout.
+            let published = json!({"vendor-1":{"source":{"source":"github","repo":"vendor/marketplace"},"installLocation":home.join(market)}});
+            std::fs::write(
+                home.join(".claude/plugins/known_marketplaces.json"),
+                published.to_string(),
+            )
+            .unwrap();
+            let bin = home.join("catalog-bin");
+            std::fs::create_dir(&bin).unwrap();
+            let gh = bin.join("gh");
+            std::fs::write(
+                &gh,
+                r#"#!/bin/sh
+case "$2" in
+  repos/vendor/marketplace/commits/HEAD) echo abcdef0123456789 ;;
+  repos/vendor/marketplace/contents/.claude-plugin/marketplace.json?ref=abcdef0123456789)
+    echo '{"plugins":[{"name":"plugin-1","source":"./plugin-1"}]}' | /usr/bin/base64 ;;
+  repos/vendor/marketplace/contents/plugin-1/.claude-plugin/plugin.json?ref=abcdef0123456789)
+    echo '{"version":"3.0.0"}' | /usr/bin/base64 ;;
+  *) exit 1 ;;
+esac
+"#,
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+            let read = f.raw_with_env(
+                &["outdated", "--skill", "example"],
+                "outdated",
+                "outdated",
+                &json!({"skills":["example"]}),
+                &env,
+            );
+            let release = &read["data"]["example"];
+            assert_eq!(release["currency"], "update_available", "{read}");
+            assert_eq!(release["latest_commit"], "3.0.0");
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
