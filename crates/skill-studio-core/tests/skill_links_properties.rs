@@ -331,7 +331,13 @@ fn apply(world: &World, catalog: &[(String, PathBuf)], step: &Step) {
         Step::Park(i) => pick(*i).into_iter().for_each(|n| world.park(&n)),
         Step::Rename(i) => {
             if let Some(n) = pick(*i).filter(|n| !n.ends_with("-fork")) {
-                world.rename(&n, &format!("{n}-fork"));
+                let new = format!("{n}-fork");
+                if [SHARED, CLAUDE].iter().all(|root| {
+                    fs::symlink_metadata(world.path(root).join(&new))
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                }) {
+                    world.rename(&n, &new);
+                }
             }
         }
         Step::AddSkillToolCall(i, j) => {
