@@ -88,8 +88,8 @@ fn gather_agent_read_data(
         .chain(inventory.lock_only.iter().map(|entry| &entry.name))
         .map(|name| name.0.clone())
         .collect();
-    let (window, agents_with_history) = usage.report_with_history(
-        rt.into(),
+    let window = usage.history(
+        &rt.scope.home.canonical,
         &inventory,
         window_days,
         now,
@@ -163,7 +163,7 @@ fn gather_agent_read_data(
     Ok(AgentReadData {
         inventory,
         library,
-        agents_with_history,
+        agents_with_history: window.agents_with_history,
         links,
         review_due,
         review_dates,

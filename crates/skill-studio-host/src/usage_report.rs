@@ -194,17 +194,62 @@ pub fn parse_usage_time(text: &str) -> Result<DateTime<Utc>, String> {
         .map_err(|_| format!("`{text}` is not a date (YYYY-MM-DD) or an RFC 3339 time"))
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct UsageHome<'a> {
-    path: &'a Path,
-    catalog: &'a HarnessCatalog,
+pub(crate) struct UsageHistory {
+    pub(crate) rows: Vec<SkillUsageRow>,
+    pub(crate) observations: Vec<crate::skill_uses::UsageObservation>,
+    pub(crate) agents_with_history: BTreeSet<String>,
 }
 
-impl<'a> From<&'a skill_studio_core::ports::Runtime> for UsageHome<'a> {
-    fn from(rt: &'a skill_studio_core::ports::Runtime) -> Self {
-        Self {
-            path: &rt.scope.home.canonical,
-            catalog: &rt.ports.catalog,
+impl UsageHistory {
+    fn into_report(
+        self,
+        inventory: &Inventory,
+        catalog: &HarnessCatalog,
+        days: u32,
+        selection: &UsageFilter,
+    ) -> UsageReport {
+        // Zero-use rows are first, sorted by skill name. Top-only reports have none.
+        let zero_rows = &self.rows[..self.rows.partition_point(|row| row.recent_uses == 0)];
+        let mut unused = Vec::new();
+        if !zero_rows.is_empty() && !self.agents_with_history.is_empty() {
+            for skill in &inventory.skills {
+                if zero_rows
+                    .binary_search_by(|row| row.skill.cmp(&skill.name.0))
+                    .is_err()
+                {
+                    continue;
+                }
+                let copies: Vec<_> = skill
+                    .deployments
+                    .iter()
+                    .filter(|copy| {
+                        !matches!(copy.root.kind, RootKind::PluginCache(_))
+                            && match &copy.root.scope {
+                                RootScope::Global => true,
+                                RootScope::Project(project) => {
+                                    selection.projects.is_empty()
+                                        || selection.projects.contains(&project.0)
+                                }
+                            }
+                    })
+                    .collect();
+                let readers = readers_of_copies(&copies, catalog);
+                if skill_usage_state(0, &readers, &self.agents_with_history) == UsageState::Unused {
+                    unused.push(skill.name.0.clone());
+                }
+            }
+            unused.sort();
+        }
+        UsageReport {
+            window: skill_studio_core::usage_window::UsageWindow::new(
+                days,
+                selection.since,
+                selection.until,
+            ),
+            rows: self.rows,
+            unused,
+            partial: !self.observations.is_empty(),
+            observations: self.observations,
         }
     }
 }
@@ -266,7 +311,7 @@ impl SkillUsage {
         now: DateTime<Utc>,
         selection: &UsageFilter,
     ) -> UsageReport {
-        self.report_named(
+        self.history(
             home,
             inventory,
             days,
@@ -274,6 +319,7 @@ impl SkillUsage {
             selection,
             &active_skill_names(inventory),
         )
+        .into_report(inventory, &HarnessCatalog::builtin(), days, selection)
     }
 
     /// Uses the same agent roots and reading rules as the scan.
@@ -286,18 +332,20 @@ impl SkillUsage {
         selection: &UsageFilter,
     ) -> UsageReport {
         self.set_codex_home(rt.scope.codex_home.clone());
-        self.report_with_history(
-            rt.into(),
+        self.history(
+            &rt.scope.home.canonical,
             inventory,
             days,
             now,
             selection,
             &active_skill_names(inventory),
         )
-        .0
+        .into_report(inventory, &rt.ports.catalog, days, selection)
     }
 
-    pub(crate) fn report_named(
+    /// Tallies the requested names and records which agents have any observed
+    /// use in the retained history, including uses of skills since removed.
+    pub(crate) fn history(
         &mut self,
         home: &Path,
         inventory: &Inventory,
@@ -305,33 +353,7 @@ impl SkillUsage {
         now: DateTime<Utc>,
         selection: &UsageFilter,
         installed: &BTreeSet<String>,
-    ) -> UsageReport {
-        self.report_with_history(
-            UsageHome {
-                path: home,
-                catalog: &HarnessCatalog::builtin(),
-            },
-            inventory,
-            days,
-            now,
-            selection,
-            installed,
-        )
-        .0
-    }
-
-    /// Tallies the requested names and records which agents have any observed
-    /// use in the retained history, including uses of skills since removed.
-    pub(crate) fn report_with_history(
-        &mut self,
-        scope: UsageHome<'_>,
-        inventory: &Inventory,
-        days: u32,
-        now: DateTime<Utc>,
-        selection: &UsageFilter,
-        installed: &BTreeSet<String>,
-    ) -> (UsageReport, BTreeSet<String>) {
-        let home = scope.path;
+    ) -> UsageHistory {
         let sources = DiscoverySources::read(&RealFs::new(), home);
         let refresh = self.index.refresh_all(home, &sources);
 
@@ -418,40 +440,6 @@ impl SkillUsage {
             *tally.triggers.entry(trigger.to_string()).or_default() += 1;
         }
 
-        let agents_with_history = agents_with_history
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        let mut unused = Vec::new();
-        if selection.top.is_none() && !agents_with_history.is_empty() {
-            for skill in &inventory.skills {
-                if by_skill
-                    .get(skill.name.0.as_str())
-                    .is_none_or(|tally| tally.recent != 0)
-                {
-                    continue;
-                }
-                let copies: Vec<_> = skill
-                    .deployments
-                    .iter()
-                    .filter(|copy| {
-                        !matches!(copy.root.kind, RootKind::PluginCache(_))
-                            && match &copy.root.scope {
-                                RootScope::Global => true,
-                                RootScope::Project(project) => {
-                                    selection.projects.is_empty()
-                                        || selection.projects.contains(&project.0)
-                                }
-                            }
-                    })
-                    .collect();
-                let readers = readers_of_copies(&copies, scope.catalog);
-                if skill_usage_state(0, &readers, &agents_with_history) == UsageState::Unused {
-                    unused.push(skill.name.0.clone());
-                }
-            }
-            unused.sort();
-        }
         let mut rows: Vec<SkillUsageRow> = by_skill
             .into_iter()
             .map(|(skill, tally)| SkillUsageRow {
@@ -482,18 +470,11 @@ impl SkillUsage {
             rows.truncate(top);
         }
 
-        let report = UsageReport {
-            window: skill_studio_core::usage_window::UsageWindow::new(
-                days,
-                selection.since,
-                selection.until,
-            ),
+        UsageHistory {
             rows,
-            unused,
-            partial: !observations.is_empty(),
             observations,
-        };
-        (report, agents_with_history)
+            agents_with_history: agents_with_history.into_iter().map(str::to_owned).collect(),
+        }
     }
 }
 
@@ -601,8 +582,14 @@ pub fn library_report(
         ..request.clone()
     };
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
-    let report =
-        SkillUsage::load_read_only(cache).report_for_runtime(rt, &inventory, days, now, &filter);
+    let report = SkillUsage::load_read_only(cache).history(
+        &rt.scope.home.canonical,
+        &inventory,
+        days,
+        now,
+        &filter,
+        &active_skill_names(&inventory),
+    );
     let counts: Vec<_> = report
         .rows
         .into_iter()
@@ -612,7 +599,14 @@ pub fn library_report(
             agents: row.agents,
         })
         .collect();
-    skill_studio_core::library::library(rt, ctx, &inventory, &counts, &request, report.partial)
+    skill_studio_core::library::library(
+        rt,
+        ctx,
+        &inventory,
+        &counts,
+        &request,
+        !report.observations.is_empty(),
+    )
 }
 
 #[cfg(test)]

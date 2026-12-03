@@ -480,7 +480,11 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
         }
         println!("Usage unknown ({}):", report.window);
         for row in &unknown {
-            println!("  {}", row.skill);
+            if row.last_used.is_some() {
+                println!("  {:width$}  last used {}", row.skill, last_used(row));
+            } else {
+                println!("  {}", row.skill);
+            }
         }
     }
     if !used.is_empty() {

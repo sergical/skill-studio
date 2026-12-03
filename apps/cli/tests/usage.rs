@@ -132,6 +132,26 @@ fn unused_requires_history_from_an_agent_that_loads_the_skill() {
         "{text}"
     );
     assert!(unknown.contains("codex-only"), "{text}");
+
+    let last_use = days_ago(2);
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!("{}\n", claude_skill_line("claude-only", &last_use)),
+    )
+    .unwrap();
+    std::fs::rename(
+        home.join(".claude/skills/claude-only"),
+        home.join(".codex/skills/claude-only"),
+    )
+    .unwrap();
+    let text = String::from_utf8(run(&home, &["--days", "1"]).stdout).unwrap();
+    let (_, unknown) = text.split_once("Usage unknown").unwrap();
+    assert!(
+        unknown
+            .lines()
+            .any(|line| line.contains("claude-only") && line.contains(&last_use[..10])),
+        "{text}"
+    );
 }
 
 /// Flow: `usage` as text, with the default window, with `--days 7`, and
