@@ -9152,6 +9152,14 @@
           "skill": {
             "$ref": "#/$defs/SkillName",
             "description": "The skill this result is for."
+          },
+          "target_path": {
+            "description": "Folder of the copy whose update failed, when the request identified one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
           }
         },
         "required": [

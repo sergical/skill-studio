@@ -1755,7 +1755,7 @@ export function installMockTauri(
               };
             }
             errors[name] = refusal.message;
-            items.push({ skill: name, outcome: null, error: refusal });
+            items.push({ skill: name, outcome: null, target_path: copy?.path, error: refusal });
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in target order, as the real op does
             await progress(name);
           }
@@ -1799,6 +1799,7 @@ export function installMockTauri(
               errors[left.name] = why;
               items.push({
                 skill: left.name,
+                target_path: left.path,
                 outcome: null,
                 error: { code: "stale_proposal", message: why, path: null },
               });

@@ -2246,12 +2246,17 @@ fn update_all_body(
             Ok(outcome) => items.push(UpdateAllItem {
                 skill: req.skill.clone(),
                 error: None,
+                target_path: None,
                 outcome: Some(outcome),
             }),
             Err(e) => {
                 errors.insert(req.skill.0.clone(), e.text());
                 items.push(UpdateAllItem {
                     skill: req.skill.clone(),
+                    target_path: Some(
+                        rt.scope
+                            .display_path(&shared_root(rt, &req.scope).join(&req.skill.0)),
+                    ),
                     error: Some(e.sanitized(&rt.scope)),
                     outcome: None,
                 });

@@ -178,7 +178,7 @@ export async function runBulkSequentially(
 export function bulkUpdateResult(
   skills: InstalledSkill[],
   outcome: {
-    items: (Pick<UpdateAllItem, "skill" | "error"> & { outcome: unknown })[];
+    items: (Pick<UpdateAllItem, "skill" | "error" | "target_path"> & { outcome: unknown })[];
     errors: Record<string, string>;
   },
 ): BulkRunResult {

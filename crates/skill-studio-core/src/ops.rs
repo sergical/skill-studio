@@ -436,6 +436,9 @@ impl Outcome for crate::dto::UpdateAllOutcome {
             .iter()
             .filter_map(|item| {
                 let mut error = item.error.clone()?;
+                if error.path.is_none() {
+                    error.path.clone_from(&item.target_path);
+                }
                 error.message = format!("{}: {}", item.skill.0, error.message);
                 Some(error)
             })

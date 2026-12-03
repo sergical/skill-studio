@@ -40,10 +40,11 @@ export function invokeErrorMessage(cause: unknown): string {
 
 /** Older batch responses only carry the last message for each skill name. */
 export function updateFailureText(
-  item: Pick<UpdateAllItem, "skill" | "error">,
+  item: Pick<UpdateAllItem, "skill" | "error" | "target_path">,
   messages: Record<string, string>,
 ): string {
   if (!item.error) return messages[item.skill] ?? `${item.skill} failed`;
   const { message, detail } = item.error;
-  return detail ? `${message}: ${detail}` : message;
+  const reason = detail ? `${message}: ${detail}` : message;
+  return item.target_path ? `${item.target_path}: ${reason}` : reason;
 }

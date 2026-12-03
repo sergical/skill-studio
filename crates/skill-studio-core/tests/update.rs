@@ -3400,6 +3400,10 @@ fn a_dotagents_install_does_not_run_over_another_declared_skill_that_changed_aft
             .iter()
             .all(|entry| entry.code == ErrorCode::StaleProposal));
         assert_eq!(envelope.errors.len(), requests.len());
+        for item in &outcome.items {
+            let target = rt.scope.display_path(&dir_of(&home, &item.skill.0));
+            assert_eq!(item.target_path.as_deref(), Some(target.as_str()));
+        }
         assert_eq!(
             outcome.errors.len(),
             requests.len(),

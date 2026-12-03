@@ -52,6 +52,14 @@
             }
           ]
         },
+        "target_path": {
+          "description": "Folder of the copy whose update failed, when the request identified one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
         "error": {
           "description": "The specific refusal or failure for this request, including a child process's details.",
           "anyOf": [

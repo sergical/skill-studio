@@ -185,6 +185,7 @@ mod tests {
             super::super::skill_lifecycle::require_direct_deployment_mutable(&deployment, "Update")
                 .map_err(|message| UnresolvedUpdateTarget {
                     skill: SkillName(name.clone()),
+                    target_path: Some(deployment.path.clone()),
                     error: Box::new(skill_studio_core::ErrorEntry::new(
                         skill_studio_core::ErrorCode::Unsupported,
                         message,
@@ -219,6 +220,7 @@ mod tests {
                 for request in requests {
                     on_finished(&request.skill.0);
                     items.push(UpdateAllItem {
+                        target_path: None,
                         error: None,
                         skill: request.skill.clone(),
                         outcome: Some(UpdateOutcome {
@@ -249,6 +251,10 @@ mod tests {
             .collect();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].skill.0, "read-only");
+        assert_eq!(
+            failed[0].target_path.as_deref(),
+            Some("/home/.agents/skills/read-only")
+        );
         assert_eq!(
             failed[0].error.as_ref().unwrap().code,
             skill_studio_core::ErrorCode::Unsupported
@@ -304,6 +310,7 @@ mod tests {
             |_| {
                 Err(UnresolvedUpdateTarget {
                     skill: skill_studio_core::identity::SkillName("only".to_string()),
+                    target_path: None,
                     error: Box::new(skill_studio_core::ErrorEntry::new(
                         skill_studio_core::ErrorCode::Unsupported,
                         "Update is not available",
@@ -1395,11 +1402,13 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    target_path: None,
                     error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("global", "/home/.agents/skills/alpha")),
                 },
                 UpdateAllItem {
+                    target_path: None,
                     error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for(
@@ -1467,11 +1476,13 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    target_path: None,
                     error: None,
                     skill: SkillName("beta".to_string()),
                     outcome: None,
                 },
                 UpdateAllItem {
+                    target_path: None,
                     error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("alpha", "/home/.agents/skills/alpha")),
@@ -2355,6 +2366,7 @@ pub struct UpdateAllProgress {
 
 /// A target the update path refused before it could run.
 struct UnresolvedUpdateTarget {
+    target_path: Option<String>,
     skill: skill_studio_core::identity::SkillName,
     error: Box<skill_studio_core::ErrorEntry>,
 }
@@ -2397,7 +2409,11 @@ fn run_update_all_batch(
                 requests.push(request);
                 owners.push(owner);
             }
-            Err(UnresolvedUpdateTarget { skill, error }) => {
+            Err(UnresolvedUpdateTarget {
+                skill,
+                error,
+                target_path,
+            }) => {
                 on_progress(UpdateAllProgress {
                     done: refused_items.len() + 1,
                     total,
@@ -2406,6 +2422,7 @@ fn run_update_all_batch(
                 refused_errors.insert(skill.0.clone(), error.message.clone());
                 refused_items.push(skill_studio_core::dto::UpdateAllItem {
                     error: Some(*error),
+                    target_path,
                     skill,
                     outcome: None,
                 });
@@ -2438,24 +2455,44 @@ fn run_update_all_batch(
     Ok((outcome, owners))
 }
 
-/// The skill name a target the update path refused belongs to, for its
-/// failed item: the owner id encodes it, a deployment id is looked up in the
-/// snapshot, and the raw id is the last resort.
-fn unresolved_target_skill(
+/// Match a preflight refusal to its copy while the snapshot that refused it is still available.
+fn unresolved_update_target(
     snapshot: &skill_refresh::SkillSnapshot,
     target: &LifecycleTarget,
-) -> skill_studio_core::identity::SkillName {
-    let name = match (&target.owner_id, &target.deployment_id) {
-        (Some(owner_id), _) => super::skill_ownership::parse_owner_id(owner_id)
-            .map_or_else(|| owner_id.clone(), |parsed| parsed.name),
-        (None, Some(id)) => snapshot
-            .skills
-            .iter()
-            .find(|skill| skill.deployments.iter().any(|d| &d.id == id))
-            .map_or_else(|| id.clone(), |skill| skill.name.clone()),
-        (None, None) => "unknown".to_string(),
+    error: skill_studio_core::ErrorEntry,
+) -> UnresolvedUpdateTarget {
+    let copy = snapshot.skills.iter().find_map(|skill| {
+        let deployment = match (&target.deployment_id, &target.owner_id) {
+            (Some(id), None) => skill.deployments.iter().find(|d| &d.id == id),
+            (None, Some(owner)) => skill_lifecycle::owner_adapter_deployment(
+                skill
+                    .deployments
+                    .iter()
+                    .filter(|d| d.owner_id.as_ref() == Some(owner)),
+            ),
+            _ => None,
+        }?;
+        Some((skill, deployment))
+    });
+    let (skill, target_path) = match copy {
+        Some((skill, deployment)) => (skill.name.clone(), Some(deployment.path.clone())),
+        None => {
+            let name = target
+                .owner_id
+                .as_deref()
+                .and_then(super::skill_ownership::parse_owner_id)
+                .map(|owner| owner.name)
+                .or_else(|| target.deployment_id.clone())
+                .or_else(|| target.owner_id.clone())
+                .unwrap_or_else(|| "unknown".to_string());
+            (name, None)
+        }
     };
-    skill_studio_core::identity::SkillName(name)
+    UnresolvedUpdateTarget {
+        skill: skill_studio_core::identity::SkillName(skill),
+        target_path,
+        error: Box::new(error),
+    }
 }
 
 /// Whether the running "Update all" batch should stop before its next skill.
@@ -2559,10 +2596,7 @@ pub async fn update_all_skills(
         let (outcome, owners) = run_update_all_batch(
             &targets,
             |target| {
-                let unresolved = |error| UnresolvedUpdateTarget {
-                    skill: unresolved_target_skill(&snapshot, target),
-                    error: Box::new(error),
-                };
+                let unresolved = |error| unresolved_update_target(&snapshot, target, error);
                 let (skill, deployment) =
                     skill_lifecycle::resolve_lifecycle_target_checked(&snapshot, target, "Update")
                         .map_err(unresolved)?;

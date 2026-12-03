@@ -1297,6 +1297,10 @@ pub struct UpdateAllItem {
     pub skill: SkillName,
     /// The updated copy, when this request succeeded.
     pub outcome: Option<UpdateOutcome>,
+    /// Folder of the copy whose update failed, when the request identified one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub target_path: Option<String>,
     /// The specific refusal or failure for this request, including a child process's details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<crate::error::ErrorEntry>,

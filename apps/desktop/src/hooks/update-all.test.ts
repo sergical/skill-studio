@@ -268,11 +268,13 @@ describe("updateAllOutdatedSkills", () => {
           {
             skill: "alpha",
             outcome: null,
+            target_path: "/work/.agents/skills/alpha",
             error: { code: "stale_proposal", message: "Copy changed", path: null },
           },
           {
             skill: "alpha",
             outcome: null,
+            target_path: "~/.agents/skills/alpha",
             error: {
               code: "execution_failed",
               message: "Update failed",
@@ -292,7 +294,10 @@ describe("updateAllOutdatedSkills", () => {
       failures: 2,
       skillsAttempted: 1,
       skillsSucceeded: 0,
-      errors: ["Copy changed", "Update failed: Reference unavailable"],
+      errors: [
+        "/work/.agents/skills/alpha: Copy changed",
+        "~/.agents/skills/alpha: Update failed: Reference unavailable",
+      ],
       updated: [],
     });
   });

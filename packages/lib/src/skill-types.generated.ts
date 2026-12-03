@@ -3160,6 +3160,10 @@ export interface UpdateAllItem {
    */
   outcome: UpdateOutcome | null;
   /**
+   * Folder of the copy whose update failed, when the request identified one.
+   */
+  target_path?: string | null;
+  /**
    * The specific refusal or failure for this request, including a child process's details.
    */
   error?: ErrorEntry1 | null;
