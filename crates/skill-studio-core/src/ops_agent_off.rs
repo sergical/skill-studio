@@ -55,8 +55,17 @@ pub fn turn_off_for_agent(
     ctx: &OpContext,
     req: &AgentOffRequest,
 ) -> Result<AgentOffOutcome, CoreError> {
+    turn_off_for_agent_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<AgentOffOutcome, CoreError> {
     rt.run(Operation::TurnOffForAgent, ctx, || {
-        turn_off_for_agent_body(rt, ctx, req)
+        turn_off_for_agent_body(rt, ctx, request()?.borrow())
     })
 }
 
@@ -401,10 +410,7 @@ fn plan_from_inventory(
         .iter()
         .find(|d| d.id == req.deployment_id)
         .ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::AmbiguousTarget,
-                format!("no copy matches {}", req.deployment_id.as_str()),
-            )
+            inventory.missing_target(format_args!("copy with ID {}", req.deployment_id.as_str()))
         })?;
     let fs = rt.ports.fs.as_ref();
     let agent_label = harness_label(rt, &req.agent);

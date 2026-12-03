@@ -249,7 +249,7 @@ not decide policy.
 `Runtime { scope: NormalizedScope, ports }` are what an operation
 receives. `MutationSession::begin(rt, ctx)` acquires the exclusive
 guard, opens the store `ReadWrite`, runs recovery, and rescans; it exposes
-`resolve_exact(id)` (`ambiguous_target` on zero or many) and `finish`.
+`resolve_exact(id)` (`not_found` on zero matches, `ambiguous_target` on multiple matches) and `finish`.
 
 ## 6. Operations
 
@@ -267,12 +267,12 @@ Every operation has the shape
 
 ### 6.2 Phase 2
 
-| Operation                    | Request                                                  | Preconditions                                                                                                                                                                                                                                                                                                                                                                  | Result                                                                                                                                                                                                                                                       | Error codes                                                                            |
-| ---------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `preview_frontmatter_repair` | `RepairPreviewRequest { deployment_id }`                 | Shared lease. Target resolves exactly once. Deployment is mutable.                                                                                                                                                                                                                                                                                                             | `FrontmatterRepairPreview { proposal_id, deployment_id, path, scope, reason, owner_id, owner_kind, expected_fingerprint, proposed_fingerprint, original_content, proposed_content, diff, allowed_apply_modes, managed_update_warning }`. Nothing is written. | `scope_busy`, `ambiguous_target`, `unsupported` (read-only or no supported fix), `io`  |
-| `apply_frontmatter_repair`   | `RepairApplyRequest { preview, mode }`                   | Exclusive lease. Fresh rescan. `expected_fingerprint` still matches, else `stale_proposal`. Owner id and kind unchanged, else `ownership_changed`. `mode` in `allowed_apply_modes`, else `invalid_request`. The repair is deterministic: apply recomputes the proposal from the bytes on disk and compares `proposal_id`; `preview.proposed_content` is never written as sent. | `RepairOutcome::Applied { event_id, deployment_id }` or `AlreadyApplied { deployment_id }`. Records `repair_skill_frontmatter` as `pending` before the write, backs up the file, writes atomically, then `finish`.                                           | `scope_busy`, `stale_proposal`, `ownership_changed`, `invalid_request`, `io`           |
-| `list_events`                | `ListEventsRequest { skill, limit, after, check_drift }` | None. Opens the store `ReadIfExists`; an absent store returns an empty list. `after` is a cursor: only rows older than that id. `check_drift` reads every touched path.                                                                                                                                                                                                        | `Vec<EventDto>` newest first. `restore` says `Yes`, `Reverted { by }`, `NoInverse`, or `UnknownKind`. `drift` is `Unchecked`, `Clean`, or `Drifted`.                                                                                                         | `io`                                                                                   |
-| `restore_event`              | `RestoreRequest { event_id, force }`                     | Exclusive lease. `claim_revert` succeeds, else `already_reverted`. Live fingerprints match the recorded ones, else `drift_conflict` unless `force`; with `force` the drifted bytes are backed up first.                                                                                                                                                                        | `RestoreOutcome { restore_event_id, reverted_event_id, restored_paths }`. The restore is an event with its own backup.                                                                                                                                       | `scope_busy`, `already_reverted`, `drift_conflict`, `unsupported` (unknown kind), `io` |
+| Operation                    | Request                                                  | Preconditions                                                                                                                                                                                                                                                                                                                                                                  | Result                                                                                                                                                                                                                                                       | Error codes                                                                                        |
+| ---------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `preview_frontmatter_repair` | `RepairPreviewRequest { deployment_id }`                 | Shared lease. Target resolves exactly once. Deployment is mutable.                                                                                                                                                                                                                                                                                                             | `FrontmatterRepairPreview { proposal_id, deployment_id, path, scope, reason, owner_id, owner_kind, expected_fingerprint, proposed_fingerprint, original_content, proposed_content, diff, allowed_apply_modes, managed_update_warning }`. Nothing is written. | `scope_busy`, `not_found`, `ambiguous_target`, `unsupported` (read-only or no supported fix), `io` |
+| `apply_frontmatter_repair`   | `RepairApplyRequest { preview, mode }`                   | Exclusive lease. Fresh rescan. `expected_fingerprint` still matches, else `stale_proposal`. Owner id and kind unchanged, else `ownership_changed`. `mode` in `allowed_apply_modes`, else `invalid_request`. The repair is deterministic: apply recomputes the proposal from the bytes on disk and compares `proposal_id`; `preview.proposed_content` is never written as sent. | `RepairOutcome::Applied { event_id, deployment_id }` or `AlreadyApplied { deployment_id }`. Records `repair_skill_frontmatter` as `pending` before the write, backs up the file, writes atomically, then `finish`.                                           | `scope_busy`, `stale_proposal`, `ownership_changed`, `invalid_request`, `io`                       |
+| `list_events`                | `ListEventsRequest { skill, limit, after, check_drift }` | None. Opens the store `ReadIfExists`; an absent store returns an empty list. `after` is a cursor: only rows older than that id. `check_drift` reads every touched path.                                                                                                                                                                                                        | `Vec<EventDto>` newest first. `restore` says `Yes`, `Reverted { by }`, `NoInverse`, or `UnknownKind`. `drift` is `Unchecked`, `Clean`, or `Drifted`.                                                                                                         | `io`                                                                                               |
+| `restore_event`              | `RestoreRequest { event_id, force }`                     | Under the exclusive lease a completed Undo returns its original receipt. A new Undo claims the event. Live fingerprints match the recorded ones, else `drift_conflict` unless `force`; with `force` the drifted bytes are backed up first.                                                                                                                                     | `RestoreOutcome { restore_event_id, reverted_event_id, restored_paths }`. A first Undo creates a restore event and backup. A retry adds `already_restored: true` and leaves the envelope event ID empty.                                                     | `scope_busy`, `already_reverted`, `drift_conflict`, `unsupported` (unknown kind), `io`             |
 
 ### 6.3 Later phases (sketch)
 
@@ -307,22 +307,24 @@ when phase 1 and 2 primitives are enough).
 
 ## 7. Error codes and exit status
 
-| Code                | Meaning                                                                 | Exit |
-| ------------------- | ----------------------------------------------------------------------- | ---- |
-| `invalid_request`   | Malformed request, unknown target, path outside scope, mode not allowed | 2    |
-| `invalid_scope`     | Relative home, override outside fixture mode, missing root              | 2    |
-| `ambiguous_target`  | Target resolves to zero or more than one deployment                     | 2    |
-| `unsupported`       | The harness fact is `No` or `Unknown` for this action                   | 2    |
-| `execution_failed`  | A child process failed                                                  | 2    |
-| `io`                | Filesystem or database failure                                          | 2    |
-| `scope_busy`        | Lease wait ran out                                                      | 3    |
-| `stale_proposal`    | File changed since the preview                                          | 3    |
-| `drift_conflict`    | Live bytes differ from the recorded fingerprint                         | 3    |
-| `ownership_changed` | Owner id or kind changed since the preview                              | 3    |
-| `already_reverted`  | Another restore claimed the event                                       | 3    |
-| `recovery_pending`  | An interrupted write is not undone; no new write ran                    | 3    |
-| `incomplete`        | A root was not read; result is partial                                  | 4    |
-| `cancelled`         | The caller cancelled                                                    | 130  |
+| Code                | Meaning                                                    | Exit |
+| ------------------- | ---------------------------------------------------------- | ---- |
+| `invalid_request`   | Malformed request, path outside scope, mode not allowed    | 2    |
+| `not_found`         | Skill, deployment, pack or event could not be found        | 2    |
+| `internal`          | Operation encountered inconsistent internal state          | 70   |
+| `invalid_scope`     | Relative home, override outside fixture mode, missing root | 2    |
+| `ambiguous_target`  | Target resolves to more than one deployment                | 2    |
+| `unsupported`       | The harness fact is `No` or `Unknown` for this action      | 2    |
+| `execution_failed`  | A child process failed                                     | 5    |
+| `io`                | Filesystem or database failure                             | 74   |
+| `scope_busy`        | Lease wait ran out                                         | 3    |
+| `stale_proposal`    | File changed since the preview                             | 3    |
+| `drift_conflict`    | Live bytes differ from the recorded fingerprint            | 3    |
+| `ownership_changed` | Owner id or kind changed since the preview                 | 3    |
+| `already_reverted`  | Another restore claimed the event                          | 3    |
+| `recovery_pending`  | An interrupted write is not undone; no new write ran       | 3    |
+| `incomplete`        | A root was not read; result is partial                     | 4    |
+| `cancelled`         | The caller cancelled                                       | 130  |
 
 Exit 0 is a full result. Exit 1 is a full `diagnose` that found at least
 one warning or error. `Partial` wins over issues. `ResultEnvelope::exit_status`
@@ -351,6 +353,10 @@ is the only place this table is applied.
 The CLI is synchronous. It builds a `RuntimeScope` from flags
 (`--home`, `--project`, `--fixture`), calls one operation, prints the
 envelope, and exits with `exit_status()`. It never prompts in JSON mode.
+
+When `fix` or `invocation` writes changes, the envelope includes every Undo
+event in `event_ids`, in write order. The final ID is also available as
+`event_id`. Pass an ID to `restore` or the MCP `restore_event` tool to undo that copy. An error after a write still returns the IDs of completed changes.
 
 Confirmed against real `apps/cli` output (PR 4): `skill-studio scan
 --fixture <dir> --json` prints exactly this shape and field order,

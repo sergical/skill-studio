@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProblemReportRequest",
+  "description": "The failed call's identifiers. Messages, path names and tool output are not copied.",
+  "type": "object",
+  "properties": {
+    "correlation_id": {
+      "description": "Correlation id from the failed operation's result.",
+      "type": "string"
+    },
+    "operation": {
+      "description": "Copy the operation string from the result, if present.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "error_code": {
+      "description": "Copy the error code string from the result, if present.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "correlation_id"
+  ]
+}

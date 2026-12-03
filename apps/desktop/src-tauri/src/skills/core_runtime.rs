@@ -220,16 +220,8 @@ pub(crate) fn finish_core_command<T: Outcome>(
         .as_ref()
         .err()
         .map(|error| CommandFailure::from_core(error.code, error.source.as_ref(), &error.message));
-    unwrap_command_envelope(
-        ResultEnvelope::from_result(operation, &rt.scope, ctx, result),
-        failure,
-    )
-}
-
-fn unwrap_command_envelope<T: Outcome>(
-    envelope: ResultEnvelope<T>,
-    failure: Option<CommandFailure>,
-) -> Result<T, CommandError> {
+    let force_restorable = result.as_ref().is_err_and(|error| error.force_restorable);
+    let envelope = ResultEnvelope::from_result(operation, &rt.scope, ctx, result);
     match envelope.data {
         Some(data) if envelope.status != OpStatus::Error => Ok(data),
         _ => {
@@ -237,6 +229,8 @@ fn unwrap_command_envelope<T: Outcome>(
                 return Err(CommandError::from("operation failed".to_string()));
             };
             Err(CommandError {
+                code: Some(error.code),
+                force_restorable,
                 message: error.to_string(),
                 failure: failure
                     .unwrap_or_else(|| CommandFailure::from_core(error.code, None, &error.message)),

@@ -16,6 +16,7 @@
 // Skills.sh integration for skill discovery, installation, and management
 // ============================================================================
 
+mod atomic_file;
 pub mod skills;
 pub mod timing_log;
 
@@ -373,11 +374,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             skills::background_work::get_background_status,
+            skills::background_work::record_webview_background_failure,
             skills::app_version::app_version,
             skills::data_folder_status::data_folder_status,
             // In-app update (unit 6.2)
             skills::skill_update::check_for_update,
             skills::skill_update::get_update_status,
+            skills::skill_update::get_automatic_updates,
+            skills::skill_update::set_automatic_updates,
             skills::skill_update::install_update,
             skills::add_method_defaults::get_add_method_defaults,
             // Skills.sh integration

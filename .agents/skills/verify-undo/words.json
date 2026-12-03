@@ -6,12 +6,12 @@
     "FinishedUndoKeepsClaim": "A finished undo keeps its claim: the change stays shown as undone, so it cannot be undone a second time."
   },
   "steps": {
-    "YouAskCoreToUndo": "You ask for Undo of a change the core wrote (Activity, `skill-studio restore`, or MCP `restore_event`).",
+    "YouAskCoreToUndo": "You ask for Undo. The core checks for a completed receipt before starting recovery for a new write.",
     "AnotherWriteStarts": "Another core write starts (park, install, update, remove) and begins its recovery pass.",
     "RecoveryReleasesClaim": "Recovery looks for claims that no finished restore holds (the restore row is missing, pending, interrupted or failed), and releases each one it finds.",
     "RecoveryMarksRowInterrupted": "Recovery marks a pending restore row interrupted.",
     "RecoveryDoneWithRows": "Recovery has no pending row left.",
-    "CoreChecks": "The core reads the change and checks that it is not claimed and that its files did not change since.",
+    "CoreChecks": "The core checks for a completed Undo and returns its receipt. For an unclaimed change it checks the files.",
     "CoreRecordsRestoreRow": "The core backs up the live files and records the restore row as pending.",
     "CoreClaims": "The core claims the change: `reverted_by` gets the restore row's id.",
     "CoreClosesPlan": "The core finishes the journal plan.",
@@ -20,7 +20,7 @@
     "CoreFinishesFailed": "The core finishes the restore row as failed.",
     "CoreFinishesDone": "The core finishes the restore row as done.",
     "YouAskDesktopToUndo": "You press Undo in Activity on a change the desktop wrote.",
-    "DesktopChecksClaim": "The desktop reads the change and sees that it is not claimed.",
+    "DesktopChecksClaim": "The desktop checks for a completed Undo and returns its receipt, or continues for an unclaimed change.",
     "DesktopClaims": "The desktop claims the change: `reverted_by` gets the restore row's id.",
     "DesktopChecksDrift": "The desktop checks that the files did not change since the change.",
     "DesktopRecordsRestoreRow": "The desktop backs up the live files and records the restore row as pending.",

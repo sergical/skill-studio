@@ -131,13 +131,13 @@ pub struct CopyDeploymentRecord {
     pub split_source: Option<String>,
 }
 
-/// `~/.agents/skill-studio.json`'s shape.
+/// The desktop's typed view of the shared skill registry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkRegistry {
     #[serde(default = "default_version")]
     pub version: u32,
     /// Write counter bumped by [`write_fork_registry`] on every write, via
-    /// the core's [`skill_studio_core::registry::write_registry_document`].
+    /// the core's [`skill_studio_core::registry::write_skill_registry_view`].
     /// Distinct from `version`, which marks a schema migration and is set
     /// by hand - see `crates/skill-studio-core/src/registry.rs`. Defaults to
     /// 0 for a file written before this field existed.
@@ -184,8 +184,10 @@ pub struct ForkRegistry {
     /// Folders the user added by hand or stopped tracking - the core's
     /// [`TrackedProjects`], saved here so the CLI, the MCP server, and every
     /// version of the desktop app discover the same projects.
-    #[serde(default, skip_serializing_if = "TrackedProjects::is_empty")]
-    pub projects: TrackedProjects,
+    /// A saved section can still contain another version's project settings
+    /// after the last tracked folder is forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<TrackedProjects>,
     /// Per-harness project discovery switches - see
     /// `skill_studio_core::discovery_sources::DiscoverySources`. Saved here so
     /// the desktop app, the CLI, and the MCP server honour the same choice.
@@ -203,6 +205,9 @@ pub struct ForkRegistry {
     /// `telemetry_commands`.
     #[serde(default)]
     pub telemetry_enabled: bool,
+    /// Skip background app update checks and downloads. Older registries default to checking.
+    #[serde(default)]
+    pub automatic_app_updates_disabled: bool,
     /// The first-run screen's saved choice - see `harness_first_run`.
     /// Absent means the screen has never been completed, so the app shows
     /// it again on the next launch.
@@ -258,9 +263,10 @@ impl Default for ForkRegistry {
             server_url: None,
             preferred_editor: None,
             trusted_dotagents_sources: BTreeSet::new(),
-            projects: TrackedProjects::default(),
+            projects: None,
             discovery: DiscoverySources::default(),
             telemetry_enabled: false,
+            automatic_app_updates_disabled: false,
             harnesses: None,
             unknown: serde_json::Map::new(),
         }
@@ -269,7 +275,7 @@ impl Default for ForkRegistry {
 
 /// `~/.agents/skill-studio.json`.
 pub fn fork_registry_path(home: &Path) -> PathBuf {
-    home.join(".agents").join("skill-studio.json")
+    skill_studio_core::registry::skill_registry_path(home)
 }
 
 /// `<app data>/skill-studio/forks/<name>/base` - the last-synced snapshot of
@@ -286,13 +292,14 @@ pub fn fork_snapshot_dir(app_data: &Path, name: &str) -> PathBuf {
 /// drops the old key either way, so the next write does not carry it
 /// forward and a file an rc build rewrote after this build (both keys
 /// present) still reads.
-fn migrate_rc_telemetry_key(document: &mut serde_json::Map<String, serde_json::Value>) {
+fn migrate_rc_telemetry_key(document: &mut serde_json::Map<String, serde_json::Value>) -> bool {
     // `shift_remove`, not `remove`: with `preserve_order` a plain `remove`
     // swaps the last key into the hole and reorders the user's file.
     let Some(old) = document.shift_remove("error_reporting_enabled") else {
-        return;
+        return false;
     };
     document.entry("telemetry_enabled").or_insert(old);
+    true
 }
 
 /// Read the registry: a missing file yields a fresh default one, but an
@@ -346,7 +353,7 @@ fn default_registry_lease_root() -> PathBuf {
 
 /// Write `registry` atomically under the exclusive lease over `home`,
 /// bumping `write_version` by one - see
-/// `skill_studio_core::registry::write_registry_document`. Creates
+/// `skill_studio_core::registry::write_skill_registry_view`. Creates
 /// `~/.agents` if it doesn't already exist.
 pub fn write_fork_registry(home: &Path, registry: &mut ForkRegistry) -> Result<(), String> {
     write_fork_registry_with_lease_root(home, registry, &registry_lease_root())
@@ -367,10 +374,15 @@ fn write_fork_registry_at_root(
     lease_root: &Path,
 ) -> Result<(), skill_studio_core::CoreError> {
     std::fs::create_dir_all(home).map_err(|error| skill_studio_core::CoreError::io(home, error))?;
-    let path = fork_registry_path(home);
     let fs = skill_studio_host::RealFs::new();
     let leases = skill_studio_host::FileLease::new(lease_root.to_path_buf());
-    skill_studio_core::registry::write_registry_document(&leases, &fs, home, &path, registry)
+    skill_studio_core::registry::write_skill_registry_view(
+        &leases,
+        &fs,
+        home,
+        registry,
+        migrate_rc_telemetry_key,
+    )
 }
 
 /// Applies an intended change, retrying one stale snapshot from a fresh read.
@@ -445,14 +457,13 @@ pub fn write_fork_registry_locked(
 ) -> Result<(), String> {
     std::fs::create_dir_all(home)
         .map_err(|e| format!("Failed to create {}: {e}", home.display()))?;
-    let path = fork_registry_path(home);
     let fs = skill_studio_host::RealFs::new();
-    skill_studio_core::registry::write_registry_document_locked(
+    skill_studio_core::registry::write_skill_registry_view_locked(
         guard.as_exclusive_guard(),
         &fs,
         home,
-        &path,
         registry,
+        migrate_rc_telemetry_key,
     )
     .map_err(|e| e.to_string())
 }
@@ -803,14 +814,47 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_editor_preserves_new_fields_in_a_saved_first_run_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = fork_registry_path(temp.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let choice = serde_json::json!({
+            "kept": ["codex"], "search_project_folders": false, "saved_at": "2026-09-28",
+            "future_choice": ["another-agent"]
+        });
+        let projects = serde_json::json!({"future_roots": ["additional-project"]});
+        std::fs::write(
+            &path,
+            serde_json::json!({"harnesses": choice, "projects": projects}).to_string(),
+        )
+        .unwrap();
+        update_fork_registry_with_lease_root(
+            temp.path(),
+            &temp.path().join("leases"),
+            |registry| {
+                registry.preferred_editor = Some("Zed".into());
+            },
+        )
+        .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["harnesses"], choice);
+        assert_eq!(saved["projects"], projects);
+        assert_eq!(saved["preferred_editor"], "Zed");
+    }
+
+    #[test]
     fn projects_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let mut reg = ForkRegistry::default();
-        reg.projects.added.push(tmp.path().join("proj"));
+        reg.projects
+            .get_or_insert_default()
+            .added
+            .push(tmp.path().join("proj"));
         write_fork_registry(tmp.path(), &mut reg).unwrap();
 
         let reloaded = read_fork_registry(tmp.path()).unwrap();
-        assert_eq!(reloaded.projects.added, [tmp.path().join("proj")]);
+        assert_eq!(reloaded.projects.unwrap().added, [tmp.path().join("proj")]);
     }
 
     #[test]

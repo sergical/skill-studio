@@ -112,7 +112,7 @@ impl CommandOutcome for () {
 /// The first line of `text`, capped at 120 `char`s - `timing.jsonl` is one
 /// JSON object per line, so a multi-line error (a stack trace, a long
 /// diagnostic) would otherwise break that invariant.
-fn first_line_capped(text: &str) -> String {
+pub(crate) fn first_line_capped(text: &str) -> String {
     let first_line = text.lines().next().unwrap_or("");
     first_line.chars().take(120).collect()
 }
@@ -237,18 +237,33 @@ pub async fn time_command_blocking<T: Send + 'static>(
     time_core_command_blocking(app, trace, command, move || f().map_err(CommandError::from)).await
 }
 
-/// The IPC rejection string and its fixed telemetry code.
+/// Human-readable local text, the code returned to the caller, and the telemetry classification.
 #[derive(Debug)]
 pub(crate) struct CommandError {
+    pub(crate) code: Option<ErrorCode>,
+    pub(crate) force_restorable: bool,
     pub(crate) message: String,
     pub(crate) failure: CommandFailure,
 }
 
 impl CommandError {
+    pub(crate) fn into_ipc_rejection(self) -> String {
+        let Some(code) = self.code else {
+            return self.message;
+        };
+        let mut error = serde_json::json!({"code": code.as_str(), "message": self.message});
+        if code == ErrorCode::DriftConflict {
+            error["force_restorable"] = self.force_restorable.into();
+        }
+        error.to_string()
+    }
+
     /// Keeps a known refusal's code alongside its existing IPC text.
     pub(crate) fn with_code(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: Some(code),
+            force_restorable: false,
             failure: CommandFailure::Core(code),
         }
     }
@@ -263,6 +278,8 @@ impl std::fmt::Display for CommandError {
 impl From<CoreError> for CommandError {
     fn from(error: CoreError) -> Self {
         Self {
+            code: Some(error.code),
+            force_restorable: error.force_restorable,
             failure: CommandFailure::from_core(error.code, error.source.as_ref(), &error.message),
             message: error.message,
         }
@@ -284,7 +301,12 @@ impl From<String> for CommandError {
         } else {
             CommandFailure::from_legacy(&message)
         };
-        Self { message, failure }
+        Self {
+            message,
+            failure,
+            code: None,
+            force_restorable: false,
+        }
     }
 }
 
@@ -294,7 +316,7 @@ impl From<CommandError> for String {
     }
 }
 
-/// Times a blocking command while keeping its typed code and original IPC rejection.
+/// Times a blocking command before converting its typed refusal to the IPC response.
 pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     app: &AppHandle,
     trace: IpcTrace,
@@ -312,7 +334,6 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     .await;
     let result = join_result_to_err(command, joined);
     let failure = result.as_ref().err().map(|error| error.failure);
-    let result = result.map_err(|error| error.message);
     let (outcome, error) = result.outcome();
     record_command(
         app,
@@ -325,7 +346,7 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
         error,
         failure,
     );
-    result
+    result.map_err(CommandError::into_ipc_rejection)
 }
 
 fn run_after_startup_recovery<T, E: From<String>>(
@@ -386,14 +407,39 @@ pub fn record_command(
         elapsed_ms,
         failure,
     );
+    record_local(app, command, elapsed_ms, steps, thread, outcome, error);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_local(
+    app: &AppHandle,
+    command: &'static str,
+    elapsed_ms: u64,
+    steps: &[StepTiming],
+    thread: &str,
+    outcome: &str,
+    error: Option<String>,
+) {
     if !crate::skills::data_folder_status::data_folder_writable(app) {
         return;
     }
-    let Ok(app_data) = app.path().app_data_dir() else {
-        return;
-    };
-    if let Err(io_error) = append_record(
-        &app_data,
+    if let Err(error) = append_to_app_log(app, command, elapsed_ms, steps, thread, outcome, error) {
+        eprintln!("[timing_log] failed to record {command}: {error}");
+    }
+}
+
+fn append_to_app_log(
+    app: &AppHandle,
+    command: &'static str,
+    elapsed_ms: u64,
+    steps: &[StepTiming],
+    thread: &str,
+    outcome: &str,
+    error: Option<String>,
+) -> Result<(), String> {
+    let directory = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    append_record(
+        &directory,
         command,
         elapsed_ms,
         steps,
@@ -401,9 +447,90 @@ pub fn record_command(
         outcome,
         error,
         ROTATE_AT_BYTES,
-    ) {
-        eprintln!("[timing_log] failed to record {command}: {io_error}");
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The `WebView` keeps its pending diagnostic until the native log accepts it.
+pub(crate) fn save_webview_failure(
+    app: &AppHandle,
+    command: &'static str,
+    message: &str,
+) -> Result<(), String> {
+    if !crate::skills::data_folder_status::data_folder_writable(app) {
+        return Err("The desktop data folder is unavailable for writing".into());
     }
+    append_to_app_log(
+        app,
+        command,
+        0,
+        &[],
+        "webview",
+        "error",
+        Some(first_line_capped(message)),
+    )?;
+    skill_studio_host::telemetry::record_command(
+        skill_studio_host::telemetry::Surface::Desktop,
+        command,
+        CommandSpan::start(Trigger::Background, None),
+        0,
+        Some(CommandFailure::Core(skill_studio_core::ErrorCode::Internal)),
+    );
+    Ok(())
+}
+
+/// Replacement during retention and rename during rotation must use the same
+/// lock as append, including when another desktop process uses this folder.
+fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+/// A task that already reports to telemetry keeps the diagnostic in the local log.
+pub(crate) fn record_local_background_failure(
+    app: &AppHandle,
+    task: &'static str,
+    elapsed_ms: u64,
+    message: &str,
+) {
+    record_local(
+        app,
+        task,
+        elapsed_ms,
+        &[],
+        "worker",
+        "error",
+        Some(first_line_capped(message)),
+    );
+}
+
+/// Keeps details in the local timing log and sends only a classified failure to telemetry.
+pub(crate) fn record_background_error(
+    app: &AppHandle,
+    operation: &'static str,
+    mut error: CoreError,
+) {
+    if let Some(path) = &error.path {
+        error.message = format!("{} ({})", error.message, path.display());
+    }
+    let result: Result<(), CommandError> = Err(error.into());
+    let (outcome, error) = result.outcome();
+    record_command(
+        app,
+        operation,
+        CommandSpan::start(Trigger::Background, None),
+        0,
+        &[],
+        "worker",
+        outcome,
+        error,
+        result.failure(),
+    );
 }
 
 /// The rotation/append logic [`record_command`] drives, with the app data
@@ -422,6 +549,7 @@ fn append_record(
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(app_data)?;
     let log_path = app_data.join("timing.jsonl");
+    let _lock = lock_timing_file(&log_path)?;
     rotate_if_needed(&log_path, app_data, rotate_at_bytes)?;
 
     let record = TimingRecord {
@@ -544,6 +672,15 @@ fn trim_log_file(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
+    trim_log_snapshot(log_path, &text, now, retain)
+}
+
+fn trim_log_snapshot(
+    log_path: &Path,
+    text: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    retain: std::time::Duration,
+) -> std::io::Result<()> {
     let lines: Vec<&str> = text.lines().collect();
     // One-row-at-a-time so the same `trim_rows` a caller passes a whole log
     // to decides each line's fate individually, while this rewrite keeps
@@ -560,15 +697,33 @@ fn trim_log_file(
     if kept.len() == lines.len() {
         return Ok(()); // nothing dated old enough to drop
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(log_path)?;
+    let mut trimmed = String::with_capacity(text.len());
     for line in kept {
-        writeln!(file, "{line}")?;
+        trimmed.push_str(line);
+        trimmed.push('\n');
     }
-    Ok(())
+    let mut trimmed = trimmed.into_bytes();
+    let _lock = lock_timing_file(log_path)?;
+    let current = match std::fs::read(log_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // Commands can append while startup parses old rows. Keep their exact bytes.
+    // Rotation or a concurrent trim may replace the snapshot altogether.
+    let Some(appended) = current.strip_prefix(text.as_bytes()) else {
+        return Ok(());
+    };
+    if !appended.is_empty() && !text.ends_with('\n') {
+        return Ok(());
+    }
+    trimmed.extend_from_slice(appended);
+    crate::atomic_file::replace(
+        log_path,
+        &trimmed,
+        Some(std::fs::metadata(log_path)?.permissions()),
+        crate::atomic_file::Sync::None,
+    )
 }
 
 #[cfg(test)]
@@ -915,11 +1070,27 @@ mod tests {
         )
         .unwrap();
 
-        trim_log_file(&log_path, now, RETAIN).unwrap();
+        let reader = std::fs::File::open(&log_path).unwrap();
+        let snapshot = std::fs::read_to_string(&log_path).unwrap();
+        append_record(
+            temp.path(),
+            "startup_scan",
+            2,
+            &[],
+            "worker",
+            "ok",
+            None,
+            ROTATE_AT_BYTES,
+        )
+        .unwrap();
+        trim_log_snapshot(&log_path, &snapshot, now, RETAIN).unwrap();
+        let before = std::io::read_to_string(reader).unwrap();
+        assert!(before.contains(&old_ts) && before.contains(&recent_ts));
 
         let text = std::fs::read_to_string(&log_path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "the 45-day-old row is dropped");
+        assert_eq!(lines.len(), 3, "the 45-day-old row is dropped");
+        assert_eq!(record_to_row(lines[2]).unwrap().command, "startup_scan");
         assert!(lines[0].contains(&recent_ts));
         assert_eq!(
             lines[1], "not json",

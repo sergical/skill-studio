@@ -179,7 +179,7 @@ pub fn parked_after_install(home: &Path, unpark: bool) -> EventId {
         .unwrap()
         .event_id
     } else {
-        parked.event_id
+        parked.event_id.unwrap()
     }
 }
 

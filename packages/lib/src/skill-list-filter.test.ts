@@ -247,7 +247,7 @@ describe("applySkillListFilter", () => {
       skills,
       { scope: "all", usage: "used-30d", query: "" },
       undefined,
-      invocations,
+      { invocations },
     );
     expect(usedResult.map((s) => s.name)).toEqual(["used"]);
 
@@ -255,7 +255,7 @@ describe("applySkillListFilter", () => {
       skills,
       { scope: "all", usage: "unused-30d", query: "" },
       undefined,
-      invocations,
+      { invocations },
     );
     expect(unusedResult.map((s) => s.name)).toEqual(["unused"]);
   });
@@ -269,12 +269,14 @@ describe("applySkillListFilter", () => {
         deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
       }),
     ];
-    expect(applySkillListFilter(skills, unused, undefined, [])).toEqual([]);
+    expect(applySkillListFilter(skills, unused, undefined, { invocations: [] })).toEqual([]);
     const claudeHistory = [
       fixtureStats({ skill: "other", last_30_days: 1, by_harness_30_days: { "claude-code": 1 } }),
     ];
     expect(
-      applySkillListFilter(skills, unused, undefined, claudeHistory).map((s) => s.name),
+      applySkillListFilter(skills, unused, undefined, { invocations: claudeHistory }).map(
+        (s) => s.name,
+      ),
     ).toEqual(["claude"]);
   });
 
@@ -291,12 +293,13 @@ describe("applySkillListFilter", () => {
       fixtureStats({ skill: "other", last_30_days: 1, by_harness_30_days: { "claude-code": 1 } }),
       fixtureStats({ skill: "elsewhere", last_30_days: 1, by_harness_30_days: { cursor: 1 } }),
     ];
-    expect(applySkillListFilter(skills, unused, undefined, history).map((s) => s.name)).toEqual([
-      "claude",
-      "cursor-only",
-    ]);
     expect(
-      applySkillListFilter(skills, unused, undefined, history, ["claude-code"]).map((s) => s.name),
+      applySkillListFilter(skills, unused, undefined, { invocations: history }).map((s) => s.name),
+    ).toEqual(["claude", "cursor-only"]);
+    expect(
+      applySkillListFilter(skills, unused, undefined, { invocations: history }, [
+        "claude-code",
+      ]).map((s) => s.name),
     ).toEqual(["claude"]);
   });
 });

@@ -6,9 +6,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::{CopyStatus, Inventory};
-use crate::identity::{RootKind, RootScope};
+use crate::identity::{DeploymentId, RootKind, RootScope};
 use crate::ops::{OpStatus, Outcome};
-use crate::ops_invocation::{deployment_invocation, InvocationMode};
+use crate::ops_invocation::{
+    copy_reader_modes, deployment_invocation, InvocationDeployment, InvocationMode,
+};
 use crate::ports::{OpContext, Runtime};
 use crate::view::ViewList;
 use crate::CoreError;
@@ -166,6 +168,53 @@ pub fn library(
     request: &LibraryRequest,
     partial: bool,
 ) -> Result<LibraryReport, CoreError> {
+    build_library(rt, ctx, inventory, usage, request, partial, None)
+}
+
+/// Inventory and the modes each agent actually reads at each live copy.
+pub struct AgentReadLibrary {
+    /// Sources and use counts for the skills in this scope.
+    pub report: LibraryReport,
+    /// Mode evidence before any library-level precedence rules.
+    pub copy_modes: BTreeMap<DeploymentId, Vec<InvocationDeployment>>,
+}
+
+/// Joins read-tool facts for every installed skill, including skills installed
+/// only as links in the shared folder. The legacy library lists real folders there.
+pub fn agent_read_library(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    usage: &[LibraryUses],
+    days: u32,
+) -> Result<AgentReadLibrary, CoreError> {
+    let request = LibraryRequest {
+        all: true,
+        days: Some(days),
+        ..LibraryRequest::default()
+    };
+    let mut copy_modes = BTreeMap::new();
+    let report = build_library(
+        rt,
+        ctx,
+        inventory,
+        usage,
+        &request,
+        false,
+        Some(&mut copy_modes),
+    )?;
+    Ok(AgentReadLibrary { report, copy_modes })
+}
+
+fn build_library(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    usage: &[LibraryUses],
+    request: &LibraryRequest,
+    partial: bool,
+    mut copy_modes: Option<&mut BTreeMap<DeploymentId, Vec<InvocationDeployment>>>,
+) -> Result<LibraryReport, CoreError> {
     let root = rt.scope.home.lexical.join(".agents/skills");
     let mut partial = partial;
     let lock = crate::lock_file::read_lock_file(
@@ -187,7 +236,8 @@ pub fn library(
                 && d.path.parent() == Some(root.as_path())
                 && !d.is_symlink
         });
-        if folder.is_none()
+        if copy_modes.is_none()
+            && folder.is_none()
             && (!request.all
                 || skill
                     .deployments
@@ -258,34 +308,45 @@ pub fn library(
         }) {
             continue;
         }
-        for library_copy in [true, false] {
-            let mut modes = BTreeMap::new();
-            for deployment in folder
-                .into_iter()
-                .chain(copies.iter().copied())
-                .filter(|d| folder.is_some_and(|folder| d.path == folder.path) == library_copy)
-            {
+        if let Some(modes) = copy_modes.as_deref_mut() {
+            for deployment in &skill.deployments {
                 ctx.checkpoint()?;
-                match deployment_invocation(rt, deployment) {
-                    Ok(reads) => {
-                        for read in reads {
-                            if read.mode == InvocationMode::Unsupported {
-                                continue;
-                            }
-                            modes
-                                .entry(read.harness.to_string())
-                                .and_modify(|mode| {
-                                    if read.mode == InvocationMode::Manual {
-                                        *mode = InvocationMode::Manual;
-                                    }
-                                })
-                                .or_insert(read.mode);
-                        }
+                for read in copy_reader_modes(rt, deployment) {
+                    match read {
+                        Ok(read) => modes.entry(deployment.id.clone()).or_default().push(read),
+                        Err(_) => partial = true,
                     }
-                    Err(_) => partial = true,
                 }
             }
-            row.modes.extend(modes);
+        } else {
+            for library_copy in [true, false] {
+                let mut modes = BTreeMap::new();
+                for deployment in folder
+                    .into_iter()
+                    .chain(copies.iter().copied())
+                    .filter(|d| folder.is_some_and(|folder| d.path == folder.path) == library_copy)
+                {
+                    ctx.checkpoint()?;
+                    for read in deployment_invocation(rt, deployment) {
+                        let Ok(read) = read else {
+                            partial = true;
+                            continue;
+                        };
+                        if read.mode == InvocationMode::Unsupported {
+                            continue;
+                        }
+                        modes
+                            .entry(read.harness.to_string())
+                            .and_modify(|mode| {
+                                if read.mode == InvocationMode::Manual {
+                                    *mode = InvocationMode::Manual;
+                                }
+                            })
+                            .or_insert(read.mode);
+                    }
+                }
+                row.modes.extend(modes);
+            }
         }
         if request
             .modes
@@ -305,29 +366,36 @@ pub fn library(
         }
         rows.push(row);
     }
-    if let Some(source) = request
-        .source
-        .as_ref()
-        .filter(|_| request.copy_status.is_none() && request.modes.is_empty())
+    if (copy_modes.is_some() || request.source.is_some())
+        && request.copy_status.is_none()
+        && request.modes.is_empty()
     {
         rows.extend(
             inventory
                 .lock_only
                 .iter()
                 .filter(|entry| {
-                    &entry.source == source
+                    request
+                        .source
+                        .as_ref()
+                        .is_none_or(|source| &entry.source == source)
                         && (request.skills.is_empty() || request.skills.contains(&entry.name.0))
                 })
-                .map(|entry| LibraryRow {
-                    library: false,
-                    parked: false,
-                    missing_on_disk: true,
-                    name: entry.name.0.clone(),
-                    source: (source != "manual").then(|| source.clone()),
-                    uses: 0,
-                    agents: BTreeMap::new(),
-                    modes: BTreeMap::new(),
-                    copies: BTreeMap::new(),
+                .map(|entry| {
+                    let counts = copy_modes
+                        .as_ref()
+                        .and_then(|_| usage.iter().find(|u| u.name == entry.name.0));
+                    LibraryRow {
+                        library: false,
+                        parked: false,
+                        missing_on_disk: true,
+                        name: entry.name.0.clone(),
+                        source: (entry.source != "manual").then(|| entry.source.clone()),
+                        uses: counts.map_or(0, |u| u.uses),
+                        agents: counts.map(|u| u.agents.clone()).unwrap_or_default(),
+                        modes: BTreeMap::new(),
+                        copies: BTreeMap::new(),
+                    }
                 }),
         );
     }

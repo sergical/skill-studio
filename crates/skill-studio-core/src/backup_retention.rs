@@ -55,7 +55,7 @@ impl BackupRetentionEntry {
         let path = self.target.clone().or_else(|| {
             let inverse = self.event.inverse.as_ref()?;
             let field = match inverse.get("op")?.as_str()? {
-                "restore_backup" => "path",
+                "restore_backup" | crate::review::RESTORE_DATE => "path",
                 "recreate_symlink" | "remove_symlink" => "link",
                 "move_back" => "to",
                 "undistribute_from_shared" => "shared_dir",
@@ -64,6 +64,15 @@ impl BackupRetentionEntry {
             inverse.get(field)?.as_str().map(PathBuf::from)
         })?;
         Some(skill_target(&path))
+    }
+
+    fn retention_group(&self) -> Option<(PathBuf, Option<&crate::identity::SkillName>)> {
+        let date = self
+            .event
+            .inverse
+            .as_ref()
+            .is_some_and(|inverse| inverse["op"] == crate::review::RESTORE_DATE);
+        Some((self.target()?, date.then_some(&self.event.skill)))
     }
 }
 
@@ -81,7 +90,7 @@ pub fn expired_event_backups(
             let Some(target) = entries
                 .iter()
                 .find(|entry| &entry.event.id == id)
-                .and_then(BackupRetentionEntry::target)
+                .and_then(BackupRetentionEntry::retention_group)
             else {
                 return Vec::new();
             };
@@ -106,9 +115,9 @@ pub fn expired_event_backups(
                 .map(|id| EventId(id.to_owned()))
         })
         .collect();
-    let mut targets: BTreeMap<PathBuf, Vec<&EventRecord>> = BTreeMap::new();
+    let mut targets: BTreeMap<_, Vec<&EventRecord>> = BTreeMap::new();
     for entry in entries {
-        let Some(target) = entry.target() else {
+        let Some(target) = entry.retention_group() else {
             continue;
         };
         if target_filter

@@ -329,7 +329,7 @@ fn core_apply_repair(rt: &Runtime) -> skill_studio_core::identity::EventId {
 
 // ---------------------------------------------------------------------
 // (a) Repair applied then reverted, plus (d) a second restore of an
-// already-reverted event is refused.
+// already-reverted event returns its original receipt.
 // ---------------------------------------------------------------------
 
 #[test]
@@ -358,7 +358,7 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
     assert_eq!(desktop_wire_shape(&row_a), core_wire_shape(dto_b));
 
     // Restore on both.
-    desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap();
+    let receipt_a = desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap();
     let outcome_b = ops::restore_event(
         &rt_b,
         &ctx(),
@@ -385,13 +385,15 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
         skill_studio_core::dto::RestoreCapability::Reverted { .. }
     ));
 
-    // (d) A second restore of the same, already-reverted event is refused
-    // on both, and neither writes anything.
     let before_a = snapshot_materialized_tree(&home_a);
     let before_b = snapshot_materialized_tree(&home_b);
-    let err_a = desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap_err();
-    assert!(err_a.contains("already restored"), "unexpected: {err_a}");
-    let err_b = ops::restore_event(
+    let event_count_a = store_a.list(20, None).unwrap().len();
+    assert_eq!(
+        desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap(),
+        receipt_a
+    );
+    assert_eq!(store_a.list(20, None).unwrap().len(), event_count_a);
+    let retry = ops::restore_event(
         &rt_b,
         &ctx(),
         &RestoreRequest {
@@ -399,8 +401,13 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
             force: false,
         },
     )
-    .unwrap_err();
-    assert_eq!(err_b.code, skill_studio_core::ErrorCode::AlreadyReverted);
+    .unwrap();
+    assert_eq!(retry.restore_event_id, outcome_b.restore_event_id);
+    assert!(retry.already_restored && retry.restored_paths.is_empty());
+    assert_eq!(
+        ops::list_events(&rt_b, &ctx(), &ListEventsRequest::default()).unwrap(),
+        events_b
+    );
     assert_eq!(before_a, snapshot_materialized_tree(&home_a));
     assert_eq!(before_b, snapshot_materialized_tree(&home_b));
 

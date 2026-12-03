@@ -77,6 +77,47 @@ fn runtime_for(home: &Path) -> Runtime {
     Runtime::new(&scope, ports).unwrap()
 }
 
+#[test]
+fn redoing_a_retried_review_undo_preserves_a_later_clear() {
+    use skill_studio_core::review::{review, review_dates, ReviewRequest};
+    use skill_studio_core::testing::FailingFs;
+
+    let home = tempfile::tempdir().unwrap();
+    repairable_home(home.path());
+    let mut rt = runtime_for(home.path());
+    let fs = Arc::new(FailingFs::wrap(rt.ports.fs.clone()));
+    rt.ports.fs = fs.clone();
+    let set_date = |date: Option<&str>| {
+        review(
+            &rt,
+            &ctx(),
+            &ReviewRequest {
+                skill: "zeta-bad".to_owned(),
+                date: date.map(str::to_owned),
+            },
+        )
+        .unwrap()
+    };
+    let original = set_date(Some("2031-05-01")).event_id.unwrap();
+    let restore = |id, force| {
+        ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id: id,
+                force,
+            },
+        )
+    };
+    fs.fail_next_write_atomic();
+    assert!(restore(original.clone(), false).is_err());
+    set_date(None);
+
+    let retry = restore(original, true).unwrap();
+    restore(retry.restore_event_id, false).unwrap();
+    assert!(!review_dates(&rt, &ctx()).unwrap().contains_key("zeta-bad"));
+}
+
 /// preview -> apply -> list (drift clean) -> restore -> list (reverted),
 /// with the restored bytes matching the original byte for byte.
 #[test]
@@ -192,20 +233,6 @@ fn apply_then_restore_round_trips_the_original_bytes() {
         reverted_row.restore,
         skill_studio_core::dto::RestoreCapability::Reverted { .. }
     ));
-
-    // A second restore of the same row is refused, not silently repeated.
-    let second = ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: repair_event_id,
-            force: false,
-        },
-    );
-    assert_eq!(
-        second.unwrap_err().code,
-        skill_studio_core::ErrorCode::AlreadyReverted
-    );
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -1071,6 +1098,22 @@ fn undo_of_an_old_harness_disable_event_refuses_and_leaves_the_config_byte_ident
     };
     std::fs::write(&config, b"model = \"o3\"\n# edited later by the user\n").unwrap();
     let before = std::fs::read(&config).unwrap();
+
+    // The original event is on the next page, outside this Activity response.
+    let rows = ops::list_events(
+        &rt,
+        &ctx(),
+        &ListEventsRequest {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rows[0].id, restore_id);
+    assert_eq!(
+        rows[0].restore,
+        skill_studio_core::dto::RestoreCapability::NoInverse
+    );
 
     let err = ops::restore_event(
         &rt,

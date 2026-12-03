@@ -17,6 +17,7 @@ The server refuses to start without it. `PORT` defaults to `8787`, bound to
 
 - `GET /health` -> `{ ok: true }`, no upstream call
 - `GET /api/v1/skills`, `GET /api/v1/skills/search`, `GET /api/v1/skills/:owner/:repo/:slug`
+  and `GET /api/v1/skills/:domain/:slug` for a well-known source
   -> proxied to `https://skills.sh/api/v1`, with these query parameters:
   - List: `page`, `per_page`, `view`
   - Search: `limit`, `q`

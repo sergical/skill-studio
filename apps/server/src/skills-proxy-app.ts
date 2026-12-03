@@ -47,7 +47,7 @@ function parseJson(text: string): JsonValue | undefined {
 interface ProxyResult {
   headers?: Record<string, string>;
   status: number;
-  body: JsonValue;
+  body: JsonValue | ReadableStream<Uint8Array>;
 }
 
 /** The exact skills.sh URL for `path` (e.g. `"/skills/search"`) and a
@@ -84,6 +84,47 @@ async function readTextUpTo(response: Response, maxBytes: number): Promise<strin
   return parts.join("");
 }
 
+/** Send quota headers immediately, even when the upstream has only sent its headers. */
+function retryResponseBody(
+  response: Response,
+  maxBytes: number,
+  request: AbortController,
+  finish: () => void,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  return new ReadableStream({
+    async start(stream) {
+      // The first byte flushes headers on HTTP transports that coalesce the first write.
+      stream.enqueue(encoder.encode(" "));
+      try {
+        const text = await readTextUpTo(response, maxBytes).catch(() => null);
+        if (cancelled) return;
+        const body = text === null ? undefined : parseJson(text);
+        stream.enqueue(
+          encoder.encode(
+            JSON.stringify(body === undefined ? { error: "skills.sh request failed" } : body),
+          ),
+        );
+        stream.close();
+      } finally {
+        finish();
+      }
+    },
+    cancel() {
+      cancelled = true;
+      request.abort();
+      finish();
+    },
+  });
+}
+
+function proxyResponse({ status, body, headers }: ProxyResult): Response {
+  return body instanceof ReadableStream
+    ? new Response(body, { status, headers: { ...headers, "Content-Type": "application/json" } })
+    : Response.json(body, { status, headers });
+}
+
 /** Proxies one GET request to skills.sh with `apiKey` as a bearer token,
  * relaying the upstream's status and JSON body verbatim - a non-2xx upstream
  * response is still relayed as-is. A failure to reach skills.sh at all (network
@@ -101,6 +142,7 @@ export async function proxyGet(
 ): Promise<ProxyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let streamingRetry = false;
   try {
     const response = await fetchImpl(upstreamUrl(path, search), {
       headers: { Authorization: `Bearer ${apiKey}` },
@@ -112,6 +154,16 @@ export async function proxyGet(
         kind: "upstream",
       });
       return { status: 502, body: { error: "skills.sh redirected the request" } };
+    }
+    const retryAfter = response.headers.get("Retry-After");
+    if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+      reportServerError?.(new Error(`skills.sh answered ${response.status}`), { kind: "upstream" });
+      streamingRetry = true;
+      return {
+        status: response.status,
+        headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+        body: retryResponseBody(response, maxBodyBytes, controller, () => clearTimeout(timer)),
+      };
     }
     // A download that breaks part way is a 502 below, never a cacheable 200.
     const text = await readTextUpTo(response, maxBodyBytes);
@@ -142,15 +194,7 @@ export async function proxyGet(
     if (upstreamFailure) {
       reportServerError?.(new Error(`skills.sh answered ${response.status}`), { kind: "upstream" });
     }
-    const retryAfter =
-      response.status === 429 || response.status === 503
-        ? response.headers.get("Retry-After")
-        : null;
-    return {
-      status: response.status,
-      body,
-      headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
-    };
+    return { status: response.status, body };
   } catch (error) {
     reportServerError?.(error, { kind: "upstream" });
     return {
@@ -162,7 +206,7 @@ export async function proxyGet(
       },
     };
   } finally {
-    clearTimeout(timer);
+    if (!streamingRetry) clearTimeout(timer);
   }
 }
 
@@ -226,14 +270,23 @@ export function isAllowedRawRequestTarget(rawTarget: string | undefined): boolea
   const isSkillsRoute = segments[3] === "skills";
   const isListRoute = isSkillsRoute && segments.length === 4;
   const isSearchRoute = isSkillsRoute && segments.length === 5 && segments[4] === "search";
-  const isDetailRoute = isSkillsRoute && segments.length === 7;
+  const isDetailRoute = isSkillsRoute && isDetailId(segments.slice(4));
   return isListRoute || isSearchRoute || isDetailRoute;
+}
+
+/** skills.sh serves GitHub sources as owner/repo and well-known sources as a domain. */
+function isDetailId(segments: string[]): boolean {
+  return (
+    segments.every(Boolean) &&
+    (segments.length === 3 ||
+      (segments.length === 2 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(segments[0])))
+  );
 }
 
 /** Detects malformed first-pass percent encoding before Hono's tolerant parameter decoding hides it. */
 function hasMalformedSkillDetailEncoding(url: string): boolean {
   const encodedSegments = new URL(url).pathname.split("/").slice(4);
-  if (encodedSegments.length !== 3) return true;
+  if (!isDetailId(encodedSegments)) return true;
   return encodedSegments.some((segment) => {
     try {
       decodeURIComponent(segment);
@@ -312,7 +365,11 @@ export function proxyRouteFor(path: string): ProxyRoute {
   if (path === PROXY_ROUTE_TEMPLATES.health) return "health";
   if (path === PROXY_ROUTE_TEMPLATES.list) return "list";
   if (path === PROXY_ROUTE_TEMPLATES.search) return "search";
-  if (/^\/api\/v1\/skills\/[^/]+\/[^/]+\/[^/]+$/.test(path)) return "detail";
+  if (
+    path.startsWith("/api/v1/skills/") &&
+    isDetailId(path.slice("/api/v1/skills/".length).split("/"))
+  )
+    return "detail";
   return "other";
 }
 
@@ -551,34 +608,34 @@ export function createSkillsProxyApp({
   });
 
   app.get("/api/v1/skills", async (c) => {
-    const { status, body, headers } = await proxyGet(
+    const result = await proxyGet(
       apiKey,
       "/skills",
       normalizedSearch(c.req.path, c.req.url),
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status, headers });
+    return proxyResponse(result);
   });
 
   app.get("/api/v1/skills/search", async (c) => {
-    const { status, body, headers } = await proxyGet(
+    const result = await proxyGet(
       apiKey,
       "/skills/search",
       normalizedSearch(c.req.path, c.req.url),
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status, headers });
+    return proxyResponse(result);
   });
 
-  app.get("/api/v1/skills/:owner/:repo/:slug", async (c) => {
-    const { owner, repo, slug } = c.req.param();
-    const segments = [owner, repo, slug];
+  app.get("/api/v1/skills/:source/:name/:slug?", async (c) => {
+    const { source, name, slug } = c.req.param();
+    const segments = slug === undefined ? [source, name] : [source, name, slug];
     if (hasMalformedSkillDetailEncoding(c.req.url) || !segments.every(decodesToSafePathSegment)) {
       return c.json({ error: "Invalid skill detail path" }, 400);
     }
-    const { status, body, headers } = await proxyGet(
+    const result = await proxyGet(
       apiKey,
       `/skills/${segments.map((segment) => encodeURIComponent(segment)).join("/")}`,
       // The detail route forwards no query params to skills.sh; `contents`
@@ -587,7 +644,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    return Response.json(body, { status, headers });
+    return proxyResponse(result);
   });
 
   app.get("/api/v1/*", (c) => c.json({ error: "Invalid skill detail path" }, 400));

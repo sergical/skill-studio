@@ -5,6 +5,7 @@ import {
   ownSkillsWithPluginUpdates,
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
+import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
 import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
 
@@ -42,6 +43,33 @@ const uses = (name: string, byAgent: Record<string, number>): SkillInvocationSta
 };
 
 describe("homeCounts", () => {
+  it("lists the same skills under Broken and Warnings as the diagnostic for their headers", () => {
+    const skills = headerDiagnosis.inventory.skills.map(({ name, deployments }) =>
+      skill({
+        name,
+        deployments: deployments.map((copy) =>
+          deployment({
+            agent: "Claude Code",
+            scope: "global",
+            path: copy.path,
+            spec_violations: copy.spec_violations,
+          }),
+        ),
+      }),
+    );
+    const counts = homeCounts({ ...buildHarnessSnapshot(), skills, invocations: [] }, undefined);
+    const namesAt = (severity: string) =>
+      [
+        ...new Set(
+          headerDiagnosis.issues
+            .filter((issue) => issue.kind === "spec_violation" && issue.severity === severity)
+            .map((issue) => issue.skill),
+        ),
+      ].sort();
+    expect([...counts.broken].sort()).toEqual(namesAt("error"));
+    expect([...counts.warnings].sort()).toEqual(namesAt("warning"));
+  });
+
   it("offers no parked skill for parking, so the count names only skills an agent still reads", () => {
     const parked = skill({
       name: "parked-idle",

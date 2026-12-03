@@ -2,20 +2,13 @@
 // Skills Module - coordinated SKILL.md writes
 // Every app-managed SKILL.md read-modify-write runs under the shared write
 // lease, the same `FileLease` core writes such as `ops_invocation` take, and
-// uses this module's atomic file-replacement primitive.
+// uses the desktop's atomic file replacement.
 // ============================================================================
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use super::write_lease::WriteLeaseGuard;
-
-/// Counter appended to the atomic-write temp filename, on top of the pid and
-/// a timestamp, so two saves in the same nanosecond still get distinct files.
-static ATOMIC_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Capability for reading and replacing SKILL.md while the caller holds the
 /// write lease. Core writers and other Skill Studio processes take the same
@@ -133,40 +126,14 @@ pub(crate) fn write_skill_md_compare_and_swap_with(
 }
 
 fn atomic_replace_skill_md(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Failed to resolve parent directory of {}", path.display()))?;
     let permissions = fs::metadata(path)
         .map_err(|error| format!("Failed to stat {}: {error}", path.display()))?
         .permissions();
-    let counter = ATOMIC_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let temp = parent.join(format!(
-        ".SKILL.md.tmp-{}-{counter}-{nanos}",
-        std::process::id()
-    ));
-
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|error| format!("Failed to create {}: {error}", temp.display()))?;
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("Failed to write {}: {error}", temp.display()))?;
-        fs::set_permissions(&temp, permissions)
-            .map_err(|error| format!("Failed to preserve SKILL.md permissions: {error}"))?;
-        fs::rename(&temp, path)
-            .map_err(|error| format!("Failed to save {}: {error}", path.display()))?;
-        fs::File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| format!("Failed to sync skill directory: {error}"))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    crate::atomic_file::replace(
+        path,
+        bytes,
+        Some(permissions),
+        crate::atomic_file::Sync::FileAndDirectory,
+    )
+    .map_err(|error| format!("Failed to save {}: {error}", path.display()))
 }

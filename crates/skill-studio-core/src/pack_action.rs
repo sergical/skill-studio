@@ -187,6 +187,7 @@ impl Outcome for PackActionReport {
             .iter()
             .filter_map(|step| match &step.state {
                 PackStepState::Failed { code, reason } => Some(ErrorEntry {
+                    busy: None,
                     code: *code,
                     message: "A pack step failed.".into(),
                     path: None,
@@ -473,7 +474,7 @@ pub fn pack_switch_source(
             .collect();
         if !unknown.is_empty() {
             return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::NotFound,
                 format!(
                     "{} has no installed skill named {}",
                     req.source,

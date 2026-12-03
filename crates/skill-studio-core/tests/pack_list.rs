@@ -259,7 +259,7 @@ fn pack_show_finds_one_source_or_names_the_missing_pack() {
         None,
     )
     .unwrap_err();
-    assert_eq!(missing.code, ErrorCode::AmbiguousTarget);
+    assert_eq!(missing.code, ErrorCode::NotFound);
     assert!(
         missing.message.contains("nobody/none"),
         "{}",
@@ -319,6 +319,6 @@ fn pack_list_leaves_out_local_folder_sources_or_offers_update_and_remove_for_the
             },
         )
         .unwrap_err();
-        assert_eq!(err.code, ErrorCode::AmbiguousTarget, "{source}: {err:?}");
+        assert_eq!(err.code, ErrorCode::NotFound, "{source}: {err:?}");
     }
 }

@@ -106,16 +106,6 @@ impl Fixture {
             .unwrap()
             .to_string()
     }
-    fn park(&self) {
-        let id = self.deployment("universal");
-        self.call(
-            &["park", "--id", &id],
-            "park",
-            "park",
-            &json!({"deployment_id":id}),
-        );
-        assert!(!self.path("gamma").exists());
-    }
 }
 
 /// A teammate has installed a skill-bearing npm dependency, but has no project lock yet.
@@ -817,13 +807,54 @@ fn exercise(flow: &str, surface: Surface) {
                 .any(|e| e["kind"] == "install"));
         }
         "Outdated check" => {
-            let result = f.call(
-                &["outdated", "--skill", "gamma"],
-                "outdated",
-                "outdated",
-                &json!({"skills":["gamma"]}),
-            );
-            assert!(result["data"].get("gamma").is_some(), "{result}");
+            use skill_studio_core::testing::FixtureBuilder;
+            let home = f.home.path().canonicalize().unwrap();
+            let cache = ".claude/plugins/cache/vendor-1/plugin-1/build-cache";
+            let current = ".claude/plugins/cache/vendor-1/plugin-1/a-current";
+            let market = "local-marketplace";
+            FixtureBuilder::new()
+                .file(
+                    ".claude/plugins/known_marketplaces.json",
+                    json!({"vendor-1": {"source":{"source":"directory","path":home.join(market)}, "installLocation":home.join(market)}}).to_string().as_bytes()
+                )
+                .file(&format!("{current}/.claude-plugin/plugin.json"), br#"{"name":"plugin-1","version":"2.0.0"}"#)
+                .file(&format!("{current}/skills/example/SKILL.md"), Fixture::md("example", "A bundled skill").as_bytes())
+                .file(
+                    &format!("{cache}/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"1.0.0"}"#,
+                )
+                .file(
+                    &format!("{cache}/skills/example/SKILL.md"),
+                    Fixture::md("example", "A bundled skill").as_bytes(),
+                )
+                .file(
+                    &format!("{market}/.claude-plugin/marketplace.json"),
+                    br#"{"plugins":[{"name":"plugin-1","source":"./plugin-1","version":"1.0.0"}]}"#,
+                )
+                .file(
+                    &format!("{market}/plugin-1/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"2.0.0"}"#,
+                )
+                .materialize(&home)
+                .unwrap();
+            // Either the user or project copy can be the one still on the old release.
+            for (user_version, project_version) in [("2.0.0", "1.0.0"), ("1.0.0", "2.0.0")] {
+                let installed = json!({"version": 2, "plugins": {"plugin-1@vendor-1": [
+                    {"scope":"user","installPath":home.join(current),"version":user_version},
+                    {"scope":"project","projectPath":home.join(market),"installPath":home.join(cache),"version":project_version}
+                ]}});
+                std::fs::write(
+                    home.join(".claude/plugins/installed_plugins.json"),
+                    installed.to_string(),
+                )
+                .unwrap();
+                let result = f.call(&["outdated"], "outdated", "outdated", &json!({}));
+                assert!(result["data"].get("gamma").is_some(), "{result}");
+                let plugin = &result["data"]["example"];
+                assert_eq!(plugin["currency"], "update_available", "{result}");
+                assert_eq!(plugin["installed_commit"], "1.0.0");
+                assert_eq!(plugin["latest_commit"], "2.0.0");
+            }
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
@@ -860,8 +891,38 @@ fn exercise(flow: &str, surface: Surface) {
             }
         }
         "Park / unpark" | "Park for every agent" => {
-            f.park();
+            let live = f.deployment("universal");
+            let first = f.call(
+                &["park", "--id", &live],
+                "park",
+                "park",
+                &json!({"deployment_id":live}),
+            );
             let id = f.deployment("parked");
+            let history =
+                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+            let before = history();
+            let retry = if flow == "Park / unpark" {
+                f.call(
+                    &["park", "gamma"],
+                    "park",
+                    "park",
+                    &json!({"skills":["gamma"]}),
+                )
+            } else {
+                f.call(
+                    &["park", "--id", &live],
+                    "park",
+                    "park",
+                    &json!({"deployment_id":live}),
+                )
+            };
+            assert_eq!(retry["data"]["already_parked"], true, "{retry}");
+            assert!(retry["event_id"].is_null(), "{retry}");
+            assert_eq!(retry["data"]["parked_path"], first["data"]["parked_path"]);
+            assert!(retry["data"].get("warnings").is_none(), "{retry}");
+            assert!(!f.path("gamma").exists());
+            assert_eq!(history(), before);
             f.call(
                 &["unpark", "--id", &id],
                 "unpark",
@@ -928,12 +989,29 @@ fn exercise(flow: &str, surface: Surface) {
             );
             assert!(!f.path("gamma").exists());
             let event = removed["event_id"].as_str().unwrap();
-            f.call(
-                &["restore", "--event-id", event],
-                "restore_event",
-                "restore_event",
-                &json!({"event_id":event,"force":false}),
-            );
+            let restore = || {
+                f.call(
+                    &["restore", "--event-id", event],
+                    "restore_event",
+                    "restore_event",
+                    &json!({"event_id":event,"force":false}),
+                )
+            };
+            let first = restore();
+            if flow == "Undo from Activity" {
+                let events = || {
+                    f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
+                };
+                let history = events();
+                let foreign = tempfile::tempdir().unwrap();
+                std::fs::write(foreign.path().join("sentinel"), b"separate recovery").unwrap();
+                undo_fixtures::stuck_plan(f.home.path(), foreign.path());
+                let retry = restore();
+                assert_eq!(retry["data"]["already_restored"], true, "{retry}");
+                assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
+                assert!(retry["event_id"].is_null(), "{retry}");
+                assert_eq!(events(), history);
+            }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
                 Fixture::md("gamma", "Original")
@@ -1041,19 +1119,38 @@ fn exercise(flow: &str, surface: Surface) {
             let malformed = "---\nname: gamma\ndescription: Use this: when broken\n---\nBody\n";
             std::fs::write(f.path("gamma"), malformed).unwrap();
             if flow == "Fix" {
+                let copy = f.home.path().join(".codex/skills/gamma");
+                std::fs::create_dir_all(&copy).unwrap();
+                std::fs::write(copy.join("SKILL.md"), malformed).unwrap();
                 let fixed = f.call(
                     &["fix", "--skill", "gamma"],
                     "fix",
                     "fix_skill",
                     &json!({"skill":"gamma"}),
                 );
-                // The repair also fixes the YAML error behind it, so nothing is left.
-                assert_eq!(
-                    fixed["data"]["applied"].as_array().unwrap().len(),
-                    1,
-                    "{fixed}"
-                );
+                let applied = fixed["data"]["applied"].as_array().unwrap();
+                assert_eq!(applied.len(), 2, "{fixed}");
+                let ids: Vec<_> = applied.iter().map(|repair| &repair["event_id"]).collect();
+                assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
+                assert_eq!(fixed["event_id"], fixed["event_ids"][1], "{fixed}");
                 assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
+                let paths = [f.path("gamma"), copy.join("SKILL.md")];
+                for path in &paths {
+                    assert!(!std::fs::read_to_string(path)
+                        .unwrap()
+                        .contains("description: Use this:"));
+                }
+                for id in fixed["event_ids"].as_array().unwrap() {
+                    f.call(
+                        &["restore", "--event-id", id.as_str().unwrap()],
+                        "restore_event",
+                        "restore_event",
+                        &json!({"event_id":id}),
+                    );
+                }
+                for path in &paths {
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
+                }
             } else {
                 let id = f.deployment("universal");
                 let preview = f.call(
@@ -1070,10 +1167,10 @@ fn exercise(flow: &str, surface: Surface) {
                     "apply_frontmatter_repair",
                     &json!({"preview":preview["data"],"mode":"apply-fix"}),
                 );
+                let fixed = std::fs::read_to_string(f.path("gamma")).unwrap();
+                assert_ne!(fixed, malformed);
+                assert!(!fixed.contains("description: Use this:"));
             }
-            let fixed = std::fs::read_to_string(f.path("gamma")).unwrap();
-            assert_ne!(fixed, malformed);
-            assert!(!fixed.contains("description: Use this:"));
         }
         _ => panic!("flow has no executable scenario: {flow}"),
     }
@@ -1259,4 +1356,109 @@ fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill()
     assert_eq!(result["status"], "ok", "{result}");
     assert!(!expired.exists());
     assert!(installed.join("SKILL.md").is_file());
+}
+
+#[test]
+fn cli_and_mcp_write_the_same_scrubbed_problem_report() {
+    let home = tempfile::tempdir().unwrap();
+    let stale = home.path().join("private-project-name");
+    let env = [(
+        "SKILL_STUDIO_PROJECT".to_owned(),
+        stale.display().to_string(),
+    )];
+    let failure = headless::mcp_with_env(home.path(), "overview", &serde_json::json!({}), &env);
+    let text = failure["result"]["content"][0]["text"].as_str().unwrap();
+    let visible: serde_json::Value = serde_json::from_str(text).unwrap();
+    let id = visible["error"]["correlation_id"].as_str().unwrap();
+    assert_eq!(visible["error"]["code"], "invalid_scope");
+    assert_eq!(
+        id,
+        failure["result"]["_meta"]["skill-studio/correlation_id"]
+    );
+    let req = serde_json::json!({"correlation_id": id, "error_code": "invalid_scope"});
+    let mcp = headless::mcp_with_env(home.path(), "report_problem", &req, &env);
+    let saved = std::path::Path::new(
+        mcp["result"]["structuredContent"]["data"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let reports = home
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".agents/skill-studio-reports");
+    assert_eq!(saved.parent(), Some(reports.as_path()));
+    let expected = serde_json::json!({
+        "correlation_id": id, "operation": null, "error_code": "invalid_scope", "version": env!("CARGO_PKG_VERSION")
+    });
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+    assert_eq!(report, expected);
+
+    let cli = headless::cli(
+        home.path(),
+        &[
+            "report-problem",
+            id,
+            "--error-code",
+            "invalid_scope",
+            "--project",
+            stale.to_str().unwrap(),
+        ],
+    );
+    let path = std::path::Path::new(cli["data"]["path"].as_str().unwrap());
+    assert_eq!(path.parent(), Some(reports.as_path()));
+    assert_ne!(saved, path);
+    assert_eq!(std::fs::read(saved).unwrap(), std::fs::read(path).unwrap());
+}
+
+#[test]
+fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(Surface::Cli);
+    let home = fixture.home.path().canonicalize().unwrap();
+    let project = home.join("project");
+    for (root, ledger, pin) in [
+        (&home, home.join(".agents"), "current"),
+        (&project, project.clone(), "old"),
+    ] {
+        let copy = root.join(".agents/skills/shared");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("SKILL.md"), Fixture::md("shared", "Shared")).unwrap();
+        std::fs::write(
+            ledger.join("agents.toml"),
+            "[[skills]]\nname='shared'\nsource='org/pack'\n",
+        )
+        .unwrap();
+        let lock = format!(
+            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n"
+        );
+        std::fs::write(ledger.join("agents.lock"), lock).unwrap();
+    }
+    let gh = home.join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\nprintf 'current\\t2026-01-01T00:00:00Z\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("PATH".to_owned(), home.display().to_string()),
+        (
+            "SKILL_STUDIO_PROJECT".to_owned(),
+            project.display().to_string(),
+        ),
+    ];
+    let cli = headless::cli_with_env(
+        &home,
+        &["outdated", "--project", project.to_str().unwrap()],
+        &env,
+    );
+    let mcp = headless::mcp_with_env(&home, "outdated", &json!({}), &env);
+    for answer in [&cli, &mcp["result"]["structuredContent"]] {
+        let row = &answer["data"]["shared"];
+        assert_eq!(row["currency"], "update_available", "{answer}");
+        assert_eq!(row["installed_commit"], "old");
+        assert_eq!(row["latest_commit"], "current");
+    }
 }

@@ -1,4 +1,5 @@
-import type { HarnessListing, ListingEntry, SkillInvocationStats } from "@skill-studio/lib";
+import { agentsWithHistory } from "@skill-studio/lib";
+import type { HarnessListing, ListingEntry, SkillHistory } from "@skill-studio/lib";
 
 export function listedEntries(row: HarnessListing) {
   return row.entries.filter((e) => e.state !== "hidden" && e.state !== "omitted");
@@ -50,22 +51,13 @@ export function hasBudgetEstimate(row: HarnessListing) {
   return row.evidence === "preview" && row.budget !== null && !hasAssumedClaudeWindow(row);
 }
 
-/** True when any history record names the agent; only then can its zero mean "no uses". */
-export function hasReadableHistory(invocations: SkillInvocationStats[], agent: string) {
-  return invocations.some(
-    (stats) =>
-      agent in stats.by_harness_30_days || stats.by_hour.some((hour) => hour.harness === agent),
-  );
-}
-
 /** Each skill's uses by this one agent in 30 days, or null when the agent has no readable history. */
-export function agentUses30Days(
-  invocations: SkillInvocationStats[],
-  agent: string,
-): Map<string, number> | null {
-  if (!hasReadableHistory(invocations, agent)) return null;
+export function agentUses30Days(history: SkillHistory, agent: string): Map<string, number> | null {
+  if (!agentsWithHistory(history).has(agent)) return null;
   return new Map(
-    invocations.map((stats) => [stats.skill, stats.by_harness_30_days[agent] ?? 0] as const),
+    history.invocations.map(
+      (stats) => [stats.skill, stats.by_harness_30_days[agent] ?? 0] as const,
+    ),
   );
 }
 

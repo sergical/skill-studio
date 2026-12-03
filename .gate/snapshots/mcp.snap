@@ -1300,6 +1300,40 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "description": "Continue a cut candidate list with the `next` of its `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "overview"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "dry_run": {
           "default": false,
@@ -1809,6 +1843,37 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "correlation_id": {
+          "description": "Correlation id from the failed operation's result.",
+          "type": "string"
+        },
+        "error_code": {
+          "description": "Copy the error code string from the result, if present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "description": "Copy the operation string from the result, if present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "correlation_id"
+      ],
+      "type": "object"
+    },
+    "name": "report_problem"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "event_id": {
           "description": "Event to revert.",
@@ -2080,6 +2145,55 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "description": "Continue the copies with the `next` of the `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` adds each copy's full id and path and raises the size limit\nfrom 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "Copies to return. Without it, copies until the answer is 4 KB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "default": "",
+          "description": "Skill name, or the `ref` or full id of one of its copies.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "skill"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "agent": {
           "anyOf": [
@@ -2305,6 +2419,214 @@
       "type": "object"
     },
     "name": "skill_usage"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Keep skills this agent loads (`claude-code`, `codex`, ...)."
+        },
+        "cursor": {
+          "default": null,
+          "description": "Continue the list with the `next` of its `page`. Repeat the same\nfilters.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` adds each row's `where` and `description` and raises the\nsize limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "Row fields to keep; empty keeps every field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "default": null,
+          "description": "Rows to return; `0` returns only `count`. Without it, rows until\nthe answer is 4 KB (32 KB with `detail: \"full\"`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "description": "A mode filter: how an agent loads the skill.",
+              "oneOf": [
+                {
+                  "const": "manual",
+                  "description": "Only when the person asks for it.",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "description": "The agent may load it on its own.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Keep skills read in this mode, by `agent` when given, else by any\nagent."
+        },
+        "query": {
+          "default": null,
+          "description": "Keep skills whose name or description contains this text, any case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "description": "How `skills` sorts its rows.",
+              "oneOf": [
+                {
+                  "const": "uses",
+                  "description": "Most uses first, then by name.",
+                  "type": "string"
+                },
+                {
+                  "const": "name",
+                  "description": "By name.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`uses` (default) or `name`."
+        },
+        "source": {
+          "default": null,
+          "description": "Keep skills from this source: owner/repo, or `manual`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "description": "A status a skill can have; the `skills` tool filters on it.",
+              "oneOf": [
+                {
+                  "const": "broken",
+                  "description": "An agent cannot load it.",
+                  "type": "string"
+                },
+                {
+                  "const": "warning",
+                  "description": "Agents load it, but something needs a look.",
+                  "type": "string"
+                },
+                {
+                  "const": "update",
+                  "description": "An agent copy missed the library's last update.",
+                  "type": "string"
+                },
+                {
+                  "const": "duplicate",
+                  "description": "An agent can read two distinct copies in one project or globally.",
+                  "type": "string"
+                },
+                {
+                  "const": "parked",
+                  "description": "Parked for every agent.",
+                  "type": "string"
+                },
+                {
+                  "const": "turned_off",
+                  "description": "Turned off for at least one agent.",
+                  "type": "string"
+                },
+                {
+                  "const": "old_copy",
+                  "description": "An agent copy is older than the library copy.",
+                  "type": "string"
+                },
+                {
+                  "const": "changed_copy",
+                  "description": "An agent copy has its own changes.",
+                  "type": "string"
+                },
+                {
+                  "const": "mode_mismatch",
+                  "description": "One agent reads it manual and another automatic.",
+                  "type": "string"
+                },
+                {
+                  "const": "review_due",
+                  "description": "Past its review date.",
+                  "type": "string"
+                },
+                {
+                  "const": "missing",
+                  "description": "A lock file lists it, but its folder is missing.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Keep skills with this status."
+        },
+        "unused": {
+          "default": null,
+          "description": "Keep skills not used in this many days (1 to 30) that an agent with\nreadable history reads.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "skills"
   },
   {
     "inputSchema": {
