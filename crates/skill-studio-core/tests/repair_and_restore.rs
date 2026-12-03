@@ -251,6 +251,51 @@ fn apply_then_restore_round_trips_the_original_bytes() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+#[test]
+fn a_later_editor_save_survives_applying_a_frontmatter_repair() {
+    use skill_studio_core::identity::EventId;
+    use skill_studio_core::ports::IdSource;
+
+    struct EditorSave(std::path::PathBuf, FakeIds);
+    impl IdSource for EditorSave {
+        fn next_event_id(&self) -> EventId {
+            // The repair has verified the preview when it asks for its Activity id.
+            std::fs::write(&self.0, "Work saved in the editor").unwrap();
+            self.1.next_event_id()
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    repairable_home(home);
+    let path = home
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let mut rt = runtime_for(home);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let deployment_id = inventory.skills[0].deployments[0].id.clone();
+    let preview =
+        ops::preview_frontmatter_repair(&rt, &ctx(), &RepairPreviewRequest { deployment_id })
+            .unwrap();
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), FakeIds::default()));
+
+    let result = ops::apply_frontmatter_repair(
+        &rt,
+        &ctx(),
+        &RepairApplyRequest {
+            preview,
+            mode: RepairApplyMode::ApplyFix,
+        },
+    );
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "Work saved in the editor"
+    );
+    assert_eq!(
+        result.unwrap_err().code,
+        skill_studio_core::ErrorCode::StaleProposal
+    );
+}
+
 /// Mutating the repaired file between apply and restore is reported as
 /// drift, and a plain restore (without `force`) is refused and writes
 /// nothing.

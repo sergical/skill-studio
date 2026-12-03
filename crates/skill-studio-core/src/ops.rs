@@ -4857,6 +4857,117 @@ fn preview_frontmatter_repair_body(
     })
 }
 
+/// A repair confirmed in the desktop dialog, bound to its deployment, ownership and content.
+pub struct SelectedFrontmatterRepair<'a> {
+    /// The copy the user chose.
+    pub deployment_id: &'a DeploymentId,
+    /// The specific deterministic proposal the user saw.
+    pub proposal_id: &'a str,
+    /// Fingerprint returned with the preview.
+    pub expected_fingerprint: &'a Fingerprint,
+    /// Whether to edit an independent or a tool-managed copy in place.
+    pub mode: RepairApplyMode,
+    /// The repair the user selected.
+    pub kind: crate::frontmatter_repair::FrontmatterRepairKind,
+    /// Which invocation setting to keep when resolving conflicting flags.
+    pub choice: Option<crate::frontmatter_repair::InvocationConflictChoice>,
+}
+
+/// Applies the selected desktop fix with the same backup, writer and Activity event as a headless fix.
+pub fn apply_selected_frontmatter_repair(
+    rt: &Runtime,
+    ctx: &OpContext,
+    selection: &SelectedFrontmatterRepair<'_>,
+) -> Result<RepairOutcome, CoreError> {
+    rt.run(Operation::ApplyFrontmatterRepair, ctx, || {
+        use crate::frontmatter_repair::FrontmatterRepairKind::{NameFormat, NameMismatch};
+        let name_fix = matches!(selection.kind, NameFormat | NameMismatch);
+        // A differently named link in another skill's row can refer to this file.
+        let mut session = if name_fix {
+            crate::ports::MutationSession::begin(rt, ctx)?
+        } else {
+            crate::ports::MutationSession::begin_for_deployment(rt, ctx, selection.deployment_id)?
+        };
+        let (skill, deployment) = resolve_deployment(&session.fresh, selection.deployment_id)?;
+        if selection.mode == RepairApplyMode::ForkAndFix
+            || !desktop_repair_apply_modes(deployment).contains(&selection.mode)
+        {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                "This repair mode is not allowed for the selected copy",
+            )
+            .at(&deployment.path));
+        }
+        let fs = rt.ports.fs.as_ref();
+        let (path, bytes, content) = read_skill_md_text(fs, &deployment.path)?;
+        let fingerprint = Fingerprint::of_bytes(&bytes);
+        if &fingerprint != selection.expected_fingerprint {
+            return Err(CoreError::new(
+                ErrorCode::StaleProposal,
+                "SKILL.md changed since the preview",
+            )
+            .at(&path));
+        }
+        let real = fs
+            .canonicalize(&deployment.path)
+            .map_err(|e| CoreError::io(&deployment.path, e))?;
+        if name_fix {
+            let peers = session
+                .fresh
+                .skills
+                .iter()
+                .flat_map(|s| &s.deployments)
+                .filter(|other| other.id != deployment.id)
+                .map(|other| other.path.as_path());
+            crate::frontmatter_repair::check_repair_name_peers(&real, &content, peers, |p| {
+                fs.canonicalize(p)
+            })?;
+        }
+        let folder = real.file_name().and_then(|f| f.to_str()).ok_or_else(|| {
+            CoreError::new(ErrorCode::InvalidRequest, "Skill folder name is not UTF-8").at(&real)
+        })?;
+        let (proposed, _) = crate::frontmatter_repair::propose_repair(
+            selection.kind,
+            &content,
+            folder,
+            selection.choice,
+        )
+        .map_err(|e| CoreError::new(ErrorCode::StaleProposal, e).at(&path))?;
+        let proposal = crate::frontmatter_repair::selected_repair_id(
+            deployment.id.as_str(),
+            &deployment.path,
+            deployment.owner_id.as_ref().map(OwnerId::as_str),
+            &format!("{:?}", deployment.owner_kind),
+            fingerprint.as_str(),
+            &proposed,
+        );
+        if proposed == content || proposal != selection.proposal_id {
+            return Err(CoreError::new(
+                ErrorCode::StaleProposal,
+                "YAML repair refused: the copy, ownership, or content changed",
+            )
+            .at(&path));
+        }
+        let event = write_frontmatter_repair(
+            rt,
+            &session.guard,
+            session.store.as_mut(),
+            skill,
+            deployment,
+            selection.mode,
+            &path,
+            &bytes,
+            &proposed,
+        )?;
+        let deployment_id = deployment.id.clone();
+        session.finish(rt, ctx);
+        Ok(RepairOutcome::Applied {
+            event_id: event,
+            deployment_id,
+        })
+    })
+}
+
 /// Applies a previewed fix under the exclusive lease.
 ///
 /// Preconditions: exclusive lease; `preview.expected_fingerprint` still
@@ -4963,64 +5074,20 @@ fn apply_frontmatter_repair_body(
         )
         .at(&path));
     }
-    let path = skill_md_write_target(&rt.scope, fs, path)?;
     let verify_step = crate::timing::step(clock, "read_and_verify", step_start);
-
     let step_start = clock.monotonic();
     let deployment_id = deployment.id.clone();
-    let skill = skill.clone();
-    let harness = deployment.harness.clone();
-    let scope_label = scope_label(&deployment.root.scope).to_string();
-    let project_path = match &deployment.root.scope {
-        RootScope::Global => None,
-        RootScope::Project(project) => Some(project.0.clone()),
-    };
-
-    let id = rt.ports.ids.next_event_id();
-    let manifest = session
-        .store
-        .backup_paths(&session.guard, &id, std::slice::from_ref(&path))?;
-    let pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
-    let inverse = crate::events::restore_backup_inverse(&path, pre_fingerprint.as_ref(), None);
-    let draft = crate::events::EventDraft {
-        kind: crate::events::EventKind::RepairSkillFrontmatter,
-        skill,
-        harness,
-        scope: Some(scope_label),
-        project_path,
-        payload: serde_json::json!({
-            "deployment_id": deployment_id.as_str(),
-            "mode": req.mode,
-        }),
-        inverse: Some(inverse),
-        backup_dir: Some(manifest.backup_dir.clone()),
-    };
-    session.store.record(&session.guard, &id, &draft)?;
-
-    let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
-    fs.write_atomic(&session.guard, &scoped, proposed_content.as_bytes())
-        .map_err(|e| CoreError::io(&path, e))?;
-
-    // The recorded post-fingerprint must use the same tag+length-framed
-    // scheme as `backup_paths`'s manifest entries (`hash_entry` on the host
-    // side, `fingerprint_path` here): that's what `list_events`'s drift
-    // check and `restore_event` compare a live path against, and it is not
-    // the same hash as `Fingerprint::of_bytes` over the raw text used above
-    // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
-    let post_fingerprint = crate::events::fingerprint_path(fs, &path)?.ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Io,
-            "The repaired file disappeared before its contents could be verified",
-        )
-        .at(&path)
-    })?;
-    session.store.finish(
+    let id = write_frontmatter_repair(
+        rt,
         &session.guard,
-        &id,
-        crate::events::EventStatus::Done,
-        Some(post_fingerprint),
+        session.store.as_mut(),
+        skill,
+        deployment,
+        req.mode,
+        &path,
+        &bytes,
+        &proposed_content,
     )?;
-
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "write_and_record", step_start);
     ctx.record_timing(crate::timing::op_timing(
@@ -5033,6 +5100,108 @@ fn apply_frontmatter_repair_body(
         event_id: id,
         deployment_id,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_frontmatter_repair(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn crate::ports::HistoryStore,
+    skill: &SkillName,
+    deployment: &DeploymentDto,
+    mode: RepairApplyMode,
+    path: &Path,
+    original: &[u8],
+    proposed_content: &str,
+) -> Result<EventId, CoreError> {
+    use sha2::Digest as _;
+    let fs = rt.ports.fs.as_ref();
+    let path = skill_md_write_target(&rt.scope, fs, path.to_owned())?;
+    let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
+    // Back up and replace the same physical file even for an aliased skill root.
+    let bound = scoped.root().join(scoped.in_root());
+    let parent = bound.parent().ok_or_else(|| {
+        CoreError::new(ErrorCode::InvalidRequest, "Skill file has no parent").at(&path)
+    })?;
+    let leaf = Path::new(bound.file_name().ok_or_else(|| {
+        CoreError::new(ErrorCode::InvalidRequest, "Skill file has no name").at(&path)
+    })?);
+    let root = fsops::Root::open(fs, parent.to_path_buf())
+        .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&path))?;
+    ops_install::ensure_journal_root(rt, guard, fs)?;
+    let id = rt.ports.ids.next_event_id();
+    let manifest = store.backup_paths(guard, &id, std::slice::from_ref(&bound))?;
+    let pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
+    let inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint.as_ref(), None);
+    let draft = crate::events::EventDraft {
+        kind: crate::events::EventKind::RepairSkillFrontmatter,
+        skill: skill.clone(),
+        harness: deployment.harness.clone(),
+        scope: Some(scope_label(&deployment.root.scope).to_owned()),
+        project_path: match &deployment.root.scope {
+            RootScope::Global => None,
+            RootScope::Project(project) => Some(project.0.clone()),
+        },
+        payload: serde_json::json!({
+            "deployment_id": deployment.id.as_str(),
+            "mode": mode,
+        }),
+        inverse: Some(inverse),
+        backup_dir: Some(manifest.backup_dir.clone()),
+    };
+    store.record(guard, &id, &draft)?;
+
+    let journal = FsJournal::new(
+        ops_install::journal_root(&rt.scope.home.lexical),
+        rt.ports.fs.clone(),
+    );
+    let plan = PlanWriter::begin(
+        &journal,
+        guard,
+        PlanId(id.0.clone()),
+        rt.ports.clock.now(),
+        "frontmatter_repair",
+        parent.to_owned(),
+        Vec::new(),
+    )?;
+    let expected = fsops::ReadStamp::Present(sha2::Sha256::digest(original).into());
+    match fsops::write_file(&root, &plan, leaf, proposed_content.as_bytes(), &expected) {
+        Ok(()) => {
+            plan.finish(PlanStatus::Done)?;
+        }
+        Err(fsops::FsOpsError::StaleRead { .. }) => {
+            plan.finish(PlanStatus::Failed)?;
+            store.finish(guard, &id, crate::events::EventStatus::Failed, None)?;
+            return Err(CoreError::new(
+                ErrorCode::StaleProposal,
+                "SKILL.md changed before the repair was saved",
+            )
+            .at(&path));
+        }
+        Err(error) => return Err(CoreError::new(ErrorCode::Io, error.to_string()).at(&path)),
+    }
+
+    // The recorded post-fingerprint must use the same tag+length-framed
+    // scheme as `backup_paths`'s manifest entries (`hash_entry` on the host
+    // side, `fingerprint_path` here): that's what `list_events`'s drift
+    // check and `restore_event` compare a live path against, and it is not
+    // the same hash as `Fingerprint::of_bytes` over the raw text used above
+    // to compare `SKILL.md` bytes against `preview.proposed_fingerprint`.
+    let post_fingerprint = crate::events::fingerprint_path(fs, &bound)?.ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::Io,
+            "The repaired file disappeared before its contents could be verified",
+        )
+        .at(&path)
+    })?;
+    store.finish(
+        guard,
+        &id,
+        crate::events::EventStatus::Done,
+        Some(post_fingerprint),
+    )?;
+
+    Ok(id)
 }
 
 /// Lists history rows, newest first.
