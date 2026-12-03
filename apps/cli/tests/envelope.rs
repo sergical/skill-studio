@@ -684,6 +684,10 @@ fn skill_studio_undo_reverses_an_apply_repair_or_names_the_change_it_left() {
     let zeta_skill_md = home.join(".claude/skills/zeta-bad/SKILL.md");
     let original_zeta_content = std::fs::read(&zeta_skill_md).unwrap();
 
+    let empty = run(&["undo", "--home", home.to_str().unwrap(), "--json", "--time"]);
+    assert_eq!(empty.json["errors"][0]["code"], "not_found");
+    assert_eq!(empty.json["timings"]["op"], "restore_event");
+
     apply_zeta_repair(&home);
     assert_ne!(
         std::fs::read(&zeta_skill_md).unwrap(),

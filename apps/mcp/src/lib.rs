@@ -84,7 +84,7 @@ use serde::Deserialize;
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, FixSkillRequest, HarnessesRequest,
-    InstallPreferencesRequest, InstallRequest, ListEventsRequest, ParkRequest, RemoveRequest,
+    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest,
     RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, SweepQuarantineRequest,
     UnparkRequest, UpdateAllRequest, UpdateRequest,
 };
@@ -348,6 +348,10 @@ pub fn run_op_envelope_in_project<
             ResultEnvelope::from_scope_error(operation, &runtime_scope, correlation_id, &err)
         }
     };
+    skill_studio_host::telemetry::record_unstarted_error(
+        skill_studio_host::telemetry::Surface::Mcp,
+        &envelope,
+    );
     McpEnvelope {
         untrusted_paths: untrusted_paths::<T>(),
         envelope,
@@ -1311,13 +1315,7 @@ impl SkillStudioServer {
             .await;
         }
         run_op(Operation::Park, true, &context, |rt, ctx| {
-            let req = ParkRequest {
-                deployment_id: req.single_id(rt, ctx, false)?,
-            };
-            let warning = ops::park_git_warning(rt, ctx, &req.deployment_id);
-            let mut outcome = ops::park(rt, ctx, &req)?;
-            outcome.warnings.extend(warning);
-            Ok(outcome)
+            ops::park_with_git_warning(rt, ctx, || req.single_id(rt, ctx, false))
         })
         .await
     }
@@ -1398,10 +1396,11 @@ impl SkillStudioServer {
             .await;
         }
         run_op(Operation::Unpark, true, &context, |rt, ctx| {
-            let req = UnparkRequest {
-                deployment_id: req.single_id(rt, ctx, true)?,
-            };
-            ops::unpark(rt, ctx, &req)
+            ops::unpark_with_request(rt, ctx, || {
+                Ok(UnparkRequest {
+                    deployment_id: req.single_id(rt, ctx, true)?,
+                })
+            })
         })
         .await
     }

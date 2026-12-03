@@ -55,8 +55,17 @@ pub fn turn_off_for_agent(
     ctx: &OpContext,
     req: &AgentOffRequest,
 ) -> Result<AgentOffOutcome, CoreError> {
+    turn_off_for_agent_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<AgentOffOutcome, CoreError> {
     rt.run(Operation::TurnOffForAgent, ctx, || {
-        turn_off_for_agent_body(rt, ctx, req)
+        turn_off_for_agent_body(rt, ctx, request()?.borrow())
     })
 }
 
