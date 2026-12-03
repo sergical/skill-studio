@@ -66,6 +66,8 @@ pub enum EventKind {
     MakeIndependentCopy,
     /// `SKILL.md` frontmatter rewritten.
     RepairSkillFrontmatter,
+    /// A skill review date was set, changed or cleared.
+    ReviewDateChange,
     /// Undo of another event; `payload.target_event` names it.
     Restore,
     /// `ops::remove`'s own quarantine prune; `payload.pruned` names every
@@ -80,7 +82,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every kind, in declaration order.
-    pub const ALL: [EventKind; 25] = [
+    pub const ALL: [EventKind; 26] = [
         EventKind::Install,
         EventKind::Remove,
         EventKind::Update,
@@ -102,6 +104,7 @@ impl EventKind {
         EventKind::RepairRelinkLink,
         EventKind::MakeIndependentCopy,
         EventKind::RepairSkillFrontmatter,
+        EventKind::ReviewDateChange,
         EventKind::Restore,
         EventKind::QuarantinePrune,
         EventKind::Split,
@@ -132,6 +135,7 @@ impl EventKind {
             EventKind::RepairRelinkLink => "repair_relink_link",
             EventKind::MakeIndependentCopy => "make_independent_copy",
             EventKind::RepairSkillFrontmatter => "repair_skill_frontmatter",
+            EventKind::ReviewDateChange => "review_date_change",
             EventKind::Restore => "restore",
             EventKind::QuarantinePrune => "quarantine_prune",
             EventKind::Split => "split",

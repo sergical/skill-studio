@@ -50,6 +50,7 @@ const EVENT_LABELS = new Map([
   ["repair_relink_link", "Link repaired"],
   ["make_independent_copy", "Independent copy created"],
   ["repair_skill_frontmatter", "Frontmatter repaired"],
+  ["review_date_change", "Review date changed"],
   ["restore", "Restored"],
   ["quarantine_prune", "Quarantine pruned"],
   ["split", "Split into agent copies"],

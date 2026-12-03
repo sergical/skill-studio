@@ -1888,7 +1888,7 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
             serde_json::json!({"skill":"missing", "date":"2000-01-01"}),
         ),
     ] {
-        let mcp = call_tool(&client, tool, input).await;
+        let mut mcp = call_tool(&client, tool, input).await;
         if tool == "review_due" {
             assert_eq!(mcp["data"]["rows"][0]["sessions"], 1);
             assert_eq!(mcp["data"]["partial"], true);
@@ -1905,6 +1905,14 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
         .output()
         .unwrap();
         let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+        // Both clients share this home. The second write repeats the first.
+        if matches!(tool, "review_set" | "review_clear") && mcp["status"] == "ok" {
+            assert!(mcp["event_id"].is_string(), "{mcp}");
+            assert_eq!(mcp["event_id"], mcp["data"]["event_id"]);
+            assert!(cli["event_id"].is_null(), "{cli}");
+            mcp["event_id"] = serde_json::Value::Null;
+            mcp["data"].as_object_mut().unwrap().remove("event_id");
+        }
         assert_eq!(normalize(mcp), normalize(cli), "{tool}");
     }
     client.cancel().await.unwrap();

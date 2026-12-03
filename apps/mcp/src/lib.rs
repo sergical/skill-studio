@@ -596,7 +596,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Set a skill review date in YYYY-MM-DD form. Undo with review_clear.",
+        description = "Set a skill review date in YYYY-MM-DD form. Undo with restore_event and the returned event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_set(
@@ -616,7 +616,7 @@ impl SkillStudioServer {
         .await
     }
     #[tool(
-        description = "Clear a skill review date. Undo with review_set and the old date.",
+        description = "Clear a skill review date. Undo with restore_event and the returned event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_clear(

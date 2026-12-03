@@ -1,6 +1,9 @@
 //! Review dates in Skill Studio's own lease-guarded data file.
+use crate::events::{EventDraft, EventKind, EventStatus};
+use crate::identity::{EventId, SkillName};
 use crate::ops::{Operation, Outcome};
-use crate::registry::{write_registry_document, RegistryDocument};
+use crate::ports::{ExclusiveGuard, MutationSession};
+use crate::registry::{write_registry_document_locked, RegistryDocument};
 use crate::{CoreError, ErrorCode, OpContext, Runtime};
 use chrono::NaiveDate;
 use schemars::JsonSchema;
@@ -18,16 +21,23 @@ pub struct ReviewRequest {
 /// Saved review date after a set or clear.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewOutcome {
+    /// Activity event for this change. Omitted when the date was already set or clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<EventId>,
     /// Installed skill name.
     #[schemars(extend("x-untrusted" = true))]
     pub skill: String,
     /// None after clear.
     pub review_date: Option<String>,
 }
-impl Outcome for ReviewOutcome {}
+impl Outcome for ReviewOutcome {
+    fn event_id(&self) -> Option<EventId> {
+        self.event_id.clone()
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
-struct ReviewStore {
+pub(crate) struct ReviewStore {
     #[serde(default)]
     write_version: u64,
     #[serde(default)]
@@ -41,8 +51,139 @@ impl RegistryDocument for ReviewStore {
         self.write_version = version;
     }
 }
+fn review_path(rt: &Runtime) -> std::path::PathBuf {
+    rt.scope.home.canonical.join(".agents/review-dates.json")
+}
+
+impl ReviewStore {
+    fn save_date(
+        &mut self,
+        rt: &Runtime,
+        guard: &ExclusiveGuard,
+        skill: &str,
+        date: Option<NaiveDate>,
+    ) -> Result<(), CoreError> {
+        if let Some(date) = date {
+            self.dates.insert(skill.to_owned(), date);
+        } else {
+            self.dates.remove(skill);
+        }
+        write_registry_document_locked(
+            guard,
+            rt.ports.fs.as_ref(),
+            &rt.scope.home.canonical,
+            &review_path(rt),
+            self,
+        )
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReviewEdit {
+    restore: Option<NaiveDate>,
+    expected: Option<NaiveDate>,
+}
+
+pub(crate) struct ReviewUndo {
+    current: ReviewStore,
+    edit: ReviewEdit,
+}
+
+impl ReviewEdit {
+    fn from_inverse(
+        rt: &Runtime,
+        target: &crate::events::EventRecord,
+        inverse: &serde_json::Value,
+        path: &std::path::Path,
+    ) -> Result<Option<Self>, CoreError> {
+        let Some(value) = inverse.get("review_date") else {
+            return Ok(None);
+        };
+        if path != review_path(rt)
+            || !matches!(
+                target.kind(),
+                Some(EventKind::ReviewDateChange | EventKind::Restore)
+            )
+        {
+            return Err(
+                CoreError::new(ErrorCode::InvalidRequest, "Invalid review date restore").at(path),
+            );
+        }
+        serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|_| {
+                CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "The saved review date is invalid",
+                )
+            })
+    }
+
+    fn matches(&self, store: &ReviewStore, skill: &SkillName) -> bool {
+        store.dates.get(&skill.0).copied() == self.expected
+    }
+}
+
+/// Comparing several events for a page needs one read of the current dates.
+pub(crate) fn date_matches(
+    rt: &Runtime,
+    row: &crate::events::EventRecord,
+    inverse: &serde_json::Value,
+    path: &std::path::Path,
+    dates: &mut Option<ReviewStore>,
+) -> Result<Option<bool>, CoreError> {
+    let Some(edit) = ReviewEdit::from_inverse(rt, row, inverse, path)? else {
+        return Ok(None);
+    };
+    let current = match dates {
+        Some(store) => store,
+        None => dates.insert(load(rt)?),
+    };
+    Ok(Some(edit.matches(current, &row.skill)))
+}
+
+impl ReviewUndo {
+    pub(crate) fn prepare(
+        rt: &Runtime,
+        target: &crate::events::EventRecord,
+        inverse: &serde_json::Value,
+        path: &std::path::Path,
+        force: bool,
+    ) -> Result<Option<Self>, CoreError> {
+        let Some(edit) = ReviewEdit::from_inverse(rt, target, inverse, path)? else {
+            return Ok(None);
+        };
+        let current = load(rt)?;
+        if !force && !edit.matches(&current, &target.skill) {
+            return Err(CoreError::restore_conflict(format!(
+                "The review date for {} changed since this event",
+                target.skill
+            ))
+            .at(path));
+        }
+        Ok(Some(Self { current, edit }))
+    }
+
+    pub(crate) fn mirror(&self, skill: &SkillName) -> serde_json::Value {
+        serde_json::json!(ReviewEdit {
+            restore: self.current.dates.get(&skill.0).copied(),
+            expected: self.edit.restore
+        })
+    }
+
+    pub(crate) fn apply(
+        mut self,
+        rt: &Runtime,
+        guard: &ExclusiveGuard,
+        skill: &SkillName,
+    ) -> Result<(), CoreError> {
+        self.current
+            .save_date(rt, guard, &skill.0, self.edit.restore)
+    }
+}
+
 fn load(rt: &Runtime) -> Result<ReviewStore, CoreError> {
-    let path = rt.scope.home.canonical.join(".agents/review-dates.json");
+    let path = review_path(rt);
     match rt.ports.fs.read_capped(&path, 8 * 1024 * 1024) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
             CoreError::new(ErrorCode::InvalidRequest, "review dates file is malformed").at(&path)
@@ -58,12 +199,6 @@ pub fn review(
     req: &ReviewRequest,
 ) -> Result<ReviewOutcome, CoreError> {
     rt.run(Operation::Review, ctx, || {
-        let mut store = load(rt)?;
-        let clears_saved = req.date.is_none() && store.dates.contains_key(&req.skill);
-        let inventory = crate::ops::scan_for_usage(rt, ctx)?;
-        if !clears_saved && !inventory.skills.iter().any(|s| s.name.0 == req.skill) {
-            return Err(inventory.missing_target(format_args!("skill named {}", req.skill)));
-        }
         let date = req
             .date
             .as_ref()
@@ -79,23 +214,69 @@ pub fn review(
                     })
             })
             .transpose()?;
-        if let Some(date) = date {
-            store.dates.insert(req.skill.clone(), date);
-        } else {
-            store.dates.remove(&req.skill);
+        let skill = SkillName(req.skill.clone());
+        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&skill))?;
+        let mut store = load(rt)?;
+        let clears_saved = req.date.is_none() && store.dates.contains_key(&req.skill);
+
+        if !clears_saved && !session.fresh.skills.iter().any(|s| s.name.0 == req.skill) {
+            return Err(session
+                .fresh
+                .missing_target(format_args!("skill named {}", req.skill)));
         }
-        let home = &rt.scope.home.canonical;
-        write_registry_document(
-            rt.ports.leases.as_ref(),
-            rt.ports.fs.as_ref(),
-            home,
-            &home.join(".agents/review-dates.json"),
-            &mut store,
-        )?;
-        Ok(ReviewOutcome {
+        let mut outcome = ReviewOutcome {
             skill: req.skill.clone(),
             review_date: req.date.clone(),
-        })
+            event_id: None,
+        };
+        let previous = store.dates.get(&req.skill).copied();
+        if previous == date {
+            return Ok(outcome);
+        }
+        let path = review_path(rt);
+        let id = rt.ports.ids.next_event_id();
+        let manifest =
+            session
+                .store
+                .backup_paths(&session.guard, &id, std::slice::from_ref(&path))?;
+        let before = manifest
+            .entries
+            .first()
+            .and_then(|entry| entry.fingerprint.as_ref());
+        let mut inverse = crate::events::restore_backup_inverse(&path, before, None);
+        inverse["review_date"] = serde_json::json!(ReviewEdit {
+            restore: previous,
+            expected: date
+        });
+        session.store.record(
+            &session.guard,
+            &id,
+            &EventDraft {
+                kind: EventKind::ReviewDateChange,
+                skill,
+                harness: None,
+                project_path: None,
+                scope: Some("global".to_owned()),
+                payload: serde_json::json!({ "before": previous, "after": date }),
+                inverse: Some(inverse),
+                backup_dir: Some(manifest.backup_dir),
+            },
+        )?;
+        if let Err(error) = store.save_date(rt, &session.guard, &req.skill, date) {
+            session
+                .store
+                .finish(&session.guard, &id, EventStatus::Failed, None)?;
+            return Err(error);
+        }
+        session.store.finish(
+            &session.guard,
+            &id,
+            EventStatus::Done,
+            crate::events::fingerprint_path(rt.ports.fs.as_ref(), &path)?,
+        )?;
+        session.finish(rt, ctx);
+        outcome.event_id = Some(id);
+        Ok(outcome)
     })
 }
 /// Every saved review date, past or not, by skill name.
