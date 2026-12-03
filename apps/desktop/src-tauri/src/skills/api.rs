@@ -458,6 +458,7 @@ async fn fetch_skill_details(
 /// Why a details request failed; `rate_limit_wait` is set for a 429 so the
 /// install-count scheduler can stop sending until it passes.
 pub struct DetailsFailure {
+    pub status: Option<reqwest::StatusCode>,
     pub message: String,
     pub rate_limit_wait: Option<Duration>,
 }
@@ -465,6 +466,7 @@ pub struct DetailsFailure {
 impl From<String> for DetailsFailure {
     fn from(message: String) -> Self {
         Self {
+            status: None,
             message,
             rate_limit_wait: None,
         }
@@ -513,6 +515,7 @@ async fn send_skill_details(
         let rate_limit_wait = (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS)
             .then(|| rate_limit_wait(response.headers()));
         return Err(DetailsFailure {
+            status: Some(response.status()),
             message: status_error(response.status()),
             rate_limit_wait,
         });
@@ -570,6 +573,28 @@ mod tests {
             base_url: format!("http://{addr}/api/v1"),
         };
         (access, served)
+    }
+
+    #[tokio::test]
+    async fn a_visibility_outage_and_a_missing_catalog_count_are_distinct() {
+        use super::super::skill_install_counts::{
+            read_repo_visibility, InstallsApi, InstallsFailure, SkillsShInstallsApi,
+        };
+        let (github, visibility_request) = fake_skills_server("502 Bad Gateway", "{}").await;
+        let error = read_repo_visibility(github.base()).await.unwrap_err();
+        assert!(error.contains("502"));
+        visibility_request.await.unwrap();
+
+        let (access, detail_request) = fake_skills_server("404 Not Found", "{}").await;
+        let catalog = SkillsShInstallsApi { access };
+        assert_eq!(
+            catalog.installs("owner/repo", "unlisted").await,
+            Err(InstallsFailure::NotListed)
+        );
+        assert!(detail_request
+            .await
+            .unwrap()
+            .contains("/api/v1/skills/owner/repo/unlisted"));
     }
 
     /// Flow: the user types a query in the Skill Store and the proxy answers.

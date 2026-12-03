@@ -943,6 +943,8 @@ export function installMockTauri(
                 }));
           return { status: "listed", skills };
         }
+        case "record_webview_background_failure":
+          return;
         case "get_background_status":
           return currentBackgroundStatus;
         // `?fullscreen=1` shows the layout of a window in macOS full screen.

@@ -6,7 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { normalizeCommandError } from "./skill-command-error";
+import {
+  invokeErrorMessage,
+  normalizeCommandError,
+  SkillCommandError,
+} from "./skill-command-error";
 import { recordIpcCall } from "./perf-marks";
 import { syncWebviewTelemetry, withIpcSpan } from "./webview-telemetry";
 import { isUpdateAllRunning, plainBusyMessage } from "./skill-busy-message";
@@ -964,10 +968,44 @@ export async function repairSkillLink(
 // Background Refresh API
 // ============================================================================
 
-/**
- * Instant read of the background refresh thread's latest snapshot, or
- * `undefined` before the first snapshot has landed.
- */
+const backgroundTasks = ["listen_for_status", "read_status", "read_counts"] as const;
+type BackgroundTask = (typeof backgroundTasks)[number];
+
+function pendingFailureKey(task: BackgroundTask): string {
+  return "skill-studio.pending-background-error." + task;
+}
+
+/** Keeps the last undelivered cause per task if native logging is unavailable. */
+export async function reportBackgroundFailure(task: BackgroundTask, cause: unknown): Promise<void> {
+  if (cause instanceof SkillCommandError) return;
+  const message = invokeErrorMessage(cause).slice(0, 120);
+  try {
+    await callCommand<void>("record_webview_background_failure", { task, message });
+  } catch {
+    try {
+      localStorage.setItem(pendingFailureKey(task), message);
+    } catch {
+      // eslint-disable-next-line no-console
+      console.warn("Could not save the background diagnostic", task, message);
+    }
+  }
+}
+
+export async function retryBackgroundFailures(): Promise<void> {
+  for (const task of backgroundTasks) {
+    const key = pendingFailureKey(task);
+    try {
+      const message = localStorage.getItem(key);
+      if (message === null) continue;
+      await callCommand<void>("record_webview_background_failure", { task, message });
+      if (localStorage.getItem(key) === message) localStorage.removeItem(key);
+    } catch {
+      // Try again after the next successful status read.
+      return;
+    }
+  }
+}
+
 export async function getBackgroundStatus(): Promise<BackgroundStatus> {
   return callCommand("get_background_status");
 }
@@ -976,6 +1014,10 @@ export function onBackgroundStatus(cb: (status: BackgroundStatus) => void): Prom
   return listen<BackgroundStatus>("skills://background-status", (event) => cb(event.payload));
 }
 
+/**
+ * Instant read of the background refresh thread's latest snapshot, or
+ * `undefined` before the first snapshot has landed.
+ */
 export async function getSkillSnapshot(): Promise<SkillSnapshot | undefined> {
   return callCommand("get_skill_snapshot");
 }

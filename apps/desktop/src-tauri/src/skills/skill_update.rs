@@ -54,6 +54,29 @@ pub enum UpdateStatus {
     CheckFailed { message: String },
 }
 
+impl UpdateStatus {
+    fn failure_message(&self) -> Option<&str> {
+        match self {
+            Self::Error { message } | Self::CheckFailed { message } => Some(message),
+            _ => None,
+        }
+    }
+}
+
+impl crate::timing_log::CommandOutcome for UpdateStatus {
+    fn outcome(&self) -> (&'static str, Option<String>) {
+        match self.failure_message() {
+            Some(message) => ("error", Some(crate::timing_log::first_line_capped(message))),
+            None => ("ok", None),
+        }
+    }
+
+    fn failure(&self) -> Option<skill_studio_host::telemetry::CommandFailure> {
+        self.failure_message()
+            .map(skill_studio_host::telemetry::CommandFailure::from_legacy)
+    }
+}
+
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Distinguishes a background check (the launch check, the four-hour loop)
@@ -501,13 +524,15 @@ async fn run_check_and_emit(
         }
     }
     let status = engine.status();
-    if let UpdateStatus::Error { message } | UpdateStatus::CheckFailed { message } = &status {
-        crate::timing_log::record_local_background_failure(
-            app,
-            "check_for_update",
-            started.elapsed().as_millis() as u64,
-            message,
-        );
+    if trigger == CheckTrigger::Background {
+        if let Some(message) = status.failure_message() {
+            crate::timing_log::record_local_background_failure(
+                app,
+                "check_for_update",
+                started.elapsed().as_millis() as u64,
+                message,
+            );
+        }
     }
     let outcome = match &status {
         UpdateStatus::NotChecked => "not_checked",
@@ -557,11 +582,12 @@ pub async fn check_for_update(
     trace: crate::timing_log::IpcTrace,
     app: AppHandle,
 ) -> Result<UpdateStatus, String> {
-    crate::timing_log::time_command_async(&app, trace, "check_for_update", async {
+    let status = crate::timing_log::time_command_async(&app, trace, "check_for_update", async {
         let engine = app.state::<UpdateEngineState>().0.clone();
-        Ok(run_check_and_emit(&app, &engine, CheckTrigger::Manual).await)
+        run_check_and_emit(&app, &engine, CheckTrigger::Manual).await
     })
-    .await
+    .await;
+    Ok(status)
 }
 
 /// Catch-up read for the Settings card on mount, matching
@@ -1218,7 +1244,12 @@ mod tests {
         };
         let engine = UpdateEngine::new(port);
         engine.run_check(CheckTrigger::Manual, |_| {}).await;
-        match engine.status() {
+        let status = engine.status();
+        assert_eq!(
+            crate::timing_log::CommandOutcome::outcome(&status),
+            ("error", Some("offline".into())),
+        );
+        match status {
             UpdateStatus::Error { message } => assert!(message.contains("offline")),
             other => panic!("expected Error status, got {other:?}"),
         }

@@ -74,6 +74,7 @@ pub enum Visibility {
 /// Why a skills.sh count request produced no count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallsFailure {
+    NotListed,
     /// A 429: stop asking for this long.
     RateLimited(Duration),
     Other(String),
@@ -109,35 +110,7 @@ impl InstallsApi for SkillsShInstallsApi {
     /// 404, rate limit, or parse failure all fail closed. A 403 or 429 also
     /// reports how long to stop asking.
     async fn is_public_repo(&self, source: &str) -> Result<Visibility, String> {
-        let response = reqwest::Client::new()
-            .get(format!("https://api.github.com/repos/{source}"))
-            .header(
-                reqwest::header::USER_AGENT,
-                concat!("SkillStudio/", env!("CARGO_PKG_VERSION")),
-            )
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status = response.status();
-        if status == reqwest::StatusCode::FORBIDDEN
-            || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        {
-            return Ok(Visibility::RateLimited(api::rate_limit_wait(
-                response.headers(),
-            )));
-        }
-        if status != reqwest::StatusCode::OK {
-            return Ok(Visibility::NotPublic);
-        }
-        let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-        Ok(
-            if body.get("private") == Some(&serde_json::Value::Bool(false)) {
-                Visibility::Public
-            } else {
-                Visibility::NotPublic
-            },
-        )
+        read_repo_visibility(&format!("https://api.github.com/repos/{source}")).await
     }
 
     async fn installs(&self, source: &str, name: &str) -> Result<u32, InstallsFailure> {
@@ -147,10 +120,49 @@ impl InstallsApi for SkillsShInstallsApi {
             Ok(details) => Ok(details.installs),
             Err(failure) => Err(match failure.rate_limit_wait {
                 Some(wait) => InstallsFailure::RateLimited(wait),
+                None if failure.status == Some(reqwest::StatusCode::NOT_FOUND) => {
+                    InstallsFailure::NotListed
+                }
                 None => InstallsFailure::Other(failure.message),
             }),
         }
     }
+}
+
+pub(super) async fn read_repo_visibility(url: &str) -> Result<Visibility, String> {
+    let response = reqwest::Client::new()
+        .get(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("SkillStudio/", env!("CARGO_PKG_VERSION")),
+        )
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = response.status();
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        return Ok(Visibility::RateLimited(api::rate_limit_wait(
+            response.headers(),
+        )));
+    }
+    if status.is_server_error() {
+        return Err(format!(
+            "GitHub could not check repository visibility: {status}"
+        ));
+    }
+    if status != reqwest::StatusCode::OK {
+        return Ok(Visibility::NotPublic);
+    }
+    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    Ok(
+        if body.get("private") == Some(&serde_json::Value::Bool(false)) {
+            Visibility::Public
+        } else {
+            Visibility::NotPublic
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -389,6 +401,10 @@ impl InstallScheduler {
                         self.with_state(|state| {
                             state.skills_blocked_until = Some(Instant::now() + wait);
                         });
+                        Ok(None)
+                    }
+                    Ok(Err(InstallsFailure::NotListed)) => {
+                        self.remember_negative(&id);
                         Ok(None)
                     }
                     Ok(Err(InstallsFailure::Other(message))) => {

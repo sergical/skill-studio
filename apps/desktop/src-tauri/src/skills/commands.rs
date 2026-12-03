@@ -87,10 +87,22 @@ pub async fn get_install_counts(
         let cache_path = app
             .path()
             .app_data_dir()
-            .map_err(|e| format!("Could not find the app data folder: {e}"))?
+            .map_err(|e| {
+                crate::timing_log::CommandError::with_code(
+                    skill_studio_core::ErrorCode::Io,
+                    format!("Could not find the app data folder: {e}"),
+                )
+            })?
             .join("install-counts.json");
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let access = api::resolve_skills_sh_access(&home)?;
+        let home = dirs::home_dir().ok_or_else(|| {
+            crate::timing_log::CommandError::with_code(
+                skill_studio_core::ErrorCode::InvalidScope,
+                "Could not find home directory",
+            )
+        })?;
+        let access = api::resolve_skills_sh_access(&home).map_err(|message| {
+            crate::timing_log::CommandError::with_code(skill_studio_core::ErrorCode::Io, message)
+        })?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -105,6 +117,7 @@ pub async fn get_install_counts(
         .await)
     })
     .await
+    .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
 /// Get all installed skills. Returns the background-refreshed snapshot's
