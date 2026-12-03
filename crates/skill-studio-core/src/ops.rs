@@ -29,7 +29,7 @@ use crate::dto::{
     UnparkOutcome, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
-use crate::events::EventFilter;
+use crate::events::{EventFilter, UndoOrigin};
 use crate::frontmatter;
 use crate::frontmatter_repair::propose_colon_scalar_repair;
 use crate::fsops;
@@ -5093,10 +5093,35 @@ fn list_events_body(
         after: req.after.clone(),
     };
     let rows = store.list(&filter)?;
-    let mut dtos: Vec<EventDto> = rows
-        .iter()
-        .map(super::events::EventRecord::to_dto)
-        .collect();
+    let mut origins = None::<HashMap<EventId, UndoOrigin>>;
+    let mut dtos = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut dto = row.to_dto();
+        if row.kind == "restore" && dto.restore == crate::dto::RestoreCapability::Yes {
+            let known = origins.get_or_insert_with(|| {
+                rows.iter()
+                    .map(|r| (r.id.clone(), UndoOrigin::from_row(&r.kind, &r.payload)))
+                    .collect()
+            });
+            let is_settings = UndoOrigin::from_row(&row.kind, &row.payload)
+                .concerns_agent_settings(|id| {
+                    if let Some(origin) = known.get(id) {
+                        return Ok(Some(origin.clone()));
+                    }
+                    let origin = store
+                        .get(id)?
+                        .map(|r| UndoOrigin::from_row(&r.kind, &r.payload));
+                    if let Some(origin) = &origin {
+                        known.insert(id.clone(), origin.clone());
+                    }
+                    Ok::<_, CoreError>(origin)
+                });
+            if is_settings.unwrap_or(true) {
+                dto.restore = crate::dto::RestoreCapability::NoInverse;
+            }
+        }
+        dtos.push(dto);
+    }
     let list_step = crate::timing::step(clock, "open_and_list", step_start);
     let step_start = clock.monotonic();
     if req.check_drift {
@@ -5305,30 +5330,11 @@ fn restore_chain_ends_at_harness_event(
     store: &dyn crate::ports::HistoryStore,
     start: &crate::events::EventRecord,
 ) -> Result<bool, CoreError> {
-    let mut current = start.clone();
-    // A chain cannot be longer than the table; the cap only stops a cycle.
-    for _ in 0..64 {
-        match current.kind() {
-            Some(
-                crate::events::EventKind::HarnessDisable | crate::events::EventKind::HarnessEnable,
-            ) => return Ok(true),
-            Some(crate::events::EventKind::Restore) => {}
-            _ => return Ok(false),
-        }
-        let Some(next) = current
-            .payload
-            .get("target_event")
-            .and_then(|v| v.as_str())
-            .map(|id| crate::identity::EventId(id.to_string()))
-        else {
-            return Ok(false);
-        };
-        match store.get(&next)? {
-            Some(record) => current = record,
-            None => return Ok(false),
-        }
-    }
-    Ok(false)
+    UndoOrigin::from_row(&start.kind, &start.payload).concerns_agent_settings(|id| {
+        store
+            .get(id)
+            .map(|row| row.map(|r| UndoOrigin::from_row(&r.kind, &r.payload)))
+    })
 }
 
 fn restore_chain_is_split_update(
