@@ -270,7 +270,9 @@ pub fn install(
     ctx: &OpContext,
     req: &InstallRequest,
 ) -> Result<InstallOutcome, CoreError> {
-    rt.run(Operation::Install, ctx, || install_body(rt, ctx, req))
+    rt.run(Operation::Install, ctx, || {
+        install_body(rt, ctx, req, false)
+    })
 }
 
 /// Installs several skills, results in request order. Each group of
@@ -368,7 +370,6 @@ fn install_group(
     let first = batch[0];
     ctx.checkpoint()?;
     install_targets::validate_harnesses(&first.harnesses)?;
-    crate::install_tools::require_node(rt)?;
     validate_cli_project_path(rt, first)?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
@@ -411,14 +412,15 @@ fn install_group(
     let mut results: Vec<Option<Result<InstallOutcome, CoreError>>> =
         batch.iter().map(|_| None).collect();
     let mut prepared: Vec<(usize, PreparedInstall)> = Vec::new();
+    let node = std::cell::OnceCell::new();
     for (index, req) in batch.iter().enumerate() {
-        match prepare_install(rt, &mut session, fs, &root, req) {
+        match prepare_install(rt, &mut session, fs, &root, req, &node, false) {
             Ok(InstallPreparation::Ready(ready)) => prepared.push((index, ready)),
             Ok(InstallPreparation::AlreadyInstalled(path)) => {
                 results[index] = Some(Ok(InstallOutcome::AlreadyInstalled {
                     skill: req.skill.clone(),
                     deployment_path: path,
-                }))
+                }));
             }
             Err(e) => results[index] = Some(Err(e)),
         }
@@ -516,12 +518,10 @@ fn install_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &InstallRequest,
+    verified_revision: bool,
 ) -> Result<InstallOutcome, CoreError> {
     ctx.checkpoint()?;
     install_targets::validate_harnesses(&req.harnesses)?;
-    if req.method != InstallMethod::Copy {
-        crate::install_tools::require_node(rt)?;
-    }
     // Before anything below creates so much as a directory: `ensure_dir_all`
     // (further down, via `install_and_link`) `mkdir -p`s
     // `<project>/.agents/skills`, which would silently create a missing
@@ -576,7 +576,15 @@ fn install_body(
     }
 
     let step_start = clock.monotonic();
-    let prepared = match prepare_install(rt, &mut session, fs, &root, req)? {
+    let prepared = match prepare_install(
+        rt,
+        &mut session,
+        fs,
+        &root,
+        req,
+        &std::cell::OnceCell::new(),
+        verified_revision,
+    )? {
         InstallPreparation::Ready(ready) => ready,
         InstallPreparation::AlreadyInstalled(deployment_path) => {
             return Ok(InstallOutcome::AlreadyInstalled {
@@ -631,7 +639,104 @@ fn prepare_install(
     fs: &dyn ScopeFs,
     root: &Path,
     req: &InstallRequest,
+    node: &std::cell::OnceCell<Result<(), CoreError>>,
+    verified_revision: bool,
 ) -> Result<InstallPreparation, CoreError> {
+    let plan = plan_install_request(rt, fs, root, req)?;
+    let mode = plan.mode;
+    let (destination, written_paths) = checked_install_paths(rt, fs, &plan)?;
+    if let Some(existing) = written_paths
+        .iter()
+        .find(|path| fs.symlink_metadata(path).is_ok())
+    {
+        if installed_request_matches(
+            rt,
+            session.store.as_ref(),
+            req,
+            &plan,
+            &destination,
+            &written_paths,
+            false,
+        )? {
+            return Ok(InstallPreparation::AlreadyInstalled(destination));
+        }
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "a different copy already exists at this destination; install does not overwrite one",
+        )
+        .at(existing));
+    }
+
+    if req.method != InstallMethod::Copy {
+        node.get_or_init(|| crate::install_tools::require_node(rt))
+            .as_ref()
+            .map_err(CoreError::for_each_item)?;
+    }
+    let id = rt.ports.ids.next_event_id();
+    // The row goes down before the first byte moves (F7): its backup is
+    // whatever currently sits at every path the plan writes - normally
+    // nothing, which `backup_paths` records as "absent", itself the
+    // pre-state a later restore compares against - and its inverse
+    // describes undoing a completed install.
+    let manifest = session
+        .store
+        .backup_paths(&session.guard, &id, &written_paths)?;
+    // R6: the shared `restore_backup` shape every other write-then-record op
+    // uses - not a one-off `remove_install` shape nothing parses (`events.rs`
+    // only recognizes `restore_backup`/`recreate_symlink`/`remove_symlink`).
+    // `pre` is always `None` (absent): every written path was checked above
+    // to not exist yet, so `backup_paths` already recorded it as "absent" in
+    // the manifest this inverse's `backup_dir` points at. `post` and the
+    // other written paths are patched in after the write, when their
+    // fingerprints exist; a crash before that leaves the row `Pending`,
+    // which undo refuses anyway.
+    let inverse = crate::events::restore_backup_inverse(&destination, None, None);
+    let mut payload = serde_json::json!({
+        "method": method_wire_name(req.method),
+        "destination": destination,
+        "source": receipt_source(fs, req),
+        "harnesses": install_targets::requested_harnesses(&req.harnesses),
+        "link_mode": mode,
+    });
+    if verified_revision {
+        // Only the adapter that fetched this immutable revision can vouch for
+        // these files. Inline MCP callers can supply an origin but not this receipt.
+        let files: BTreeMap<_, _> = req
+            .files
+            .iter()
+            .map(|file| (&file.relative_path, (file.contents.len() as u64, file.mode)))
+            .collect();
+        payload["revision_files"] = serde_json::json!(files);
+    }
+    let draft = EventDraft {
+        kind: EventKind::Install,
+        skill: req.skill.clone(),
+        harness: None,
+        scope: Some(crate::ops::scope_label(&req.scope).to_string()),
+        project_path: match &req.scope {
+            RootScope::Global => None,
+            RootScope::Project(p) => Some(p.0.clone()),
+        },
+        payload,
+        inverse: Some(inverse),
+        backup_dir: Some(manifest.backup_dir.clone()),
+    };
+    session.store.record(&session.guard, &id, &draft)?;
+    Ok(InstallPreparation::Ready(PreparedInstall {
+        id,
+        root: root.to_path_buf(),
+        plan,
+        destination,
+        written_paths,
+    }))
+}
+
+fn plan_install_request(
+    rt: &Runtime,
+    fs: &dyn ScopeFs,
+    root: &Path,
+    req: &InstallRequest,
+) -> Result<InstallPlan, CoreError> {
     let per_harness = req.destination == SkillDestination::PerHarness;
     if per_harness && req.method != InstallMethod::Copy {
         return Err(CoreError::new(
@@ -682,7 +787,14 @@ fn prepare_install(
             req.method,
         )?;
     }
-    let mode = plan.mode;
+    Ok(plan)
+}
+
+fn checked_install_paths(
+    rt: &Runtime,
+    fs: &dyn ScopeFs,
+    plan: &InstallPlan,
+) -> Result<(PathBuf, Vec<PathBuf>), CoreError> {
     let destination = plan
         .primary_path()
         .ok_or_else(|| {
@@ -696,88 +808,126 @@ fn prepare_install(
     for path in &written_paths {
         confine_planned(rt, fs, path)?;
     }
-    if let Some(existing) = written_paths
-        .iter()
-        .find(|path| fs.symlink_metadata(path).is_ok())
-    {
-        if installed_request_matches(rt, session, req, &plan, &destination, &written_paths)? {
-            return Ok(InstallPreparation::AlreadyInstalled(destination));
-        }
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "a different copy already exists at this destination; install does not overwrite one",
-        )
-        .at(existing));
-    }
+    Ok((destination, written_paths))
+}
 
-    let id = rt.ports.ids.next_event_id();
-    // The row goes down before the first byte moves (F7): its backup is
-    // whatever currently sits at every path the plan writes - normally
-    // nothing, which `backup_paths` records as "absent", itself the
-    // pre-state a later restore compares against - and its inverse
-    // describes undoing a completed install.
-    let manifest = session
-        .store
-        .backup_paths(&session.guard, &id, &written_paths)?;
-    // R6: the shared `restore_backup` shape every other write-then-record op
-    // uses - not a one-off `remove_install` shape nothing parses (`events.rs`
-    // only recognizes `restore_backup`/`recreate_symlink`/`remove_symlink`).
-    // `pre` is always `None` (absent): every written path was checked above
-    // to not exist yet, so `backup_paths` already recorded it as "absent" in
-    // the manifest this inverse's `backup_dir` points at. `post` and the
-    // other written paths are patched in after the write, when their
-    // fingerprints exist; a crash before that leaves the row `Pending`,
-    // which undo refuses anyway.
-    let inverse = crate::events::restore_backup_inverse(&destination, None, None);
-    let draft = EventDraft {
-        kind: EventKind::Install,
-        skill: req.skill.clone(),
-        harness: None,
-        scope: Some(crate::ops::scope_label(&req.scope).to_string()),
-        project_path: match &req.scope {
-            RootScope::Global => None,
-            RootScope::Project(p) => Some(p.0.clone()),
-        },
-        payload: serde_json::json!({
-            "method": method_wire_name(req.method),
-            "destination": destination,
-            "source": req.source,
-            "harnesses": harnesses,
-            "link_mode": mode,
-        }),
-        inverse: Some(inverse),
-        backup_dir: Some(manifest.backup_dir.clone()),
+/// Installs a Copy from a revision the caller has resolved to a full commit ID.
+/// Fetching happens only after a receipt miss, outside both scope leases.
+pub fn install_revision_copy(
+    rt: &Runtime,
+    ctx: &OpContext,
+    mut req: InstallRequest,
+    fetch: impl FnOnce() -> Result<Vec<InstallFile>, CoreError>,
+) -> Result<InstallOutcome, CoreError> {
+    rt.run(Operation::Install, ctx, || {
+        if req.method != InstallMethod::Copy || req.source.is_none() {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "A revision Copy needs its source and the Copy method",
+            ));
+        }
+        if let Some(receipt) = installed_revision_receipt(rt, ctx, &req)? {
+            return Ok(receipt);
+        }
+        req.files = fetch()?;
+        install_body(rt, ctx, &req, true)
+    })
+}
+
+/// Checks a Copy from an immutable upstream revision before the desktop fetches it.
+/// The caller supplies a source identity that includes the revision and selected folder.
+/// A miss falls through to the normal install after fetching, outside this read lease.
+fn installed_revision_receipt(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &InstallRequest,
+) -> Result<Option<InstallOutcome>, CoreError> {
+    ctx.checkpoint()?;
+    let _folder = rt.ports.history.guard_read_data_folder()?;
+    let _lease = ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, ports::HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(None);
     };
-    session.store.record(&session.guard, &id, &draft)?;
-    Ok(InstallPreparation::Ready(PreparedInstall {
-        id,
-        root: root.to_path_buf(),
-        plan,
-        destination,
-        written_paths,
-    }))
+    let journal = FsJournal::new(journal_root(&rt.scope.home.lexical), rt.ports.fs.clone());
+    if !store.pending()?.is_empty()
+        || !store.held_restore_claims()?.is_empty()
+        || !ports::Journal::pending(&journal)?.is_empty()
+    {
+        return Ok(None);
+    }
+    let fs = rt.ports.fs.as_ref();
+    if let Some(identity) = &req.trust_identity {
+        let home = read_registry_document(fs, &rt.scope.home.lexical)?;
+        if !is_trusted(&home, &normalize_identity(identity)) {
+            return Ok(None);
+        }
+    }
+    let root = scope_root(rt, &req.scope);
+    let plan = plan_install_request(rt, fs, &root, req)?;
+    let (destination, paths) = checked_install_paths(rt, fs, &plan)?;
+    Ok(
+        installed_request_matches(rt, store.as_ref(), req, &plan, &destination, &paths, true)?
+            .then(|| InstallOutcome::AlreadyInstalled {
+                skill: req.skill.clone(),
+                deployment_path: destination,
+            }),
+    )
+}
+
+// A relative installer argument is interpreted in the external tool's cwd.
+// Keep that physical origin on the receipt without changing the tool's argv.
+fn receipt_source(fs: &dyn ScopeFs, req: &InstallRequest) -> Option<String> {
+    let source = req.source.as_deref()?;
+    let path = Path::new(source);
+    if matches!(
+        path.components().next(),
+        Some(
+            std::path::Component::CurDir
+                | std::path::Component::ParentDir
+                | std::path::Component::RootDir
+        )
+    ) {
+        let local = match &req.scope {
+            RootScope::Project(project) if req.method != InstallMethod::Copy => {
+                project.0.join(path)
+            }
+            _ => path.to_path_buf(),
+        };
+        return fs
+            .canonicalize(&local)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+    }
+    Some(source.to_string())
 }
 
 /// An existing directory can belong to another source. Match the last successful
 /// install at this path and its on-disk results before treating a retry as done.
 fn installed_request_matches(
     rt: &Runtime,
-    session: &MutationSession,
+    store: &dyn ports::HistoryStore,
     req: &InstallRequest,
     plan: &InstallPlan,
     destination: &Path,
     paths: &[PathBuf],
+    pinned_revision: bool,
 ) -> Result<bool, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let Some(row) = last_install_at(fs, session, &req.skill, destination)? else {
+    let Some(row) = last_install_at(fs, store, &req.skill, destination)? else {
         return Ok(false);
     };
     let requested: BTreeSet<_> = install_targets::requested_harnesses(&req.harnesses)
         .into_iter()
         .collect();
     let saved = serde_json::from_value::<BTreeSet<AgentId>>(row.payload["harnesses"].clone()).ok();
-    if row.payload["method"] != method_wire_name(req.method)
-        || row.payload["source"] != serde_json::json!(req.source)
+    let source = receipt_source(fs, req);
+    if (req.source.is_some() && source.is_none())
+        || row.payload["method"] != method_wire_name(req.method)
+        || row.payload["source"] != serde_json::json!(source)
         || row.payload["link_mode"] != serde_json::json!(plan.mode)
         || saved.as_ref() != Some(&requested)
     {
@@ -799,35 +949,90 @@ fn installed_request_matches(
                 .find(|(p, _)| same_install_entry(fs, p, path))
                 .map(|(_, hash)| hash.as_str())
         };
-        let live = crate::events::fingerprint_path(fs, path)?;
+        let live = if req.method == InstallMethod::Copy
+            && fs
+                .symlink_metadata(path)
+                .is_ok_and(|m| m.kind == FileKind::Dir)
+        {
+            let Some(files) = expected_copy_files(req, &row, pinned_revision) else {
+                return Ok(false);
+            };
+            matching_copy_fingerprint(rt, path, files)?
+        } else {
+            crate::events::fingerprint_path(fs, path)?
+        };
         if expected.is_none()
             || live.as_ref().map(crate::identity::Fingerprint::bare_hex) != expected
         {
             return Ok(false);
         }
     }
-    if req.method != InstallMethod::Copy {
-        return Ok(true);
+    Ok(true)
+}
+
+struct ExpectedCopyFile<'a> {
+    len: u64,
+    mode: Option<u32>,
+    bytes: Option<&'a [u8]>,
+}
+
+fn expected_copy_files<'a>(
+    req: &'a InstallRequest,
+    row: &EventRecord,
+    pinned_revision: bool,
+) -> Option<BTreeMap<PathBuf, ExpectedCopyFile<'a>>> {
+    if pinned_revision {
+        let files: BTreeMap<PathBuf, (u64, Option<u32>)> =
+            serde_json::from_value(row.payload["revision_files"].clone()).ok()?;
+        return Some(
+            files
+                .into_iter()
+                .map(|(path, (len, mode))| {
+                    (
+                        path,
+                        ExpectedCopyFile {
+                            len,
+                            mode,
+                            bytes: None,
+                        },
+                    )
+                })
+                .collect(),
+        );
     }
+    let files: BTreeMap<_, _> = req
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.relative_path.clone(),
+                ExpectedCopyFile {
+                    len: file.contents.len() as u64,
+                    mode: file.mode,
+                    bytes: Some(&file.contents),
+                },
+            )
+        })
+        .collect();
+    (files.len() == req.files.len()).then_some(files)
+}
+
+fn matching_copy_fingerprint(
+    rt: &Runtime,
+    destination: &Path,
+    mut wanted: BTreeMap<PathBuf, ExpectedCopyFile<'_>>,
+) -> Result<Option<crate::identity::Fingerprint>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
     let scoped = ports::confine(&rt.scope, fs, destination)?;
     let bound = scoped.root().join(scoped.in_root());
     let Some(dir) = fs
         .fsops_open_dir(&bound)
-        .map_err(|error| CoreError::io(destination, error))?
+        .map_err(|e| CoreError::io(destination, e))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let mut wanted: BTreeMap<_, _> = req
-        .files
-        .iter()
-        .map(|f| (f.relative_path.as_path(), f))
-        .collect();
-    if wanted.len() != req.files.len() {
-        return Ok(false);
-    }
-    let matches = copy_files_match(&*dir, Path::new(""), &mut wanted)
-        .map_err(|error| CoreError::io(destination, error))?;
-    Ok(matches && wanted.is_empty())
+    let hash = copy_files_match(&*dir, Path::new(""), &mut wanted)?;
+    Ok(hash.filter(|_| wanted.is_empty()))
 }
 
 // Compare the leaf itself. Links in two agent folders can point to the same
@@ -844,7 +1049,7 @@ fn same_install_entry(fs: &dyn ScopeFs, left: &Path, right: &Path) -> bool {
 
 fn last_install_at(
     fs: &dyn ScopeFs,
-    session: &MutationSession,
+    store: &dyn ports::HistoryStore,
     name: &SkillName,
     destination: &Path,
 ) -> Result<Option<EventRecord>, CoreError> {
@@ -854,7 +1059,7 @@ fn last_install_at(
         after: None,
     };
     loop {
-        let rows = session.store.list(&filter)?;
+        let rows = store.list(&filter)?;
         for row in rows.iter().filter(|r| r.reverted_by.is_none()) {
             let field = match row.kind() {
                 Some(EventKind::Install) => "destination",
@@ -880,39 +1085,45 @@ fn last_install_at(
 fn copy_files_match(
     dir: &dyn crate::ports::DirHandle,
     relative: &Path,
-    wanted: &mut BTreeMap<&Path, &InstallFile>,
-) -> std::io::Result<bool> {
-    for entry in dir.entries()? {
+    wanted: &mut BTreeMap<PathBuf, ExpectedCopyFile<'_>>,
+) -> Result<Option<crate::identity::Fingerprint>, CoreError> {
+    let mut entries = dir.entries().map_err(|e| CoreError::io(relative, e))?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut framed = vec![b'D'];
+    for entry in entries {
         let path = relative.join(&entry.name);
-        match entry.kind {
+        let child = match entry.kind {
             FileKind::Dir => {
-                if !copy_files_match(&*dir.open_dir(&entry.name)?, &path, wanted)? {
-                    return Ok(false);
-                }
+                let dir = dir
+                    .open_dir(&entry.name)
+                    .map_err(|e| CoreError::io(&path, e))?;
+                let Some(hash) = copy_files_match(&*dir, &path, wanted)? else {
+                    return Ok(None);
+                };
+                hash
             }
             FileKind::File => {
                 let Some(file) = wanted.remove(path.as_path()) else {
-                    return Ok(false);
+                    return Ok(None);
                 };
-                let (bytes, mode) = match dir.read_file(&entry.name, file.contents.len() as u64) {
+                let (bytes, mode) = match dir.read_file(&entry.name, file.len) {
                     Ok(result) => result,
-                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                        return Ok(false)
-                    }
-                    Err(error) => return Err(error),
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
+                    Err(e) => return Err(CoreError::io(&path, e)),
                 };
-                if bytes != file.contents
-                    || file
-                        .mode
-                        .is_some_and(|expected| mode & 0o777 != expected & 0o777)
+                if bytes.len() as u64 != file.len
+                    || file.bytes.is_some_and(|expected| expected != bytes)
+                    || file.mode.is_some_and(|m| mode & 0o777 != m & 0o777)
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
+                crate::events::fingerprint_file(&mut bytes.as_slice(), bytes.len() as u64, &path)?
             }
-            _ => return Ok(false),
-        }
+            _ => return Ok(None),
+        };
+        crate::events::add_directory_child(&mut framed, &entry.name, &child);
     }
-    Ok(true)
+    Ok(Some(crate::identity::Fingerprint::of_bytes(&framed)))
 }
 
 /// Marks `prepared`'s row `Done` with the fingerprints only a finished

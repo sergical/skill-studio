@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { Button, Input, Textarea } from "@skill-studio/ui";
-import { describeSpecViolations } from "@skill-studio/lib";
+import { addSkillResultTitle, describeSpecViolations } from "@skill-studio/lib";
 import type { InstalledSkill, PastedSkillCheck, PastedSkillDraft } from "@skill-studio/lib";
 import { isInstalledIn } from "../../lib/skill-scope-model";
 import { useAppStore } from "../../store/appStore";
@@ -88,7 +88,7 @@ export function PasteSkillTab({ skills, onCancel, onAdded }: PasteSkillTabProps)
       const result = await createPastedSkill(draft);
       addToast({
         type: result.warning ? "warning" : "success",
-        title: `Added ${result.name}`,
+        title: addSkillResultTitle(result),
         message: result.warning ?? undefined,
       });
       onAdded(result.name);

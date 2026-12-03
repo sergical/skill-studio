@@ -3638,7 +3638,7 @@
       },
       "source": {
         "default": null,
-        "description": "`Dotagents`/`SkillsSh` only: the source argument passed to the CLI's\n`add` command (for example `owner/repo`).",
+        "description": "Installer source or Copy origin. Omit for inline files.",
         "type": [
           "string",
           "null"

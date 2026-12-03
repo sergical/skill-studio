@@ -1914,9 +1914,14 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
             )
         }
     };
-    let files = if matches!(method, InstallMethod::Copy) {
-        match read_skill_files(std::path::Path::new(&args.source)) {
-            Ok(files) => files,
+    let (source, files) = if matches!(method, InstallMethod::Copy) {
+        match std::fs::canonicalize(&args.source).and_then(|path| {
+            Ok((
+                path.to_string_lossy().into_owned(),
+                read_skill_files(&path)?,
+            ))
+        }) {
+            Ok(source_files) => source_files,
             Err(e) => {
                 let err = skill_studio_core::CoreError::io(&args.source, e);
                 return early_error(
@@ -1931,7 +1936,7 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
             }
         }
     } else {
-        Vec::new()
+        (args.source, Vec::new())
     };
     let scope_target = match args.project {
         Some(project) => RootScope::Project(ProjectRef(project)),
@@ -1943,7 +1948,7 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
         scope: scope_target,
         harnesses,
         files,
-        source: (!matches!(method, InstallMethod::Copy)).then_some(args.source),
+        source: Some(source),
         trust_identity: None,
         trust_confirmed: args.trust,
         save_as_preference: true,

@@ -527,6 +527,51 @@ pub(crate) fn link_fingerprint(target: &Path) -> Fingerprint {
     Fingerprint::of_bytes(&buf)
 }
 
+/// The same framing is used when matching incoming Copy bytes in a bound directory.
+pub(crate) fn add_directory_child(buf: &mut Vec<u8>, name: &str, child: &Fingerprint) {
+    let name_bytes = name.as_bytes();
+    buf.extend_from_slice(&(name_bytes.len() as u64).to_le_bytes());
+    buf.extend_from_slice(name_bytes);
+    let child_hex = child.bare_hex();
+    buf.extend_from_slice(&(child_hex.len() as u64).to_le_bytes());
+    buf.extend_from_slice(child_hex.as_bytes());
+}
+
+pub(crate) fn fingerprint_file(
+    reader: &mut impl std::io::Read,
+    len: u64,
+    path: &Path,
+) -> Result<Fingerprint, CoreError> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"F");
+    hash.update(len.to_le_bytes());
+    let mut buffer = [0u8; 8192];
+    let mut length = 0u64;
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| CoreError::io(path, error))?;
+        if read == 0 {
+            break;
+        }
+        length += read as u64;
+        hash.update(&buffer[..read]);
+    }
+    if length != len {
+        return Err(
+            CoreError::new(ErrorCode::Io, "file changed while its fingerprint was read").at(path),
+        );
+    }
+    use std::fmt::Write as _;
+    let digest: [u8; 32] = hash.finalize().into();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Fingerprint::parse(&hex)
+}
+
 /// One entry of [`fingerprint_path`]'s recursion; `kind` is the caller's
 /// already-known [`FileKind`] so a directory's children are not re-stat'd
 /// beyond the [`ScopeFs::read_dir`] call that named them.
@@ -547,50 +592,13 @@ fn fingerprint_entry(
             for entry in entries {
                 let child_path = path.join(&entry.name);
                 let child = fingerprint_entry(fs, &child_path, entry.kind)?;
-                let name_bytes = entry.name.as_bytes();
-                buf.extend_from_slice(&(name_bytes.len() as u64).to_le_bytes());
-                buf.extend_from_slice(name_bytes);
-                let child_hex = child.bare_hex();
-                buf.extend_from_slice(&(child_hex.len() as u64).to_le_bytes());
-                buf.extend_from_slice(child_hex.as_bytes());
+                add_directory_child(&mut buf, &entry.name, &child);
             }
             buf
         }
         FileKind::File => {
-            use sha2::{Digest, Sha256};
-            let mut file = fs
-                .open_file(path)
-                .map_err(|error| CoreError::io(path, error))?;
-            let mut hasher = Sha256::new();
-            hasher.update(b"F");
-            hasher.update(file.len.to_le_bytes());
-            let mut buffer = [0u8; 8192];
-            let mut length = 0u64;
-            loop {
-                let read = file
-                    .reader
-                    .read(&mut buffer)
-                    .map_err(|error| CoreError::io(path, error))?;
-                if read == 0 {
-                    break;
-                }
-                length += read as u64;
-                hasher.update(&buffer[..read]);
-            }
-            if length != file.len {
-                return Err(CoreError::new(
-                    ErrorCode::Io,
-                    "file changed while its fingerprint was read",
-                )
-                .at(path));
-            }
-            use std::fmt::Write as _;
-            let digest: [u8; 32] = hasher.finalize().into();
-            let mut hex = String::with_capacity(digest.len() * 2);
-            for byte in digest {
-                let _ = write!(hex, "{byte:02x}");
-            }
-            return Fingerprint::parse(&hex);
+            let mut file = fs.open_file(path).map_err(|e| CoreError::io(path, e))?;
+            return fingerprint_file(&mut file.reader, file.len, path);
         }
         FileKind::Other => {
             return Err(CoreError::new(

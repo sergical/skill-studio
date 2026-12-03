@@ -774,6 +774,13 @@ fn exercise(flow: &str, surface: Surface) {
                 retry["data"]["deployment_path"],
                 installed["data"]["deployment_path"]
             );
+            let other_source = f.home.path().join("another-pack/gamma");
+            std::fs::create_dir_all(&other_source).unwrap();
+            let original = Fixture::md("gamma", "Original");
+            std::fs::write(other_source.join("SKILL.md"), &original).unwrap();
+            let other = f.raw(&["add",other_source.to_str().unwrap(),"--method","copy","--name","gamma"],
+                "add","install",&json!({"skill":"gamma","method":"copy","source":other_source,"scope":{"scope":"global"},"files":[{"relative_path":"SKILL.md","contents":original.as_bytes()}]}));
+            assert_eq!(other["status"], "error", "{other}");
             let different = f.source("gamma", "Different request");
             let refused = f.raw(
                 &["add", different.to_str().unwrap(), "--method", "copy", "--name", "gamma"],

@@ -1075,8 +1075,7 @@ pub struct InstallRequest {
     /// `Copy` only: the folder's files, staged then swapped into place.
     #[serde(default)]
     pub files: Vec<InstallFile>,
-    /// `Dotagents`/`SkillsSh` only: the source argument passed to the CLI's
-    /// `add` command (for example `owner/repo`).
+    /// Installer source or Copy origin. Omit for inline files.
     #[serde(default)]
     pub source: Option<String>,
     /// The source's normalized repository identity, for the trust check
