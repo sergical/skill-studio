@@ -234,25 +234,6 @@ fn apply_then_restore_round_trips_the_original_bytes() {
         skill_studio_core::dto::RestoreCapability::Reverted { .. }
     ));
 
-    // A retry returns the previous receipt without writing another history row.
-    let second = ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: repair_event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-    assert!(second.already_restored);
-    assert_eq!(second.restore_event_id, restore_outcome.restore_event_id);
-    assert!(second.restored_paths.is_empty());
-    assert_eq!(
-        ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap(),
-        events_after
-    );
-    assert_eq!(std::fs::read(&skill_md).unwrap(), original_bytes);
-
     std::fs::remove_dir_all(&home).ok();
 }
 

@@ -5412,6 +5412,38 @@ fn bind_repair_file(
     Ok(scoped)
 }
 
+fn completed_restore_receipt(
+    store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
+) -> Result<Option<RestoreOutcome>, CoreError> {
+    let Some(by) = &target.reverted_by else {
+        return Ok(None);
+    };
+    let Some(restore) = store.get(by)? else {
+        return Ok(None);
+    };
+    if crate::events::active_restore_target(
+        &restore.kind,
+        restore.status.as_str(),
+        restore.reverted_by.is_some(),
+        &restore.payload,
+    ) != Some(target.id.0.as_str())
+    {
+        return Ok(None);
+    }
+    Ok(Some(RestoreOutcome {
+        already_restored: true,
+        restore_event_id: restore.id,
+        reverted_event_id: target.id.clone(),
+        pinned_commit: restore
+            .payload
+            .get("pinned_commit")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        restored_paths: Vec::new(),
+    }))
+}
+
 fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -5421,41 +5453,24 @@ fn restore_event_body(
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin(rt, ctx);
-    // Discard the nested scan's timing immediately: an error below must
-    // leave `ctx` with this op's own timing or none, never the nested
-    // scan's.
+    let hold = crate::ports::WriteHold::take(rt, ctx)?;
+    if let Some(target) = hold.store.get(&req.event_id)? {
+        if let Some(receipt) = completed_restore_receipt(hold.store.as_ref(), &target)? {
+            return Ok(receipt);
+        }
+    }
+
+    let session = crate::ports::MutationSession::begin_with_hold(rt, ctx, &[], hold);
     ctx.take_timing();
     let mut session = session?;
-
+    // Recovery can release an unfinished claim or retention can expire its backup.
     let target = session
         .store
         .get(&req.event_id)?
         .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
-    if let Some(by) = &target.reverted_by {
-        if let Some(restore) = session.store.get(by)? {
-            if crate::events::active_restore_target(
-                &restore.kind,
-                restore.status.as_str(),
-                restore.reverted_by.is_some(),
-                &restore.payload,
-            ) == Some(target.id.0.as_str())
-            {
-                let pinned_commit = restore
-                    .payload
-                    .get("pinned_commit")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                session.finish(rt, ctx);
-                return Ok(RestoreOutcome {
-                    already_restored: true,
-                    restore_event_id: restore.id,
-                    reverted_event_id: target.id,
-                    pinned_commit,
-                    restored_paths: Vec::new(),
-                });
-            }
-        }
+    if let Some(receipt) = completed_restore_receipt(session.store.as_ref(), &target)? {
+        session.finish(rt, ctx);
+        return Ok(receipt);
     }
     match target.restore_capability() {
         crate::dto::RestoreCapability::BackupExpired { .. } => {

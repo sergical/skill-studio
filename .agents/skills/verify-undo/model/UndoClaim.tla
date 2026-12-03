@@ -147,7 +147,7 @@ GoTo(next) ==
 (***************************************************************************)
 
 (***************************************************************************)
-(* A core write session starts.  ports.rs `MutationSession::begin_for`:    *)
+(* A core write session starts.  ports.rs `MutationSession::begin_with_hold`:    *)
 (* recover_interrupted, then reconcile_scope_journal, then the write.      *)
 (***************************************************************************)
 
@@ -161,7 +161,7 @@ YouAskCoreToUndo ==
     /\ cur' = asked + 1
     /\ force' \in BOOLEAN
     /\ job' = "undo"
-    /\ pc' = "rec_release"
+    /\ pc' = IF revertedBy # None /\ row[revertedBy] = "done" THEN "core_read" ELSE "rec_release"
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, crashes, recovered>>
 
 \* Any other core write starts: park, install, update, remove, from the

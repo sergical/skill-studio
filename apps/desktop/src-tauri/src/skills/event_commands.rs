@@ -367,6 +367,7 @@ fn restore_desktop_event(
         .get(event_id)?
         .ok_or_else(|| skill_studio_core::error::CoreError::missing_event(event_id))?;
     if store.completed_restore(&target)?.is_some() {
+        finish_conversion_undo(store, &target, mutation)?;
         return Ok(true);
     }
     if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
@@ -406,12 +407,34 @@ fn restore_desktop_event(
 
     store.restore_command(mutation, home, event_id, force)?;
     store.retain_backups(mutation.as_exclusive_guard());
+    finish_conversion_undo(store, &target, mutation)?;
+    Ok(true)
+}
+
+fn finish_conversion_undo(
+    store: &EventStore,
+    target: &EventRow,
+    _mutation: &WriteLeaseGuard,
+) -> Result<(), String> {
     if target.kind == "explode_shared_dir" {
-        if let Some(root) = target.payload.get("root").and_then(|v| v.as_str()) {
-            store.unregister_materialized_root(Path::new(root))?;
+        if let Some(root) = target
+            .payload
+            .get("root")
+            .and_then(|v| v.as_str())
+            .map(Path::new)
+        {
+            // A later conversion can have registered the same folder since this Undo.
+            if store
+                .materialized_root(root)?
+                .and_then(|row| row.created_by)
+                .as_deref()
+                == Some(target.id.as_str())
+            {
+                store.unregister_materialized_root(root)?;
+            }
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 fn restore_event_with_state(
@@ -1686,6 +1709,19 @@ mod tests {
         );
 
         restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
+        let receipt = store.get(&event_id).unwrap().unwrap().reverted_by.unwrap();
+        let count = store.list(20, None).unwrap().len();
+        restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
+        assert_eq!(
+            store
+                .get(&event_id)
+                .unwrap()
+                .unwrap()
+                .reverted_by
+                .as_deref(),
+            Some(receipt.as_str())
+        );
+        assert_eq!(store.list(20, None).unwrap().len(), count);
 
         assert_eq!(
             fs::read_link(&link).unwrap(),

@@ -6,7 +6,7 @@
     "FinishedUndoKeepsClaim": "A finished undo keeps its claim: the change stays shown as undone, so it cannot be undone a second time."
   },
   "steps": {
-    "YouAskCoreToUndo": "You ask for Undo of a change the core wrote (Activity, `skill-studio restore`, or MCP `restore_event`).",
+    "YouAskCoreToUndo": "You ask for Undo. The core checks for a completed receipt before starting recovery for a new write.",
     "AnotherWriteStarts": "Another core write starts (park, install, update, remove) and begins its recovery pass.",
     "RecoveryReleasesClaim": "Recovery looks for claims that no finished restore holds (the restore row is missing, pending, interrupted or failed), and releases each one it finds.",
     "RecoveryMarksRowInterrupted": "Recovery marks a pending restore row interrupted.",

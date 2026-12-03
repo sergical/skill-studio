@@ -928,12 +928,29 @@ fn exercise(flow: &str, surface: Surface) {
             );
             assert!(!f.path("gamma").exists());
             let event = removed["event_id"].as_str().unwrap();
-            f.call(
-                &["restore", "--event-id", event],
-                "restore_event",
-                "restore_event",
-                &json!({"event_id":event,"force":false}),
-            );
+            let restore = || {
+                f.call(
+                    &["restore", "--event-id", event],
+                    "restore_event",
+                    "restore_event",
+                    &json!({"event_id":event,"force":false}),
+                )
+            };
+            let first = restore();
+            if flow == "Undo from Activity" {
+                let events = || {
+                    f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
+                };
+                let history = events();
+                let foreign = tempfile::tempdir().unwrap();
+                std::fs::write(foreign.path().join("sentinel"), b"separate recovery").unwrap();
+                undo_fixtures::stuck_plan(f.home.path(), foreign.path());
+                let retry = restore();
+                assert_eq!(retry["data"]["already_restored"], true, "{retry}");
+                assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
+                assert!(retry["event_id"].is_null(), "{retry}");
+                assert_eq!(events(), history);
+            }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
                 Fixture::md("gamma", "Original")
