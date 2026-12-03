@@ -5369,7 +5369,7 @@ fn restore_event_body(
     if restore_chain_ends_at_harness_event(&*session.store, &target)? {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            format!("Event {} cannot undo this harness change", target.id.0),
+            format!("Event {} cannot undo this agent change", target.id.0),
         ));
     }
     let inverse = target.inverse.as_ref().ok_or_else(|| {
