@@ -1400,10 +1400,12 @@ fn invocation_cache_path(app: &AppHandle) -> PathBuf {
 #[allow(clippy::needless_pass_by_value)]
 fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant) {
     let Some(home) = dirs::home_dir() else {
-        super::background_work::record_failure(
+        super::background_work::report_watcher_start_failure(
             &app,
-            super::background_work::BackgroundWorker::Scan,
-            "Could not find the home folder to check your skills.".into(),
+            CoreError::new(
+                ErrorCode::InvalidScope,
+                "Could not find the home folder to check your skills.",
+            ),
         );
         return;
     };
@@ -1414,10 +1416,12 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let mut debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
         Ok(d) => d,
         Err(e) => {
-            super::background_work::record_failure(
+            super::background_work::report_watcher_start_failure(
                 &app,
-                super::background_work::BackgroundWorker::Scan,
-                format!("Could not watch for skill changes: {e}"),
+                CoreError::new(
+                    ErrorCode::Io,
+                    format!("Could not watch for skill changes: {e}"),
+                ),
             );
             return;
         }

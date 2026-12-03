@@ -975,33 +975,44 @@ function pendingFailureKey(task: BackgroundTask): string {
   return "skill-studio.pending-background-error." + task;
 }
 
-/** Keeps the last undelivered cause per task if native logging is unavailable. */
+const delivering = new Map<BackgroundTask, string>();
+
+async function deliverBackgroundFailure(task: BackgroundTask, message: string): Promise<void> {
+  if (delivering.get(task) === message) return;
+  delivering.set(task, message);
+  try {
+    await callCommand<void>("record_webview_background_failure", { task, message });
+    const key = pendingFailureKey(task);
+    if (localStorage.getItem(key) === message) localStorage.removeItem(key);
+  } catch {
+    // A later successful native call or a fresh launch can retry the saved entry.
+  } finally {
+    if (delivering.get(task) === message) delivering.delete(task);
+  }
+}
+
+/** Keep the last cause per task across restarts until the native log acknowledges it. */
 export async function reportBackgroundFailure(task: BackgroundTask, cause: unknown): Promise<void> {
   if (cause instanceof SkillCommandError) return;
   const message = invokeErrorMessage(cause).slice(0, 120);
   try {
-    await callCommand<void>("record_webview_background_failure", { task, message });
+    localStorage.setItem(pendingFailureKey(task), message);
   } catch {
-    try {
-      localStorage.setItem(pendingFailureKey(task), message);
-    } catch {
-      // eslint-disable-next-line no-console
-      console.warn("Could not save the background diagnostic", task, message);
-    }
+    // Native logging can still succeed when WebView storage is full or disabled.
+    // eslint-disable-next-line no-console
+    console.warn("Could not retain the background diagnostic", task, message);
   }
+  await deliverBackgroundFailure(task, message);
 }
 
 export async function retryBackgroundFailures(): Promise<void> {
   await Promise.all(
     backgroundTasks.map(async (task) => {
-      const key = pendingFailureKey(task);
       try {
-        const message = localStorage.getItem(key);
-        if (message === null) return;
-        await callCommand<void>("record_webview_background_failure", { task, message });
-        if (localStorage.getItem(key) === message) localStorage.removeItem(key);
+        const message = localStorage.getItem(pendingFailureKey(task));
+        if (message !== null) await deliverBackgroundFailure(task, message);
       } catch {
-        // Try again after the next successful status read.
+        // Persistent WebView storage can be disabled.
       }
     }),
   );

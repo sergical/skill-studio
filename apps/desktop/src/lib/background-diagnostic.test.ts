@@ -9,10 +9,23 @@ afterEach(() => {
 });
 
 it("delivers an undelivered listener diagnostic once after the desktop reconnects", async () => {
-  mockIPC(() => {
-    throw new Error("bridge unavailable");
+  let disconnect!: (error: Error) => void;
+  const bridge = new Promise<void>((_, reject) => {
+    disconnect = reject;
   });
-  await reportBackgroundFailure("listen_for_status", new Error("status listener refused"));
+  mockIPC(() => bridge);
+  const pending = reportBackgroundFailure(
+    "listen_for_status",
+    new Error("status listener refused"),
+  );
+  // A restart while the native call is outstanding must leave the cause available.
+  expect(
+    Array.from({ length: localStorage.length }, (_, index) =>
+      localStorage.getItem(localStorage.key(index) ?? ""),
+    ),
+  ).toContain("status listener refused");
+  disconnect(new Error("bridge unavailable"));
+  await pending;
   const saved: unknown[] = [];
   mockIPC((command, args) => {
     if (command !== "record_webview_background_failure") throw new Error(command);

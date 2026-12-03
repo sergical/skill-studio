@@ -158,8 +158,12 @@ pub(crate) fn run<T, E: std::fmt::Display>(
         let _ = app.emit(BACKGROUND_EVENT, status);
     })
 }
-pub(crate) fn record_failure(app: &tauri::AppHandle, worker: BackgroundWorker, message: String) {
-    let _: Result<(), String> = run(app, worker, || Err(message));
+pub(crate) fn report_watcher_start_failure(
+    app: &tauri::AppHandle,
+    error: skill_studio_core::CoreError,
+) {
+    let _: Result<(), _> = run(app, BackgroundWorker::Scan, || Err(error.message.clone()));
+    crate::timing_log::record_background_error(app, "watch_skill_folders", error);
 }
 
 #[derive(Deserialize)]
