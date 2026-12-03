@@ -352,6 +352,10 @@ The CLI is synchronous. It builds a `RuntimeScope` from flags
 (`--home`, `--project`, `--fixture`), calls one operation, prints the
 envelope, and exits with `exit_status()`. It never prompts in JSON mode.
 
+When `fix` or `invocation` writes changes, the envelope includes every Undo
+event in `event_ids`, in write order. The final ID is also available as
+`event_id`. Pass an ID to `restore` or the MCP `restore_event` tool to undo that copy. An error after a write still returns the IDs of completed changes.
+
 Confirmed against real `apps/cli` output (PR 4): `skill-studio scan
 --fixture <dir> --json` prints exactly this shape and field order,
 including `status: "error"`/`data: null` for a scope that fails to

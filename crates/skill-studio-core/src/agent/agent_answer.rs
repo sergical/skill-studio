@@ -186,7 +186,7 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail) -> Value {
         error: AgentErrorBody {
             code: error.code,
             message: error.text(),
-            busy: error.busy,
+            busy: error.busy.as_deref().copied(),
             fix: error.fix.as_deref().cloned(),
         },
     };

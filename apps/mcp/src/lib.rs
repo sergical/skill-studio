@@ -1018,7 +1018,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Repair one skill. Fixes what it can and names each problem it cannot fix, with its path. Undo a repair with restore_event and the event_id in the result.",
+        description = "Repair one skill. Fixes what it can and names each problem it cannot fix, with its path. Undo each repair with restore_event and its ID from event_ids.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn fix(
