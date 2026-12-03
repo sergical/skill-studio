@@ -97,82 +97,82 @@ pub fn check_for_updates(
             &local,
         );
     };
-    let remote = GhPluginRemote {
+    let remote = GhUpdateLookup {
         binary: &binary,
         rt,
         ctx,
         deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
     };
     let published = PublishedPlugins::new(rt, &remote);
-    skill_studio_core::ops::outdated(
-        rt,
-        ctx,
-        req,
-        &GhSourceTreeLookup::new(binary.clone()),
-        &GhCommitLookup::new(binary.clone()),
-        &published,
-    )
+    skill_studio_core::ops::outdated(rt, ctx, req, &remote, &remote, &published)
 }
 
-/// Fetches a published Claude marketplace or plugin manifest through the caller's bounded process runner.
-struct GhPluginRemote<'a> {
+/// The same cancellable process runner serves every source in one update check.
+struct GhUpdateLookup<'a> {
     binary: &'a std::path::Path,
     rt: &'a Runtime,
     ctx: &'a OpContext,
     deadline: std::time::Instant,
 }
 
-impl GhPluginRemote<'_> {
-    fn query(&self, path: &str, field: &str) -> Result<String, String> {
+impl GhUpdateLookup<'_> {
+    fn plugin_query(&self, path: &str, field: &str) -> Result<String, String> {
         let left = self
             .deadline
             .saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err("GitHub check timed out".into());
         }
-        let process = self
-            .rt
-            .ports
-            .spawner
-            .as_ref()
-            .ok_or("GitHub CLI is unavailable")?;
-        let result = process
-            .run(
-                &skill_studio_core::ports::ProcessSpec {
-                    program: self.binary.to_string_lossy().into_owned(),
-                    args: vec![
-                        "api".into(),
-                        path.into(),
-                        "--jq".into(),
-                        field.into(),
-                        "--hostname".into(),
-                        "github.com".into(),
-                    ],
-                    cwd: Some(self.rt.scope.home.lexical.clone()),
-                    env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
-                    timeout_ms: u64::try_from(left.as_millis()).unwrap_or(30_000),
-                },
-                self.ctx.cancel.as_ref(),
-            )
-            .map_err(|error| error.message)?;
+        self.query(
+            &["api", path, "--jq", field, "--hostname", "github.com"],
+            left,
+        )
+        .map_err(|error| error.message)
+    }
+
+    fn query(&self, args: &[&str], timeout: std::time::Duration) -> Result<String, CoreError> {
+        self.ctx.checkpoint()?;
+        let process =
+            self.rt.ports.spawner.as_ref().ok_or_else(|| {
+                CoreError::new(ErrorCode::Unsupported, "GitHub CLI is unavailable")
+            })?;
+        let result = process.run(
+            &skill_studio_core::ports::ProcessSpec {
+                program: self.binary.to_string_lossy().into_owned(),
+                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                cwd: Some(self.rt.scope.home.lexical.clone()),
+                env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
+                timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            },
+            self.ctx.cancel.as_ref(),
+        )?;
         if result.timed_out {
-            return Err("GitHub check timed out".into());
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                "GitHub check timed out",
+            ));
         }
         if result.status == Some(0) {
-            Ok(result.stdout)
-        } else {
-            Err(result.stderr)
+            return Ok(result.stdout);
         }
+        let message = if !result.stderr.is_empty() {
+            result.stderr
+        } else if !result.stdout.is_empty() {
+            result.stdout
+        } else {
+            format!("gh exited with {:?}", result.status)
+        };
+        Err(CoreError::new(ErrorCode::Unsupported, message))
     }
 }
 
-impl PluginRemote for GhPluginRemote<'_> {
+impl PluginRemote for GhUpdateLookup<'_> {
     fn manifest(&self, path: &str) -> ManifestFetch {
-        ManifestFetch::from_gh(self.query(path, ".content"))
+        ManifestFetch::from_gh(self.plugin_query(path, ".content"))
     }
     fn commit_sha(&self, owner: &str, repo: &str, git_ref: &str) -> PluginCommitLookup {
         PluginCommitLookup::from_gh(
-            self.query(&format!("repos/{owner}/{repo}/commits/{git_ref}"), ".sha"),
+            self.plugin_query(&format!("repos/{owner}/{repo}/commits/{git_ref}"), ".sha"),
         )
     }
 }
@@ -200,13 +200,31 @@ impl GhSourceTreeLookup {
 
 impl SourceTreeLookup for GhSourceTreeLookup {
     fn tree_shas_at_head(&self, repo: &str) -> Result<HashMap<String, String>, CoreError> {
-        let api_path = format!("repos/{repo}/git/trees/HEAD?recursive=1");
-        // No `--jq` filter here (unlike the other two lookups): the response
-        // must be inspected for `truncated` before its `tree` entries are
-        // trusted, and `--jq` would already have thrown that field away.
-        let stdout = run_gh(self.runner.as_ref(), &["api", &api_path])?;
-        parse_tree_response(repo, &stdout)
+        read_tree(repo, |args| run_gh(self.runner.as_ref(), args))
     }
+}
+
+// Tree and commit lookups retain the GitHub client’s timeout. The shared
+// marketplace deadline applies only to plugin release checks.
+impl SourceTreeLookup for GhUpdateLookup<'_> {
+    fn tree_shas_at_head(&self, repo: &str) -> Result<HashMap<String, String>, CoreError> {
+        read_tree(repo, |args| {
+            self.query(args, std::time::Duration::MAX)
+                .map(String::into_bytes)
+        })
+    }
+}
+
+fn read_tree(
+    repo: &str,
+    fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
+) -> Result<HashMap<String, String>, CoreError> {
+    let api_path = format!("repos/{repo}/git/trees/HEAD?recursive=1");
+    // No `--jq` filter here (unlike the other two lookups): the response
+    // must be inspected for `truncated` before its `tree` entries are
+    // trusted, and `--jq` would already have thrown that field away.
+    let stdout = fetch(&["api", &api_path])?;
+    parse_tree_response(repo, &stdout)
 }
 
 /// Parses a `gh api repos/<repo>/git/trees/HEAD?recursive=1` response body.
@@ -273,43 +291,57 @@ impl GhCommitLookup {
 
 impl CommitLookup for GhCommitLookup {
     fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        let api_path = format!(
-            "repos/{repo}/commits?path={}&per_page=1",
-            percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC)
-        );
-        // `@tsv` over `[.sha, .commit.committer.date]`, the same query the
-        // desktop's own `GhCommitLookup` used before this ported it: one
-        // call gets both the sha and the date, rather than a second lookup
-        // just for "as of <date>".
-        let stdout = run_gh(
-            self.runner.as_ref(),
-            &[
-                "api",
-                &api_path,
-                "--jq",
-                ".[0] | [.sha, .commit.committer.date] | @tsv",
-            ],
-        )?;
-        let stdout = String::from_utf8_lossy(&stdout);
-        // Only the trailing newline `gh` appends is stripped here, not a
-        // full `trim()`: an empty sha with a date still present (`.[0]` had
-        // no `sha` but did have a `commit.committer.date`, an edge case
-        // `gh`'s `--jq` can produce) leaves a leading tab that `splitn`
-        // below relies on to land the date in the second field rather than
-        // the first - a plain `trim()` would eat that tab too and shift the
-        // date into the sha slot, reporting a bogus "update available".
-        let line = stdout.trim_end_matches(['\n', '\r']);
-        if line.is_empty() {
-            return Ok(None);
-        }
-        let mut parts = line.splitn(2, '\t');
-        let sha = parts.next().unwrap_or_default().to_string();
-        let committed_at = parts.next().map(str::to_string);
-        if sha.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(CommitInfo { sha, committed_at }))
-        }
+        read_commit(repo, path, |args| run_gh(self.runner.as_ref(), args))
+    }
+}
+
+impl CommitLookup for GhUpdateLookup<'_> {
+    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
+        read_commit(repo, path, |args| {
+            self.query(args, std::time::Duration::MAX)
+                .map(String::into_bytes)
+        })
+    }
+}
+
+fn read_commit(
+    repo: &str,
+    path: &str,
+    fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
+) -> Result<Option<CommitInfo>, CoreError> {
+    let api_path = format!(
+        "repos/{repo}/commits?path={}&per_page=1",
+        percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC)
+    );
+    // `@tsv` over `[.sha, .commit.committer.date]`, the same query the
+    // desktop's own `GhCommitLookup` used before this ported it: one
+    // call gets both the sha and the date, rather than a second lookup
+    // just for "as of <date>".
+    let stdout = fetch(&[
+        "api",
+        &api_path,
+        "--jq",
+        ".[0] | [.sha, .commit.committer.date] | @tsv",
+    ])?;
+    let stdout = String::from_utf8_lossy(&stdout);
+    // Only the trailing newline `gh` appends is stripped here, not a
+    // full `trim()`: an empty sha with a date still present (`.[0]` had
+    // no `sha` but did have a `commit.committer.date`, an edge case
+    // `gh`'s `--jq` can produce) leaves a leading tab that `splitn`
+    // below relies on to land the date in the second field rather than
+    // the first - a plain `trim()` would eat that tab too and shift the
+    // date into the sha slot, reporting a bogus "update available".
+    let line = stdout.trim_end_matches(['\n', '\r']);
+    if line.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = line.splitn(2, '\t');
+    let sha = parts.next().unwrap_or_default().to_string();
+    let committed_at = parts.next().map(str::to_string);
+    if sha.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(CommitInfo { sha, committed_at }))
     }
 }
 

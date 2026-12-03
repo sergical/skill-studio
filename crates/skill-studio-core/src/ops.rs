@@ -4202,7 +4202,8 @@ fn outdated_body(
             })
         })
         .collect();
-    let mut result = crate::skill_update_check::outdated(
+    let mut result = crate::skill_update_check::outdated_with_cancel(
+        ctx.cancel.as_ref(),
         rt.ports.fs.as_ref(),
         &rt.scope.home.lexical,
         &targets,

@@ -207,6 +207,26 @@ pub fn outdated(
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> BTreeMap<String, OutdatedRecord> {
+    outdated_with_cancel(
+        &crate::ports::NeverCancel,
+        fs,
+        home,
+        targets,
+        tree_lookup,
+        commit_lookup,
+        plugin_lookup,
+    )
+}
+
+pub(crate) fn outdated_with_cancel(
+    cancel: &dyn crate::ports::CancelToken,
+    fs: &dyn ScopeFs,
+    home: &Path,
+    targets: &[OutdatedTarget],
+    tree_lookup: &dyn SourceTreeLookup,
+    commit_lookup: &dyn CommitLookup,
+    plugin_lookup: &dyn PluginManifestLookup,
+) -> BTreeMap<String, OutdatedRecord> {
     let mut locks = HashMap::new();
     for target in targets
         .iter()
@@ -264,7 +284,7 @@ pub fn outdated(
             .map(|_| {
                 scope.spawn(|| {
                     let mut records = Vec::new();
-                    loop {
+                    while !cancel.is_cancelled() {
                         let next = pending
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
