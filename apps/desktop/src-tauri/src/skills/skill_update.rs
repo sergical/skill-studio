@@ -1100,7 +1100,18 @@ mod tests {
         let home = temp.path().canonicalize().unwrap();
         let lease = home.join("leases");
         let download_called = Arc::new(AtomicBool::new(false));
-        let engine = UpdateEngine::new(FakeUpdaterPort {
+        struct PauseDuringCheck {
+            port: FakeUpdaterPort,
+            enabled: Arc<AtomicBool>,
+        }
+        impl UpdaterPort for PauseDuringCheck {
+            fn check(&self) -> BoxFuture<'_, Result<Option<Box<dyn PendingUpdate>>, String>> {
+                self.enabled.store(false, Ordering::SeqCst);
+                self.port.check()
+            }
+        }
+        let enabled = Arc::new(AtomicBool::new(true));
+        let port = FakeUpdaterPort {
             version: "5.0.0".into(),
             has_update: true,
             check_fails: false,
@@ -1108,6 +1119,10 @@ mod tests {
             install_fails: false,
             install_calls: Arc::new(AtomicU32::new(0)),
             download_called: download_called.clone(),
+        };
+        let engine = UpdateEngine::new(PauseDuringCheck {
+            port,
+            enabled: enabled.clone(),
         });
         assert!(automatic_updates_at(&home, None).unwrap().enabled);
         let by_environment = automatic_updates_at(&home, Some("0")).unwrap();
@@ -1138,12 +1153,10 @@ mod tests {
         );
         assert!(!download_called.load(Ordering::SeqCst));
         assert_eq!(engine.status(), UpdateStatus::NotChecked);
-        // The user pauses after the release lookup starts, before its download.
-        let allow_lookup = AtomicBool::new(true);
         engine
             .run_enabled_check(
                 CheckTrigger::Background,
-                || std::future::ready(Ok(allow_lookup.swap(false, Ordering::SeqCst))),
+                || std::future::ready(Ok(enabled.load(Ordering::SeqCst))),
                 |_| {},
             )
             .await;
