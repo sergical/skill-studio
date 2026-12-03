@@ -80,5 +80,7 @@ test("pausing automatic app updates persists across Settings visits and keeps ma
   await openSidebarPage(page, "Activity");
   await openSidebarPage(page, "Settings");
   await expect(automatic).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "Check for updates", exact: true })).toBeEnabled();
+  await expect(page.getByRole("status").filter({ hasText: "Not checked yet" })).toBeVisible();
+  await page.getByRole("button", { name: "Check for updates", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Up to date" })).toBeVisible();
 });

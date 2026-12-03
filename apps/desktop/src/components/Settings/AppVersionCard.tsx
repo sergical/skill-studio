@@ -19,6 +19,10 @@ import { SwitchControl } from "../ui/SwitchControl";
  * it's UI copy, not part of the wire shape. */
 function updateStatusLabel(status: UpdateStatus): string {
   switch (status.status) {
+    case "not-checked":
+      return "Not checked yet";
+    case "available":
+      return `v${status.version} available`;
     case "up-to-date":
       return "Up to date";
     case "checking":
@@ -66,22 +70,21 @@ export function AppVersionCard() {
   const setAutomaticUpdates = useAppStore((s) => s.setAutomaticUpdates);
   const preference = useLoad("automatic-updates", getAutomaticUpdates, {
     onFailed: (message) =>
-      addToast({ type: "error", title: "Couldn’t read automatic update settings", message }),
+      addToast({ type: "error", title: "Couldn't read automatic update settings", message }),
   });
   const [savingPreference, setSavingPreference] = useState(false);
-  const toggleAutomaticUpdates = async (enabled: boolean) => {
+  const toggleAutomaticUpdates = (enabled: boolean) => {
     setSavingPreference(true);
-    try {
-      preference.setData(await setAutomaticUpdates(enabled));
-    } catch (error) {
-      addToast({
-        type: "error",
-        title: "Couldn’t save automatic update settings",
-        message: invokeErrorMessage(error),
-      });
-    } finally {
-      setSavingPreference(false);
-    }
+    void setAutomaticUpdates(enabled)
+      .then(preference.setData)
+      .catch((error) =>
+        addToast({
+          type: "error",
+          title: "Couldn't save automatic update settings",
+          message: invokeErrorMessage(error),
+        }),
+      )
+      .finally(() => setSavingPreference(false));
   };
   const info = version.data;
   const update = useLoad("update-status", getUpdateStatus);
@@ -95,7 +98,7 @@ export function AppVersionCard() {
   const updateStatus: UpdateStatus =
     update.error !== null
       ? { status: "error", message: update.error }
-      : (update.data ?? { status: "up-to-date" });
+      : (update.data ?? { status: "not-checked" });
 
   const handleCheckForUpdate = () => {
     update.setData({ status: "checking" });
@@ -170,17 +173,15 @@ export function AppVersionCard() {
             {updateStatusLabel(updateStatus)}
           </span>
         </p>
-        {preference.data && (
-          <div className="flex items-center justify-between gap-3 text-body">
-            <span>Check for app updates automatically</span>
-            <SwitchControl
-              ariaLabel="Check for app updates automatically"
-              checked={preference.data.enabled}
-              disabled={savingPreference || preference.data.environmentDisabled}
-              onCheckedChange={toggleAutomaticUpdates}
-            />
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-3 text-body">
+          <span>Check for app updates automatically</span>
+          <SwitchControl
+            ariaLabel="Check for app updates automatically"
+            checked={preference.data?.enabled ?? false}
+            disabled={!preference.data || savingPreference || preference.data.environmentDisabled}
+            onCheckedChange={toggleAutomaticUpdates}
+          />
+        </div>
         {preference.data?.environmentDisabled && (
           <p className="m-0 text-small text-text-tertiary">Disabled by SKILL_STUDIO_AUTO_UPDATE.</p>
         )}

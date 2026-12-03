@@ -39,6 +39,8 @@ pub const UPDATE_STATUS_EVENT: &str = "skills://update-status";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum UpdateStatus {
+    NotChecked,
+    Available { version: String },
     UpToDate,
     Checking,
     Downloading { version: String },
@@ -131,7 +133,7 @@ impl<U: UpdaterPort> UpdateEngine<U> {
     pub fn new(updater: U) -> Self {
         Self {
             updater,
-            status: Mutex::new(UpdateStatus::UpToDate),
+            status: Mutex::new(UpdateStatus::NotChecked),
             ready: Mutex::new(None),
             checking: Mutex::new(false),
         }
@@ -184,15 +186,17 @@ impl<U: UpdaterPort> UpdateEngine<U> {
     /// nothing rather than racing a second check or download; a manual
     /// caller reads the in-progress status via `status()` instead.
     pub async fn run_check(&self, trigger: CheckTrigger, on_change: impl FnMut(&UpdateStatus)) {
-        self.run_enabled_check(trigger, Ok(true), on_change).await;
+        self.run_enabled_check(trigger, || std::future::ready(Ok(true)), on_change)
+            .await;
     }
 
-    async fn run_enabled_check(
+    async fn run_enabled_check<F: Future<Output = Result<bool, String>>>(
         &self,
         trigger: CheckTrigger,
-        enabled: Result<bool, String>,
+        is_enabled: impl Fn() -> F,
         mut on_change: impl FnMut(&UpdateStatus),
     ) -> bool {
+        let enabled = is_enabled().await;
         if matches!(enabled, Ok(false)) {
             return false;
         }
@@ -211,6 +215,17 @@ impl<U: UpdaterPort> UpdateEngine<U> {
             Ok(None) => self.set_status(&UpdateStatus::UpToDate, &mut on_change),
             Ok(Some(pending)) => {
                 let version = pending.version();
+                match is_enabled().await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.set_status(&UpdateStatus::Available { version }, &mut on_change);
+                        return true;
+                    }
+                    Err(message) => {
+                        self.set_status(&UpdateStatus::CheckFailed { message }, &mut on_change);
+                        return true;
+                    }
+                }
                 self.set_status(
                     &UpdateStatus::Downloading {
                         version: version.clone(),
@@ -450,10 +465,11 @@ pub async fn set_automatic_updates(
         super::skill_fork_registry::update_fork_registry(&home, |registry| {
             registry.automatic_app_updates_disabled = !enabled;
         })?;
-        automatic_updates_at(
-            &home,
-            std::env::var("SKILL_STUDIO_AUTO_UPDATE").ok().as_deref(),
-        )
+        let environment_disabled = std::env::var("SKILL_STUDIO_AUTO_UPDATE").as_deref() == Ok("0");
+        Ok(AutomaticUpdates {
+            enabled: enabled && !environment_disabled,
+            environment_disabled,
+        })
     })
     .await
 }
@@ -473,20 +489,21 @@ async fn run_check_and_emit(
     match trigger {
         CheckTrigger::Manual => engine.run_check(trigger, emit).await,
         CheckTrigger::Background => {
-            let preference = tauri::async_runtime::spawn_blocking(automatic_updates)
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result);
-            if !engine
-                .run_enabled_check(trigger, preference.map(|value| value.enabled), emit)
-                .await
-            {
+            let enabled = || async {
+                tauri::async_runtime::spawn_blocking(automatic_updates)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map(|setting| setting.enabled)
+            };
+            if !engine.run_enabled_check(trigger, enabled, emit).await {
                 return engine.status();
             }
         }
     }
     let status = engine.status();
     let outcome = match &status {
+        UpdateStatus::NotChecked => "not_checked",
+        UpdateStatus::Available { .. } => "available",
         UpdateStatus::UpToDate => "up_to_date",
         UpdateStatus::Checking => "checking",
         UpdateStatus::Downloading { .. } => "downloading",
@@ -1099,7 +1116,7 @@ mod tests {
             !engine
                 .run_enabled_check(
                     CheckTrigger::Background,
-                    Ok(by_environment.enabled),
+                    || std::future::ready(Ok(by_environment.enabled)),
                     |_| panic!("started an update")
                 )
                 .await
@@ -1112,10 +1129,29 @@ mod tests {
         assert!(!saved.environment_disabled);
         assert!(
             !engine
-                .run_enabled_check(CheckTrigger::Background, Ok(saved.enabled), |_| panic!(
-                    "started an update"
-                ))
+                .run_enabled_check(
+                    CheckTrigger::Background,
+                    || std::future::ready(Ok(saved.enabled)),
+                    |_| panic!("started an update")
+                )
                 .await
+        );
+        assert!(!download_called.load(Ordering::SeqCst));
+        assert_eq!(engine.status(), UpdateStatus::NotChecked);
+        // The user pauses after the release lookup starts, before its download.
+        let allow_lookup = AtomicBool::new(true);
+        engine
+            .run_enabled_check(
+                CheckTrigger::Background,
+                || std::future::ready(Ok(allow_lookup.swap(false, Ordering::SeqCst))),
+                |_| {},
+            )
+            .await;
+        assert_eq!(
+            engine.status(),
+            UpdateStatus::Available {
+                version: "5.0.0".into()
+            }
         );
         assert!(!download_called.load(Ordering::SeqCst));
         engine.run_check(CheckTrigger::Manual, |_| {}).await;
