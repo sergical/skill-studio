@@ -69,3 +69,16 @@ test("the Telemetry switch keeps its new state after leaving Settings", async ({
   await openSidebarPage(page, "Settings");
   await expect(telemetry).toBeChecked();
 });
+
+test("pausing automatic app updates persists across Settings visits and keeps manual checks available", async ({
+  page,
+}) => {
+  const automatic = page.getByRole("switch", { name: "Check for app updates automatically" });
+  await expect(automatic).toBeChecked();
+  await automatic.click();
+  await expect(automatic).not.toBeChecked();
+  await openSidebarPage(page, "Activity");
+  await openSidebarPage(page, "Settings");
+  await expect(automatic).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Check for updates", exact: true })).toBeEnabled();
+});

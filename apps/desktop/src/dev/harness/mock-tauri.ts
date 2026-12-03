@@ -301,6 +301,7 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  let automaticUpdates = true;
   const addOperations = new Map<string, AddSkillOperationEvent>();
   const pausedForTrust = new Map<string, { request: AddRequestLike; batch: boolean }>();
   // Mirrors `trusted_dotagents_sources`: every repository a fixture skill came from was trusted
@@ -1083,6 +1084,11 @@ export function installMockTauri(
             .nullable()
             .parse(payload.appName ?? null);
           return undefined;
+        case "set_automatic_updates":
+          automaticUpdates = z.boolean().parse(payload.enabled);
+          return { enabled: automaticUpdates, environmentDisabled: false };
+        case "get_automatic_updates":
+          return { enabled: automaticUpdates, environmentDisabled: false };
         case "get_telemetry_enabled":
           return telemetryEnabled;
         case "set_telemetry_enabled":

@@ -379,6 +379,8 @@ pub fn run() {
             // In-app update (unit 6.2)
             skills::skill_update::check_for_update,
             skills::skill_update::get_update_status,
+            skills::skill_update::get_automatic_updates,
+            skills::skill_update::set_automatic_updates,
             skills::skill_update::install_update,
             skills::add_method_defaults::get_add_method_defaults,
             // Skills.sh integration

@@ -205,6 +205,9 @@ pub struct ForkRegistry {
     /// `telemetry_commands`.
     #[serde(default)]
     pub telemetry_enabled: bool,
+    /// Skip background app update checks and downloads. Older registries default to checking.
+    #[serde(default)]
+    pub automatic_app_updates_disabled: bool,
     /// The first-run screen's saved choice - see `harness_first_run`.
     /// Absent means the screen has never been completed, so the app shows
     /// it again on the next launch.
@@ -263,6 +266,7 @@ impl Default for ForkRegistry {
             projects: None,
             discovery: DiscoverySources::default(),
             telemetry_enabled: false,
+            automatic_app_updates_disabled: false,
             harnesses: None,
             unknown: serde_json::Map::new(),
         }

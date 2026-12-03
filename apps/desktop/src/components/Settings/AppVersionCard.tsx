@@ -13,6 +13,7 @@ import { useBackendEvent } from "../../hooks/useBackendEvent";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
+import { SwitchControl } from "../ui/SwitchControl";
 
 /** Settings' own label for each `UpdateStatus` - kept here rather than in `skill-types.ts` since
  * it's UI copy, not part of the wire shape. */
@@ -61,6 +62,27 @@ export function AppVersionCard() {
     onFailed: (message) =>
       addToast({ type: "error", title: "Couldn't read the app version", message }),
   });
+  const getAutomaticUpdates = useAppStore((s) => s.getAutomaticUpdates);
+  const setAutomaticUpdates = useAppStore((s) => s.setAutomaticUpdates);
+  const preference = useLoad("automatic-updates", getAutomaticUpdates, {
+    onFailed: (message) =>
+      addToast({ type: "error", title: "Couldn’t read automatic update settings", message }),
+  });
+  const [savingPreference, setSavingPreference] = useState(false);
+  const toggleAutomaticUpdates = async (enabled: boolean) => {
+    setSavingPreference(true);
+    try {
+      preference.setData(await setAutomaticUpdates(enabled));
+    } catch (error) {
+      addToast({
+        type: "error",
+        title: "Couldn’t save automatic update settings",
+        message: invokeErrorMessage(error),
+      });
+    } finally {
+      setSavingPreference(false);
+    }
+  };
   const info = version.data;
   const update = useLoad("update-status", getUpdateStatus);
   // The status read and the event stream both write this one value; whichever lands last shows.
@@ -148,6 +170,20 @@ export function AppVersionCard() {
             {updateStatusLabel(updateStatus)}
           </span>
         </p>
+        {preference.data && (
+          <div className="flex items-center justify-between gap-3 text-body">
+            <span>Check for app updates automatically</span>
+            <SwitchControl
+              ariaLabel="Check for app updates automatically"
+              checked={preference.data.enabled}
+              disabled={savingPreference || preference.data.environmentDisabled}
+              onCheckedChange={toggleAutomaticUpdates}
+            />
+          </div>
+        )}
+        {preference.data?.environmentDisabled && (
+          <p className="m-0 text-small text-text-tertiary">Disabled by SKILL_STUDIO_AUTO_UPDATE.</p>
+        )}
         {showNotes && info.notes && (
           <div className="whitespace-pre-wrap rounded-md bg-bg-secondary p-3 text-small text-text-secondary">
             {info.notes}

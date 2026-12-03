@@ -68,3 +68,7 @@ command read one running MCP server's catalog on request. Enter a direct HTTP UR
 literal loopback IP, such as `http://127.0.0.1:8000/mcp`. Discovery and
 pagination share a five-second deadline and a 1 MiB response budget.
 A catalog requiring more than ten pages fails as incomplete.
+
+## Automatic app updates
+
+Settings → Version → **Check for app updates automatically** controls whether the desktop app checks for and downloads new releases in the background. **Check for updates** still works when automatic checks are off. To turn off automatic checks for managed installs, start the app with `SKILL_STUDIO_AUTO_UPDATE=0`. Settings shows when the environment controls the switch.
