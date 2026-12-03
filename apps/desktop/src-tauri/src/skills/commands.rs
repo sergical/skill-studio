@@ -922,67 +922,24 @@ mod tests {
         );
     }
 
-    /// `update_on_a_migrated_v1_store_keeps_the_badge_off_or_names_the_resurrected_owner`
-    /// (B2, review round 2): round 1's `clear_owner_after_update` removed the
-    /// `owners` entry, which did nothing when a migrated v1 store's
-    /// background loop hadn't run against this owner yet - the only record
-    /// was `legacy_skills["alpha"]`, still holding the pre-update pair, and
-    /// `state_for_owner`'s sole-Global-owner fallback kept serving it. Seeds
-    /// exactly that: an empty `owners` map and a `legacy_skills` entry for
-    /// the sole Global owner. Without B2's fix (falling back to the legacy
-    /// record and writing it into `owners[owner_id]` with
-    /// `installed_commit = latest_commit`), the rebuilt overlay below
-    /// recomputes `has_update = true` from the untouched legacy pair and
-    /// this is the assertion that fails.
     #[test]
-    fn update_on_a_migrated_v1_store_keeps_the_badge_off_or_names_the_resurrected_owner() {
+    fn a_saved_update_for_linked_deployments_is_visible_once_and_clears_after_update() {
         let tmp = tempfile::tempdir().unwrap();
         let app_data = tmp.path().join("app-data");
-        std::fs::create_dir_all(&app_data).unwrap();
-
-        // A real `owner:v1/...` id, not the shorthand the sibling test
-        // above uses - `state_for_owner`'s legacy fallback only fires for
-        // an id `parse_owner_id` can actually parse.
-        let owner_id = "owner:v1/global/alpha";
-        let mut skill = installed_skill_fixture("alpha");
-        skill.deployments = vec![super::super::skill_dto::Deployment {
-            owner_id: Some(owner_id.to_string()),
-            agent: "shared".to_string(),
-            scope: "global".to_string(),
-            path: tmp.path().join("alpha").to_string_lossy().to_string(),
+        let (mut snapshot, target) = single_owner_target_fixture(tmp.path());
+        let owner_id = target.owner_id.as_deref().unwrap();
+        let deployments = &mut snapshot.skills[0].deployments;
+        let shared = &deployments[0];
+        deployments.push(super::super::skill_dto::Deployment {
+            path: tmp.path().join(".claude/skills/foo").display().to_string(),
+            agent: "Claude Code".to_string(),
+            is_symlink: true,
+            owner_id: shared.owner_id.clone(),
+            scope: shared.scope.clone(),
             ..Default::default()
-        }];
-        // Fixture's default is two owners - trim to the sole owner this
-        // test's single deployment actually has.
-        skill.update_owner_ids = vec![owner_id.to_string()];
-        skill
-            .update_owners
-            .retain(|update| update.owner_id == owner_id);
-        let snapshot = skill_refresh::SkillSnapshot {
-            revision: 0,
-            skills: vec![skill],
-            projects: Vec::new(),
-            invocations: Vec::new(),
-            agents_with_history: None,
-            heatmap: Default::default(),
-            scanned_at: chrono::Utc::now().to_rfc3339(),
-            update_check: Default::default(),
-            opencode_config_kind: None,
-            scan_partial: false,
-            scan_observations: Vec::new(),
-            unread_roots: Vec::new(),
-        };
-        let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
-        // The sole owner, the way `update_skill`/`update_all_skills` pass the
-        // fresh snapshot's own owner ids rather than re-reading `refresh_state`.
-        let current_owner_ids = vec![owner_id.to_string()];
-
-        // A genuine migrated v1 store on disk: no top-level `"owners"` key,
-        // only the legacy name-keyed pair - the same shape
-        // `read_update_check_store_at` detects and migrates into
-        // `legacy_skills`. Building this via `UpdateCheckStore` and
-        // `serde_json::to_string` would not do, since `legacy_skills` is
-        // `#[serde(skip)]` and would round-trip empty.
+        });
+        let current_owner_ids = skill_refresh::snapshot_owner_ids(&snapshot.skills);
+        // Older checks recorded the skill name before they recorded installation owners.
         let update_check_path = skill_update_check::update_check_path(&app_data);
         std::fs::create_dir_all(update_check_path.parent().unwrap()).unwrap();
         std::fs::write(
@@ -991,9 +948,9 @@ mod tests {
                 "checked_at": "2026-01-01T00:00:00Z",
                 "gh_status": {"kind": "ok"},
                 "skills": {
-                    "alpha": {
+                    "foo": {
                         "repo": "obra/write-tests",
-                        "path": "skills/alpha",
+                        "path": "skills/foo",
                         "installed_commit": "old-a",
                         "latest_commit": "new-a",
                         "latest_commit_at": null,
@@ -1006,36 +963,33 @@ mod tests {
         )
         .unwrap();
 
-        let built = clear_outdated_state(
+        let apply_saved_check = |skills: &mut [super::super::skill_dto::InstalledSkill]| {
+            skill_refresh::apply_skill_snapshot_overlays(
+                tmp.path(),
+                skills,
+                &Default::default(),
+                &skill_update_check::read_update_check_store(&app_data),
+                &Default::default(),
+                &current_owner_ids,
+            )
+            .unwrap();
+        };
+        apply_saved_check(&mut snapshot.skills);
+        assert_eq!(snapshot.skills[0].update_owner_ids, [owner_id]);
+
+        let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
+        let mut built = clear_outdated_state(
             &app_data,
             &refresh_state,
-            "alpha",
+            "foo",
             Some(owner_id),
             &current_owner_ids,
         )
         .unwrap()
-        .expect("a snapshot existed to patch");
-        assert!(!built.skills[0].has_update);
-
-        // Rebuild overlays straight from the store, the way the next full
-        // `get_installed_skills` would - the sole-Global-owner fallback
-        // `state_for_owner` runs needs the owner id present in
-        // `current_owner_ids` to count it as the only matching owner.
-        let refreshed_store = skill_update_check::read_update_check_store(&app_data);
-        let mut skills = built.skills.clone();
-        skill_refresh::apply_skill_snapshot_overlays(
-            tmp.path(),
-            &mut skills,
-            &super::super::skill_fork_registry::ForkRegistry::default(),
-            &refreshed_store,
-            &super::super::skill_plugin_update::PluginVersionCache::default(),
-            &[owner_id.to_string()],
-        )
         .unwrap();
-        assert!(
-            !skills[0].has_update,
-            "the pre-update legacy pair must not resurrect the badge on the next full rebuild"
-        );
+        assert!(!built.skills[0].has_update);
+        apply_saved_check(&mut built.skills);
+        assert!(!built.skills[0].has_update);
     }
 
     /// `update_for_a_project_owner_does_not_write_a_global_legacy_record_or_names_the_borrowed_state`

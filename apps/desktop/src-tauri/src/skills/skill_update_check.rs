@@ -251,12 +251,17 @@ fn legacy_fallback_name(owner_id: &str, current_owner_ids: &[String]) -> Option<
     if parsed.scope != InstallScope::Global {
         return None;
     }
-    let matching = current_owner_ids
-        .iter()
-        .filter_map(|id| super::skill_ownership::parse_owner_id(id))
-        .filter(|candidate| candidate.name == parsed.name)
-        .count();
-    (matching == 1).then_some(parsed.name)
+    let mut found = false;
+    for id in current_owner_ids {
+        if id == owner_id {
+            found = true;
+        } else if super::skill_ownership::parse_owner_id(id)
+            .is_some_and(|other| other.name == parsed.name)
+        {
+            return None;
+        }
+    }
+    found.then_some(parsed.name)
 }
 
 /// Resolve update state for one exact lifecycle owner. A legacy name-keyed
