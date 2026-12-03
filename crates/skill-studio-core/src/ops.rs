@@ -157,6 +157,8 @@ pub enum Operation {
     SkillSessions,
     /// Check or set skill invocation across harnesses.
     Invocation,
+    /// Save a scrubbed local report for a previous operation.
+    ReportProblem,
     /// Set or clear a review date.
     Review,
     /// List skills past their review date.
@@ -9112,6 +9114,7 @@ mod tests {
                     Operation::SkillSessions => "skill_sessions",
                     Operation::Invocation => "invocation",
                     Operation::Review => "review",
+                    Operation::ReportProblem => "report_problem",
                     Operation::ReviewDue => "review_due",
                     Operation::PackList => "pack_list",
                     Operation::PackRestore => "pack_restore",

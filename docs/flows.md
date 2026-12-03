@@ -341,3 +341,9 @@ rule: an agent that reads a copy has readable history and the skill has no
 use in the window; otherwise `no_history`. Counts are Home's: own skills,
 parked skills apart, each skill once. The schema 1 tools keep their answers
 until later slices retire them.
+
+## Reporting a failed operation
+
+| User flow                                          | CLI              | MCP tool         | Proof                                                           |
+| -------------------------------------------------- | ---------------- | ---------------- | --------------------------------------------------------------- |
+| Save a scrubbed local report for a previous result | `report-problem` | `report_problem` | [CLI and MCP report contents](../apps/cli/tests/flow_parity.rs) |

@@ -6652,6 +6652,52 @@
     "title": "ParkRequest",
     "type": "object"
   },
+  "crates/skill-studio-core/schema/problem_report.schema.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Where to find the saved report.",
+    "properties": {
+      "path": {
+        "description": "Local report file. The user chooses whether to share it.",
+        "type": "string",
+        "x-untrusted": true
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "title": "ProblemReport",
+    "type": "object"
+  },
+  "crates/skill-studio-core/schema/problem_report_request.schema.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "The failed call's identifiers. Messages, path names and tool output are not copied.",
+    "properties": {
+      "correlation_id": {
+        "description": "Correlation id from the failed operation's result.",
+        "type": "string"
+      },
+      "error_code": {
+        "description": "Copy the error code string from the result, if present.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "operation": {
+        "description": "Copy the operation string from the result, if present.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "correlation_id"
+    ],
+    "title": "ProblemReportRequest",
+    "type": "object"
+  },
   "crates/skill-studio-core/schema/pull_upstream_outcome.schema.json": {
     "$defs": {
       "EventId": {

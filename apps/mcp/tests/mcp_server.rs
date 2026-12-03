@@ -1201,6 +1201,7 @@ const WRITE_TOOLS: &[&str] = &[
     "unpark",
     "review_set",
     "review_clear",
+    "report_problem",
     "pack_add",
     "pack_update",
     "pack_remove",

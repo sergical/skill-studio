@@ -1279,3 +1279,42 @@ fn cli_quarantine_sweep_removes_the_expired_copy_and_keeps_the_installed_skill()
     assert!(!expired.exists());
     assert!(installed.join("SKILL.md").is_file());
 }
+
+#[test]
+fn cli_and_mcp_write_the_same_scrubbed_problem_report() {
+    let home = tempfile::tempdir().unwrap();
+    let failed = headless::cli(
+        home.path(),
+        &["review", "set", "private-skill-name", "2026-09-11"],
+    );
+    let id = failed["correlation_id"].as_str().unwrap();
+    let error = failed["errors"][0]["code"].as_str().unwrap();
+    let cli = headless::cli(
+        home.path(),
+        &[
+            "report-problem",
+            id,
+            "--operation",
+            "review",
+            "--error-code",
+            error,
+        ],
+    );
+    let path = std::path::Path::new(cli["data"]["path"].as_str().unwrap());
+    let bytes = std::fs::read(path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({"correlation_id":id,"operation":"review","error_code":error,"version":env!("CARGO_PKG_VERSION")})
+    );
+
+    let result = headless::mcp(
+        home.path(),
+        "report_problem",
+        &serde_json::json!({"correlation_id":id,"operation":"review","error_code":error}),
+    );
+    let mcp = &result["result"]["structuredContent"]["data"];
+    let saved_path = std::path::Path::new(mcp["path"].as_str().unwrap());
+    assert_ne!(saved_path, path);
+    assert_eq!(std::fs::read(saved_path).unwrap(), bytes);
+}

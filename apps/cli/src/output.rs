@@ -1026,6 +1026,12 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("doctor_request", || {
             schemars::schema_for!(skill_studio_core::dto::DoctorRequest)
         }),
+        ("problem_report_request", || {
+            schemars::schema_for!(skill_studio_core::problem_report::ProblemReportRequest)
+        }),
+        ("problem_report", || {
+            schemars::schema_for!(skill_studio_core::problem_report::ProblemReport)
+        }),
         ("review_request", || {
             schemars::schema_for!(skill_studio_core::review::ReviewRequest)
         }),

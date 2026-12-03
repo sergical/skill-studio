@@ -685,6 +685,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Save a local problem report using the fields from a previous result.
+    ReportProblem {
+        /// Correlation id of the result to report.
+        correlation_id: String,
+        /// Operation in that result, if available (for example, update).
+        #[arg(long, value_parser = parse_wire_name::<Operation>)]
+        operation: Option<Operation>,
+        /// Stable error code in that result (for example, execution_failed).
+        #[arg(long, value_parser = parse_wire_name::<skill_studio_core::ErrorCode>)]
+        error_code: Option<skill_studio_core::ErrorCode>,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[arg(long)]
+        json: bool,
+    },
     /// Write one JSON Schema file per request/result DTO.
     #[command(hide = true)]
     Schema {
@@ -1390,6 +1405,39 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Schema { out } => output::write_schemas(out),
+        Command::ReportProblem {
+            correlation_id,
+            operation,
+            error_code,
+            scope,
+            json,
+        } => {
+            use skill_studio_core::problem_report::{
+                report_problem, ProblemReport, ProblemReportRequest,
+            };
+            let rt = match build_runtime_write::<ProblemReport>(
+                &scope,
+                Operation::ReportProblem,
+                json,
+            ) {
+                Ok(rt) => rt,
+                Err(code) => return code,
+            };
+            let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+            let req = ProblemReportRequest {
+                correlation_id,
+                operation,
+                error_code,
+            };
+            let result = report_problem(&rt, &ctx, &req);
+            let envelope =
+                ResultEnvelope::from_result(Operation::ReportProblem, &rt.scope, &ctx, result);
+            finish(&envelope, json, time, |answer| {
+                if let Some(report) = &answer.data {
+                    println!("{}", report.path.display());
+                }
+            })
+        }
         Command::Health { timing_log, json } => run_health(timing_log, json),
         Command::Watch {
             scope,
@@ -1398,6 +1446,10 @@ fn dispatch(cli: Cli) -> ExitCode {
             json,
         } => run_watch(&scope, since, max_seconds, json, time),
     }
+}
+
+fn parse_wire_name<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
+    serde_json::from_value(serde_json::Value::String(raw.to_owned())).map_err(|e| e.to_string())
 }
 
 /// Prints an op's timing to stderr when `--time` was passed: the op line,

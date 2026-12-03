@@ -1843,6 +1843,37 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "correlation_id": {
+          "description": "Correlation id from the failed operation's result.",
+          "type": "string"
+        },
+        "error_code": {
+          "description": "Copy the error code string from the result, if present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "description": "Copy the operation string from the result, if present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "correlation_id"
+      ],
+      "type": "object"
+    },
+    "name": "report_problem"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "event_id": {
           "description": "Event to revert.",

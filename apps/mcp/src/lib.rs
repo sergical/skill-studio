@@ -571,6 +571,21 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        description = "Save a local report for a failed call. Copy its correlation ID from the result or _meta, and its operation and error code if present. Undo by deleting the returned file.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn report_problem(
+        &self,
+        Parameters(request): Parameters<skill_studio_core::problem_report::ProblemReportRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        run_op(Operation::ReportProblem, true, &context, |rt, ctx| {
+            skill_studio_core::problem_report::report_problem(rt, ctx, &request)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Set a skill review date in YYYY-MM-DD form. Undo with review_clear.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]

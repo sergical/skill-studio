@@ -16,6 +16,7 @@ scan        List every skill installed for your agents
 diagnose    Find broken skills and say what is wrong with each
 conflicts   Find skills that have different copies in different places
 review      Set, clear, or list skill review dates
+report-problem  Save a local diagnostic report for a correlation ID
 library     Show library skills, their sources, uses, invocation modes and agent copies
 pack        List, add, update, remove or switch the source of packs: one source that ships skills
 recovery    List or drop interrupted writes that recovery cannot undo
