@@ -29,6 +29,7 @@
 // out.
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod answers;
 pub mod backup_retention;
 pub mod discovery_sources;
@@ -112,7 +113,7 @@ pub mod bench_estate;
 /// meaning changes. Adding an optional field does not change it.
 pub const SCHEMA_VERSION: u32 = 1;
 
-pub use error::{CoreError, ErrorCode, ErrorEntry};
+pub use error::{CoreError, ErrorCode, ErrorEntry, FixCall};
 pub use ops::{OpStatus, Outcome, ResultEnvelope};
 pub use ops_update::{SplitCopiesOutcome, SplitCopiesUpdate};
 pub use ports::{OpContext, Ports, Runtime};

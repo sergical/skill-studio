@@ -4337,7 +4337,7 @@ fn has_invalid_yaml_violation(deployment: &DeploymentDto) -> bool {
 /// `ApplyFix`; anything else gets none. The desktop has no core-side
 /// equivalent field this omits - every condition in `apply_modes` maps to a
 /// [`DeploymentDto`] field.
-fn desktop_repair_apply_modes(deployment: &DeploymentDto) -> Vec<RepairApplyMode> {
+pub(crate) fn desktop_repair_apply_modes(deployment: &DeploymentDto) -> Vec<RepairApplyMode> {
     if deployment.plugin.is_some()
         || deployment.link_target.is_some()
         || deployment.shared_via_whole_dir_link
@@ -6442,55 +6442,7 @@ pub fn resolve_batch_names(
                         "No skill with this name was found.",
                     )
                 })?;
-            let copies: Vec<_> = skill
-                .deployments
-                .iter()
-                .filter(|d| {
-                    if unpark {
-                        d.root.kind == RootKind::Parked
-                    } else {
-                        refuse_unparkable(d).is_ok()
-                    }
-                })
-                .collect();
-            let deployment = match copies.as_slice() {
-                [] => return Err(CoreError::new(
-                    ErrorCode::Unsupported,
-                    "No copy can be changed. Park needs a real folder; unpark needs a parked copy.",
-                )),
-                [only] => *only,
-                several => {
-                    let mut message =
-                        String::from("More than one copy can be changed. Pass one of these ids:");
-                    for copy in several {
-                        message.push_str("\n  ");
-                        message.push_str(&copy.path.display().to_string());
-                        message.push_str("  id ");
-                        message.push_str(copy.id.as_str());
-                    }
-                    return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
-                }
-            };
-            if unpark {
-                let store = rt
-                    .ports
-                    .history
-                    .open(&rt.scope, HistoryAccess::ReadIfExists)?;
-                let row = match store {
-                    Some(store) => find_active_park_row(
-                        store.as_ref(),
-                        name,
-                        &deployment.path,
-                        rt.ports.fs.as_ref(),
-                    )?,
-                    None => None,
-                };
-                unpark_destination(rt, deployment, name, row.as_ref())?;
-            } else {
-                park_destination(rt, deployment, name)?;
-                crate::ops_park_dotagents::plan_park(rt, deployment, name)?;
-            }
-            Ok(deployment.id.clone())
+            resolve_scanned_batch_target(rt, skill, unpark)
         })();
         match resolved {
             Ok(id) => ids.push(id),
@@ -6509,6 +6461,63 @@ pub fn resolve_batch_names(
                 .join("\n"),
         )),
     }
+}
+
+/// Checks a name against the scanned copies and the current destination before any move.
+pub(crate) fn resolve_scanned_batch_target(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    unpark: bool,
+) -> Result<DeploymentId, CoreError> {
+    let name = &skill.name;
+    let copies: Vec<_> = skill
+        .deployments
+        .iter()
+        .filter(|d| {
+            if unpark {
+                d.root.kind == RootKind::Parked
+            } else {
+                refuse_unparkable(d).is_ok()
+            }
+        })
+        .collect();
+    let deployment = match copies.as_slice() {
+        [] => {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                "No copy can be changed. Park needs a real folder; unpark needs a parked copy.",
+            ))
+        }
+        [only] => *only,
+        several => {
+            let mut message =
+                String::from("More than one copy can be changed. Pass one of these ids:");
+            for copy in several {
+                message.push_str("\n  ");
+                message.push_str(&copy.path.display().to_string());
+                message.push_str("  id ");
+                message.push_str(copy.id.as_str());
+            }
+            return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
+        }
+    };
+    if unpark {
+        let store = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadIfExists)?;
+        let row = match store {
+            Some(store) => {
+                find_active_park_row(store.as_ref(), name, &deployment.path, rt.ports.fs.as_ref())?
+            }
+            None => None,
+        };
+        unpark_destination(rt, deployment, name, row.as_ref())?;
+    } else {
+        park_destination(rt, deployment, name)?;
+        crate::ops_park_dotagents::plan_park(rt, deployment, name)?;
+    }
+    Ok(deployment.id.clone())
 }
 
 fn park_body(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {

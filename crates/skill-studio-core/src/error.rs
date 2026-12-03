@@ -132,6 +132,42 @@ pub struct CoreError {
     pub busy: Option<LeaseBusy>,
     /// Third-party text behind the error, such as child process stderr.
     pub detail: Option<String>,
+    /// A call that would work instead, when Skill Studio knows one. Only
+    /// schema 2 answers carry it; the schema 1 envelope leaves it out.
+    /// Boxed, so every `Result<_, CoreError>` stays small.
+    pub fix: Option<Box<FixCall>>,
+}
+
+/// A suggested tool call that fixes the call an error came from: the
+/// `fix` of a schema 2 error answer (docs/spec-agent-surface.md, rule 7).
+/// Offered only for problems Skill Studio can repair, such as a misspelled
+/// skill name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FixCall {
+    /// Tool to call, by its schema 2 name (`skills`, `skill`, `park`).
+    pub tool: String,
+    /// Arguments for that tool. They can quote names from disk.
+    #[schemars(extend("x-untrusted" = true))]
+    pub args: serde_json::Map<String, serde_json::Value>,
+    /// Full deployment ids that matched an unresolved copy ref.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub matches: Option<Vec<crate::identity::DeploymentId>>,
+}
+
+impl FixCall {
+    /// A call to `tool` with `args`, which must be a JSON object; anything
+    /// else gives a call with no arguments.
+    pub fn new(tool: impl Into<String>, args: serde_json::Value) -> Self {
+        FixCall {
+            tool: tool.into(),
+            matches: None,
+            args: match args {
+                serde_json::Value::Object(args) => args,
+                _ => serde_json::Map::new(),
+            },
+        }
+    }
 }
 
 impl CoreError {
@@ -146,6 +182,7 @@ impl CoreError {
             source: None,
             busy: self.busy,
             detail: self.detail.clone(),
+            fix: self.fix.clone(),
         }
     }
 
@@ -158,7 +195,15 @@ impl CoreError {
             source: None,
             busy: None,
             detail: None,
+            fix: None,
         }
+    }
+
+    /// Attaches the call that would work instead.
+    #[must_use]
+    pub fn with_fix(mut self, fix: FixCall) -> Self {
+        self.fix = Some(Box::new(fix));
+        self
     }
 
     /// Attaches the path the error refers to.
@@ -197,6 +242,7 @@ impl CoreError {
             source: Some(source),
             busy: None,
             detail: None,
+            fix: None,
         }
     }
 

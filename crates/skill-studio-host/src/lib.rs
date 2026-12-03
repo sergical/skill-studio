@@ -36,6 +36,7 @@ pub(crate) fn fork_test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+pub mod agent_reads;
 mod builder;
 mod clock;
 mod data_folder_version;

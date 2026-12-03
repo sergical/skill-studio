@@ -13,12 +13,12 @@ published by default and its input schema:
 add  apply_frontmatter_repair  diagnose  diagnose_conflict
 doctor  extras  fix  invocation
 invocation_mismatches  library  list_events  listing
-outdated  pack_add  pack_export  pack_list
+outdated  overview  pack_add  pack_export  pack_list
 pack_remove  pack_show  pack_switch_source  pack_update
 park  preview_frontmatter_repair  recovery_drop  recovery_list
 remove  restore_event  review_clear  review_due
-review_set  scan  skill_sessions  skill_usage
-split  turn_off_check  turn_off_for_agent  unpark
+review_set  scan  skill  skill_sessions  skill_usage
+skills  split  turn_off_check  turn_off_for_agent  unpark
 update  update_all
 ```
 
@@ -59,9 +59,42 @@ or branch on the client name. The Cost check measures both: `model_bytes`
 [docs/perf/README.md](../../docs/perf/README.md#cleanup-flows).
 
 The server gives write calls, `list_events` and `outdated` access to
-SQLite history. Core operations use the same lease rules as the CLI and
+SQLite history. The schema 2 `skill` read also opens existing history for its three latest changes. Core operations use the same lease rules as the CLI and
 desktop app. A call that cannot acquire its lease in time returns
 `scope_busy`.
+
+## Schema 2 reads: `overview`, `skills`, `skill`
+
+These three tools answer in schema 2, the lean answer the
+[agent surface spec](../../docs/spec-agent-surface.md) describes. The other
+tools keep the schema 1 envelope until later slices replace them.
+
+- `overview` (loaded up front through `_meta["anthropic/alwaysLoad"]`):
+  counts over 30 days, Broken, Warnings and Updates, and up to 10
+  candidates per job (unused, duplicate, broken) with uses, `where`,
+  dependents and blockers. The suggested `park` call includes only shown
+  skills with a single eligible target, complete scan, link and usage evidence,
+  and no strong dependents or Git changes to consider. Duplicate rows identify
+  extra copies visible to the same agent. Broken rows identify the problem
+  for inspection with `skill`. Updates count skills with
+  agent copies that missed the library's last update. The `outdated` tool
+  checks tracked sources.
+- `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
+  `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
+- `skill`: one skill by name or by a copy's `ref`.
+
+Each answer is `structuredContent` with `untrusted` first (only the paths
+that hold a value in this answer), then the result's fields; `page` only
+when a list was cut. `partial` marks incomplete reads, and `notes` explain missing or shortened content. An error is `{"error": {"code", "message",
+"fix"}}` with `isError: true`, where `fix` is a call that would work. The
+text block is the same compact JSON. `_meta` holds `skill-studio/schema`
+(2), `skill-studio/correlation_id` and `skill-studio/scope` (id, kind and
+home, never the project list). Answers stay under 4 KB of compact JSON;
+`detail: "full"` allows 32 KB and adds every field. A copy's `ref` is the
+first 8 hex characters of the SHA-256 of its full id; `where` reads
+`global`, `global/codex`, `project:app` or `project:app/codex`. Each of the
+three tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` and
+an `outputSchema`.
 
 ## Bounded answers
 
