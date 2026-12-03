@@ -672,8 +672,7 @@ pub fn print_update_outcome_table(envelope: &ResultEnvelope<UpdateOutcome>) {
     );
 }
 
-/// Prints `update`'s batch table: one line per skill, `outcome` when it
-/// succeeded, the matching `errors` entry when it did not.
+/// Prints updated copies. The common error printer reports per-copy failures.
 pub fn print_update_all_outcome_table(envelope: &ResultEnvelope<UpdateAllOutcome>) {
     let Some(outcome) = &envelope.data else {
         return;
@@ -684,9 +683,7 @@ pub fn print_update_all_outcome_table(envelope: &ResultEnvelope<UpdateAllOutcome
                 "updated {} (event {}): {} -> {}",
                 item.skill.0, o.event_id.0, o.tree_hash_before, o.tree_hash_after
             );
-        } else if let Some(error) = &item.error {
-            println!("failed to update {}: {error}", item.skill.0);
-        } else {
+        } else if item.error.is_none() {
             let message = outcome
                 .errors
                 .get(&item.skill.0)

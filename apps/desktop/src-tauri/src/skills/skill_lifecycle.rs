@@ -250,26 +250,31 @@ pub fn dotagents_update_entry<'a>(
     ledgers: &'a [OwnershipLedgers],
     deployment: &Deployment,
     skill_name: &str,
-) -> Result<&'a DotagentsSkill, String> {
-    let ledger = ledger_matching_deployment(ledgers, deployment)
-        .ok_or("Update is not available: the matching ownership ledger is missing")?;
+) -> Result<&'a DotagentsSkill, ErrorEntry> {
+    let ledger = ledger_matching_deployment(ledgers, deployment).ok_or_else(|| {
+        ErrorEntry::new(
+            ErrorCode::NotFound,
+            "Update is not available: the matching ownership ledger is missing",
+        )
+    })?;
     let entry = ledger
         .dotagents
         .iter()
         .find(|entry| entry.name == skill_name)
         .ok_or_else(|| {
-            format!("Update is not available: {skill_name} is not in the matching agents.lock")
+            ErrorEntry::new(
+                ErrorCode::NotFound,
+                format!("Update is not available: {skill_name} is not in the matching agents.lock"),
+            )
         })?;
     if !entry.has_manifest_row {
-        return Err(format!(
-            "Update is not available: {skill_name} is a wildcard dotagents entry"
+        return Err(ErrorEntry::new(
+            ErrorCode::Unsupported,
+            format!("Update is not available: {skill_name} is a wildcard dotagents entry"),
         ));
     }
     if entry.is_local_path() {
-        return Err(
-            "Update is not available: dotagents tracks this as a local folder; there is nothing upstream to update from"
-                .to_string(),
-        );
+        return Err(ErrorEntry::new(ErrorCode::Unsupported, "Update is not available: dotagents tracks this as a local folder; there is nothing upstream to update from"));
     }
     Ok(entry)
 }
@@ -302,7 +307,9 @@ pub fn update_refusal(
         return Some(reason);
     }
     if deployment.owner_kind == LifecycleOwnerKind::Dotagents {
-        return dotagents_update_entry(ledgers, deployment, skill_name).err();
+        return dotagents_update_entry(ledgers, deployment, skill_name)
+            .err()
+            .map(|error| error.message);
     }
     None
 }
