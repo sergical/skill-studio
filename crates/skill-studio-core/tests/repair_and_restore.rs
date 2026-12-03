@@ -1099,6 +1099,22 @@ fn undo_of_an_old_harness_disable_event_refuses_and_leaves_the_config_byte_ident
     std::fs::write(&config, b"model = \"o3\"\n# edited later by the user\n").unwrap();
     let before = std::fs::read(&config).unwrap();
 
+    // The original event is on the next page, outside this Activity response.
+    let rows = ops::list_events(
+        &rt,
+        &ctx(),
+        &ListEventsRequest {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rows[0].id, restore_id);
+    assert_eq!(
+        rows[0].restore,
+        skill_studio_core::dto::RestoreCapability::NoInverse
+    );
+
     let err = ops::restore_event(
         &rt,
         &ctx(),

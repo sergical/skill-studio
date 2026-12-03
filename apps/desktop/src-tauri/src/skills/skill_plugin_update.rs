@@ -14,7 +14,7 @@
 // ============================================================================
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -29,61 +29,11 @@ pub fn plugin_owner_id(plugin_id: &str) -> String {
     format!("plugin:{plugin_id}")
 }
 
-/// One entry of `installed_plugins.json`'s per-id install list.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct PluginInstall {
-    pub scope: Option<String>,
-    pub project_path: Option<String>,
-    pub version: Option<String>,
-    pub git_commit_sha: Option<String>,
-}
-
-/// A marketplace entry's `source` that lives in a git repo.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct RemoteSource {
-    pub url: String,
-    /// Folder of the plugin inside the repo (`git-subdir`).
-    pub path: Option<String>,
-    pub sha: Option<String>,
-    /// Branch or tag the marketplace follows when it pins no `sha`.
-    pub git_ref: Option<String>,
-}
-
-/// Where a marketplace entry's plugin files live.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub enum PluginSource {
-    /// A folder inside the marketplace checkout (`"./plugins/codex"`).
-    Relative(String),
-    Remote(RemoteSource),
-    #[default]
-    Unsupported,
-}
-
-/// What a marketplace entry says about the latest release of a plugin.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct MarketplaceRelease {
-    pub version: Option<String>,
-    pub source: PluginSource,
-}
-
-/// The `version` of the source's `.claude-plugin/plugin.json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ManifestVersion {
-    Version(String),
-    /// The manifest is absent or has no `version`.
-    NoVersion,
-    /// Not readable (yet): no claim can be made.
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginUpdateVerdict {
-    Available,
-    Current,
-    /// No version to compare and no sha pair: say nothing.
-    NoClaim,
-}
+pub use skill_studio_core::plugin_release::{
+    manifest_version_from_json, marketplace_release, parse_installs, plugin_update_verdict,
+    LocalPluginManifestLookup, ManifestVersion, MarketplaceRelease, PluginInstall, PluginSource,
+    PluginUpdateVerdict, RemoteSource,
+};
 
 /// One install of a plugin that has an update, for the snapshot overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,161 +44,6 @@ pub struct PluginInstallUpdate {
 
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
-}
-
-/// Pure decision for one install. Version precedence follows Claude Code:
-/// manifest `version`, then marketplace `version`, then the sha.
-pub fn plugin_update_verdict(
-    install: &PluginInstall,
-    manifest: &ManifestVersion,
-    release: &MarketplaceRelease,
-) -> PluginUpdateVerdict {
-    let latest = match manifest {
-        ManifestVersion::Unknown => return PluginUpdateVerdict::NoClaim,
-        ManifestVersion::Version(version) => Some(version.as_str()),
-        ManifestVersion::NoVersion => non_empty(release.version.as_deref()),
-    };
-    if let Some(latest) = latest {
-        // Claude Code records "unknown" for a release with no version, so a
-        // versioned release after it is an update the CLI applies.
-        let Some(installed) = non_empty(install.version.as_deref()).filter(|v| *v != "unknown")
-        else {
-            return PluginUpdateVerdict::Available;
-        };
-        return if latest == installed {
-            PluginUpdateVerdict::Current
-        } else {
-            PluginUpdateVerdict::Available
-        };
-    }
-    if let (PluginSource::Remote(remote), Some(installed)) = (
-        &release.source,
-        non_empty(install.git_commit_sha.as_deref()),
-    ) {
-        if let Some(latest) = non_empty(remote.sha.as_deref()) {
-            // Claude Code records full shas, marketplaces sometimes abbreviate.
-            let same = latest.starts_with(installed) || installed.starts_with(latest);
-            return if same {
-                PluginUpdateVerdict::Current
-            } else {
-                PluginUpdateVerdict::Available
-            };
-        }
-    }
-    PluginUpdateVerdict::NoClaim
-}
-
-fn parse_source(source: &Value) -> PluginSource {
-    if let Some(relative) = source.as_str() {
-        return PluginSource::Relative(relative.to_string());
-    }
-    let field = |name: &str| source.get(name).and_then(Value::as_str).map(str::to_string);
-    let url = match source.get("source").and_then(Value::as_str) {
-        Some("url" | "git-subdir") => field("url"),
-        Some("github") => field("repo").map(|repo| format!("https://github.com/{repo}")),
-        _ => None,
-    };
-    match url {
-        Some(url) => PluginSource::Remote(RemoteSource {
-            url,
-            path: field("path"),
-            sha: field("sha"),
-            git_ref: field("ref"),
-        }),
-        None => PluginSource::Unsupported,
-    }
-}
-
-/// Parses the `plugins[]` entry named `plugin` out of a `marketplace.json`
-/// body. `None` when the body is not JSON or has no such entry.
-pub fn marketplace_release(marketplace_json: &str, plugin: &str) -> Option<MarketplaceRelease> {
-    let root: Value = serde_json::from_str(marketplace_json).ok()?;
-    let entry = root
-        .get("plugins")?
-        .as_array()?
-        .iter()
-        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(plugin))?;
-    let plugin_root = root
-        .get("metadata")
-        .and_then(|metadata| metadata.get("pluginRoot"))
-        .and_then(Value::as_str)
-        .filter(|root| !root.is_empty());
-    let mut source = entry.get("source").map(parse_source).unwrap_or_default();
-    // Claude Code prepends `metadata.pluginRoot` to a bare-name relative source.
-    if let (PluginSource::Relative(relative), Some(plugin_root)) = (&mut source, plugin_root) {
-        if !relative.starts_with("./") {
-            *relative = format!("{}/{relative}", plugin_root.trim_end_matches('/'));
-        }
-    }
-    Some(MarketplaceRelease {
-        version: entry
-            .get("version")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        source,
-    })
-}
-
-/// Parses `installed_plugins.json` into installs per plugin id, dropping an
-/// id whose install list does not parse.
-pub fn parse_installs(installed_json: &str) -> BTreeMap<String, Vec<PluginInstall>> {
-    let Ok(root) = serde_json::from_str::<Value>(installed_json) else {
-        return BTreeMap::new();
-    };
-    let Some(plugins) = root.get("plugins").and_then(Value::as_object) else {
-        return BTreeMap::new();
-    };
-    plugins
-        .iter()
-        .filter_map(|(id, installs)| {
-            let installs = serde_json::from_value::<Vec<PluginInstall>>(installs.clone()).ok()?;
-            Some((id.clone(), installs))
-        })
-        .collect()
-}
-
-fn manifest_version_from_json(body: &str) -> ManifestVersion {
-    let Ok(manifest) = serde_json::from_str::<Value>(body) else {
-        return ManifestVersion::Unknown;
-    };
-    match manifest.get("version").and_then(Value::as_str) {
-        Some(version) if !version.is_empty() => ManifestVersion::Version(version.to_string()),
-        _ => ManifestVersion::NoVersion,
-    }
-}
-
-/// Reads `<marketplace_dir>/<relative>/.claude-plugin/plugin.json`. A path
-/// that leaves the marketplace folder, lexically or through a symlink, is
-/// `Unknown`, as is a manifest that is not JSON.
-pub fn local_manifest_version(marketplace_dir: &Path, relative: &str) -> ManifestVersion {
-    let relative = Path::new(relative);
-    if !relative
-        .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-    {
-        return ManifestVersion::Unknown;
-    }
-    let manifest = marketplace_dir
-        .join(relative)
-        .join(".claude-plugin")
-        .join("plugin.json");
-    let Ok(root) = marketplace_dir.canonicalize() else {
-        return ManifestVersion::Unknown;
-    };
-    let resolved = match manifest.canonicalize() {
-        Ok(resolved) => resolved,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return ManifestVersion::NoVersion
-        }
-        Err(_) => return ManifestVersion::Unknown,
-    };
-    if !resolved.starts_with(&root) {
-        return ManifestVersion::Unknown;
-    }
-    match std::fs::read_to_string(resolved) {
-        Ok(body) => manifest_version_from_json(&body),
-        Err(_) => ManifestVersion::Unknown,
-    }
 }
 
 // ----------------------------------------------------------------------------
@@ -688,22 +483,37 @@ fn refresh_catalogs(
     }
 }
 
-/// The marketplace body to read: the fetched catalog when there is one, else
-/// the local checkout.
-fn marketplace_body(
-    plugins_dir: &Path,
+fn local_catalogs<'a>(
+    fs: &'a skill_studio_host::RealFs,
+    home: &Path,
+    plugins: &Path,
+    projects: &[PathBuf],
+) -> LocalPluginManifestLookup<'a> {
+    let roots = [home, plugins]
+        .into_iter()
+        .chain(projects.iter().map(PathBuf::as_path))
+        .filter_map(|path| path.canonicalize().ok())
+        .collect::<Vec<_>>();
+    LocalPluginManifestLookup::new(fs, plugins.to_path_buf(), move |path| {
+        roots.iter().any(|root| path.starts_with(root))
+    })
+}
+
+fn release_for(
+    local: &LocalPluginManifestLookup<'_>,
     marketplace: &str,
+    plugin: &str,
     catalogs: &BTreeMap<String, CachedCatalog>,
-) -> Option<String> {
+) -> Option<MarketplaceRelease> {
     match catalogs.get(marketplace) {
-        Some(catalog) => Some(catalog.body.clone()),
-        None => read_marketplace(plugins_dir, marketplace),
+        Some(catalog) => marketplace_release(&catalog.body, plugin),
+        None => local.release(marketplace, plugin),
     }
 }
 
 /// The remote sources of every installed plugin that can be looked up.
 fn wanted_remote_sources(
-    plugins_dir: &Path,
+    local: &LocalPluginManifestLookup<'_>,
     installed_ids: &[String],
     catalogs: &BTreeMap<String, CachedCatalog>,
 ) -> Vec<RemoteSource> {
@@ -712,10 +522,7 @@ fn wanted_remote_sources(
         let Some((plugin, marketplace)) = id.split_once('@') else {
             continue;
         };
-        let Some(body) = marketplace_body(plugins_dir, marketplace, catalogs) else {
-            continue;
-        };
-        let Some(release) = marketplace_release(&body, plugin) else {
+        let Some(release) = release_for(local, marketplace, plugin, catalogs) else {
             continue;
         };
         let remote = match (release.source, catalogs.get(marketplace)) {
@@ -747,11 +554,12 @@ fn wanted_remote_sources(
 /// a missing manifest counts as "no version" only when the commit itself is
 /// readable, since GitHub also answers 404 for a private repo.
 pub fn refresh_plugin_versions_with(home: &Path, app_data: &Path, remote_api: &dyn PluginRemote) {
-    refresh_plugin_versions_selected_with(home, app_data, remote_api, None);
+    refresh_plugin_versions_selected_with(home, &[], app_data, remote_api, None);
 }
 
 fn refresh_plugin_versions_selected_with(
     home: &Path,
+    projects: &[PathBuf],
     app_data: &Path,
     remote_api: &dyn PluginRemote,
     plugin_id: Option<&str>,
@@ -780,7 +588,9 @@ fn refresh_plugin_versions_selected_with(
         remote_api,
         &mut next,
     );
-    let wanted = wanted_remote_sources(&plugins_dir, &installed_ids, &next.catalogs);
+    let fs = skill_studio_host::RealFs::new();
+    let local = local_catalogs(&fs, home, &plugins_dir, projects);
+    let wanted = wanted_remote_sources(&local, &installed_ids, &next.catalogs);
     for source in &wanted {
         let Some((owner, repo)) = github_repo(&source.url) else {
             continue;
@@ -871,6 +681,7 @@ static REFRESH_LOCK: Mutex<()> = Mutex::new(());
 /// lookup records nothing.
 pub fn refresh_plugin_versions(
     home: &Path,
+    projects: &[PathBuf],
     app_data: &Path,
     gh_bin: &Path,
     timeout: std::time::Duration,
@@ -878,7 +689,7 @@ pub fn refresh_plugin_versions(
     let _guard = REFRESH_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    run_refresh(home, app_data, gh_bin, timeout, None);
+    run_refresh(home, projects, app_data, gh_bin, timeout, None);
 }
 
 /// [`refresh_plugin_versions`], skipped while another refresh runs: a waiting
@@ -896,38 +707,31 @@ pub fn try_refresh_plugin_version(
         Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return false,
     };
-    run_refresh(home, app_data, gh_bin, timeout, Some(plugin_id));
+    let projects = super::skill_refresh::effective_project_paths(home).unwrap_or_default();
+    run_refresh(home, &projects, app_data, gh_bin, timeout, Some(plugin_id));
     true
 }
 
 fn run_refresh(
     home: &Path,
+    projects: &[PathBuf],
     app_data: &Path,
     gh_bin: &Path,
     timeout: std::time::Duration,
     plugin_id: Option<&str>,
 ) {
     let control = AddOperationControl::new(Arc::new(AtomicBool::new(false)), timeout);
-    refresh_plugin_versions_selected_with(home, app_data, &GhRemote(gh_bin, control), plugin_id);
-}
-
-fn read_marketplace(plugins_dir: &Path, marketplace: &str) -> Option<String> {
-    // A marketplace name from the file must not walk out of the folder.
-    if !is_safe_marketplace_name(marketplace) {
-        return None;
-    }
-    std::fs::read_to_string(
-        plugins_dir
-            .join("marketplaces")
-            .join(marketplace)
-            .join(".claude-plugin")
-            .join("marketplace.json"),
-    )
-    .ok()
+    refresh_plugin_versions_selected_with(
+        home,
+        projects,
+        app_data,
+        &GhRemote(gh_bin, control),
+        plugin_id,
+    );
 }
 
 fn manifest_version_for(
-    plugins_dir: &Path,
+    local: &LocalPluginManifestLookup<'_>,
     marketplace: &str,
     release: &MarketplaceRelease,
     versions: &PluginVersionCache,
@@ -944,27 +748,10 @@ fn manifest_version_for(
     match &release.source {
         PluginSource::Relative(relative) => match versions.catalogs.get(marketplace) {
             Some(catalog) => cached_version(Some(catalog_plugin_remote(catalog, relative))),
-            None => local_manifest_version(
-                &plugins_dir.join("marketplaces").join(marketplace),
-                relative,
-            ),
+            None => local.manifest(marketplace, relative),
         },
         PluginSource::Remote(remote) => cached_version(pinned_remote(remote, versions)),
         PluginSource::Unsupported => ManifestVersion::Unknown,
-    }
-}
-
-/// True when this install can still be updated from where it says it lives:
-/// not managed by an organization, and a project or local install whose
-/// project folder still exists.
-fn install_is_updatable(install: &PluginInstall) -> bool {
-    match install.scope.as_deref().unwrap_or("user") {
-        "managed" => false,
-        "project" | "local" => install
-            .project_path
-            .as_deref()
-            .is_some_and(|path| Path::new(path).is_dir()),
-        _ => true,
     }
 }
 
@@ -972,6 +759,7 @@ fn install_is_updatable(install: &PluginInstall) -> bool {
 /// keyed by `<plugin>@<marketplace>`. Local file reads only.
 pub fn read_plugin_updates(
     home: &Path,
+    projects: &[PathBuf],
     versions: &PluginVersionCache,
 ) -> BTreeMap<String, Vec<PluginInstallUpdate>> {
     let plugins_dir = skill_studio_host::agent_path(home, ".claude").join("plugins");
@@ -982,22 +770,17 @@ pub fn read_plugin_updates(
         catalogs: current_catalogs(&plugins_dir, &versions.catalogs),
         ..versions.clone()
     };
-    let mut marketplaces: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let fs = skill_studio_host::RealFs::new();
+    let local = local_catalogs(&fs, home, &plugins_dir, projects);
     let mut updates = BTreeMap::new();
     for (id, installs) in parse_installs(&installed) {
         let Some((plugin, marketplace)) = id.split_once('@') else {
             continue;
         };
-        let body = marketplaces
-            .entry(marketplace.to_string())
-            .or_insert_with(|| marketplace_body(&plugins_dir, marketplace, &versions.catalogs));
-        let Some(release) = body
-            .as_deref()
-            .and_then(|body| marketplace_release(body, plugin))
-        else {
+        let Some(release) = release_for(&local, marketplace, plugin, &versions.catalogs) else {
             continue;
         };
-        let manifest = manifest_version_for(&plugins_dir, marketplace, &release, versions);
+        let manifest = manifest_version_for(&local, marketplace, &release, versions);
         // The sha fallback compares against the commit the ref resolved to.
         let release = match &release.source {
             PluginSource::Remote(remote) => MarketplaceRelease {
@@ -1010,7 +793,7 @@ pub fn read_plugin_updates(
         };
         let outdated: Vec<PluginInstallUpdate> = installs
             .iter()
-            .filter(|install| install_is_updatable(install))
+            .filter(|install| install.is_updatable(Path::is_dir))
             .filter(|install| {
                 plugin_update_verdict(install, &manifest, &release)
                     == PluginUpdateVerdict::Available
@@ -1394,21 +1177,37 @@ mod tests {
         fs::create_dir_all(&plugin).unwrap();
         fs::write(plugin.join("plugin.json"), r#"{"version":"1.0.7"}"#).unwrap();
         assert_eq!(
-            local_manifest_version(dir.path(), "./plugins/codex"),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                dir.path(),
+                "./plugins/codex"
+            ),
             manifest("1.0.7")
         );
         assert_eq!(
-            local_manifest_version(dir.path(), "./plugins/none"),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                dir.path(),
+                "./plugins/none"
+            ),
             ManifestVersion::NoVersion
         );
         fs::write(plugin.join("plugin.json"), r#"{"name":"codex"}"#).unwrap();
         assert_eq!(
-            local_manifest_version(dir.path(), "./plugins/codex"),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                dir.path(),
+                "./plugins/codex"
+            ),
             ManifestVersion::NoVersion
         );
         fs::write(plugin.join("plugin.json"), "{ nope").unwrap();
         assert_eq!(
-            local_manifest_version(dir.path(), "./plugins/codex"),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                dir.path(),
+                "./plugins/codex"
+            ),
             ManifestVersion::Unknown
         );
     }
@@ -1426,18 +1225,30 @@ mod tests {
         fs::write(outside.join("plugin.json"), r#"{"version":"6.6.6"}"#).unwrap();
 
         assert_eq!(
-            local_manifest_version(&market, "../outside"),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                &market,
+                "../outside"
+            ),
             ManifestVersion::Unknown
         );
         assert_eq!(
-            local_manifest_version(&market, dir.path().join("outside").to_str().unwrap()),
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                &market,
+                dir.path().join("outside").to_str().unwrap()
+            ),
             ManifestVersion::Unknown
         );
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(dir.path().join("outside"), market.join("link")).unwrap();
             assert_eq!(
-                local_manifest_version(&market, "./link"),
+                skill_studio_core::plugin_release::local_manifest_version(
+                    &skill_studio_host::RealFs,
+                    &market,
+                    "./link"
+                ),
                 ManifestVersion::Unknown
             );
         }
@@ -1508,7 +1319,7 @@ mod tests {
             Some(MARKETPLACE),
         );
         let versions = cache_with(sentry_key(), Some("1.4.0"));
-        let updates = read_plugin_updates(home.path(), &versions);
+        let updates = read_plugin_updates(home.path(), &[], &versions);
         assert_eq!(
             updates.get("sentry@claude-plugins-official"),
             Some(&vec![PluginInstallUpdate {
@@ -1535,17 +1346,32 @@ mod tests {
     #[test]
     fn a_manifest_only_version_change_on_a_relative_source_is_an_update() {
         let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let checkout = project.path().join("local-marketplace");
+        let projects = [project.path().to_path_buf()];
+        let catalog = checkout.join(".claude-plugin/marketplace.json");
+        let manifest = checkout.join("plugins/codex/.claude-plugin/plugin.json");
         write_fixture(
             home.path(),
             r#"{"plugins":{"codex@claude-plugins-official":[{"scope":"user","version":"1.0.6"}]}}"#,
-            Some(MARKETPLACE),
+            None,
         );
+        fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+        fs::write(&catalog, MARKETPLACE).unwrap();
+        let registered = serde_json::json!({"claude-plugins-official": {
+            "source": {"source": "file", "path": catalog}, "installLocation": checkout
+        }});
+        fs::write(
+            home.path().join(".claude/plugins/known_marketplaces.json"),
+            registered.to_string(),
+        )
+        .unwrap();
         let none = PluginVersionCache::default();
-        assert!(read_plugin_updates(home.path(), &none).is_empty());
-        write_manifest(home.path(), "plugins/codex", r#"{"version":"1.0.7"}"#);
-        assert!(
-            read_plugin_updates(home.path(), &none).contains_key("codex@claude-plugins-official")
-        );
+        assert!(read_plugin_updates(home.path(), &projects, &none).is_empty());
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::write(&manifest, r#"{"version":"1.0.7"}"#).unwrap();
+        assert!(read_plugin_updates(home.path(), &projects, &none)
+            .contains_key("codex@claude-plugins-official"));
     }
 
     #[test]
@@ -1556,7 +1382,7 @@ mod tests {
             r#"{"plugins":{"sentry@claude-plugins-official":[{"scope":"user","version":"1.3.0","gitCommitSha":"215e5f1b"}]}}"#,
             Some(MARKETPLACE),
         );
-        assert!(read_plugin_updates(home.path(), &PluginVersionCache::default()).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &PluginVersionCache::default()).is_empty());
     }
 
     #[test]
@@ -1568,7 +1394,7 @@ mod tests {
             Some(MARKETPLACE),
         );
         let versions = cache_with(sentry_key(), None);
-        assert!(read_plugin_updates(home.path(), &versions)
+        assert!(read_plugin_updates(home.path(), &[], &versions)
             .contains_key("sentry@claude-plugins-official"));
     }
 
@@ -1589,7 +1415,7 @@ mod tests {
             ),
             Some(MARKETPLACE),
         );
-        let updates = read_plugin_updates(home.path(), &PluginVersionCache::default());
+        let updates = read_plugin_updates(home.path(), &[], &PluginVersionCache::default());
         assert_eq!(
             updates.get("codex@claude-plugins-official"),
             Some(&vec![PluginInstallUpdate {
@@ -1603,17 +1429,17 @@ mod tests {
     fn reader_returns_nothing_when_files_are_missing_or_malformed() {
         let home = tempfile::tempdir().unwrap();
         let none = PluginVersionCache::default();
-        assert!(read_plugin_updates(home.path(), &none).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &none).is_empty());
 
         write_fixture(home.path(), "{ not json", Some(MARKETPLACE));
-        assert!(read_plugin_updates(home.path(), &none).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &none).is_empty());
 
         write_fixture(
             home.path(),
             r#"{"plugins":{"codex@claude-plugins-official":[{"scope":"user","version":"1.0.0"}]}}"#,
             Some("{ broken"),
         );
-        assert!(read_plugin_updates(home.path(), &none).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &none).is_empty());
 
         write_fixture(
             home.path(),
@@ -1621,7 +1447,7 @@ mod tests {
             None,
         );
         fs::remove_dir_all(home.path().join(".claude/plugins/marketplaces")).ok();
-        assert!(read_plugin_updates(home.path(), &none).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &none).is_empty());
     }
 
     #[test]
@@ -1756,6 +1582,7 @@ mod tests {
         };
         refresh_plugin_versions_selected_with(
             home.path(),
+            &[],
             app_data.path(),
             &remote,
             Some("sentry@claude-plugins-official"),
@@ -1897,7 +1724,7 @@ mod tests {
             versions.resolved.get("https://github.com/o/gh#@stable"),
             Some(&"abc1234".to_string())
         );
-        let updates = read_plugin_updates(home.path(), &versions);
+        let updates = read_plugin_updates(home.path(), &[], &versions);
         assert!(updates.contains_key("gh@claude-plugins-official"));
         assert!(!updates.contains_key("bare@claude-plugins-official"));
         assert!(!updates.contains_key("evil@claude-plugins-official"));
@@ -1910,7 +1737,7 @@ mod tests {
         refresh_plugin_versions_with(home.path(), app_data.path(), &unresolved);
         let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
         assert!(versions.resolved.is_empty());
-        assert!(read_plugin_updates(home.path(), &versions).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &versions).is_empty());
     }
 
     /// Flow: an unpinned source's manifest has no version.
@@ -1924,14 +1751,13 @@ mod tests {
             Some(UNPINNED),
         );
         let mut versions = cache_with("https://github.com/o/gh#@abc1234".to_string(), None);
-        assert!(read_plugin_updates(home.path(), &versions).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &versions).is_empty());
         versions.resolved.insert(
             "https://github.com/o/gh#@stable".to_string(),
             "abc1234".to_string(),
         );
-        assert!(
-            read_plugin_updates(home.path(), &versions).contains_key("gh@claude-plugins-official")
-        );
+        assert!(read_plugin_updates(home.path(), &[], &versions)
+            .contains_key("gh@claude-plugins-official"));
     }
 
     /// Flow: the marketplace sets `metadata.pluginRoot` and lists a bare name.
@@ -1959,7 +1785,7 @@ mod tests {
             Some(body),
         );
         write_manifest(home.path(), "plugins/formatter", r#"{"version":"1.1.0"}"#);
-        let updates = read_plugin_updates(home.path(), &PluginVersionCache::default());
+        let updates = read_plugin_updates(home.path(), &[], &PluginVersionCache::default());
         assert!(updates.contains_key("fmt@claude-plugins-official"));
         assert!(!updates.contains_key("up@claude-plugins-official"));
     }
@@ -2012,7 +1838,7 @@ mod tests {
     fn an_upstream_release_is_detected_while_the_local_checkout_is_stale() {
         let home = stale_checkout_home();
         let app_data = tempfile::tempdir().unwrap();
-        assert!(read_plugin_updates(home.path(), &PluginVersionCache::default()).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &PluginVersionCache::default()).is_empty());
 
         let remote = upstream_remote();
         refresh_plugin_versions_with(home.path(), app_data.path(), &remote);
@@ -2026,7 +1852,7 @@ mod tests {
             &"repos/o/market/contents/plugins/codex/.claude-plugin/plugin.json?ref=c0ffee1"
                 .to_string()
         ));
-        assert!(read_plugin_updates(home.path(), &versions)
+        assert!(read_plugin_updates(home.path(), &[], &versions)
             .contains_key("codex@claude-plugins-official"));
 
         // The same commit is not fetched again.
@@ -2051,12 +1877,12 @@ mod tests {
         refresh_plugin_versions_with(home.path(), app_data.path(), &offline);
         let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
         assert!(versions.catalogs.is_empty());
-        assert!(read_plugin_updates(home.path(), &versions).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &versions).is_empty());
 
         refresh_plugin_versions_with(home.path(), app_data.path(), &upstream_remote());
         refresh_plugin_versions_with(home.path(), app_data.path(), &offline);
         let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
-        assert!(read_plugin_updates(home.path(), &versions)
+        assert!(read_plugin_updates(home.path(), &[], &versions)
             .contains_key("codex@claude-plugins-official"));
     }
 
@@ -2088,7 +1914,7 @@ mod tests {
             let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
             assert!(versions.catalogs.is_empty(), "{replaced}");
             assert!(
-                read_plugin_updates(home.path(), &versions).is_empty(),
+                read_plugin_updates(home.path(), &[], &versions).is_empty(),
                 "{replaced}"
             );
         }
@@ -2105,14 +1931,14 @@ mod tests {
         let app_data = tempfile::tempdir().unwrap();
         refresh_plugin_versions_with(home.path(), app_data.path(), &upstream_remote());
         let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
-        assert!(read_plugin_updates(home.path(), &versions)
+        assert!(read_plugin_updates(home.path(), &[], &versions)
             .contains_key("codex@claude-plugins-official"));
         fs::write(
             home.path().join(".claude/plugins/known_marketplaces.json"),
             r#"{"claude-plugins-official":{"source":{"source":"github","repo":"o/other"}}}"#,
         )
         .unwrap();
-        assert!(read_plugin_updates(home.path(), &versions).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &versions).is_empty());
     }
 
     /// Flow: an unpinned source resolved to a commit and its version was
@@ -2146,14 +1972,13 @@ mod tests {
             versions.resolved.get("https://github.com/o/gh#@stable"),
             Some(&"abc1234".to_string())
         );
-        assert!(
-            read_plugin_updates(home.path(), &versions).contains_key("gh@claude-plugins-official")
-        );
+        assert!(read_plugin_updates(home.path(), &[], &versions)
+            .contains_key("gh@claude-plugins-official"));
 
         refresh_plugin_versions_with(home.path(), app_data.path(), &FakeRemote::default());
         let versions = read_plugin_versions(&plugin_versions_path(app_data.path()));
         assert!(versions.resolved.is_empty());
-        assert!(read_plugin_updates(home.path(), &versions).is_empty());
+        assert!(read_plugin_updates(home.path(), &[], &versions).is_empty());
     }
 
     /// Flow: a relative plugin in a fetched catalog has no version in its
@@ -2196,7 +2021,7 @@ mod tests {
                 r#"{"claude-plugins-official":{"source":{"source":"github","repo":"o/market"}}}"#,
             )
             .unwrap();
-            read_plugin_updates(home.path(), &versions_at(commit))
+            read_plugin_updates(home.path(), &[], &versions_at(commit))
                 .contains_key("codex@claude-plugins-official")
         };
         assert!(!updates_for("1111111aaaa", "c0ffee1bbbbbbbb"));

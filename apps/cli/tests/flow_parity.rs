@@ -883,13 +883,54 @@ fn exercise(flow: &str, surface: Surface) {
                 .any(|e| e["kind"] == "install"));
         }
         "Outdated check" => {
-            let result = f.call(
-                &["outdated", "--skill", "gamma"],
-                "outdated",
-                "outdated",
-                &json!({"skills":["gamma"]}),
-            );
-            assert!(result["data"].get("gamma").is_some(), "{result}");
+            use skill_studio_core::testing::FixtureBuilder;
+            let home = f.home.path().canonicalize().unwrap();
+            let cache = ".claude/plugins/cache/vendor-1/plugin-1/build-cache";
+            let current = ".claude/plugins/cache/vendor-1/plugin-1/a-current";
+            let market = "local-marketplace";
+            FixtureBuilder::new()
+                .file(
+                    ".claude/plugins/known_marketplaces.json",
+                    json!({"vendor-1": {"source":{"source":"directory","path":home.join(market)}, "installLocation":home.join(market)}}).to_string().as_bytes()
+                )
+                .file(&format!("{current}/.claude-plugin/plugin.json"), br#"{"name":"plugin-1","version":"2.0.0"}"#)
+                .file(&format!("{current}/skills/example/SKILL.md"), Fixture::md("example", "A bundled skill").as_bytes())
+                .file(
+                    &format!("{cache}/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"1.0.0"}"#,
+                )
+                .file(
+                    &format!("{cache}/skills/example/SKILL.md"),
+                    Fixture::md("example", "A bundled skill").as_bytes(),
+                )
+                .file(
+                    &format!("{market}/.claude-plugin/marketplace.json"),
+                    br#"{"plugins":[{"name":"plugin-1","source":"./plugin-1","version":"1.0.0"}]}"#,
+                )
+                .file(
+                    &format!("{market}/plugin-1/.claude-plugin/plugin.json"),
+                    br#"{"name":"plugin-1","version":"2.0.0"}"#,
+                )
+                .materialize(&home)
+                .unwrap();
+            // Either the user or project copy can be the one still on the old release.
+            for (user_version, project_version) in [("2.0.0", "1.0.0"), ("1.0.0", "2.0.0")] {
+                let installed = json!({"version": 2, "plugins": {"plugin-1@vendor-1": [
+                    {"scope":"user","installPath":home.join(current),"version":user_version},
+                    {"scope":"project","projectPath":home.join(market),"installPath":home.join(cache),"version":project_version}
+                ]}});
+                std::fs::write(
+                    home.join(".claude/plugins/installed_plugins.json"),
+                    installed.to_string(),
+                )
+                .unwrap();
+                let result = f.call(&["outdated"], "outdated", "outdated", &json!({}));
+                assert!(result["data"].get("gamma").is_some(), "{result}");
+                let plugin = &result["data"]["example"];
+                assert_eq!(plugin["currency"], "update_available", "{result}");
+                assert_eq!(plugin["installed_commit"], "1.0.0");
+                assert_eq!(plugin["latest_commit"], "2.0.0");
+            }
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
@@ -1444,4 +1485,56 @@ fn cli_and_mcp_write_the_same_scrubbed_problem_report() {
     assert_eq!(path.parent(), Some(reports.as_path()));
     assert_ne!(saved, path);
     assert_eq!(std::fs::read(saved).unwrap(), std::fs::read(path).unwrap());
+}
+
+#[test]
+fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new(Surface::Cli);
+    let home = fixture.home.path().canonicalize().unwrap();
+    let project = home.join("project");
+    for (root, ledger, pin) in [
+        (&home, home.join(".agents"), "current"),
+        (&project, project.clone(), "old"),
+    ] {
+        let copy = root.join(".agents/skills/shared");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("SKILL.md"), Fixture::md("shared", "Shared")).unwrap();
+        std::fs::write(
+            ledger.join("agents.toml"),
+            "[[skills]]\nname='shared'\nsource='org/pack'\n",
+        )
+        .unwrap();
+        let lock = format!(
+            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n"
+        );
+        std::fs::write(ledger.join("agents.lock"), lock).unwrap();
+    }
+    let gh = home.join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\nprintf 'current\\t2026-01-01T00:00:00Z\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("PATH".to_owned(), home.display().to_string()),
+        (
+            "SKILL_STUDIO_PROJECT".to_owned(),
+            project.display().to_string(),
+        ),
+    ];
+    let cli = headless::cli_with_env(
+        &home,
+        &["outdated", "--project", project.to_str().unwrap()],
+        &env,
+    );
+    let mcp = headless::mcp_with_env(&home, "outdated", &json!({}), &env);
+    for answer in [&cli, &mcp["result"]["structuredContent"]] {
+        let row = &answer["data"]["shared"];
+        assert_eq!(row["currency"], "update_available", "{answer}");
+        assert_eq!(row["installed_commit"], "old");
+        assert_eq!(row["latest_commit"], "current");
+    }
 }
