@@ -1888,7 +1888,7 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
             serde_json::json!({"skill":"missing", "date":"2000-01-01"}),
         ),
     ] {
-        let mcp = call_tool(&client, tool, input).await;
+        let mut mcp = call_tool(&client, tool, input).await;
         if tool == "review_due" {
             assert_eq!(mcp["data"]["rows"][0]["sessions"], 1);
             assert_eq!(mcp["data"]["partial"], true);
@@ -1905,6 +1905,14 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
         .output()
         .unwrap();
         let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+        // Both clients share this home. The second write repeats the first.
+        if matches!(tool, "review_set" | "review_clear") && mcp["status"] == "ok" {
+            assert!(mcp["event_id"].is_string(), "{mcp}");
+            assert_eq!(mcp["event_id"], mcp["data"]["event_id"]);
+            assert!(cli["event_id"].is_null(), "{cli}");
+            mcp["event_id"] = serde_json::Value::Null;
+            mcp["data"].as_object_mut().unwrap().remove("event_id");
+        }
         assert_eq!(normalize(mcp), normalize(cli), "{tool}");
     }
     client.cancel().await.unwrap();
@@ -2278,6 +2286,25 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     .await;
     assert_eq!(parked["status"], "ok", "{parked}");
     assert!(!home.join(".claude/skills/manual-only").exists());
+
+    let other = home.join("import/manual-only");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(
+        Path::new(parked["data"]["parked_path"].as_str().unwrap()).join("SKILL.md"),
+        other.join("SKILL.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
+    let overview =
+        schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
+    let candidate = &overview["unused"]["skills"][0];
+    assert_eq!(candidate["name"], "manual-only", "{overview}");
+    assert_eq!(
+        candidate["blockers"],
+        serde_json::json!(["unsupported"]),
+        "{overview}"
+    );
+    assert!(overview["unused"].get("call").is_none(), "{overview}");
 
     let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
     assert_eq!(parked["status"], "ok", "{parked}");

@@ -28,6 +28,12 @@ export type SkillSessionFlag =
   | "not_described_now"
   | "not_reachable";
 /**
+ * History event id (ULID string).
+ *
+ * Invariant: lexical order equals creation order inside one store.
+ */
+export type EventId = string;
+/**
  * Lexical skill name: the directory name that holds `SKILL.md`.
  *
  * Invariant: two deployments with the same `SkillName` are the same skill,
@@ -46,12 +52,6 @@ export type InvocationPolicy = "both" | "user-only" | "model-only";
  * detail; adapters and the UI compare it as a string and never split it.
  */
 export type DeploymentId = string;
-/**
- * History event id (ULID string).
- *
- * Invariant: lexical order equals creation order inside one store.
- */
-export type EventId = string;
 /**
  * Which mechanism `Deployment.disabled` came from - see
  * `skill_harness_disable`. The first three are native per-harness switches;
@@ -832,6 +832,10 @@ export interface ReviewRequest {
  * Saved review date after a set or clear.
  */
 export interface ReviewOutcome {
+  /**
+   * Activity event for this change. Omitted when the date was already set or clear.
+   */
+  event_id?: EventId | null;
   /**
    * Installed skill name.
    */
@@ -2736,11 +2740,14 @@ export interface ConflictSummary {
  */
 export interface ParkOutcome {
   /**
-   * History event id (ULID string).
-   *
-   * Invariant: lexical order equals creation order inside one store.
+   * The event written by this request. A copy that already lives in the
+   * parked folder needs no new event.
    */
-  event_id: string;
+  event_id?: EventId | null;
+  /**
+   * The requested copy was already in its parked folder.
+   */
+  already_parked?: boolean;
   /**
    * Opaque deployment id.
    *
@@ -2768,7 +2775,7 @@ export interface BatchParkRequest {
   skills: SkillName[];
 }
 /**
- * Results in the requested order. Each item has its own event id.
+ * Results in the requested order. Each newly parked copy has its own event id.
  */
 export interface BatchParkOutcome {
   /**

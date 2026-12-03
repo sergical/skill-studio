@@ -12,7 +12,7 @@ import type {
   UpdateAllOutcome,
   UpdateOutcome,
 } from "@skill-studio/lib";
-import { updateAllFailureMessage, updateAllOutdatedSkills } from "./update-all";
+import { updateAllFailureMessage, updateAllOutdatedSkills, updateAllTitle } from "./update-all";
 
 const noDeployments: Deployment[] = [];
 
@@ -393,8 +393,34 @@ describe("updateAllOutdatedSkills", () => {
   });
 });
 
+it("names the failed copy of a partly updated skill", async () => {
+  const target = `/work/${"long-folder/".repeat(18)}.agents/skills/alpha`;
+  const manifest = "/work/.agents/agents.toml";
+  const tally = await updateAllOutdatedSkills(
+    [ownerSkill("alpha", "owner:global"), ownerSkill("alpha", "owner:project")],
+    async () => {
+      throw new Error("no fork in this batch");
+    },
+    async () => ({
+      items: [
+        { skill: "alpha", outcome: outcomeFor("alpha") },
+        {
+          skill: "alpha",
+          outcome: null,
+          target_path: target,
+          error: { code: "invalid_request", message: "Invalid manifest", path: manifest },
+        },
+      ],
+      errors: { alpha: "Invalid manifest" },
+      not_run: [],
+    }),
+  );
+  expect(updateAllTitle(tally)).toBe("Updated 1 of 2 copies");
+  expect(updateAllFailureMessage(tally)).toBe(`1 failed: ${target}: ${manifest}: Invalid manifest`);
+});
+
 describe("updateAllFailureMessage", () => {
-  it("update_all_toast_names_the_first_error_and_truncates_a_long_one_or_hides_why_it_failed", () => {
+  it("update_all_toast_reports_failed_skills_and_the_reason", () => {
     const tally = {
       attempted: 5,
       succeeded: 2,
@@ -406,9 +432,6 @@ describe("updateAllFailureMessage", () => {
     };
     expect(updateAllFailureMessage(tally)).toBe("3 failed: read-only");
     expect(updateAllFailureMessage({ ...tally, failures: 0, errors: [] })).toBeUndefined();
-    const long = updateAllFailureMessage({ ...tally, errors: ["x".repeat(500)] }) ?? "";
-    expect(long.length).toBeLessThan(170);
-    expect(long.endsWith("…")).toBe(true);
   });
 
   it("update_all_toast_counts_skills_not_copies_so_it_agrees_with_its_title", () => {
@@ -423,7 +446,7 @@ describe("updateAllFailureMessage", () => {
         skillsSucceeded: 0,
       }),
     ).toBe("1 failed: read-only");
-    // Three copies failed across two skills, one skill fully updated: one skill failed, not three.
+    // The title counts copies when some succeeded and others failed.
     expect(
       updateAllFailureMessage({
         ...base,
@@ -433,7 +456,7 @@ describe("updateAllFailureMessage", () => {
         skillsAttempted: 2,
         skillsSucceeded: 1,
       }),
-    ).toBe("1 failed: read-only");
+    ).toBe("3 failed: read-only");
   });
 });
 

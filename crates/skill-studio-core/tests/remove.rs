@@ -2611,6 +2611,7 @@ fn dotagents_remove_undo_refuses_a_changed_entry_even_when_forced_or_clobbers_it
             )
             .unwrap_err();
             assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+            assert!(!error.force_restorable);
             assert!(error.message.contains("Dotagents"), "{error}");
             assert_eq!(std::fs::read_to_string(changed).unwrap(), newer);
             assert_eq!(

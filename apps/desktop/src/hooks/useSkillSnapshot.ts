@@ -6,6 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   getBackgroundStatus,
+  reportBackgroundFailure,
+  retryBackgroundFailures,
   onBackgroundStatus,
   getSkillSnapshot,
   onSkillSnapshot,
@@ -127,9 +129,16 @@ export function useSkillSnapshot(): UseSkillSnapshotResult {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     const apply = (status: BackgroundStatus) => {
-      if (!cancelled)
+      if (!cancelled) {
         setBackgroundStatus((current) => selectNewerBackgroundStatus(current, status));
+        void retryBackgroundFailures();
+      }
     };
+    const retryPending = () => {
+      void retryBackgroundFailures();
+    };
+    retryPending();
+    window.addEventListener("focus", retryPending);
     void (async () => {
       unlisten = await onBackgroundStatus(apply);
       if (cancelled) {
@@ -137,9 +146,13 @@ export function useSkillSnapshot(): UseSkillSnapshotResult {
         return;
       }
       apply(await getBackgroundStatus());
-    })().catch(() => undefined);
+    })().catch((error) => {
+      if (!cancelled)
+        void reportBackgroundFailure(unlisten ? "read_status" : "listen_for_status", error);
+    });
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", retryPending);
       unlisten?.();
     };
   }, []);

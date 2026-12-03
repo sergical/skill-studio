@@ -579,7 +579,18 @@ pub fn remove(
     ctx: &OpContext,
     req: &RemoveRequest,
 ) -> Result<RemoveOutcome, CoreError> {
-    rt.run(Operation::Remove, ctx, || remove_body(rt, ctx, req))
+    remove_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn remove_with_request<R: std::borrow::Borrow<RemoveRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<RemoveOutcome, CoreError> {
+    rt.run(Operation::Remove, ctx, || {
+        remove_body(rt, ctx, request()?.borrow())
+    })
 }
 
 fn remove_body(

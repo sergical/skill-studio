@@ -270,7 +270,7 @@ fn write_fixture_fork_registry(
 fn run_desktop(name: &str, home: &Path) -> BTreeMap<String, Vec<Value>> {
     if name == "project" {
         let mut registry = read_fork_registry(home).unwrap();
-        registry.projects.added = vec![home.join("proj")];
+        registry.projects.get_or_insert_default().added = vec![home.join("proj")];
         skill_studio_lib::skill_fork_registry::write_fork_registry_with_lease_root(
             home,
             &mut registry,

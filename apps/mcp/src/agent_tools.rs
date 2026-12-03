@@ -64,6 +64,12 @@ fn run_agent_read<T: AnswerPayload>(
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {
+            skill_studio_host::telemetry::record_early_refusal(
+                skill_studio_host::telemetry::Surface::Mcp,
+                operation,
+                &correlation_id,
+                error.code,
+            );
             let error = fold_error_path(error, &runtime_scope);
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0,

@@ -688,7 +688,7 @@ fn a_dotagents_park_row_has_no_inverse() {
         &rt,
         &ctx(),
         &RestoreRequest {
-            event_id: parked.event_id,
+            event_id: parked.event_id.unwrap(),
             force: false,
         },
     );
@@ -744,7 +744,7 @@ fn assert_unpark_restores_a_buried_park_row(label: &str, import_the_park_row: bo
     if import_the_park_row {
         skill_studio_host::reimport_event_as_legacy(
             &home,
-            &parked.event_id,
+            parked.event_id.as_ref().unwrap(),
             "imported-park",
             "2000-01-01T00:00:00+00:00",
         )

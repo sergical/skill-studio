@@ -130,6 +130,8 @@ pub struct LeaseBusy {
 pub struct CoreError {
     /// Details for operations that affect more than one item.
     batch: Option<Box<BatchErrorDetails>>,
+    /// The reported drift check allows a retry with force.
+    pub force_restorable: bool,
     /// Stable code.
     pub code: ErrorCode,
     /// Human-readable message.
@@ -198,6 +200,7 @@ impl CoreError {
             path: self.path.clone(),
             source: None,
             batch: self.batch.clone(),
+            force_restorable: self.force_restorable,
             busy: self.busy.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
@@ -213,9 +216,17 @@ impl CoreError {
             source: None,
             busy: None,
             batch: None,
+            force_restorable: false,
             detail: None,
             fix: None,
         }
+    }
+
+    /// Restoring this edit with force backs up the current state before replacing it.
+    pub fn restore_conflict(message: impl Into<String>) -> Self {
+        let mut error = Self::new(ErrorCode::DriftConflict, message);
+        error.force_restorable = true;
+        error
     }
 
     pub(crate) fn with_completed_events(mut self, ids: Vec<crate::identity::EventId>) -> Self {
@@ -300,6 +311,7 @@ impl CoreError {
             source: Some(source),
             busy: None,
             batch: None,
+            force_restorable: false,
             detail: None,
             fix: None,
         }

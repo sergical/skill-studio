@@ -66,6 +66,8 @@ pub enum EventKind {
     MakeIndependentCopy,
     /// `SKILL.md` frontmatter rewritten.
     RepairSkillFrontmatter,
+    /// A skill review date was set, changed or cleared.
+    ReviewDateChange,
     /// Undo of another event; `payload.target_event` names it.
     Restore,
     /// `ops::remove`'s own quarantine prune; `payload.pruned` names every
@@ -80,7 +82,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every kind, in declaration order.
-    pub const ALL: [EventKind; 25] = [
+    pub const ALL: [EventKind; 26] = [
         EventKind::Install,
         EventKind::Remove,
         EventKind::Update,
@@ -102,6 +104,7 @@ impl EventKind {
         EventKind::RepairRelinkLink,
         EventKind::MakeIndependentCopy,
         EventKind::RepairSkillFrontmatter,
+        EventKind::ReviewDateChange,
         EventKind::Restore,
         EventKind::QuarantinePrune,
         EventKind::Split,
@@ -132,6 +135,7 @@ impl EventKind {
             EventKind::RepairRelinkLink => "repair_relink_link",
             EventKind::MakeIndependentCopy => "make_independent_copy",
             EventKind::RepairSkillFrontmatter => "repair_skill_frontmatter",
+            EventKind::ReviewDateChange => "review_date_change",
             EventKind::Restore => "restore",
             EventKind::QuarantinePrune => "quarantine_prune",
             EventKind::Split => "split",
@@ -206,6 +210,67 @@ impl EventStatus {
         ]
         .into_iter()
         .find(|s| s.as_str() == raw)
+    }
+}
+
+/// The kind of change at the beginning of an Undo chain. Older desktop versions
+/// could save a whole agent configuration as the inverse of a per-skill switch.
+#[derive(Clone)]
+pub enum UndoOrigin {
+    /// The change wrote an agent's settings file.
+    AgentSettings,
+    /// This event undid the identified change.
+    Prior(EventId),
+    /// An ordinary change to a skill.
+    Skill,
+}
+
+impl UndoOrigin {
+    /// Reads just the fields an Activity reader needs to follow a previous Undo.
+    pub fn from_row(kind: &str, payload: &serde_json::Value) -> Self {
+        match kind {
+            "harness_disable" | "harness_enable" => Self::AgentSettings,
+            "restore" => payload["target_event"]
+                .as_str()
+                .map_or(Self::Skill, |id| Self::Prior(EventId(id.to_owned()))),
+            _ => Self::Skill,
+        }
+    }
+
+    /// Follows previous Undo events so restoring one cannot overwrite later agent settings.
+    pub fn concerns_agent_settings<E>(
+        mut self,
+        mut find: impl FnMut(&EventId) -> Result<Option<Self>, E>,
+    ) -> Result<bool, E> {
+        let mut seen = std::collections::HashSet::new();
+        while let Self::Prior(id) = self {
+            // A cyclic receipt has no verifiable origin.
+            if !seen.insert(id.clone()) {
+                return Ok(true);
+            }
+            let Some(prior) = find(&id)? else {
+                return Ok(false);
+            };
+            self = prior;
+        }
+        Ok(matches!(self, Self::AgentSettings))
+    }
+}
+
+/// A completed Undo which is still in effect can satisfy a repeated request for the same event.
+pub fn active_restore_target<'a>(
+    kind: &str,
+    status: &str,
+    has_been_reverted: bool,
+    payload: &'a serde_json::Value,
+) -> Option<&'a str> {
+    if kind == EventKind::Restore.as_str()
+        && status == EventStatus::Done.as_str()
+        && !has_been_reverted
+    {
+        payload.get("target_event")?.as_str()
+    } else {
+        None
     }
 }
 
@@ -841,7 +906,10 @@ pub(crate) fn parse_restore_backup_inverse(
     inverse: &serde_json::Value,
 ) -> Option<(PathBuf, Option<String>, Option<String>)> {
     let obj = inverse.as_object()?;
-    if obj.get("op").and_then(|v| v.as_str()) != Some("restore_backup") {
+    if !matches!(
+        obj.get("op")?.as_str()?,
+        "restore_backup" | crate::review::RESTORE_DATE
+    ) {
         return None;
     }
     let path = PathBuf::from(obj.get("path")?.as_str()?);

@@ -302,6 +302,8 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  let automaticUpdates = true;
+  let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
   const pausedForTrust = new Map<string, { request: AddRequestLike; batch: boolean }>();
   // Mirrors `trusted_dotagents_sources`: every repository a fixture skill came from was trusted
@@ -942,6 +944,8 @@ export function installMockTauri(
                 }));
           return { status: "listed", skills };
         }
+        case "record_webview_background_failure":
+          return;
         case "get_background_status":
           return currentBackgroundStatus;
         // `?fullscreen=1` shows the layout of a window in macOS full screen.
@@ -1072,8 +1076,10 @@ export function installMockTauri(
             notes: "### Added\n\n- The dev harness mock for `app_version`.",
           };
         case "check_for_update":
-        case "get_update_status":
+          updateChecked = true;
           return { status: "up-to-date" };
+        case "get_update_status":
+          return { status: updateChecked ? "up-to-date" : "not-checked" };
         case "install_update":
           return undefined;
         case "get_editor_choices":
@@ -1084,6 +1090,11 @@ export function installMockTauri(
             .nullable()
             .parse(payload.appName ?? null);
           return undefined;
+        case "set_automatic_updates":
+          automaticUpdates = z.boolean().parse(payload.enabled);
+          return { enabled: automaticUpdates, environmentDisabled: false };
+        case "get_automatic_updates":
+          return { enabled: automaticUpdates, environmentDisabled: false };
         case "get_telemetry_enabled":
           return telemetryEnabled;
         case "set_telemetry_enabled":
@@ -2010,15 +2021,22 @@ export function installMockTauri(
         case "restore_skill_event": {
           const eventId = z.string().parse(payload.eventId);
           const event = events.find((each) => each.id === eventId);
+          if (event?.reverted_by) {
+            const receipt = events.find((each) => each.id === event.reverted_by);
+            if (receipt?.kind === "restore" && receipt.status === "done" && !receipt.reverted_by)
+              return undefined;
+          }
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
           const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);
           // As the core's restore: a file edited since the event is not overwritten without force.
           for (const [path, { after }] of inverse?.files ?? []) {
             if (!force && harnessSkillContent.get(path) !== after) {
-              throw new Error(
-                `${path}: the file changed since this event; pass force to restore anyway`,
-              );
+              throw JSON.stringify({
+                code: "drift_conflict",
+                force_restorable: true,
+                message: `${path}: the file changed since this event; pass force to restore anyway`,
+              });
             }
           }
           for (const [path, { before }] of inverse?.files ?? []) {

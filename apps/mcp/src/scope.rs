@@ -76,12 +76,17 @@ pub(crate) fn process_spawner(home: &Path) -> skill_studio_host::RealProcessSpaw
 /// indexes the real home's session history, and a refresh over another home
 /// would keep those real uses.
 pub fn desktop_usage_cache() -> Option<PathBuf> {
+    platform_data_root().map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
+}
+
+/// Platform-owned desktop files only belong to the default live home.
+pub fn platform_data_root() -> Option<PathBuf> {
     if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some()
         || std::env::var_os("SKILL_STUDIO_HOME").is_some()
     {
         return None;
     }
-    dirs::data_dir().map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
+    dirs::data_dir()
 }
 
 /// Adds a project the tool call names, as the CLI's `--project-path` does:

@@ -55,7 +55,7 @@ stateDiagram-v2
   s5 --> s1: you press Undo or you press Undo with Force
   s1 --> s6: the app dies or the undo is recorded as failed or Undo is refused: files changed since, it asks for Force
   s6 --> s1: you press Undo or you press Undo with Force
-  s1 --> s5: the app dies or Undo is refused: already undone
+  s1 --> s5: the app dies or the previous Undo receipt is returned
   s6 --> s0: the next write reverses the unsealed folder swap
   s1 --> s4: the change is marked undone
   class s0 teal
@@ -116,9 +116,9 @@ stateDiagram-v2
   s2 --> s1: a file write failed: the mark is cleared
   s3 --> s0: the next write clears the mark (files not back)
   s5 --> s1: you press Undo or you press Undo with Force
-  s1 --> s3: Undo is refused: already undone
+  s1 --> s3: Undo is refused while the earlier claim is unfinished
   s3 --> s6: the next write clears the mark (files back)
-  s1 --> s5: the app dies or Undo is refused: already undone
+  s1 --> s5: the app dies or the previous Undo receipt is returned
   s6 --> s1: you press Undo or you press Undo with Force
   s1 --> s6: the undo ends without undoing
   s1 --> s4: the change is marked undone

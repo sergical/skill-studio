@@ -25,9 +25,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
-    InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, ParkRequest,
-    RepairApplyMode, RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest,
-    UnparkRequest, UpdateRequest,
+    InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, RepairApplyMode,
+    RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, UnparkRequest,
+    UpdateRequest,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
@@ -1503,7 +1503,10 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
     let catalog = Arc::new(HarnessCatalog::builtin());
     let db_path = runtime_scope.history_root.join("events.sqlite3");
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
-    ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+    ports.history = Arc::new(
+        skill_studio_host::SqliteHistoryOpener::new(db_path)
+            .with_desktop_backups_for(operation, scope.platform_data_root()),
+    );
     ports.telemetry = skill_studio_host::telemetry::port(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
@@ -1519,16 +1522,7 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
     } else {
         Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
     };
-    runtime.map_err(|err| {
-        let envelope: ResultEnvelope<T> = error_envelope(operation, &err, &runtime_scope);
-        let code = exit_code(envelope.exit_status());
-        if json {
-            output::print_json(&envelope, &ViewRequest::default(), &(), false);
-        } else {
-            output::print_errors(&envelope);
-        }
-        code
-    })
+    runtime.map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
 
 fn build_runtime<T: ops::Outcome + serde::Serialize>(
@@ -1560,31 +1554,23 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
     Runtime::new(&runtime_scope, ports)
         .map(skill_studio_host::with_fork_remote)
-        .map_err(|err| {
-            let envelope: ResultEnvelope<T> = error_envelope(operation, &err, &runtime_scope);
-            let code = exit_code(envelope.exit_status());
-            if json {
-                output::print_json(&envelope, &ViewRequest::default(), &(), false);
-            } else {
-                output::print_errors(&envelope);
-            }
-            code
-        })
+        .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
 
-/// Builds an envelope for a scope-construction failure, before a
-/// `NormalizedScope` exists to hand `ResultEnvelope::from_result`.
-fn error_envelope<T: ops::Outcome>(
+/// Reports a rejected scope through the same output and telemetry path as a finished operation.
+fn finish_scope_error<T: ops::Outcome + serde::Serialize>(
     operation: Operation,
     err: &skill_studio_core::CoreError,
     scope: &skill_studio_core::RuntimeScope,
-) -> ResultEnvelope<T> {
-    ResultEnvelope::from_scope_error(
+    json: bool,
+) -> ExitCode {
+    let envelope = ResultEnvelope::<T>::from_scope_error(
         operation,
         scope,
         CorrelationId(ulid::Ulid::generate().to_string()),
         err,
-    )
+    );
+    finish_view(&envelope, &ViewRequest::default(), &(), json, false, |_| {})
 }
 
 fn exit_code(status: i32) -> ExitCode {
@@ -1703,13 +1689,7 @@ fn run_capabilities(
                 &ctx,
                 Err(err),
             );
-            let code = exit_code(envelope.exit_status());
-            if json {
-                output::print_json(&envelope, &ViewRequest::default(), &(), time);
-            } else {
-                output::print_errors(&envelope);
-            }
-            return code;
+            return finish(&envelope, json, time, |_| {});
         }
     };
     let req = CapabilitiesRequest {
@@ -2306,27 +2286,26 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result =
+        ops::restore_event_with_request(&rt, &ctx, || latest_undo_request(&rt, &ctx, force));
+    let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, output::print_restore_outcome_table)
+}
+
+fn latest_undo_request(
+    rt: &Runtime,
+    ctx: &OpContext,
+    force: bool,
+) -> Result<RestoreRequest, skill_studio_core::CoreError> {
     let mut after = None;
-    let event_id = loop {
+    loop {
         let list_req = ListEventsRequest {
             skill: None,
             limit: ops::DEFAULT_EVENT_LIMIT,
             after,
             check_drift: false,
         };
-        let events = match ops::list_events(&rt, &ctx, &list_req) {
-            Ok(events) => events,
-            Err(err) => {
-                let envelope =
-                    ResultEnvelope::<skill_studio_core::dto::RestoreOutcome>::from_result(
-                        Operation::RestoreEvent,
-                        &rt.scope,
-                        &ctx,
-                        Err(err),
-                    );
-                return finish(&envelope, json, time, output::print_restore_outcome_table);
-            }
-        };
+        let events = ops::list_events(rt, ctx, &list_req)?;
         let page_len = events.len();
         let last_id = events.last().map(|event| event.id.clone());
         if let Some(found) = events.into_iter().find(|event| {
@@ -2350,30 +2329,19 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
                 )
             )
         }) {
-            break Some(found.id);
+            return Ok(RestoreRequest {
+                event_id: found.id,
+                force,
+            });
         }
         if (page_len as u32) < ops::DEFAULT_EVENT_LIMIT {
-            break None;
+            return Err(skill_studio_core::CoreError::new(
+                skill_studio_core::ErrorCode::NotFound,
+                "This scope has no Activity change to undo.",
+            ));
         }
         after = last_id;
-    };
-    let Some(event_id) = event_id else {
-        let err = skill_studio_core::CoreError::new(
-            skill_studio_core::ErrorCode::NotFound,
-            "This scope has no Activity change to undo.",
-        );
-        let envelope = ResultEnvelope::<skill_studio_core::dto::RestoreOutcome>::from_result(
-            Operation::RestoreEvent,
-            &rt.scope,
-            &ctx,
-            Err(err),
-        );
-        return finish(&envelope, json, time, output::print_restore_outcome_table);
-    };
-    let req = RestoreRequest { event_id, force };
-    let result = ops::restore_event(&rt, &ctx, &req);
-    let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_restore_outcome_table)
+    }
 }
 
 /// Which command a skill name is being matched for: each one accepts a
@@ -2382,40 +2350,40 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
 #[derive(Clone, Copy)]
 enum TargetKind {
     Park,
+    TurnOff,
     Unpark,
     Remove,
 }
 
 impl TargetKind {
-    /// Mirrors the first checks `ops::park`, `ops::unpark` and `ops::remove`
-    /// make, so a name never picks a copy the op then refuses.
-    fn accepts(self, deployment: &skill_studio_core::dto::DeploymentDto) -> bool {
+    fn candidates(
+        self,
+        skill: &skill_studio_core::dto::InstalledSkillDto,
+    ) -> Vec<&skill_studio_core::dto::DeploymentDto> {
         use skill_studio_core::identity::{BackingRelationship, RootKind};
         match self {
-            TargetKind::Park => {
-                // `refuse_unparkable`'s rule: a real folder, not a link, not a
-                // plugin copy. An agent's own folder scans as `Independent`.
-                let is_agent_symlink =
-                    deployment.is_symlink && deployment.root.kind != RootKind::Universal;
-                matches!(
-                    deployment.root.kind,
-                    RootKind::Universal | RootKind::Harness(_)
-                ) && deployment.backing != BackingRelationship::LinkedTo
-                    && !is_agent_symlink
-                    && deployment.plugin.is_none()
-            }
-            TargetKind::Remove => {
-                deployment.root.kind == RootKind::Universal
-                    && deployment.backing == BackingRelationship::Canonical
-                    && deployment.owner_kind.is_mutable()
-            }
-            TargetKind::Unpark => deployment.root.kind == RootKind::Parked,
+            TargetKind::Park => skill.park_candidates(true),
+            TargetKind::TurnOff => skill.park_candidates(false),
+            TargetKind::Remove => skill
+                .deployments
+                .iter()
+                .filter(|copy| {
+                    copy.root.kind == RootKind::Universal
+                        && copy.backing == BackingRelationship::Canonical
+                        && copy.owner_kind.is_mutable()
+                })
+                .collect(),
+            TargetKind::Unpark => skill
+                .deployments
+                .iter()
+                .filter(|copy| copy.root.kind == RootKind::Parked)
+                .collect(),
         }
     }
 
     fn past_tense(self) -> &'static str {
         match self {
-            TargetKind::Park => "parked",
+            TargetKind::Park | TargetKind::TurnOff => "parked",
             TargetKind::Unpark => "unparked",
             TargetKind::Remove => "removed",
         }
@@ -2427,6 +2395,7 @@ impl TargetKind {
 /// whose message lists each match's path and id.
 fn resolve_target(
     rt: &Runtime,
+    ctx: &OpContext,
     target: &TargetArgs,
     kind: TargetKind,
 ) -> Result<DeploymentId, skill_studio_core::CoreError> {
@@ -2435,12 +2404,9 @@ fn resolve_target(
         return DeploymentId::parse(id);
     }
     let name = target.skill.as_deref().unwrap_or_default();
-    // Its own context: the op that follows records its timing on the
-    // caller's context, and a scan there would be reported as part of it.
-    let scan_ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let inventory = ops::scan(
         rt,
-        &scan_ctx,
+        ctx,
         &ScanRequest {
             skills: vec![SkillName(name.to_string())],
             timings: false,
@@ -2450,12 +2416,8 @@ fn resolve_target(
     let Some(skill) = inventory.skills.iter().find(|skill| skill.name.0 == name) else {
         return Err(inventory.missing_target(format_args!("skill named {name}")));
     };
-    let matches: Vec<_> = skill
-        .deployments
-        .iter()
-        .filter(|deployment| kind.accepts(deployment))
-        .collect();
-    if matches.is_empty() && matches!(kind, TargetKind::Park) {
+    let matches = kind.candidates(skill);
+    if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff) {
         if let Some(plugin) = skill.deployments.iter().find(|d| d.plugin.is_some()) {
             return Err(skill_studio_core::CoreError::new(
                 skill_studio_core::ErrorCode::Unsupported,
@@ -2498,12 +2460,9 @@ fn run_remove(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = resolve_target(&rt, target, TargetKind::Remove).and_then(|deployment_id| {
-        ops::remove(
-            &rt,
-            &ctx,
-            &skill_studio_core::dto::RemoveRequest { deployment_id },
-        )
+    let result = ops::remove_with_request(&rt, &ctx, || {
+        let deployment_id = resolve_target(&rt, &ctx, target, TargetKind::Remove)?;
+        Ok(skill_studio_core::dto::RemoveRequest { deployment_id })
     });
     let envelope = ResultEnvelope::from_result(Operation::Remove, &rt.scope, &ctx, result);
     finish(&envelope, json, time, output::print_remove_outcome_table)
@@ -2564,16 +2523,14 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = resolve_target(&rt, target, TargetKind::Park).and_then(|deployment_id| {
-        // Asked before the park: the copy has moved by the time it returns.
-        let warning = ops::park_git_warning(&rt, &ctx, &deployment_id);
-        let mut outcome = ops::park(&rt, &ctx, &ParkRequest { deployment_id })?;
-        if let Some(warning) = &warning {
+    let result = ops::park_with_git_warning(&rt, &ctx, || {
+        resolve_target(&rt, &ctx, target, TargetKind::Park)
+    });
+    if let Ok(outcome) = &result {
+        for warning in &outcome.warnings {
             eprintln!("warning: {warning}");
         }
-        outcome.warnings.extend(warning);
-        Ok(outcome)
-    });
+    }
     let envelope = ResultEnvelope::from_result(Operation::Park, &rt.scope, &ctx, result);
     finish(&envelope, json, time, output::print_park_outcome_table)
 }
@@ -2663,8 +2620,10 @@ fn run_unpark(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = resolve_target(&rt, target, TargetKind::Unpark)
-        .and_then(|deployment_id| ops::unpark(&rt, &ctx, &UnparkRequest { deployment_id }));
+    let result = ops::unpark_with_request(&rt, &ctx, || {
+        let deployment_id = resolve_target(&rt, &ctx, target, TargetKind::Unpark)?;
+        Ok(UnparkRequest { deployment_id })
+    });
     let envelope = ResultEnvelope::from_result(Operation::Unpark, &rt.scope, &ctx, result);
     finish(&envelope, json, time, output::print_unpark_outcome_table)
 }
@@ -2787,6 +2746,7 @@ fn run_outdated(
         ..Default::default()
     };
     let gh_bin = rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh"));
+    let plugins = skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(&rt);
     let result = match gh_bin {
         Some(gh_bin) => ops::outdated(
             &rt,
@@ -2794,9 +2754,9 @@ fn run_outdated(
             &req,
             &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
             &skill_studio_host::GhCommitLookup::new(gh_bin),
-            &skill_studio_host::GhPluginManifestLookup,
+            &plugins,
         ),
-        None => ops::outdated(&rt, &ctx, &req, &NoGhLookup, &NoGhLookup, &NoGhLookup),
+        None => ops::outdated(&rt, &ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
     };
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(
@@ -3048,6 +3008,10 @@ fn finish_view<T: serde::Serialize + ops::Outcome>(
     time: bool,
     print_table: impl FnOnce(&ResultEnvelope<T>),
 ) -> ExitCode {
+    skill_studio_host::telemetry::record_unstarted_error(
+        skill_studio_host::telemetry::Surface::Cli,
+        envelope,
+    );
     let status = if json {
         output::print_json(envelope, view, request, time)
     } else {
@@ -3105,14 +3069,18 @@ fn run_turn_off(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let request = resolve_target(&rt, target, TargetKind::Park).and_then(|deployment_id| {
-        Ok(AgentOffRequest {
-            deployment_id,
-            agent: AgentId::parse_harness(agent)?,
+    let request = || {
+        resolve_target(&rt, &ctx, target, TargetKind::TurnOff).and_then(|deployment_id| {
+            Ok(AgentOffRequest {
+                deployment_id,
+                agent: AgentId::parse_harness(agent)?,
+            })
         })
-    });
+    };
     if mode == TurnOffMode::Check {
-        let result = request.and_then(|req| ops_agent_off::turn_off_check(&rt, &ctx, &req));
+        let result = rt.run(operation, &ctx, || {
+            request().and_then(|req| ops_agent_off::turn_off_check(&rt, &ctx, &req))
+        });
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
         return finish(&envelope, json, time, |e| {
             if let Some(data) = &e.data {
@@ -3120,12 +3088,13 @@ fn run_turn_off(
             }
         });
     }
-    let result = request.and_then(|req| {
+    let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
+        let req = request()?;
         if mode == TurnOffMode::Unconfirmed {
             return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
                 "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
         }
-        ops_agent_off::turn_off_for_agent(&rt, &ctx, &req)
+        Ok(req)
     });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish(&envelope, json, time, |e| {

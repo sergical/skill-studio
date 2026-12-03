@@ -1,12 +1,17 @@
 import { z } from "zod";
 import type { UpdateAllItem } from "@skill-studio/lib";
 
-const commandFailure = z.object({ code: z.string(), message: z.string() });
+const commandFailure = z.object({
+  code: z.string(),
+  message: z.string(),
+  force_restorable: z.boolean().optional(),
+});
 
 export class SkillCommandError extends Error {
   constructor(
     message: string,
     readonly code: string,
+    readonly forceRestorable?: boolean,
   ) {
     super(message);
   }
@@ -18,7 +23,12 @@ export function normalizeCommandError(cause: unknown): Error {
   if (message.startsWith("{")) {
     try {
       const parsed = commandFailure.safeParse(JSON.parse(message));
-      if (parsed.success) return new SkillCommandError(parsed.data.message, parsed.data.code);
+      if (parsed.success)
+        return new SkillCommandError(
+          parsed.data.message,
+          parsed.data.code,
+          parsed.data.force_restorable,
+        );
     } catch {
       return new Error(message);
     }
@@ -43,8 +53,13 @@ export function updateFailureText(
   item: Pick<UpdateAllItem, "skill" | "error" | "target_path">,
   messages: Record<string, string>,
 ): string {
-  if (!item.error) return messages[item.skill] ?? `${item.skill} failed`;
-  const { message, detail } = item.error;
-  const reason = detail ? `${message}: ${detail}` : message;
-  return item.target_path ? `${item.target_path}: ${reason}` : reason;
+  const problem = item.error;
+  const reason = problem
+    ? [problem.message, problem.detail].filter(Boolean).join(": ")
+    : (messages[item.skill] ?? `${item.skill} failed`);
+  const short = reason.length > 140 ? `${reason.slice(0, 139)}…` : reason;
+  const cause = problem?.path;
+  return [item.target_path, cause === item.target_path ? null : cause, short]
+    .filter(Boolean)
+    .join(": ");
 }

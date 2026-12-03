@@ -1,6 +1,18 @@
 {
-  "accepted_on_top_of": "739803d07f0af27675f39f3515a3f290a04937b7",
+  "accepted_on_top_of": "8075484591a4da78a46a5c19bf8a2fefb07fbc70",
   "functions": [
+    {
+      "file": "crates/skill-studio-core/src/ops.rs",
+      "function": "completed_restore_receipt",
+      "mirrors": ["YouAskCoreToUndo", "CoreChecks"],
+      "sha256": "33edb4b03b36989f6cd859f4eaa94e0da042905840e00107a1d3c961269a336c"
+    },
+    {
+      "file": "crates/skill-studio-core/src/events.rs",
+      "function": "active_restore_target",
+      "mirrors": ["CoreChecks", "DesktopChecksClaim"],
+      "sha256": "643788a0de61605b3ced300b2af8288d9441f92ab098410b3ff793b9653d6119"
+    },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
       "function": "restore_event_body",
@@ -19,7 +31,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "33add180b427e356bfc78ccb918428c35f6dce362315a2b31573f1ce6706ae82"
+      "sha256": "81bb9f2a9f0c6bcbfcdb137fcb0e94f2fde9ebdcf4a1410f507441137f819d5e"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -71,9 +83,9 @@
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
-      "function": "begin_for",
+      "function": "begin_with_hold",
       "mirrors": ["YouAskCoreToUndo", "AnotherWriteStarts", "RecoveryEnds"],
-      "sha256": "a359348c748906d113bffa11318c223185143a916feb8040522ffdd1e5410301"
+      "sha256": "3c905f5fcf61973333ca72495e1661e75c2e4087c42f5a2fecad02edfc381cc7"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
@@ -154,7 +166,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "restore_with_skill_md_transaction_observer",
       "mirrors": ["DesktopChecksClaim", "DesktopReleasesOnError"],
-      "sha256": "015df3ecc80bc71c8eeedb4310073df60fbbcb3ca58b6cc7592ebe19f38634f1"
+      "sha256": "b867915fdd6d04b33a6467801a5a98a91976d80b6dab29e57c75d868e92095c5"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -168,7 +180,7 @@
         "DesktopFinishesFailed",
         "DesktopFinishesDone"
       ],
-      "sha256": "4560cc4452860a10d89bc8b597e520311c4c2a65256ff46db124b1ee0a24a5a6"
+      "sha256": "145f074835ef365d7509f028970b343b9bfd73690670556937aa7844d7c61d9c"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -200,7 +212,7 @@
         "DesktopFinishesFailed",
         "DesktopFinishesDone"
       ],
-      "sha256": "7a0479c4cd5ea62567c9e8aa5a4871fcfa161112f089d223d44b44f8947b2499"
+      "sha256": "7b6725be5de9e6732ea24d7738a525019d7032f1462674062c9614a1a49c980d"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -266,13 +278,13 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_desktop_event",
       "mirrors": ["YouAskDesktopToUndo", "YouAskCoreToUndo"],
-      "sha256": "9e219673ac71d6de2a31f5e030e8aa2e6bf08fa8859688b0265e8a6f05ecd4d1"
+      "sha256": "cc72e9e6e625418e0e4ab6cf021ac2775db6b553672f0f033b16fd89a9a51e4c"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_event_with_state",
       "mirrors": ["YouAskDesktopToUndo"],
-      "sha256": "b787d3d64f3fc8b729ab96ab3adad5ebbd6ebe264b2b9b99c2427bec3f2ac205"
+      "sha256": "e1c7c567b909efb7f8c0f5abb8b296efd46a152720f7bbe7918a82f69e17c392"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

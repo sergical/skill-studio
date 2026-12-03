@@ -53,10 +53,16 @@ impl ScopeArgs {
     /// `--fixture` or `--home`: the cache indexes the real home's session
     /// history, so a report over another home would count those real uses.
     pub fn desktop_usage_cache(&self) -> Option<PathBuf> {
+        self.platform_data_root()
+            .map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
+    }
+
+    /// Platform-owned desktop files only belong to the default live home.
+    pub fn platform_data_root(&self) -> Option<PathBuf> {
         if self.fixture.is_some() || self.home.is_some() {
             return None;
         }
-        dirs::data_dir().map(|dir| skill_studio_host::desktop_usage_cache_path(&dir))
+        dirs::data_dir()
     }
 
     /// Builds the `RuntimeScope` and the lease root for this invocation.

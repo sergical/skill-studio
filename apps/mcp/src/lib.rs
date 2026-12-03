@@ -84,7 +84,7 @@ use serde::Deserialize;
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, FixSkillRequest, HarnessesRequest,
-    InstallPreferencesRequest, InstallRequest, ListEventsRequest, ParkRequest, RemoveRequest,
+    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest,
     RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, SweepQuarantineRequest,
     UnparkRequest, UpdateAllRequest, UpdateRequest,
 };
@@ -281,7 +281,10 @@ fn build_runtime(
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     ports.history = if with_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
-        Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path))
+        Arc::new(
+            skill_studio_host::SqliteHistoryOpener::new(db_path)
+                .with_desktop_backups_for(operation, scope::platform_data_root()),
+        )
     } else {
         Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
             runtime_scope.history_root.clone(),
@@ -345,6 +348,10 @@ pub fn run_op_envelope_in_project<
             ResultEnvelope::from_scope_error(operation, &runtime_scope, correlation_id, &err)
         }
     };
+    skill_studio_host::telemetry::record_unstarted_error(
+        skill_studio_host::telemetry::Surface::Mcp,
+        &envelope,
+    );
     McpEnvelope {
         untrusted_paths: untrusted_paths::<T>(),
         envelope,
@@ -589,7 +596,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Set a skill review date in YYYY-MM-DD form. Undo with review_clear.",
+        description = "Set a skill review date (YYYY-MM-DD). Undo via restore_event(event_id).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_set(
@@ -609,7 +616,7 @@ impl SkillStudioServer {
         .await
     }
     #[tool(
-        description = "Clear a skill review date. Undo with review_set and the old date.",
+        description = "Clear a skill review date. Undo via restore_event(event_id).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_clear(
@@ -1283,7 +1290,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Turn skills off for every agent by moving them aside. Pass skills as a list of up to 100 names, or deployment_id for one copy. All names are checked before any move. Each result has an event_id. Undo with unpark.",
+        description = "Turn skills off for every agent. Pass up to 100 skills or one deployment_id. All names are checked first. Moves return event_id. Repeats return already_parked and parked_path. Undo with unpark.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn park(
@@ -1308,13 +1315,7 @@ impl SkillStudioServer {
             .await;
         }
         run_op(Operation::Park, true, &context, |rt, ctx| {
-            let req = ParkRequest {
-                deployment_id: req.single_id(rt, ctx, false)?,
-            };
-            let warning = ops::park_git_warning(rt, ctx, &req.deployment_id);
-            let mut outcome = ops::park(rt, ctx, &req)?;
-            outcome.warnings.extend(warning);
-            Ok(outcome)
+            ops::park_with_git_warning(rt, ctx, || req.single_id(rt, ctx, false))
         })
         .await
     }
@@ -1395,16 +1396,17 @@ impl SkillStudioServer {
             .await;
         }
         run_op(Operation::Unpark, true, &context, |rt, ctx| {
-            let req = UnparkRequest {
-                deployment_id: req.single_id(rt, ctx, true)?,
-            };
-            ops::unpark(rt, ctx, &req)
+            ops::unpark_with_request(rt, ctx, || {
+                Ok(UnparkRequest {
+                    deployment_id: req.single_id(rt, ctx, true)?,
+                })
+            })
         })
         .await
     }
 
     #[tool(
-        description = "Check which installed skills have a newer version at their source. Needs gh on PATH. Without it, each skill reports unknown. This writes nothing.",
+        description = "Check which installed skills have a newer version at their source. Remote checks need gh. Local Claude plugin releases work offline.",
         annotations(read_only_hint = true)
     )]
     async fn outdated(
@@ -1419,16 +1421,20 @@ impl SkillStudioServer {
             &view,
             &req,
             &context,
-            |rt, ctx| match rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh")) {
-                Some(gh_bin) => ops::outdated(
-                    rt,
-                    ctx,
-                    &req,
-                    &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
-                    &skill_studio_host::GhCommitLookup::new(gh_bin),
-                    &skill_studio_host::GhPluginManifestLookup,
-                ),
-                None => ops::outdated(rt, ctx, &req, &NoGhLookup, &NoGhLookup, &NoGhLookup),
+            |rt, ctx| {
+                let plugins =
+                    skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(rt);
+                match rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh")) {
+                    Some(gh_bin) => ops::outdated(
+                        rt,
+                        ctx,
+                        &req,
+                        &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
+                        &skill_studio_host::GhCommitLookup::new(gh_bin),
+                        &plugins,
+                    ),
+                    None => ops::outdated(rt, ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
+                }
             },
         )
         .await

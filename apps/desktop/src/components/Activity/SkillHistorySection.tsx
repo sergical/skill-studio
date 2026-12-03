@@ -9,6 +9,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
   ArchiveRestore,
+  CalendarDays,
   FolderOpen,
   FolderSymlink,
   History as HistoryIcon,
@@ -51,6 +52,8 @@ function iconForKind(kind: string, className: string) {
     case "quarantine_prune":
     case "recovery_plan_dropped":
       return <Trash2 {...props} />;
+    case "review_date_change":
+      return <CalendarDays {...props} />;
     case "update":
       return <RefreshCw {...props} />;
     case "fork":

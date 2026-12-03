@@ -358,7 +358,7 @@ pub fn write_terminal_launch_script(path: &Path, command: &str) -> Result<PathBu
     let (folder, target) = terminal_launch_target(path);
     write_launch_script(
         "skill-studio-edit",
-        terminal_launch_script(&folder, &target, command),
+        &terminal_launch_script(&folder, &target, command),
     )
 }
 
@@ -392,26 +392,33 @@ fn terminal_launch_script_multi(paths: &[PathBuf], command: &str) -> String {
 fn write_terminal_launch_script_multi(paths: &[PathBuf], command: &str) -> Result<PathBuf, String> {
     write_launch_script(
         "skill-studio-edit-multi",
-        terminal_launch_script_multi(paths, command),
+        &terminal_launch_script_multi(paths, command),
     )
 }
 
 /// Writes `script` to a uniquely named, owner-only executable file in the
 /// temp dir under `prefix`, shared by the single-path and side-by-side
 /// launch scripts.
-fn write_launch_script(prefix: &str, script: String) -> Result<PathBuf, String> {
+fn write_launch_script(prefix: &str, script: &str) -> Result<PathBuf, String> {
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let path = std::env::temp_dir().join(format!("{prefix}-{pid}-{nanos}.command"));
-    std::fs::write(&path, script).map_err(|e| format!("Failed to write launch script: {e}"))?;
     #[cfg(unix)]
-    {
+    let permissions = {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("Failed to make launch script executable: {e}"))?;
-    }
+        Some(std::fs::Permissions::from_mode(0o700))
+    };
+    #[cfg(not(unix))]
+    let permissions = None;
+    crate::atomic_file::replace(
+        &path,
+        script.as_bytes(),
+        permissions,
+        crate::atomic_file::Sync::None,
+    )
+    .map_err(|error| format!("Failed to write launch script: {error}"))?;
     Ok(path)
 }
 
