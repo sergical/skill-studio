@@ -4210,6 +4210,7 @@ fn outdated_body(
         commit_lookup,
         plugin_lookup,
     );
+    ctx.checkpoint()?;
     for entry in inventory.lock_only {
         result.entry(entry.name.0).or_insert_with(|| {
             use crate::skill_update_check::{Currency, OutdatedRecord};

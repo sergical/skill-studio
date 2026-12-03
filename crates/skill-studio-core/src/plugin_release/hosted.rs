@@ -18,6 +18,9 @@ pub struct CachedCatalog {
     /// The ref `commit` was resolved from; empty in caches written before it was stored.
     #[serde(default)]
     pub git_ref: String,
+    /// Relative catalog path when the registration overrides the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_path: Option<String>,
     /// Resolved commit of the fetched marketplace.
     pub commit: String,
     /// Marketplace JSON at that commit.
@@ -183,6 +186,21 @@ pub struct GithubMarketplace {
     owner: String,
     repo: String,
     git_ref: Option<String>,
+    catalog_path: String,
+}
+
+const DEFAULT_CATALOG: &str = ".claude-plugin/marketplace.json";
+
+/// The path is relative to the checkout even when the catalog lives below its root.
+pub(super) fn registered_catalog_path(entry: &Value) -> Option<&str> {
+    let source = entry.get("source")?;
+    let value = match source.get("path") {
+        Some(path) => path.as_str()?,
+        None => DEFAULT_CATALOG,
+    };
+    let path = value.strip_prefix("./").unwrap_or(value);
+    (!path.contains(['\\', '\0']) && path.split('/').all(|part| !matches!(part, "" | "." | "..")))
+        .then_some(path)
 }
 
 impl GithubMarketplace {
@@ -197,7 +215,9 @@ impl GithubMarketplace {
     /// False once the marketplace name points at another repo or ref, whose
     /// releases the old catalog does not describe.
     pub fn matches(&self, catalog: &CachedCatalog) -> bool {
-        catalog.url == self.url() && catalog.git_ref == self.git_ref()
+        catalog.url == self.url()
+            && catalog.git_ref == self.git_ref()
+            && catalog.catalog_path.as_deref().unwrap_or(DEFAULT_CATALOG) == self.catalog_path
     }
 
     /// Reads one Claude Code registration, accepting the supported GitHub source forms.
@@ -227,6 +247,7 @@ impl GithubMarketplace {
             owner,
             repo,
             git_ref,
+            catalog_path: registered_catalog_path(entry)?.into(),
         })
     }
 
@@ -246,8 +267,15 @@ impl GithubMarketplace {
         if previous.is_some_and(|catalog| catalog.commit == commit) {
             return previous.cloned();
         }
+        const PATH_ENCODE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+            .remove(b'/')
+            .remove(b'-')
+            .remove(b'.')
+            .remove(b'_')
+            .remove(b'~');
+        let catalog_path = percent_encoding::utf8_percent_encode(&self.catalog_path, PATH_ENCODE);
         let path = format!(
-            "repos/{}/{}/contents/.claude-plugin/marketplace.json?ref={commit}",
+            "repos/{}/{}/contents/{catalog_path}?ref={commit}",
             self.owner, self.repo
         );
         match api.manifest(&path) {
@@ -262,6 +290,8 @@ impl GithubMarketplace {
                 Some(CachedCatalog {
                     url: self.url(),
                     git_ref: self.git_ref().to_string(),
+                    catalog_path: (self.catalog_path != DEFAULT_CATALOG)
+                        .then(|| self.catalog_path.clone()),
                     commit,
                     body,
                 })

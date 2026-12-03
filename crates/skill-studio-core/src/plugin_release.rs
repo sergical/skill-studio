@@ -458,7 +458,9 @@ impl<'a> LocalPluginManifestLookup<'a> {
             {
                 return None;
             }
-            let location = if registered_local {
+            let location = if registered_local
+                || entry.is_some_and(|row| row.get("installLocation").is_some())
+            {
                 PathBuf::from(entry?.get("installLocation")?.as_str()?)
             } else {
                 self.plugins.join("marketplaces").join(marketplace)
@@ -472,6 +474,8 @@ impl<'a> LocalPluginManifestLookup<'a> {
             }
             let file = if source == Some("file") {
                 PathBuf::from(entry?.pointer("/source/path")?.as_str()?)
+            } else if matches!(source, Some("github" | "git")) {
+                root.join(hosted::registered_catalog_path(entry?)?)
             } else {
                 root.join(".claude-plugin/marketplace.json")
             };

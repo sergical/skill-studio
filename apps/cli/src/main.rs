@@ -2737,7 +2737,10 @@ fn run_outdated(
         Ok(rt) => rt,
         Err(code) => return code,
     };
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let ctx = OpContext::with_cancel(
+        CorrelationId(ulid::Ulid::generate().to_string()),
+        interrupt_flag(),
+    );
     let req = ScanRequest {
         skills: skills.into_iter().map(SkillName).collect(),
         timings: false,
@@ -2854,16 +2857,7 @@ struct WatchLine<'a> {
     inventory: &'a Inventory,
 }
 
-fn run_watch(
-    scope: &ScopeArgs,
-    since: Option<u64>,
-    max_seconds: Option<u64>,
-    json: bool,
-    time: bool,
-) -> ExitCode {
-    let deadline = max_seconds.and_then(|secs| {
-        std::time::Instant::now().checked_add(std::time::Duration::from_secs(secs))
-    });
+fn interrupt_flag() -> Arc<std::sync::atomic::AtomicBool> {
     let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let interrupted = interrupted.clone();
@@ -2874,6 +2868,20 @@ fn run_watch(
         });
     }
 
+    interrupted
+}
+
+fn run_watch(
+    scope: &ScopeArgs,
+    since: Option<u64>,
+    max_seconds: Option<u64>,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    let deadline = max_seconds.and_then(|secs| {
+        std::time::Instant::now().checked_add(std::time::Duration::from_secs(secs))
+    });
+    let interrupted = interrupt_flag();
     let snapshots: SnapshotCell<Inventory> = SnapshotCell::new();
     let mut stdout = std::io::stdout();
 

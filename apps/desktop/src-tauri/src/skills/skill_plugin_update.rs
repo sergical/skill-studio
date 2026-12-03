@@ -148,7 +148,14 @@ impl PluginRemote for GhRemote<'_> {
         ManifestFetch::from_gh(
             gh_cli::run_gh_controlled_whole(
                 self.0,
-                &["api", api_path, "--jq", ".content"],
+                &[
+                    "api",
+                    api_path,
+                    "--jq",
+                    ".content",
+                    "--hostname",
+                    "github.com",
+                ],
                 &self.1,
                 skill_studio_core::plugin_release::hosted::MAX_MANIFEST_BYTES,
             )
@@ -160,9 +167,13 @@ impl PluginRemote for GhRemote<'_> {
     fn commit_sha(&self, owner: &str, repo: &str, git_ref: &str) -> CommitLookup {
         let api_path = format!("repos/{owner}/{repo}/commits/{git_ref}");
         CommitLookup::from_gh(
-            gh_cli::run_gh_controlled(self.0, &["api", &api_path, "--jq", ".sha"], &self.1)
-                .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
-                .map_err(|error| error.message()),
+            gh_cli::run_gh_controlled(
+                self.0,
+                &["api", &api_path, "--jq", ".sha", "--hostname", "github.com"],
+                &self.1,
+            )
+            .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+            .map_err(|error| error.message()),
         )
     }
 }
@@ -1735,6 +1746,7 @@ mod tests {
                 CachedCatalog {
                     url: "https://github.com/o/market".to_string(),
                     git_ref: "HEAD".to_string(),
+                    catalog_path: None,
                     commit: commit.to_string(),
                     body: catalog_body.to_string(),
                 },

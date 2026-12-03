@@ -140,7 +140,14 @@ impl GhPluginRemote<'_> {
             .run(
                 &skill_studio_core::ports::ProcessSpec {
                     program: self.binary.to_string_lossy().into_owned(),
-                    args: vec!["api".into(), path.into(), "--jq".into(), field.into()],
+                    args: vec![
+                        "api".into(),
+                        path.into(),
+                        "--jq".into(),
+                        field.into(),
+                        "--hostname".into(),
+                        "github.com".into(),
+                    ],
                     cwd: Some(self.rt.scope.home.lexical.clone()),
                     env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
                     timeout_ms: u64::try_from(left.as_millis()).unwrap_or(30_000),

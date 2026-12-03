@@ -856,7 +856,16 @@ fn exercise(flow: &str, surface: Surface) {
                 assert_eq!(plugin["latest_commit"], "2.0.0");
             }
             // A hosted marketplace can publish a release ahead of Claude's local checkout.
-            let published = json!({"vendor-1":{"source":{"source":"github","repo":"vendor/marketplace"},"installLocation":home.join(market)}});
+            let checkout = home.join(".claude/plugins/marketplaces/vendor-1");
+            std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+            std::fs::rename(home.join(market), &checkout).unwrap();
+            let published = json!({"vendor-1":{"source":{"source":"github","repo":"vendor/marketplace","path":"catalogs/releases.json"},"installLocation":checkout}});
+            std::fs::create_dir(checkout.join("catalogs")).unwrap();
+            std::fs::copy(
+                checkout.join(".claude-plugin/marketplace.json"),
+                checkout.join("catalogs/releases.json"),
+            )
+            .unwrap();
             std::fs::write(
                 home.join(".claude/plugins/known_marketplaces.json"),
                 published.to_string(),
@@ -868,9 +877,10 @@ fn exercise(flow: &str, surface: Surface) {
             std::fs::write(
                 &gh,
                 r#"#!/bin/sh
+test "$5" = "--hostname" && test "$6" = "github.com" || exit 1
 case "$2" in
   repos/vendor/marketplace/commits/HEAD) echo abcdef0123456789 ;;
-  repos/vendor/marketplace/contents/.claude-plugin/marketplace.json?ref=abcdef0123456789)
+  repos/vendor/marketplace/contents/catalogs/releases.json?ref=abcdef0123456789)
     echo '{"plugins":[{"name":"plugin-1","source":"./plugin-1"}]}' | /usr/bin/base64 ;;
   repos/vendor/marketplace/contents/plugin-1/.claude-plugin/plugin.json?ref=abcdef0123456789)
     echo '{"version":"3.0.0"}' | /usr/bin/base64 ;;
@@ -882,16 +892,26 @@ esac
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-            let read = f.raw_with_env(
-                &["outdated", "--skill", "example"],
-                "outdated",
-                "outdated",
-                &json!({"skills":["example"]}),
-                &env,
-            );
-            let release = &read["data"]["example"];
-            assert_eq!(release["currency"], "update_available", "{read}");
+            let read = || {
+                f.raw_with_env(
+                    &["outdated", "--skill", "example"],
+                    "outdated",
+                    "outdated",
+                    &json!({"skills":["example"]}),
+                    &env,
+                )
+            };
+            let online = read();
+            let release = &online["data"]["example"];
+            assert_eq!(release["currency"], "update_available", "{online}");
             assert_eq!(release["latest_commit"], "3.0.0");
+            std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+            let offline = read();
+            assert_eq!(
+                offline["data"]["example"]["currency"], "unknown",
+                "{offline}"
+            );
+            assert!(offline["data"]["example"]["latest_commit"].is_null());
         }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
