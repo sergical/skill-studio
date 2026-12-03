@@ -100,6 +100,22 @@ struct SurfaceName {
 /// `Command` variants, in snake case, that do not repeat their op's name.
 const CLI_SUBCOMMANDS: &[SurfaceName] = &[
     SurfaceName {
+        op: "park_with_git_warning",
+        surface: "park",
+    },
+    SurfaceName {
+        op: "remove_with_request",
+        surface: "remove",
+    },
+    SurfaceName {
+        op: "unpark_with_request",
+        surface: "unpark",
+    },
+    SurfaceName {
+        op: "restore_event_with_request",
+        surface: "undo",
+    },
+    SurfaceName {
         op: "review_due",
         surface: "review",
     },
@@ -189,6 +205,22 @@ const CLI_SUBCOMMANDS: &[SurfaceName] = &[
 
 /// `#[tool]` method names that do not repeat their op's name.
 const MCP_TOOLS: &[SurfaceName] = &[
+    SurfaceName {
+        op: "park_with_git_warning",
+        surface: "park",
+    },
+    SurfaceName {
+        op: "remove_with_request",
+        surface: "remove",
+    },
+    SurfaceName {
+        op: "unpark_with_request",
+        surface: "unpark",
+    },
+    SurfaceName {
+        op: "restore_event_with_request",
+        surface: "restore_event",
+    },
     SurfaceName {
         op: "review",
         surface: "review_set",

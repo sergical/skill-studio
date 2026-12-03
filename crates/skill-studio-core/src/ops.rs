@@ -6507,16 +6507,14 @@ pub fn park_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || {
-        let ids = resolve_batch_names(rt, ctx, &req.skills, false)?;
-        let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
+    let (items, failure, not_tried) =
+        run_batch(rt, ctx, Operation::Park, &req.skills, |deployment_id| {
             park_with_git_warning(rt, ctx, || Ok(deployment_id))
-        });
-        Ok(crate::dto::BatchParkOutcome {
-            items,
-            failure,
-            not_tried,
-        })
+        })?;
+    Ok(crate::dto::BatchParkOutcome {
+        items,
+        failure,
+        not_tried,
     })
 }
 
@@ -6526,42 +6524,50 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    rt.run(Operation::Unpark, ctx, || {
-        let ids = resolve_batch_names(rt, ctx, &req.skills, true)?;
-        let (items, failure, not_tried) = run_batch(rt, &req.skills, ids, |deployment_id| {
+    let (items, failure, not_tried) =
+        run_batch(rt, ctx, Operation::Unpark, &req.skills, |deployment_id| {
             unpark(rt, ctx, &UnparkRequest { deployment_id })
-        });
-        Ok(crate::dto::BatchUnparkOutcome {
-            items,
-            failure,
-            not_tried,
-        })
+        })?;
+    Ok(crate::dto::BatchUnparkOutcome {
+        items,
+        failure,
+        not_tried,
     })
 }
 
+type BatchProgress<T> = (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>);
+
 fn run_batch<T>(
     rt: &Runtime,
+    ctx: &OpContext,
+    operation: Operation,
     names: &[SkillName],
-    ids: Vec<DeploymentId>,
     mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
-) -> (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>) {
+) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
-    for (index, deployment_id) in ids.into_iter().enumerate() {
-        match run(deployment_id) {
-            Ok(item) => items.push(item),
-            Err(error) => {
-                return (
-                    items,
-                    Some(crate::dto::BatchFailure {
-                        skill: names[index].clone(),
-                        error: error.sanitized(&rt.scope),
-                    }),
-                    names[index + 1..].to_vec(),
-                )
-            }
+    let mut failed_item = None;
+    // A mid-batch failure belongs to the operation trace. Its caller still
+    // needs the successfully completed items to know what landed on disk.
+    let result = rt.run(operation, ctx, || {
+        let ids = resolve_batch_names(rt, ctx, names, operation == Operation::Unpark)?;
+        for (index, id) in ids.into_iter().enumerate() {
+            items.push(run(id).inspect_err(|_| failed_item = Some(index))?);
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => Ok((items, None, Vec::new())),
+        Err(error) => {
+            let Some(index) = failed_item else {
+                return Err(error);
+            };
+            let failure = crate::dto::BatchFailure {
+                skill: names[index].clone(),
+                error: error.sanitized(&rt.scope),
+            };
+            Ok((items, Some(failure), names[index + 1..].to_vec()))
         }
     }
-    (items, None, Vec::new())
 }
 
 /// Resolve names and check the destinations before a park or unpark batch.
