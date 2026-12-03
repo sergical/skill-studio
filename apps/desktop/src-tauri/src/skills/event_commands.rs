@@ -366,6 +366,9 @@ fn restore_desktop_event(
     let target = store
         .get(event_id)?
         .ok_or_else(|| skill_studio_core::error::CoreError::missing_event(event_id))?;
+    if store.completed_restore(&target)?.is_some() {
+        return Ok(true);
+    }
     if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
         return Err(crate::timing_log::CommandError::with_code(
             skill_studio_core::error::ErrorCode::BackupExpired,

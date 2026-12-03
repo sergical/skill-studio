@@ -2000,6 +2000,11 @@ export function installMockTauri(
         case "restore_skill_event": {
           const eventId = z.string().parse(payload.eventId);
           const event = events.find((each) => each.id === eventId);
+          if (event?.reverted_by) {
+            const receipt = events.find((each) => each.id === event.reverted_by);
+            if (receipt?.kind === "restore" && receipt.status === "done" && !receipt.reverted_by)
+              return undefined;
+          }
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
           const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);

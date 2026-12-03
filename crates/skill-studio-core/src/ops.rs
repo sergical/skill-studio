@@ -313,7 +313,7 @@ impl Outcome for RestoreOutcome {
     fn event_id(&self) -> Option<EventId> {
         // The restore event, not the event it reverted: `event_id` names
         // what this call created.
-        Some(self.restore_event_id.clone())
+        (!self.already_restored).then(|| self.restore_event_id.clone())
     }
 }
 impl Outcome for crate::dto::BatchParkOutcome {
@@ -5263,8 +5263,8 @@ pub(crate) fn restore_write_dir(
 
 /// Reverts one event using its recorded inverse.
 ///
-/// Preconditions: exclusive lease; the event must exist, must not already be
-/// reverted, and must carry an inverse this build understands
+/// A repeat of a completed, active Undo returns its receipt. Otherwise the event
+/// must exist under the exclusive lease and carry an inverse this build understands
 /// ([`crate::dto::RestoreCapability::Yes`]). Old `harness_disable` and
 /// `harness_enable` events report `NoInverse`: restoring one would put a
 /// whole agent config file back from a backup. Backs up the live state under the new
@@ -5432,6 +5432,31 @@ fn restore_event_body(
         .store
         .get(&req.event_id)?
         .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
+    if let Some(by) = &target.reverted_by {
+        if let Some(restore) = session.store.get(by)? {
+            if crate::events::active_restore_target(
+                &restore.kind,
+                restore.status.as_str(),
+                restore.reverted_by.is_some(),
+                &restore.payload,
+            ) == Some(target.id.0.as_str())
+            {
+                let pinned_commit = restore
+                    .payload
+                    .get("pinned_commit")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                session.finish(rt, ctx);
+                return Ok(RestoreOutcome {
+                    already_restored: true,
+                    restore_event_id: restore.id,
+                    reverted_event_id: target.id,
+                    pinned_commit,
+                    restored_paths: Vec::new(),
+                });
+            }
+        }
+    }
     match target.restore_capability() {
         crate::dto::RestoreCapability::BackupExpired { .. } => {
             return Err(CoreError::new(ErrorCode::BackupExpired, crate::backup_retention::BACKUP_EXPIRED_REASON));
@@ -6400,6 +6425,7 @@ fn restore_event_body(
         vec![begin_step, restore_step],
     ));
     Ok(RestoreOutcome {
+        already_restored: false,
         restore_event_id: restore_id,
         pinned_commit,
         reverted_event_id: target.id,

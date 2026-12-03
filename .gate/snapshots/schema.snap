@@ -7534,6 +7534,10 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Result of `restore_event`.",
     "properties": {
+      "already_restored": {
+        "description": "True when a previous call already restored this event.",
+        "type": "boolean"
+      },
       "pinned_commit": {
         "description": "Undo pinned the restored skill because its upstream folder changed.",
         "type": [
@@ -7543,7 +7547,7 @@
       },
       "restore_event_id": {
         "$ref": "#/$defs/EventId",
-        "description": "The new `restore` event."
+        "description": "The completed restore, including the original receipt when this is a retry."
       },
       "restored_paths": {
         "description": "Paths put back.",

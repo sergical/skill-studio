@@ -648,6 +648,13 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_restored {
+        println!(
+            "{} was already restored by {}",
+            outcome.reverted_event_id.0, outcome.restore_event_id.0
+        );
+        return;
+    }
     println!(
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
