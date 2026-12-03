@@ -252,11 +252,33 @@ pub fn run_stdio() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
+    let stopped_by_signal = runtime.block_on(async {
         let service = SkillStudioServer::default().serve(stdio()).await?;
-        service.waiting().await?;
-        anyhow::Ok(())
-    })
+        let stop = service.cancellation_token();
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let waiting = service.waiting();
+        tokio::pin!(waiting);
+        tokio::select! {
+            result = &mut waiting => {
+                result?;
+                return anyhow::Ok(false);
+            }
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        stop.cancel();
+        waiting.await?;
+        Ok(true)
+    })?;
+    if stopped_by_signal {
+        // A client may signal the server while keeping the stdin pipe open.
+        // Tokio's blocking stdin read then outlives the finished service.
+        runtime.shutdown_background();
+    }
+    Ok(())
 }
 
 /// Builds the `Runtime` with a history version guard before read leases.
@@ -330,6 +352,30 @@ pub fn run_op_envelope_in_project<
     project: Option<&std::path::Path>,
     call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> McpEnvelope<T> {
+    run_op_envelope_with_cancel(
+        operation,
+        with_history,
+        project,
+        Arc::new(skill_studio_core::ports::NeverCancel),
+        call,
+    )
+}
+
+struct RequestCancellation(RequestContext<RoleServer>);
+
+impl skill_studio_core::ports::CancelToken for RequestCancellation {
+    fn is_cancelled(&self) -> bool {
+        self.0.ct.is_cancelled()
+    }
+}
+
+fn run_op_envelope_with_cancel<T: Outcome + serde::Serialize + schemars::JsonSchema + 'static>(
+    operation: Operation,
+    with_history: bool,
+    project: Option<&std::path::Path>,
+    cancel: Arc<dyn skill_studio_core::ports::CancelToken>,
+    call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
+) -> McpEnvelope<T> {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
     let (mut runtime_scope, lease_root) = scope::resolve();
     if operation == Operation::ReportProblem {
@@ -340,7 +386,7 @@ pub fn run_op_envelope_in_project<
     }
     let envelope = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
         Ok(rt) => {
-            let ctx = OpContext::uncancellable(correlation_id);
+            let ctx = OpContext::with_cancel(correlation_id, cancel);
             let result = call(&rt, &ctx);
             ResultEnvelope::from_result(operation, &rt.scope, &ctx, result)
         }
@@ -438,7 +484,24 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
     call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
     let envelope = with_tool_progress(context, || {
-        run_op_envelope_in_project(operation, with_history, project, call)
+        let run = || {
+            run_op_envelope_with_cancel(
+                operation,
+                with_history,
+                project,
+                Arc::new(RequestCancellation(context.clone())),
+                call,
+            )
+        };
+        // Leave a runtime worker available to receive EOF and cancellation
+        // while synchronous core operations wait on external tools.
+        if tokio::runtime::Handle::current().runtime_flavor()
+            == tokio::runtime::RuntimeFlavor::MultiThread
+        {
+            tokio::task::block_in_place(run)
+        } else {
+            run()
+        }
     })
     .await;
     let value = serde_json::to_value(&envelope)

@@ -112,7 +112,11 @@ struct UndoMcp {
 
 impl UndoMcp {
     fn new(home: &std::path::Path) -> Self {
-        let mut child = test_home::command(undo_fixtures::cli_binary(), home)
+        Self::start(home, test_home::command(undo_fixtures::cli_binary(), home))
+    }
+
+    fn start(home: &std::path::Path, mut command: std::process::Command) -> Self {
+        let mut child = command
             .arg("mcp")
             .env("HOME", home)
             .env("SKILL_STUDIO_HOME", home)
@@ -184,6 +188,75 @@ impl Drop for UndoMcp {
         self.child.kill().ok();
         self.child.wait().ok();
     }
+}
+
+#[test]
+fn stopping_mcp_reaps_the_running_update_check_with_stdin_still_open() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let agents = home.path().join(".agents");
+    let skill = agents.join("skills/sample");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: sample\ndescription: Example\n---\n",
+    )
+    .unwrap();
+    std::fs::write(agents.join(".skill-lock.json"), serde_json::json!({
+        "version":3, "skills":{"sample":{"source":"vendor/sample","sourceType":"github",
+            "sourceUrl":"https://github.com/vendor/sample","skillPath":"plugins/sample/SKILL.md",
+            "skillFolderHash":"0000000000000000000000000000000000000000",
+            "installedAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-01T00:00:00Z"}}
+    }).to_string()).unwrap();
+    let gh = home.path().join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\necho $$ > \"$HOME/gh.pid\"\nexec /bin/sleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = test_home::command(undo_fixtures::cli_binary(), home.path());
+    command.env("PATH", home.path());
+    let mut server = UndoMcp::start(home.path(), command);
+    writeln!(server.input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"outdated","arguments":{}}})).unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let gh_pid = loop {
+        if let Some(pid) = std::fs::read_to_string(home.path().join("gh.pid"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            break pid.to_string();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "GitHub lookup did not start"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let signal = |flag: &str, pid: &str| {
+        test_home::command("/bin/kill", home.path())
+            .args([flag, pid])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(signal("-TERM", &server.child.id().to_string()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let alive = signal("-0", &gh_pid);
+    if alive {
+        signal("-KILL", &gh_pid);
+    }
+    assert!(!alive, "GitHub lookup survived server shutdown");
+    assert!(
+        server.child.try_wait().unwrap().is_some(),
+        "MCP did not exit while the client kept stdin open"
+    );
 }
 
 #[test]
