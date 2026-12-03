@@ -278,13 +278,13 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_desktop_event",
       "mirrors": ["YouAskDesktopToUndo", "YouAskCoreToUndo"],
-      "sha256": "c9a90e45fbd4fadcabf99285bf1a06938ce1b7b101a3231fb2f97d39c9ae9bb9"
+      "sha256": "cc72e9e6e625418e0e4ab6cf021ac2775db6b553672f0f033b16fd89a9a51e4c"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_event_with_state",
       "mirrors": ["YouAskDesktopToUndo"],
-      "sha256": "b787d3d64f3fc8b729ab96ab3adad5ebbd6ebe264b2b9b99c2427bec3f2ac205"
+      "sha256": "e1c7c567b909efb7f8c0f5abb8b296efd46a152720f7bbe7918a82f69e17c392"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",
