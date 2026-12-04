@@ -393,38 +393,6 @@ describe("updateAllOutdatedSkills", () => {
   });
 });
 
-it("names the failed copy of a partly updated skill", async () => {
-  const target = `/work/${"long-folder/".repeat(18)}.agents/skills/alpha`;
-  const manifest = `/work/${"project/".repeat(25)}.agents/agents.toml`;
-  const tally = await updateAllOutdatedSkills(
-    [ownerSkill("alpha", "owner:global"), ownerSkill("alpha", "owner:project")],
-    async () => {
-      throw new Error("no fork in this batch");
-    },
-    async () => ({
-      items: [
-        { skill: "alpha", outcome: outcomeFor("alpha") },
-        {
-          skill: "alpha",
-          outcome: null,
-          target_path: target,
-          error: {
-            code: "invalid_request",
-            message: `${manifest} is not valid TOML: missing bracket`,
-            path: manifest,
-          },
-        },
-      ],
-      errors: { alpha: "Invalid manifest" },
-      not_run: [],
-    }),
-  );
-  expect(updateAllTitle(tally)).toBe("Updated 1 of 2 copies");
-  expect(updateAllFailureMessage(tally)).toBe(
-    `1 failed: ${target}: ${manifest}: is not valid TOML: missing bracket`,
-  );
-});
-
 describe("updateAllFailureMessage", () => {
   it("update_all_toast_reports_failed_skills_and_the_reason", () => {
     const tally = {
@@ -798,6 +766,53 @@ describe("updateAllOutdatedSkills with plugin updates", () => {
       },
     ],
     deployments: noDeployments,
+  });
+
+  it("names the failed copy of a partly updated skill", async () => {
+    const target = `/work/${"long-folder/".repeat(18)}.agents/skills/alpha`;
+    const manifest = `~/${"project/".repeat(25)}.agents/agents.toml`;
+    const tally = await updateAllOutdatedSkills(
+      [
+        {
+          ...ownerSkill("alpha", "owner:global"),
+          update_owner_ids: ["owner:global", "owner:project"],
+          update_owners: ["owner:global", "owner:project"].map((owner_id) => ({
+            owner_id,
+            latest_commit: "next",
+            latest_commit_at: null,
+          })),
+        },
+        pluginOwner("beta"),
+        pluginOwner("gamma"),
+      ],
+      async () => {
+        throw new Error("no fork in this batch");
+      },
+      async () => ({
+        items: [
+          { skill: "alpha", outcome: outcomeFor("alpha") },
+          {
+            skill: "alpha",
+            outcome: null,
+            target_path: target,
+            error: {
+              code: "invalid_request",
+              message: "Invalid TOML: missing bracket",
+              path: manifest,
+            },
+          },
+        ],
+        errors: { alpha: "Invalid manifest" },
+        not_run: [],
+      }),
+      undefined,
+      undefined,
+      async () => ({ outcome: "updated", message: null }),
+    );
+    expect(updateAllTitle(tally)).toBe("Updated 2 of 3 copies");
+    expect(updateAllFailureMessage(tally)).toBe(
+      `1 failed: ${target}: ${manifest}: Invalid TOML: missing bracket`,
+    );
   });
 
   it("update_all_updates_a_plugin_shared_by_two_skills_once_and_counts_both_skills", async () => {

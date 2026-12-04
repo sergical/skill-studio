@@ -36,7 +36,11 @@ fn a_batch_update_names_each_target_copy_and_its_invalid_manifest() {
         )
         .unwrap();
     }
-    std::fs::write(agents.join("agents.toml"), "bad = [\n").unwrap();
+    std::fs::write(
+        agents.join("agents.toml"),
+        format!("bad = [\"{}\" ?]\n", "a".repeat(300)),
+    )
+    .unwrap();
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     for (name, body) in [("node", "echo v22.0.0"), ("npx", "exit 78")] {
@@ -67,7 +71,9 @@ fn a_batch_update_names_each_target_copy_and_its_invalid_manifest() {
             errors
                 .lines()
                 .any(|line| line.contains(&format!(".agents/skills/{name}"))
-                    && line.contains("agents.toml")),
+                    && line.contains("agents.toml")
+                    && line.contains("missing comma")
+                    && !line.contains("aaaaaaaaaa")),
             "{errors}"
         );
     }

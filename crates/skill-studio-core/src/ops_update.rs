@@ -180,7 +180,7 @@ fn plan_dotagents_update(
     let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
         CoreError::new(
             ErrorCode::InvalidRequest,
-            format!("{} is not valid TOML: {e}", config.display()),
+            format!("Invalid TOML: {}", e.message()),
         )
         .at(&config)
     })?;

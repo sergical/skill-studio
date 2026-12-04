@@ -45,12 +45,7 @@ interface UpdateAllTally {
 
 /** Use copy counts when a mixed result would hide an updated or failed copy. */
 function reportCopies(tally: UpdateAllTally): boolean {
-  return (
-    tally.failures > 0 &&
-    tally.succeeded > 0 &&
-    (tally.skillsSucceeded !== tally.succeeded ||
-      tally.skillsAttempted - tally.skillsSucceeded !== tally.failures)
-  );
+  return tally.failures > 0 && tally.succeeded > 0;
 }
 
 export function updateAllTitle(tally: UpdateAllTally): string {

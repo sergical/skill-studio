@@ -480,8 +480,7 @@ export function bulkActionToast(
     copies &&
     copies.succeeded > 0 &&
     copies.succeeded < copies.attempted &&
-    result.failed.length > 0 &&
-    (copies.succeeded !== changed || copies.attempted !== plan.applicable.length);
+    result.failed.length > 0;
   if (result.failed.length > 0) {
     parts.push(
       showCopies

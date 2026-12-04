@@ -543,15 +543,54 @@ describe("runBulkUpdate with plugin updates", () => {
     throw new Error("unused");
   };
 
-  it("bulk_update_runs_a_plugin_shared_by_two_skills_once_and_succeeds_both", async () => {
+  it("counts a successful copy alongside a shared plugin update when another copy fails", async () => {
     const plugins: string[] = [];
+    const alpha = outdatedSkillsSh("alpha");
+    const projectOwner = "owner:v1/project//work/p/alpha";
+    const project = projectFolder("alpha", "/work/p", {
+      owner_kind: "skills-sh",
+      owner_id: projectOwner,
+    });
+    alpha.deployments.push(project);
+    alpha.update_owner_ids.push(projectOwner);
+    alpha.update_owners.push({
+      owner_id: projectOwner,
+      latest_commit: "next",
+      latest_commit_at: null,
+    });
+    const skills = [alpha, pluginSkill("one"), pluginSkill("two")];
     const result = await runBulkUpdate(
-      [pluginSkill("one"), pluginSkill("two")],
+      skills,
       new Set(),
       {
         fork: noop,
         pullFork: noop,
-        updateAll: noop,
+        updateAll: async () => ({
+          items: [
+            {
+              skill: "alpha",
+              outcome: {
+                event_id: "event",
+                skill: "alpha",
+                deployment_path: alpha.deployments[0].path,
+                tree_hash_before: "a",
+                tree_hash_after: "b",
+              },
+            },
+            {
+              skill: "alpha",
+              outcome: null,
+              target_path: project.path,
+              error: {
+                code: "invalid_request",
+                message: "Invalid TOML: missing bracket",
+                path: "~/.agents/agents.toml",
+              },
+            },
+          ],
+          errors: {},
+          not_run: [],
+        }),
         updatePluginInstall: async (target) => {
           plugins.push(target.plugin_id);
           return { outcome: "updated", message: null };
@@ -561,7 +600,12 @@ describe("runBulkUpdate with plugin updates", () => {
     );
     expect(plugins).toEqual(["codex@official"]);
     expect(result.succeeded).toHaveLength(2);
-    expect(result.failed).toEqual([]);
+    expect(result.failed.map(({ skill }) => skill.name)).toEqual(["alpha"]);
+    const toast = bulkActionToast({ kind: "update" }, { applicable: skills, skipped: [] }, result);
+    expect(toast.title).toContain("2 of 3 copies");
+    expect(toast.message).toContain(
+      `${project.path}: ~/.agents/agents.toml: Invalid TOML: missing bracket`,
+    );
   });
 
   it("bulk_update_fails_a_skill_whose_plugin_update_fails", async () => {
