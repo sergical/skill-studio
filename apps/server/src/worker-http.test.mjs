@@ -45,7 +45,6 @@ it("delivers the retry time over HTTP while the upstream quota response is still
     const address = await runtime.ready;
     for (status of [429, 503]) {
       const response = await fetch(new URL("/api/v1/skills/search?q=fixture", address), {
-        headers: { dnt: "1" },
         signal: AbortSignal.timeout(12000),
       });
       expect(response.status).toBe(status);
