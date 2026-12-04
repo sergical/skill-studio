@@ -30,6 +30,10 @@ const EXCLUSIONS: &[Exclusion] = &[
                   fetches a skill's files yet",
     },
     Exclusion {
+        name: "install_revision_copy",
+        reason: "the desktop supplies a GitHub fetch callback to Add; CLI Copy reads a local folder and MCP Copy takes the files inline",
+    },
+    Exclusion {
         name: "install_batch",
         reason: "several installs in one call for callers that hold a list (the desktop's \
                   multi-skill add, `pack add`); the CLI and MCP add a set of skills from one \

@@ -21,7 +21,6 @@ use skill_studio_core::ports::Runtime;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::skill_dto::{AddSkillOutcome, AddSkillRequest, AddSkillResult, AddSkillsRequest};
-use super::skill_fork::RepoSnapshot;
 use super::skill_fork_registry::AddMethod;
 use super::skill_install;
 use super::skill_path_validation::validate_run_id;
@@ -443,7 +442,11 @@ fn terminal_for_result(
     match result {
         Ok(skill_install::InstallAdapterOutcome::Result(result)) => (
             AddSkillOperationPhase::Completed,
-            format!("Added {}", result.name),
+            if result.already_installed {
+                format!("{} is already installed", result.name)
+            } else {
+                format!("Added {}", result.name)
+            },
             Some(result),
             None,
             None,
@@ -534,7 +537,11 @@ fn run_operation_body(
         AddSkillOperationKind::Single(request) => {
             let outcome = skill_install::install_one(&rt, &request, fetch, lookup, None);
             let (phase, message, result, error, untrusted_source) = terminal_for_result(outcome);
-            let names = result.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+            let names = result
+                .iter()
+                .filter(|r| !r.already_installed)
+                .map(|r| r.name.clone())
+                .collect::<Vec<_>>();
             finish_operation(
                 app,
                 state,
@@ -552,11 +559,6 @@ fn run_operation_body(
             );
         }
         AddSkillOperationKind::Batch(request) => {
-            let Ok(snapshot) =
-                open_batch_snapshot(app, state, operation_id, &request, fetch, lookup)
-            else {
-                return;
-            };
             let total = request.skills.len();
             let _ = publish(
                 app,
@@ -576,13 +578,28 @@ fn run_operation_body(
                 .collect();
             // One call for the whole batch: skills.sh skills of one source
             // share one `npx skills add` (#687).
-            let installed = skill_install::install_many(
-                &rt,
-                &entry_requests,
-                fetch,
-                lookup,
-                snapshot.as_deref(),
-            );
+            let snapshot = std::cell::OnceCell::new();
+            let installed =
+                skill_install::install_entries(&rt, &entry_requests, fetch, lookup, || {
+                    snapshot
+                        .get_or_init(|| skill_install::open_batch_snapshot(&request, fetch, lookup))
+                        .as_ref()
+                        .map(|repo| repo.as_deref())
+                        .map_err(Clone::clone)
+                });
+            if let Some(Err(error)) = snapshot.get() {
+                if installed.iter().all(Result::is_err) {
+                    let _ = publish(
+                        app,
+                        state,
+                        operation_id,
+                        AddSkillOperationPhase::Failed,
+                        error.clone(),
+                        |event| event.error = Some(error.clone()),
+                    );
+                    return;
+                }
+            }
             let mut outcomes = Vec::with_capacity(total);
             let mut names = Vec::new();
             for (entry, outcome) in request.skills.iter().zip(installed) {
@@ -591,7 +608,7 @@ fn run_operation_body(
                 // event's own field) is discarded here; it is reported as
                 // this entry's `error` text below instead.
                 let (_, _, result, error, _untrusted_source) = terminal_for_result(outcome);
-                if let Some(result) = &result {
+                if let Some(result) = result.as_ref().filter(|r| !r.already_installed) {
                     names.push(result.name.clone());
                 }
                 outcomes.push(AddSkillOutcome {
@@ -606,9 +623,24 @@ fn run_operation_body(
             } else {
                 AddSkillOperationPhase::Failed
             };
-            let count = outcomes.iter().filter(|o| o.result.is_some()).count();
-            let message = if any_success {
-                format!("Added {count} skill{}", if count == 1 { "" } else { "s" })
+            let count = names.len();
+            let repeated = outcomes
+                .iter()
+                .filter_map(|o| o.result.as_ref())
+                .filter(|r| r.already_installed)
+                .count();
+            let message = if count > 0 {
+                let added = format!("Added {count} skill{}", if count == 1 { "" } else { "s" });
+                if repeated == 0 {
+                    added
+                } else {
+                    format!("{added}, {repeated} already installed")
+                }
+            } else if repeated > 0 {
+                format!(
+                    "{repeated} skill{} already installed",
+                    if repeated == 1 { "" } else { "s" }
+                )
             } else {
                 "Add skill failed".to_string()
             };
@@ -631,33 +663,7 @@ fn run_operation_body(
     }
 }
 
-/// Downloads a Copy batch's shared repo once (unit 3.5c: moved from
-/// `skill_add.rs`'s `open_repo_snapshot`), publishing `Failed` and returning
-/// `None` on error so the caller can bail with a single `let Some(..) else`.
-fn open_batch_snapshot(
-    app: Option<&AppHandle>,
-    state: &AddSkillOperationState,
-    operation_id: &str,
-    request: &super::skill_dto::AddSkillsRequest,
-    fetch: &dyn super::skill_fork::UpstreamFetch,
-    lookup: &dyn super::skill_update_check::CommitLookup,
-) -> Result<Option<Box<dyn RepoSnapshot>>, ()> {
-    skill_install::open_batch_snapshot(request, fetch, lookup).map_err(|error| {
-        let _ = publish(
-            app,
-            state,
-            operation_id,
-            AddSkillOperationPhase::Failed,
-            error.clone(),
-            |event| event.error = Some(error),
-        );
-    })
-}
-
-/// The terminal fields `finish_operation` publishes, once for `Reconciling`
-/// and again for the run's real terminal phase - bundled (review item 8) so
-/// the function itself stays under clippy's argument-count lint without an
-/// `#[allow]`.
+/// Fields published during reconciliation and in the terminal event.
 struct OperationTerminal {
     phase: AddSkillOperationPhase,
     message: String,
@@ -695,7 +701,18 @@ fn finish_operation(
             event.error.clone_from(&error);
         },
     );
-    if let Err(reconcile_error) = reconcile_affected(app, names, projects) {
+    let only_retries = result.as_ref().is_some_and(|r| r.already_installed)
+        || outcomes.as_ref().is_some_and(|rows| {
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|o| o.result.as_ref().is_some_and(|r| r.already_installed))
+        });
+    if let Err(reconcile_error) = if only_retries {
+        Ok(())
+    } else {
+        reconcile_affected(app, names, projects)
+    } {
         eprintln!(
             "[add_skill_operation] targeted snapshot reconciliation failed: {reconcile_error}"
         );
@@ -1568,7 +1585,7 @@ mod tests {
             source: {
                 let mut source = github("kentcdodds/kcd-skills", "visual-recap");
                 source.skill_name = None;
-                source.git_ref = Some("main".to_string());
+                source.git_ref = Some("a".repeat(40));
                 source.path = Some("skills".to_string());
                 source
             },
@@ -1591,7 +1608,7 @@ mod tests {
         state
             .begin(
                 "op-batch-once".to_string(),
-                AddSkillOperationKind::Batch(request),
+                AddSkillOperationKind::Batch(request.clone()),
                 None,
             )
             .unwrap();
@@ -1620,6 +1637,29 @@ mod tests {
             1,
             "one shared snapshot should serve the whole batch, not one per skill"
         );
+        state
+            .begin(
+                "op-retry".into(),
+                AddSkillOperationKind::Batch(request),
+                None,
+            )
+            .unwrap();
+        run_operation_body(
+            None,
+            &state,
+            "op-retry",
+            || Ok(test_runtime(home)),
+            &NeverFetch,
+            &NeverLookup,
+        );
+        let retry = state.snapshot("op-retry").unwrap();
+        assert_eq!(retry.phase, AddSkillOperationPhase::Completed, "{retry:?}");
+        assert_eq!(retry.message, "3 skills already installed");
+        assert!(retry
+            .outcomes
+            .unwrap()
+            .iter()
+            .all(|o| o.result.as_ref().is_some_and(|r| r.already_installed)));
         for name in names {
             assert!(
                 home.join(".agents/skills")

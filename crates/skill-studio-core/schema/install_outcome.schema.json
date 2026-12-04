@@ -49,6 +49,30 @@
       ]
     },
     {
+      "description": "This same install already completed and the requested copies are present.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "already_installed"
+        },
+        "skill": {
+          "description": "The skill already present.",
+          "$ref": "#/$defs/SkillName"
+        },
+        "deployment_path": {
+          "description": "The existing installation's primary folder.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "kind",
+        "skill",
+        "deployment_path"
+      ]
+    },
+    {
       "description": "`trust_identity` was set, is not yet trusted, and `trust_confirmed`\nwas `false`. Nothing was written; retry with `trust_confirmed: true`\nonce the user confirms.",
       "type": "object",
       "properties": {
