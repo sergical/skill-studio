@@ -1508,10 +1508,28 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
         "{:?}",
         decline.json
     );
+    let skill = home.path().join(".agents/skills/mine");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: mine\ndescription: Example.\n---\n",
+    )
+    .unwrap();
+    let set = run_with_env(
+        &["review", "set", "mine", "2000-01-01", "--json"],
+        &environment,
+    );
+    assert_eq!(set.json["status"], "ok", "{}", set.json);
+    let id = set.json["event_id"].as_str().unwrap();
     let db = rusqlite::Connection::open(&shared).unwrap();
     db.execute(
         "UPDATE events SET ts='2025-01-01T00:00:00Z' WHERE id='recent'",
         [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE events SET ts='2025-12-31T23:00:00Z' WHERE id=?1",
+        [id],
     )
     .unwrap();
     drop(db);
@@ -1526,7 +1544,20 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
         .unwrap()
         .contains("import"));
     std::fs::write(&original, b"unreadable old database").unwrap();
-    assert_eq!(list(&[]), ["common/shared-copy", "recent/old"]);
+    assert_eq!(
+        list(&[]),
+        [
+            format!("{id}/mine"),
+            "common/shared-copy".into(),
+            "recent/old".into()
+        ]
+    );
+    let refused = run_with_env(&["undo", "--json"], &environment);
+    assert_eq!(refused.json["errors"][0]["code"], "io", "{}", refused.json);
+    let due = run_with_env(&["review", "due", "--json"], &environment);
+    assert_eq!(due.json["data"]["rows"][0]["review_date"], "2000-01-01");
+    let explicit = run_with_env(&["restore", "--event-id", id, "--json"], &environment);
+    assert_eq!(explicit.json["status"], "ok", "{}", explicit.json);
 }
 
 #[test]

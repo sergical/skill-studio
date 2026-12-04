@@ -422,11 +422,20 @@ impl HistoryOpener for SqliteHistoryOpener {
                 let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
                 let folder_guard = crate::data_folder_version::guard_read_data_folder(parent)
                     .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+                let latest_for_undo = self.original_app.is_some();
                 let original = self
                     .original_desktop
                     .as_ref()
                     .map(|dir| dir.join("events.sqlite3"))
-                    .filter(|path| path != &self.db_path && path.is_file());
+                    .filter(|path| path != &self.db_path)
+                    .map(|path| match fs::metadata(&path) {
+                        Ok(_) => Ok(Some(path)),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                        Err(error) if latest_for_undo => Err(CoreError::io(&path, error)),
+                        Err(_) => Ok(None),
+                    })
+                    .transpose()?
+                    .flatten();
                 if self
                     .db_path
                     .try_exists()
@@ -439,7 +448,17 @@ impl HistoryOpener for SqliteHistoryOpener {
                     )?;
                     if let Some(path) = original {
                         // A failed legacy import must leave shared Activity available.
-                        let _ = store.attach_original_activity(&path);
+                        let attached = store.attach_original_activity(&path);
+                        if latest_for_undo {
+                            attached.map_err(|e| {
+                                CoreError::new(
+                                    ErrorCode::Io,
+                                    format!("Cannot determine the latest Activity change: {e}"),
+                                )
+                                .at(&path)
+                            })?;
+                            store.original_app.clone_from(&self.original_app);
+                        }
                     }
                     return Ok(Some(Box::new(store)));
                 }
@@ -448,9 +467,7 @@ impl HistoryOpener for SqliteHistoryOpener {
                 };
                 let guard = crate::guard_read_data_folder(path.parent().unwrap_or(Path::new(".")))
                     .map_err(|e| CoreError::new(ErrorCode::Io, e))?;
-                if !path.is_file() {
-                    return Ok(None);
-                }
+
                 let mut store =
                     SqliteHistoryStore::open_read_only(&path, guard, &self.backup_roots)?;
                 store.original_only = true;
@@ -1046,12 +1063,17 @@ impl HistoryStore for SqliteHistoryStore {
         if self.original_only {
             return self.list_original_and_shared(filter).map_err(sql_err);
         }
-        if let Some(Ok(rows)) = self
-            .original_activity
-            .as_ref()
-            .map(|_| self.list_original_and_shared(filter))
-        {
-            return Ok(rows);
+        if self.original_activity.is_some() {
+            match self.list_original_and_shared(filter) {
+                Ok(rows) => return Ok(rows),
+                Err(error) if self.original_app.is_some() => {
+                    return Err(CoreError::new(
+                        ErrorCode::Io,
+                        format!("Cannot determine the latest Activity change: {error}"),
+                    ));
+                }
+                Err(_) => {}
+            }
         }
         let mut clauses = Vec::new();
         if filter.skill.is_some() {
