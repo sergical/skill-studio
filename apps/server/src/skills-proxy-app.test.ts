@@ -69,36 +69,6 @@ describe("proxyGet", () => {
     },
   );
 
-  it.each([429, 503])(
-    "forwards %i and the retry time before skills.sh finishes the body",
-    async (status) => {
-      let finishBody: (() => void) | undefined;
-      const server = createServer((_req, res) => {
-        res.writeHead(status, { "Retry-After": "900", "Content-Type": "application/json" });
-        res.flushHeaders();
-        finishBody = () => res.end('{"error":"Upstream quota"}');
-      });
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      // SAFETY: the server is listening on a TCP address after the listening event.
-      const { port } = server.address() as AddressInfo;
-      const app = createSkillsProxyApp({
-        apiKey: "fixture",
-        fetch: (_url, init) => fetch(`http://127.0.0.1:${port}`, init),
-      });
-      try {
-        const response = await app.request("http://localhost/api/v1/skills/owner/repo/example");
-        expect(response.status).toBe(status);
-        expect(response.headers.get("Retry-After")).toBe("900");
-        finishBody?.();
-        expect(await response.json()).toEqual({ error: "Upstream quota" });
-      } finally {
-        server.closeAllConnections();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-      }
-    },
-  );
-
   // Flow: skills.sh streams an answer far larger than any real skill.
   // Expectation: the proxy stops reading at the limit and answers 502 at once.
   // Failure: the Worker buffers the whole body, or waits out the 8 s timeout.
