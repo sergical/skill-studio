@@ -1075,8 +1075,7 @@ pub struct InstallRequest {
     /// `Copy` only: the folder's files, staged then swapped into place.
     #[serde(default)]
     pub files: Vec<InstallFile>,
-    /// `Dotagents`/`SkillsSh` only: the source argument passed to the CLI's
-    /// `add` command (for example `owner/repo`).
+    /// Installer source or Copy origin. Omit for inline files.
     #[serde(default)]
     pub source: Option<String>,
     /// The source's normalized repository identity, for the trust check
@@ -1118,6 +1117,14 @@ pub enum InstallOutcome {
         /// What happened for each requested harness, in request order.
         #[serde(default)]
         harness_results: Vec<InstallHarnessResult>,
+    },
+    /// This same install already completed and the requested copies are present.
+    AlreadyInstalled {
+        /// The skill already present.
+        skill: SkillName,
+        /// The existing installation's primary folder.
+        #[schemars(extend("x-untrusted" = true))]
+        deployment_path: PathBuf,
     },
     /// `trust_identity` was set, is not yet trusted, and `trust_confirmed`
     /// was `false`. Nothing was written; retry with `trust_confirmed: true`
