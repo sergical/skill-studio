@@ -1704,6 +1704,7 @@ export interface AddSkillOutcome {
  */
 export interface AddSkillResult {
   name: string;
+  already_installed?: boolean;
   tool: string;
   command: string;
   deployments_created: string[];
