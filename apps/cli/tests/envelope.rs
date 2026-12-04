@@ -1440,11 +1440,14 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
             "CREATE TABLE events (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL,
             skill TEXT NOT NULL, harness TEXT, scope TEXT, project_path TEXT, payload TEXT NOT NULL,
             inverse TEXT, status TEXT NOT NULL, reverted_by TEXT REFERENCES events(id));
+         CREATE INDEX idx_events_skill ON events(skill, ts DESC);
          INSERT INTO events (id, ts, kind, skill, payload, status)
          VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done'),
                 ('common', '2025-12-31T00:00:00Z', 'install', 'existing', '{}', 'done');",
         )
         .unwrap();
+    legacy.execute("UPDATE events SET inverse=? WHERE id='legacy'",
+        [r#"{"op":"restore_backup","path":"/old/skill","pre_fingerprint":"absent","post_fingerprint":"absent"}"#]).unwrap();
     drop(legacy);
     let before = std::fs::read(&original).unwrap();
     let environment = [
@@ -1470,6 +1473,8 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
             .collect::<Vec<_>>()
     };
     assert_eq!(list(&[]), ["legacy/old", "common/existing"]);
+    let only = run_with_env(&["events", "--json"], &environment);
+    assert_eq!(only.json["data"][0]["restore"]["restorable"], "no_inverse");
     let shared = xdg.join("skill-studio/history/events.sqlite3");
     assert!(!shared.exists());
     std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
@@ -1497,8 +1502,31 @@ fn cli_lists_original_desktop_activity_before_import_without_changing_either_dat
     assert_eq!(list(&["--after", "recent", "--limit", "1"]), ["legacy/old"]);
     assert_eq!(list(&["--after", "legacy"]), ["common/shared-copy"]);
     assert_eq!(std::fs::read(&shared).unwrap(), shared_before);
+    let decline = run_with_env(&["restore", "--event-id", "legacy", "--json"], &environment);
+    assert_eq!(
+        decline.json["errors"][0]["code"], "unsupported",
+        "{:?}",
+        decline.json
+    );
+    let db = rusqlite::Connection::open(&shared).unwrap();
+    db.execute(
+        "UPDATE events SET ts='2025-01-01T00:00:00Z' WHERE id='recent'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let undo = run_with_env(&["undo", "--json"], &environment);
+    assert_eq!(
+        undo.json["errors"][0]["code"], "unsupported",
+        "{:?}",
+        undo.json
+    );
+    assert!(undo.json["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("import"));
     std::fs::write(&original, b"unreadable old database").unwrap();
-    assert_eq!(list(&[]), ["recent/old", "common/shared-copy"]);
+    assert_eq!(list(&[]), ["common/shared-copy", "recent/old"]);
 }
 
 #[test]

@@ -379,7 +379,10 @@ impl SqliteHistoryOpener {
         let directory = platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root));
         match operation {
             skill_studio_core::ops::Operation::ListEvents => self.original_desktop = directory,
-            skill_studio_core::ops::Operation::RestoreEvent => self.original_app = directory,
+            skill_studio_core::ops::Operation::RestoreEvent => {
+                self.original_desktop.clone_from(&directory);
+                self.original_app = directory;
+            }
             _ => {}
         }
         self
@@ -448,11 +451,10 @@ impl HistoryOpener for SqliteHistoryOpener {
                 if !path.is_file() {
                     return Ok(None);
                 }
-                Ok(Some(Box::new(SqliteHistoryStore::open_read_only(
-                    &path,
-                    guard,
-                    &self.backup_roots,
-                )?)))
+                let mut store =
+                    SqliteHistoryStore::open_read_only(&path, guard, &self.backup_roots)?;
+                store.original_only = true;
+                Ok(Some(Box::new(store)))
             }
             HistoryAccess::Inspect => {
                 let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
@@ -504,6 +506,7 @@ impl HistoryOpener for SqliteHistoryOpener {
                     original_app: None,
                     original_backup: None,
                     original_activity: None,
+                    original_only: false,
                     _folder_guard: None,
                 })))
             }
@@ -532,6 +535,7 @@ pub struct SqliteHistoryStore {
     original_backup: Option<(PathBuf, crate::DataFolderGuard)>,
     _folder_guard: Option<crate::DataFolderGuard>,
     original_activity: Option<crate::DataFolderGuard>,
+    original_only: bool,
 }
 
 impl SqliteHistoryStore {
@@ -557,6 +561,7 @@ impl SqliteHistoryStore {
             original_app: None,
             original_backup: None,
             original_activity: None,
+            original_only: false,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -587,7 +592,9 @@ impl SqliteHistoryStore {
                     .optional()
             };
             if let Some((ts, id)) = key("main")? {
-                Some((ts, true, id))
+                Some((ts, !self.original_only, id))
+            } else if self.original_only {
+                return Ok(Vec::new());
             } else if let Some((ts, id)) = key("original")? {
                 Some((ts, false, id))
             } else {
@@ -598,10 +605,29 @@ impl SqliteHistoryStore {
         };
         let mut rows = Vec::new();
         let mut shared_cutoff: Option<String> = None;
-        for (schema, shared) in [("main", true), ("original", false)] {
-            let mut sql = format!("SELECT e.rowid AS position, e.* FROM {schema}.events e WHERE 1");
+        let sources: &[(&str, bool)] = if self.original_only {
+            &[("main", false)]
+        } else {
+            &[("main", true), ("original", false)]
+        };
+        for &(schema, shared) in sources {
+            // Early desktop versions indexed (skill, ts) alone. Seek to each skill
+            // and take its newest candidates before applying the global page limit.
+            let per_skill = filter.skill.is_none() && self.conn.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {schema}.sqlite_schema WHERE name='idx_events_skill')
+                    AND NOT EXISTS(SELECT 1 FROM {schema}.sqlite_schema WHERE name='idx_events_ts')"), [], |r| r.get::<_,bool>(0))?;
+            let mut sql = if per_skill {
+                format!("WITH RECURSIVE names(skill) AS (
+                    SELECT min(skill) FROM {schema}.events UNION ALL
+                    SELECT (SELECT min(skill) FROM {schema}.events WHERE skill>names.skill)
+                    FROM names WHERE skill IS NOT NULL)
+                    SELECT page.rowid AS position, page.* FROM names CROSS JOIN {schema}.events page
+                    WHERE page.rowid IN (SELECT e.rowid FROM {schema}.events e WHERE e.skill=names.skill")
+            } else {
+                format!("SELECT e.rowid AS position, e.* FROM {schema}.events e WHERE 1")
+            };
             let mut args = Vec::<rusqlite::types::Value>::new();
-            if !shared {
+            if !shared && !self.original_only {
                 sql.push_str(" AND NOT EXISTS(SELECT 1 FROM main.events s WHERE s.id=e.id)");
                 // Shared rows come first on a tie, so older original rows cannot enter a full shared page.
                 if let Some(ts) = shared_cutoff.take() {
@@ -626,6 +652,10 @@ impl SqliteHistoryStore {
             }
             sql.push_str(" ORDER BY e.ts DESC, e.rowid DESC LIMIT ?");
             args.push(i64::from(filter.limit).into());
+            if per_skill {
+                sql.push_str(") ORDER BY page.ts DESC, page.rowid DESC LIMIT ?");
+                args.push(i64::from(filter.limit).into());
+            }
             let mut stmt = self.conn.prepare(&sql)?;
             let page = stmt.query_map(rusqlite::params_from_iter(args), |r| {
                 Ok((
@@ -634,7 +664,11 @@ impl SqliteHistoryStore {
                         shared,
                         r.get::<_, i64>("position")?,
                     ),
-                    row_from(r)?,
+                    if shared {
+                        row_from(r)?
+                    } else {
+                        original_row(r)?
+                    },
                 ))
             })?;
             for row in page {
@@ -674,6 +708,7 @@ impl SqliteHistoryStore {
             original_app: None,
             original_backup: None,
             original_activity: None,
+            original_only: false,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -1008,6 +1043,9 @@ impl HistoryStore for SqliteHistoryStore {
     }
 
     fn list(&self, filter: &EventFilter) -> Result<Vec<EventRecord>, CoreError> {
+        if self.original_only {
+            return self.list_original_and_shared(filter).map_err(sql_err);
+        }
         if let Some(Ok(rows)) = self
             .original_activity
             .as_ref()
@@ -1058,21 +1096,53 @@ impl HistoryStore for SqliteHistoryStore {
     fn get(&self, id: &EventId) -> Result<Option<EventRecord>, CoreError> {
         let shared = self
             .conn
-            .query_row("SELECT * FROM events WHERE id=?1", [&id.0], row_from)
-            .optional()
-            .map_err(sql_err)?;
-        if shared.is_some() || self.original_activity.is_none() {
-            return Ok(shared);
-        }
-        Ok(self
-            .conn
             .query_row(
-                "SELECT * FROM original.events WHERE id=?1",
+                "SELECT * FROM events WHERE id=?1",
                 [&id.0],
-                row_from,
+                if self.original_only {
+                    original_row
+                } else {
+                    row_from
+                },
             )
             .optional()
-            .unwrap_or(None))
+            .map_err(sql_err)?;
+        if shared.is_some() {
+            return Ok(shared);
+        }
+        if self.original_activity.is_some() {
+            return Ok(self
+                .conn
+                .query_row(
+                    "SELECT * FROM original.events WHERE id=?1",
+                    [&id.0],
+                    original_row,
+                )
+                .optional()
+                .unwrap_or(None));
+        }
+        // Mutation sessions use the shared database. An ID visible only in
+        // pre-import Activity must never select an older shared operation.
+        if let Some(dir) = &self.original_app {
+            let db = dir.join("events.sqlite3");
+            if db.is_file()
+                && Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .and_then(|db| {
+                        db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM events WHERE id=?1)",
+                            [&id.0],
+                            |r| r.get::<_, bool>(0),
+                        )
+                    })
+                    .unwrap_or(false)
+            {
+                return Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    "Open Skill Studio to import this desktop Activity before undoing it.",
+                ));
+            }
+        }
+        Ok(None)
     }
 
     fn backup_paths(
@@ -1647,6 +1717,13 @@ fn read_manifest(dir: &Path) -> Result<DesktopBackupManifest, CoreError> {
     let manifest_path = dir.join("manifest.json");
     let bytes = fs::read(&manifest_path).map_err(|e| CoreError::io(&manifest_path, e))?;
     serde_json::from_slice(&bytes).map_err(json_err)
+}
+
+fn original_row(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
+    let mut event = row_from(row)?;
+    event.restorable = false;
+    event.inverse = None;
+    Ok(event)
 }
 
 fn row_from(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
