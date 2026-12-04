@@ -739,6 +739,9 @@ fn install_planned(
     for (&i, outcome) in planned.iter().zip(outcomes) {
         steps[i].state = match outcome {
             Ok(InstallOutcome::Installed { event_id, .. }) => PackStepState::Done { event_id },
+            Ok(InstallOutcome::AlreadyInstalled { .. }) => PackStepState::Skipped {
+                reason: "already installed".to_string(),
+            },
             Ok(InstallOutcome::NeedsTrust { identity }) => PackStepState::Failed {
                 code: ErrorCode::InvalidRequest,
                 reason: format!("{identity} is not trusted yet"),
