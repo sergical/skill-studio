@@ -110,6 +110,7 @@ describe("add skill operation phase policy", () => {
         ...event("op-1", 8, "completed"),
         result: {
           name: "find-bugs",
+          already_installed: true,
           tool: "dotagents",
           command: "npx",
           deployments_created: [],
@@ -117,7 +118,7 @@ describe("add skill operation phase policy", () => {
       }),
     ).toEqual({
       kind: "success",
-      title: "Added find-bugs",
+      title: "find-bugs is already installed",
       message: undefined,
       openName: "find-bugs",
     });
@@ -125,6 +126,16 @@ describe("add skill operation phase policy", () => {
       addSkillFinishAction({
         ...event("op-1", 8, "completed"),
         outcomes: [
+          {
+            name: "known",
+            result: {
+              name: "known",
+              already_installed: true,
+              tool: "copy",
+              command: "copy",
+              deployments_created: [],
+            },
+          },
           {
             name: "other",
             error: "already exists",
@@ -142,9 +153,9 @@ describe("add skill operation phase policy", () => {
       }),
     ).toEqual({
       kind: "success",
-      title: "Added 1 skill",
+      title: "Added 1 skill, 1 already installed",
       message: undefined,
-      openName: "visual-recap",
+      openName: undefined,
       failedTitle: "1 skill failed",
       failedMessage: "other: already exists",
     });

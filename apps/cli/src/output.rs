@@ -549,6 +549,14 @@ pub fn print_install_outcome_table(envelope: &ResultEnvelope<InstallOutcome>) {
                 println!("{}", install_harness_line(result));
             }
         }
+        InstallOutcome::AlreadyInstalled {
+            skill,
+            deployment_path,
+        } => println!(
+            "{} is already installed at {}",
+            skill.0,
+            deployment_path.display()
+        ),
         InstallOutcome::NeedsTrust { identity } => {
             println!("needs trust: {identity} (retry with --trust to confirm)");
         }

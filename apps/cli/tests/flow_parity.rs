@@ -336,8 +336,13 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     let agents = home.join(".agents");
     let source = "fixture/pack";
     let original = Fixture::md("editable", "Upstream body");
-    let edits = Fixture::md("editable", "My edits");
-    for dir in [&package, &bin, &agents.join("skills/editable")] {
+    let retry_add = flow == "Repeat Add after Fork";
+    let edits = if retry_add {
+        original.clone()
+    } else {
+        Fixture::md("editable", "My edits")
+    };
+    for dir in [&package, &bin, &agents] {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(package.join("SKILL.md"), &original).unwrap();
@@ -374,11 +379,14 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     };
     let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
-    std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
-    std::fs::write(agents.join("agents.lock"), &lock).unwrap();
+    if !retry_add {
+        std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
+        std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
+        std::fs::write(agents.join("agents.lock"), &lock).unwrap();
+        std::fs::write(f.path("editable"), &edits).unwrap();
+    }
     std::fs::write(home.join("saved-lock"), &lock).unwrap();
     std::fs::write(home.join("saved-manifest"), &manifest).unwrap();
-    std::fs::write(f.path("editable"), &edits).unwrap();
     let git_config = home.join(".gitconfig");
     std::fs::write(
         &git_config,
@@ -412,6 +420,20 @@ esac
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let add = || {
+        f.raw_with_env(
+        &["add", source, "--method", "dotagents", "--name", "editable", "--trust"],
+        "add", "install",
+        &json!({"skill":"editable","method":"dotagents","source":source,"scope":{"scope":"global"},"trust_confirmed":true}),
+        &env,
+    )
+    };
+    if retry_add {
+        let added = add();
+        assert_eq!(added["data"]["kind"], "installed", "{added}");
+        let retry = add();
+        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+    }
     let fork = f.raw_with_env(
         &["fork", "editable"],
         "fork",
@@ -424,6 +446,26 @@ esac
     assert!(!std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()
         .contains("skills.editable"));
+    if retry_add {
+        let refused = add();
+        assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            original
+        );
+        let id = fork["event_id"].as_str().unwrap();
+        let restored = f.raw_with_env(
+            &["restore", "--event-id", id],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":id}),
+            &env,
+        );
+        assert_eq!(restored["status"], "ok", "{restored}");
+        let retry = add();
+        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+        return;
+    }
     std::fs::write(upstream.join("README.md"), "New pack documentation").unwrap();
     for args in [
         &["add", "README.md"][..],
@@ -618,6 +660,54 @@ esac
         .contains("skills.editable"));
 }
 
+#[test]
+fn retrying_managed_add_preserves_a_fork_and_recognizes_its_restored_owner() {
+    fork_and_restore(&Fixture::new(Surface::Cli), "Repeat Add after Fork");
+}
+
+#[test]
+fn mcp_repeated_add_in_a_new_project_returns_the_original_installation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(Surface::Mcp);
+    let project = f.home.path().join("fresh-project");
+    let bin = f.home.path().join("bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+echo add >> "$HOME/installer-calls"
+mkdir -p .agents/skills/example
+printf '%s\n' '---' 'name: example' 'description: Example' '---' > .agents/skills/example/SKILL.md
+echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":"github","skillPath":"skills/example"}}}' > skills-lock.json
+"#;
+    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.0.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let args = json!({"method":"skills_sh","skill":"example","source":"fixture/example","scope":{"scope":"project","project":project}});
+    let add = || f.raw_with_env(&[], "add", "install", &args, &env);
+    let first = add();
+    assert_eq!(first["data"]["kind"], "installed", "{first}");
+    let folder = project.join(".agents/skills/example");
+    assert_eq!(first["data"]["deployment_path"], json!(folder));
+    let file = folder.join("SKILL.md");
+    let original = std::fs::read(&file).unwrap();
+    let history = || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+    let recorded = history();
+    let second = add();
+    assert_eq!(second["data"]["kind"], "already_installed", "{second}");
+    assert_eq!(second["data"]["deployment_path"], json!(folder));
+    assert_eq!(std::fs::read(file).unwrap(), original);
+    assert_eq!(history(), recorded);
+    assert_eq!(
+        std::fs::read_to_string(f.home.path().join("installer-calls")).unwrap(),
+        "add\n"
+    );
+}
+
 fn share_installed_pack(f: &Fixture) {
     let agents = f.home.path().join(".agents");
     for name in ["triage", "review"] {
@@ -764,6 +854,35 @@ fn exercise(flow: &str, surface: Surface) {
         }
         "Install" => {
             assert_eq!(installed["data"]["skill"], "gamma");
+            let history =
+                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+            let before = history();
+            let retry = f.install("gamma");
+            assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+            assert!(retry["event_id"].is_null(), "{retry}");
+            assert_eq!(
+                retry["data"]["deployment_path"],
+                installed["data"]["deployment_path"]
+            );
+            let other_source = f.home.path().join("another-pack/gamma");
+            std::fs::create_dir_all(&other_source).unwrap();
+            let original = Fixture::md("gamma", "Original");
+            std::fs::write(other_source.join("SKILL.md"), &original).unwrap();
+            let other = f.raw(&["add",other_source.to_str().unwrap(),"--method","copy","--name","gamma"],
+                "add","install",&json!({"skill":"gamma","method":"copy","source":other_source,"scope":{"scope":"global"},"files":[{"relative_path":"SKILL.md","contents":original.as_bytes()}]}));
+            assert_eq!(other["status"], "error", "{other}");
+            let different = f.source("gamma", "Different request");
+            let refused = f.raw(
+                &["add", different.to_str().unwrap(), "--method", "copy", "--name", "gamma"],
+                "add", "install",
+                &json!({"skill":"gamma","method":"copy","scope":{"scope":"global"},"files":[{"relative_path":"SKILL.md","contents":Fixture::md("gamma","Different request").as_bytes()}]}),
+            );
+            assert_eq!(refused["status"], "error", "{refused}");
+            assert_eq!(
+                std::fs::read_to_string(f.path("gamma")).unwrap(),
+                Fixture::md("gamma", "Original")
+            );
+            assert_eq!(history(), before);
         }
         "First launch harness detect" => {
             let result = f.call(&["harnesses"], "harnesses", "harnesses", &json!({}));

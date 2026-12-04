@@ -1264,7 +1264,7 @@ fn harness_results(outcome: InstallOutcome) -> (PathBuf, Vec<InstallHarnessResul
             harness_results,
             ..
         } => (deployment_path, harness_results),
-        other @ InstallOutcome::NeedsTrust { .. } => panic!("expected Installed, got {other:?}"),
+        other => panic!("expected Installed, got {other:?}"),
     }
 }
 

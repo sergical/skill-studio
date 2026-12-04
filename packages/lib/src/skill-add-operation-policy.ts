@@ -75,6 +75,10 @@ export function addSkillOperationTerminalCopy(status: AddSkillOperationEvent): s
   }
 }
 
+export function addSkillResultTitle(result: { name: string; already_installed?: boolean }): string {
+  return result.already_installed ? `${result.name} is already installed` : `Added ${result.name}`;
+}
+
 export type AddSkillFinishAction =
   | { kind: "error"; error: string }
   | {
@@ -104,9 +108,13 @@ export function addSkillFinishAction(status: AddSkillOperationEvent): AddSkillFi
           failed.map((item) => `${item.name}: ${item.error}`).join("; ") || "Nothing was installed",
       };
     }
+    const repeated = installed.filter((outcome) => outcome.result?.already_installed).length;
+    const added = installed.length - repeated;
+    const plural = (count: number) => `${count} skill${count === 1 ? "" : "s"}`;
+    const title = added === 0 ? `${plural(repeated)} already installed` : `Added ${plural(added)}`;
     return {
       kind: "success",
-      title: `Added ${installed.length} skill${installed.length !== 1 ? "s" : ""}`,
+      title: added > 0 && repeated > 0 ? `${title}, ${repeated} already installed` : title,
       message:
         installed.flatMap((outcome) => outcome.result?.warning ?? []).join("; ") || undefined,
       openName: installed.length === 1 ? installed[0].name : undefined,
@@ -123,7 +131,7 @@ export function addSkillFinishAction(status: AddSkillOperationEvent): AddSkillFi
   if (status.result) {
     return {
       kind: "success",
-      title: `Added ${status.result.name}`,
+      title: addSkillResultTitle(status.result),
       message: status.result.warning ?? undefined,
       openName: status.result.name,
     };

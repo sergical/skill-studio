@@ -407,7 +407,48 @@ pub(crate) fn build_install_request(
         scope,
         harnesses,
         files,
-        source: cli_source_arg(&request.source),
+        source: if request.method == AddMethod::Copy {
+            match request.source.kind {
+                ParsedSkillSourceKind::Local => {
+                    let source = request
+                        .source
+                        .local_path
+                        .as_deref()
+                        .ok_or("A local source needs a path")?;
+                    Some(
+                        std::fs::canonicalize(source)
+                            .map_err(|e| e.to_string())?
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
+                ParsedSkillSourceKind::Github => {
+                    let repo = request
+                        .source
+                        .repo
+                        .as_deref()
+                        .ok_or("A GitHub source needs a repo")?;
+                    let mut origin =
+                        reqwest::Url::parse("https://github.com").map_err(|e| e.to_string())?;
+                    origin.set_path(repo);
+                    {
+                        let mut query = origin.query_pairs_mut();
+                        if let Some(path) = &request.source.path {
+                            query.append_pair("path", path);
+                        }
+                        if let Some(revision) = &request.source.git_ref {
+                            query.append_pair("ref", revision);
+                        }
+                    }
+                    Some(origin.into())
+                }
+                ParsedSkillSourceKind::Git => {
+                    return Err("Copy is not supported for git sources".into())
+                }
+            }
+        } else {
+            cli_source_arg(&request.source)
+        },
         trust_identity,
         trust_confirmed: false,
         save_as_preference: true,
@@ -449,6 +490,11 @@ pub(crate) fn needs_trust_message(identity: &str) -> String {
 ///
 /// `pub(crate)`: shared with `skill_add_operation.rs`'s batch worker.
 pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> InstallAdapterOutcome {
+    let tool = match method {
+        AddMethod::Copy => "copy",
+        AddMethod::Dotagents => "dotagents",
+        AddMethod::SkillsSh => "skills-sh",
+    };
     let (skill, deployment_path, harness_results) = match outcome {
         InstallOutcome::Installed {
             skill,
@@ -456,6 +502,16 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
             harness_results,
             ..
         } => (skill, deployment_path, harness_results),
+        InstallOutcome::AlreadyInstalled { skill, .. } => {
+            return InstallAdapterOutcome::Result(AddSkillResult {
+                name: skill.0,
+                tool: tool.to_string(),
+                command: format!("ops::install ({tool})"),
+                already_installed: true,
+                deployments_created: Vec::new(),
+                warning: None,
+            });
+        }
         InstallOutcome::NeedsTrust { identity } => {
             return InstallAdapterOutcome::NeedsTrust { identity };
         }
@@ -491,15 +547,11 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
         }
     }
 
-    let tool = match method {
-        AddMethod::Copy => "copy",
-        AddMethod::Dotagents => "dotagents",
-        AddMethod::SkillsSh => "skills-sh",
-    };
     InstallAdapterOutcome::Result(AddSkillResult {
         name: skill.0,
         tool: tool.to_string(),
         command: format!("ops::install ({tool})"),
+        already_installed: false,
         deployments_created,
         warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
     })
@@ -564,43 +616,76 @@ pub(crate) fn install_many(
     lookup: &dyn CommitLookup,
     snapshot: Option<&dyn RepoSnapshot>,
 ) -> Vec<Result<InstallAdapterOutcome, CommandError>> {
-    let built: Vec<Result<InstallRequest, String>> = requests
+    install_entries(rt, requests, fetch, lookup, || Ok(snapshot))
+}
+
+pub(crate) fn install_entries<'a>(
+    rt: &Runtime,
+    requests: &[AddSkillRequest],
+    fetch: &dyn UpstreamFetch,
+    lookup: &dyn CommitLookup,
+    mut snapshot: impl FnMut() -> Result<Option<&'a dyn RepoSnapshot>, String>,
+) -> Vec<Result<InstallAdapterOutcome, CommandError>> {
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let mut ready = Vec::new();
+    let receipts: Vec<Result<Option<InstallOutcome>, CommandError>> = requests
         .iter()
         .map(|request| {
-            let files = if matches!(request.method, AddMethod::Copy) {
-                let name = derive_and_validate_name(request)?;
-                let scope_root = request_scope_root(request, rt)?;
-                let destination = scope_root.join(UNIVERSAL_ROOT_RELATIVE).join(&name);
-                gather_copy_files(
-                    &request.source,
-                    &scope_root,
-                    &destination,
-                    fetch,
-                    lookup,
-                    snapshot,
-                )?
-            } else {
-                Vec::new()
-            };
-            build_install_request(request, files)
+            let mut input = build_install_request(request, Vec::new())?;
+            if request.method == AddMethod::Copy {
+                let pinned = matches!(request.source.kind, ParsedSkillSourceKind::Github)
+                    && request.source.git_ref.as_deref().is_some_and(|revision| {
+                        matches!(revision.len(), 40 | 64)
+                            && revision.bytes().all(|b| b.is_ascii_hexdigit())
+                    });
+                let root = request_scope_root(request, rt)?;
+                let destination = root.join(UNIVERSAL_ROOT_RELATIVE).join(&input.skill.0);
+                let mut gather = || {
+                    gather_copy_files(
+                        &request.source,
+                        &root,
+                        &destination,
+                        fetch,
+                        lookup,
+                        snapshot()?,
+                    )
+                };
+                if pinned {
+                    let result = ops::install_revision_copy(rt, &ctx, input, || {
+                        gather().map_err(|message| {
+                            skill_studio_core::CoreError::new(
+                                skill_studio_core::ErrorCode::ExecutionFailed,
+                                message,
+                            )
+                        })
+                    });
+                    return super::core_runtime::finish_core_command(
+                        Operation::Install,
+                        rt,
+                        &ctx,
+                        result,
+                    )
+                    .map(Some);
+                }
+                input.files = gather()?;
+            }
+            ready.push(input);
+            Ok(None)
         })
         .collect();
-    let ready: Vec<InstallRequest> = built
-        .iter()
-        .filter_map(|b| b.as_ref().ok().cloned())
-        .collect();
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let mut installed = ops::install_batch(rt, &ctx, &ready).into_iter();
     requests
         .iter()
-        .zip(built)
-        .map(|(request, built)| {
-            built?;
-            let result = installed
-                .next()
-                .ok_or("install_batch returned too few results")?;
-            let outcome =
-                super::core_runtime::finish_core_command(Operation::Install, rt, &ctx, result)?;
+        .zip(receipts)
+        .map(|(request, receipt)| {
+            let outcome = if let Some(receipt) = receipt? {
+                receipt
+            } else {
+                let result = installed
+                    .next()
+                    .ok_or("install_batch returned too few results")?;
+                super::core_runtime::finish_core_command(Operation::Install, rt, &ctx, result)?
+            };
             Ok(finish_install(request.method, outcome))
         })
         .collect()
@@ -1204,7 +1289,7 @@ mod tests {
         );
         ports.spawner = Some(cli.clone());
         ports.tools = None;
-        let rt = Runtime::new(&scope, ports).unwrap();
+        let mut rt = Runtime::new(&scope, ports).unwrap();
         let requests: Vec<AddSkillRequest> = ["alpha", "bravo", "charlie"]
             .iter()
             .map(|name| skills_sh_request("owner/pack", name))
@@ -1219,6 +1304,33 @@ mod tests {
                 result.as_ref().err()
             );
         }
+        rt.ports.tools = Some(Arc::new(
+            skill_studio_host::PathToolLookup::with_search_dirs(Vec::new()),
+        ));
+        let repeated = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
+        assert_eq!(repeated.len(), requests.len());
+        for result in repeated {
+            let Ok(InstallAdapterOutcome::Result(receipt)) = result else {
+                panic!("a repeated Add should return the installed skill");
+            };
+            assert!(receipt.deployments_created.is_empty());
+            assert!(home
+                .join(".agents/skills")
+                .join(receipt.name)
+                .join("SKILL.md")
+                .is_file());
+        }
+        let edited = home.join(".agents/skills/bravo/SKILL.md");
+        std::fs::write(&edited, "My local edit").unwrap();
+        let retried = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
+        assert!(
+            matches!(retried[0], Ok(InstallAdapterOutcome::Result(ref r)) if r.already_installed)
+        );
+        assert!(retried[1].is_err());
+        assert!(
+            matches!(retried[2], Ok(InstallAdapterOutcome::Result(ref r)) if r.already_installed)
+        );
+        assert_eq!(std::fs::read_to_string(edited).unwrap(), "My local edit");
         let calls = cli.calls.lock().unwrap().clone();
         assert_eq!(calls.len(), 1, "{calls:?}");
         for name in ["alpha", "bravo", "charlie"] {
