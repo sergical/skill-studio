@@ -34,6 +34,8 @@
     "RecoveryClosesPlan": "Recovery marks the journal plan reversed.",
     "RecoveryEnds": "The recovery pass ends.",
     "CoreOpensSwapPlan": "The core records the folder swap in a journal plan.",
+    "CoreRecordsRepairPublication": "Activity records that Undo published its repair.",
+    "CoreRetiresExchangeFile": "Undo removes the verified exchange file.",
     "CoreWritesAtOnce": "The core puts the files back in one operation.",
     "CoreOwnerChangesFolder": "The original installer changes the skill folder or its agent links before the archived files are put back.",
     "CoreRestoresAgentLinks": "The core puts the skill's original agent links back.",

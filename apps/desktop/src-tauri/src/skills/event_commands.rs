@@ -1189,7 +1189,7 @@ mod tests {
                 fs::set_permissions(&links, fs::Permissions::from_mode(0o755)).unwrap();
 
                 let store = crate::open_event_store_at(&app_data, &data_root).unwrap();
-                store.reconcile_at_startup(|_| false).unwrap();
+                store.reconcile_at_startup(|_| Ok(false)).unwrap();
                 let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
                     home,
                     &data_root,

@@ -70,12 +70,26 @@ fn reconcile_event_store_at_startup(
 ) {
     let fs = skill_studio_host::RealFs::new();
     match store.reconcile_at_startup(|row| {
-        skill_studio_core::events::completed_in_place_repair(
+        skill_studio_core::events::recover_repair_exchange(
+            &fs,
+            scope,
+            &row.id,
+            &row.payload,
+            || {
+                let mut payload = row.payload.clone();
+                payload["repair_published"] = true.into();
+                store.patch_event_payload(&row.id, &payload).map_err(|e| {
+                    skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::Io, e)
+                })
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(skill_studio_core::events::completed_in_place_repair(
             &fs,
             scope,
             &row.kind,
             row.inverse.as_ref(),
-        )
+        ))
     }) {
         Ok(flipped) => {
             for row in &flipped {

@@ -755,6 +755,7 @@ pub(crate) fn write_file_with_create_mode(
 pub(crate) fn replace_backed_up_file(
     root: &Root,
     name: &Path,
+    temporary: &Path,
     bytes: &[u8],
     expected: Option<&crate::identity::Fingerprint>,
 ) -> Result<(), FsOpsError> {
@@ -772,43 +773,39 @@ pub(crate) fn replace_backed_up_file(
         }
         _ => return Err(FsOpsError::StaleRead { path }),
     };
-    let temporary = path.with_file_name(format!(".skill-studio-repair-{}.tmp", unique_suffix()));
     let writer = root.writer();
     writer
-        .fsops_write_new_file_with_mode(&temporary, bytes, mode)
-        .fs_err(&temporary)?;
+        .fsops_write_new_file_with_mode(temporary, bytes, mode)
+        .fs_err(temporary)?;
     let publish = || {
-        writer.fsops_fsync_file(&temporary).fs_err(&temporary)?;
+        writer.fsops_fsync_file(temporary).fs_err(temporary)?;
         check_backed_up_file(root, &path, expected)?;
         if kind.is_some() {
-            writer.fsops_exchange(&temporary, &path)
+            writer.fsops_exchange(temporary, &path)
         } else {
-            writer.fsops_rename_new(&temporary, &path)
+            writer.fsops_rename_new(temporary, &path)
         }
         .map_err(|error| publication_error(&path, error))
     };
     if let Err(error) = publish() {
-        writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
+        writer.fsops_remove_file(temporary).fs_err(temporary)?;
         return Err(error);
     }
     if kind.is_some() {
         // Inspect the entry the exchange actually displaced. Only a verified
         // backup may be discarded, even if another editor saved after preflight.
-        if let Err(conflict) = check_backed_up_file(root, &temporary, expected) {
-            writer
-                .fsops_exchange(&temporary, &path)
-                .fs_err(&temporary)?;
+        if let Err(conflict) = check_backed_up_file(root, temporary, expected) {
+            writer.fsops_exchange(temporary, &path).fs_err(temporary)?;
             let ours = crate::events::regular_file_fingerprint(bytes);
-            if check_backed_up_file(root, &temporary, Some(&ours)).is_err() {
-                return Err(preserved_edit(&temporary));
+            if check_backed_up_file(root, temporary, Some(&ours)).is_err() {
+                return Err(preserved_edit(temporary));
             }
-            writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
+            writer.fsops_remove_file(temporary).fs_err(temporary)?;
             return Err(match conflict {
                 FsOpsError::StaleRead { .. } => FsOpsError::StaleRead { path },
                 error => error,
             });
         }
-        writer.fsops_remove_file(&temporary).fs_err(&temporary)?;
     }
     fsync_up_to_root(root, path.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
@@ -835,6 +832,7 @@ fn preserved_edit(path: &Path) -> FsOpsError {
 pub(crate) fn remove_backed_up_file(
     root: &Root,
     name: &Path,
+    temporary: &Path,
     expected: Option<&crate::identity::Fingerprint>,
 ) -> Result<(), FsOpsError> {
     let target = root.confine(name)?;
@@ -842,18 +840,16 @@ pub(crate) fn remove_backed_up_file(
         return check_backed_up_file(root, &target, expected);
     }
     check_backed_up_file(root, &target, expected)?;
-    let saved = target.with_file_name(format!(".skill-studio-repair-{}.tmp", unique_suffix()));
     let writer = root.writer();
     writer
-        .fsops_rename_new(&target, &saved)
+        .fsops_rename_new(&target, temporary)
         .map_err(|error| publication_error(&target, error))?;
-    if check_backed_up_file(root, &saved, expected).is_err() {
+    if check_backed_up_file(root, temporary, expected).is_err() {
         writer
-            .fsops_rename_new(&saved, &target)
-            .map_err(|_| preserved_edit(&saved))?;
+            .fsops_rename_new(temporary, &target)
+            .map_err(|_| preserved_edit(temporary))?;
         return Err(FsOpsError::StaleRead { path: target });
     }
-    writer.fsops_remove_file(&saved).fs_err(&saved)?;
     fsync_up_to_root(root, target.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
 }

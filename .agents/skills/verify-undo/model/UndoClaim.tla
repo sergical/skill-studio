@@ -96,7 +96,7 @@ Steps == {
     "idle",
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_write_rest",
-    "core_swap", "core_swap_rest", "core_plan_done", "core_finish",
+    "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_cleanup",
     "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish",
     "desk_read", "desk_check", "desk_record", "desk_claim", "desk_apply",
     "desk_apply_rest", "desk_finish", "desk_release", "desk_fail_finish",
@@ -321,8 +321,20 @@ CoreWritesAtOnce ==
     /\ \/ pc = "core_write" /\ shape = "plain"
        \/ pc = "core_swap"
     /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
-    /\ GoTo(IF pc = "core_swap" THEN "core_plan_done" ELSE AfterCoreWrite)
+    /\ \/ GoTo(IF pc = "core_swap" THEN "core_plan_done" ELSE AfterCoreWrite)
+       \/ pc = "core_write" /\ GoTo("core_repair_receipt")
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+\* A repair records that it displaced a file before it retires the exchange file.
+CoreRecordsRepairPublication ==
+    /\ pc = "core_repair_receipt"
+    /\ GoTo("core_repair_cleanup")
+    /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
+
+CoreRetiresExchangeFile ==
+    /\ pc = "core_repair_cleanup"
+    /\ GoTo(AfterCoreWrite)
+    /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
 
 \* Nothing to write: `RemoveIfPresent` finds the path already gone
 \* (`Err(_) => Ok(())`), as when an earlier undo removed the folder and was
@@ -364,7 +376,8 @@ CoreClosesPlan ==
 \* the move to quarantine fails after the folders were exchanged.
 CoreWriteFails ==
     /\ pc \in {"core_write", "core_write_rest", "core_swap", "core_swap_rest",
-              "core_plan_done", "core_owner_returned", "core_agent_links", "core_finish"}
+              "core_plan_done", "core_owner_returned", "core_agent_links", "core_finish",
+              "core_repair_receipt", "core_repair_cleanup"}
     /\ ~Broken("core_finish_before_mutation")
     /\ pc' = IF Broken("core_fail_finish_before_release")
                  THEN "core_fail_finish" ELSE "core_fail_release"
@@ -586,6 +599,8 @@ Next ==
     \/ CoreRestoresAgentLinks
     \/ CoreOpensSwapPlan
     \/ CoreWritesAtOnce
+    \/ CoreRecordsRepairPublication
+    \/ CoreRetiresExchangeFile
     \/ CoreFindsFilesAlreadyBack
     \/ CoreStartsWrite
     \/ CoreEndsWrite

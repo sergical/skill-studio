@@ -802,16 +802,17 @@ impl HistoryStore for SqliteHistoryStore {
                 });
                 continue;
             }
-            let is_dir = fs::symlink_metadata(path)
-                .map(|m| m.is_dir())
-                .map_err(|e| CoreError::io(path, e))?;
             let basename = path
                 .file_name()
                 .map_or_else(|| format!("path-{i}"), |n| n.to_string_lossy().into_owned());
             let relative_path = format!("{i}-{basename}");
             copy_recursive(writer, path, &dir.join(&relative_path))
                 .map_err(|e| CoreError::io(path, e))?;
-            let hex = hash_entry(path).map_err(|e| CoreError::io(path, e))?;
+            let stored = dir.join(&relative_path);
+            let is_dir = fs::symlink_metadata(&stored)
+                .map_err(|e| CoreError::io(&stored, e))?
+                .is_dir();
+            let hex = hash_entry(&stored).map_err(|e| CoreError::io(&stored, e))?;
             on_disk.entries.insert(
                 key,
                 DesktopBackupEntry {

@@ -34,6 +34,10 @@ const EXCLUSIONS: &[Exclusion] = &[
         reason: "the desktop supplies a GitHub fetch callback to Add; CLI Copy reads a local folder and MCP Copy takes the files inline",
     },
     Exclusion {
+        name: "apply_selected_frontmatter_repair",
+        reason: "the desktop passes its selected file to the same in-place repair that apply-repair runs by deployment ID",
+    },
+    Exclusion {
         name: "install_batch",
         reason: "several installs in one call for callers that hold a list (the desktop's \
                   multi-skill add, `pack add`); the CLI and MCP add a set of skills from one \

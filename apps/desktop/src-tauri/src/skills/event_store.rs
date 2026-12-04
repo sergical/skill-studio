@@ -679,7 +679,7 @@ impl EventStore {
     /// Settles each pending event once. A confirmed repair can finish; other operations stay interrupted.
     pub fn reconcile_at_startup(
         &self,
-        completed: impl Fn(&EventRow) -> bool,
+        completed: impl Fn(&EventRow) -> Result<bool, String>,
     ) -> Result<Vec<EventRow>, String> {
         let mut statement = self
             .conn
@@ -690,7 +690,7 @@ impl EventStore {
             .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .map_err(|e| format!("Failed to read pending events: {e}"))?;
         for row in &mut rows {
-            let status = if completed(row) {
+            let status = if completed(row)? {
                 "done"
             } else {
                 "interrupted"
@@ -1834,7 +1834,7 @@ mod tests {
                 &draft("install", "beta", serde_json::json!({}), None, None),
             )
             .unwrap();
-        store.reconcile_at_startup(|_| false).unwrap();
+        store.reconcile_at_startup(|_| Ok(false)).unwrap();
         assert_eq!(status_of(&interrupted), "interrupted");
         store.finish(&interrupted, EventStatus::Failed).unwrap();
         assert_eq!(status_of(&interrupted), "failed");
@@ -2209,7 +2209,7 @@ mod tests {
             )
             .unwrap();
 
-        let flipped = store.reconcile_at_startup(|_| false).unwrap();
+        let flipped = store.reconcile_at_startup(|_| Ok(false)).unwrap();
         assert_eq!(flipped.len(), 1);
         assert_eq!(flipped[0].id, pending_id);
         assert_eq!(flipped[0].status, "interrupted");

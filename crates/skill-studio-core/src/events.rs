@@ -501,6 +501,13 @@ pub fn recover_interrupted(
         release_restore_claim(guard, store, &claim)?;
     }
     for row in store.pending()? {
+        recover_repair_exchange(fs, scope, &row.id.0, &row.payload, || {
+            store.patch_payload(
+                guard,
+                &row.id,
+                serde_json::json!({"repair_published": true}),
+            )
+        })?;
         if completed_in_place_repair(fs, scope, &row.kind, row.inverse.as_ref()) {
             store.finish(guard, &row.id, EventStatus::Done, None)?;
             report.completed.push(row.id);
@@ -610,6 +617,118 @@ pub(crate) fn bind_physical_repair_file(
         .at(path));
     }
     Ok(scoped)
+}
+
+/// The exchange file is named in Activity before it can hold displaced editor bytes.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RepairExchange {
+    file: PathBuf,
+    pub(crate) recovery_file: PathBuf,
+    before: Option<Fingerprint>,
+    after: Option<Fingerprint>,
+}
+
+impl RepairExchange {
+    pub(crate) fn new(
+        file: PathBuf,
+        id: &EventId,
+        before: Option<Fingerprint>,
+        after: Option<Fingerprint>,
+    ) -> Self {
+        let recovery_file = Self::staging_path(&file, &id.0);
+        Self {
+            file,
+            recovery_file,
+            before,
+            after,
+        }
+    }
+
+    fn staging_path(file: &Path, id: &str) -> PathBuf {
+        let key = Fingerprint::of_bytes(id.as_bytes());
+        file.with_file_name(format!("SKILL.md.recovery-{}", key.bare_hex()))
+    }
+
+    /// Remember publication before clearing its on-disk witness. Unknown bytes stay
+    /// where Activity recorded them so the next write can identify the saved edit.
+    pub(crate) fn settle_exchange(
+        &self,
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        id: &str,
+        published: bool,
+        record_publication: impl FnOnce() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        if self.recovery_file != Self::staging_path(&self.file, id) {
+            return Err(
+                CoreError::new(ErrorCode::InvalidRequest, "Invalid repair recovery file")
+                    .at(&self.file),
+            );
+        }
+        let stage = &self.recovery_file;
+        match fs.symlink_metadata(stage) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if published {
+                    record_publication()?;
+                }
+                return Ok(());
+            }
+            Err(e) => return Err(CoreError::io(stage, e)),
+            Ok(_) => {}
+        }
+        let scoped = bind_physical_repair_file(fs, scope, stage)?;
+        let staged = fingerprint_path(fs, stage)?;
+        if staged.is_none() || (staged != self.before && staged != self.after) {
+            return Err(CoreError::restore_conflict(format!(
+                "An editor save was preserved at {}. Move it to a safe location before retrying.",
+                stage.display()
+            ))
+            .at(stage));
+        }
+        if published || (self.before != self.after && staged == self.before) {
+            record_publication()?;
+        }
+        let root = crate::fsops::Root::open(
+            fs,
+            scoped
+                .root()
+                .join(scoped.in_root())
+                .parent()
+                .ok_or_else(|| {
+                    CoreError::new(ErrorCode::InvalidRequest, "Recovery file has no parent")
+                })?
+                .to_owned(),
+        )
+        .map_err(|e| CoreError::io(stage, std::io::Error::other(e)))?;
+        let writer = root.writer();
+        writer
+            .fsops_remove_file(stage)
+            .map_err(|e| CoreError::io(stage, e))?;
+        writer
+            .fsops_fsync_dir(root.path())
+            .map_err(|e| CoreError::io(root.path(), e))?;
+        Ok(())
+    }
+}
+
+/// Checks the recorded repair exchange before either desktop or core settles a pending row.
+pub fn recover_repair_exchange(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    payload: &serde_json::Value,
+    record_publication: impl FnOnce() -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    if let Some(saved) = payload.get("repair_exchange") {
+        let exchange: RepairExchange = serde_json::from_value(saved.clone()).map_err(|e| {
+            CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("Invalid recorded repair: {e}"),
+            )
+        })?;
+        exchange.settle_exchange(fs, scope, id, false, record_publication)?;
+    }
+    Ok(())
 }
 
 /// Recognizes a completed single-file repair without replaying a write over a later edit.

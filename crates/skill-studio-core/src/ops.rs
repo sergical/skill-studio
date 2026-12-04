@@ -5162,6 +5162,12 @@ fn write_frontmatter_repair(
         .first()
         .and_then(|e| e.fingerprint.as_ref());
     let post = crate::events::regular_file_fingerprint(proposed_content.as_bytes());
+    let exchange = crate::events::RepairExchange::new(
+        bound.clone(),
+        &id,
+        pre_fingerprint.cloned(),
+        Some(post.clone()),
+    );
     let mut inverse = crate::events::restore_backup_inverse(&bound, pre_fingerprint, Some(&post));
     inverse["physical_repair_file"] = true.into();
     let draft = crate::events::EventDraft {
@@ -5176,6 +5182,7 @@ fn write_frontmatter_repair(
         payload: serde_json::json!({
             "deployment_id": deployment.id.as_str(),
             "mode": mode,
+            "repair_exchange": exchange,
         }),
         inverse: Some(inverse),
         backup_dir: Some(manifest.backup_dir.clone()),
@@ -5183,12 +5190,23 @@ fn write_frontmatter_repair(
     store.record(guard, &id, &draft)?;
 
     let result = if pre_fingerprint == Some(&crate::events::regular_file_fingerprint(original)) {
-        fsops::replace_backed_up_file(&root, leaf, proposed_content.as_bytes(), pre_fingerprint)
+        fsops::replace_backed_up_file(
+            &root,
+            leaf,
+            &exchange.recovery_file,
+            proposed_content.as_bytes(),
+            pre_fingerprint,
+        )
     } else {
         Err(fsops::FsOpsError::StaleRead { path: bound })
     };
     match result {
-        Ok(()) => store.finish(guard, &id, crate::events::EventStatus::Done, None)?,
+        Ok(()) => {
+            exchange.settle_exchange(fs, &rt.scope, &id.0, true, || {
+                store.patch_payload(guard, &id, serde_json::json!({"repair_published": true}))
+            })?;
+            store.finish(guard, &id, crate::events::EventStatus::Done, None)?;
+        }
         Err(fsops::FsOpsError::StaleRead { .. }) => {
             store.patch_payload(
                 guard,
@@ -6095,6 +6113,7 @@ fn restore_event_body(
             .map(|id| session.store.get(&EventId(id.to_owned())))
             .transpose()?
             .flatten()
+            .filter(|event| repair_write.is_none() || event.payload["repair_published"] == true)
     } else {
         None
     };
@@ -6261,6 +6280,25 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    let repair_output = repair_write.as_ref().map(|_| match &original_content {
+        Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
+        _ => None,
+    });
+    let repair_exchange =
+        repair_write
+            .as_ref()
+            .zip(repair_output.as_ref())
+            .map(|((root, name), output)| {
+                crate::events::RepairExchange::new(
+                    root.path().join(name),
+                    &restore_id,
+                    restore_pre_fingerprint.clone(),
+                    output.clone(),
+                )
+            });
+    if let Some(exchange) = &repair_exchange {
+        draft.payload["repair_exchange"] = serde_json::json!(exchange);
+    }
     if let Some(pin) = &pinned_commit {
         draft.payload["pinned_commit"] = serde_json::json!(pin);
     }
@@ -6306,11 +6344,11 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let repair_output = repair_write.as_ref().map(|_| match &original_content {
-        Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
-        _ => None,
-    });
-    let content_result = match (review, original_content, repair_write.as_ref()) {
+    let content_result = match (
+        review,
+        original_content,
+        repair_write.as_ref().zip(repair_exchange.as_ref()),
+    ) {
         (_, _, _) if repair_drifted => Err(CoreError::restore_conflict(
             "The skill file changed before Undo could back it up.",
         )
@@ -6321,14 +6359,23 @@ fn restore_event_body(
             &target.skill,
             retry.as_ref().map_or(&restore_id, |first| &first.id),
         ),
-        (None, Some(BackupContent::File(bytes)), Some((root, name))) => {
-            fsops::replace_backed_up_file(root, name, &bytes, restore_pre_fingerprint.as_ref())
-                .map_err(&repair_error)
+        (None, Some(BackupContent::File(bytes)), Some(((root, name), exchange))) => {
+            fsops::replace_backed_up_file(
+                root,
+                name,
+                &exchange.recovery_file,
+                &bytes,
+                restore_pre_fingerprint.as_ref(),
+            )
+            .map_err(&repair_error)
         }
-        (None, None, Some((root, name))) => {
-            fsops::remove_backed_up_file(root, name, restore_pre_fingerprint.as_ref())
-                .map_err(&repair_error)
-        }
+        (None, None, Some(((root, name), exchange))) => fsops::remove_backed_up_file(
+            root,
+            name,
+            &exchange.recovery_file,
+            restore_pre_fingerprint.as_ref(),
+        )
+        .map_err(&repair_error),
         (None, None, _) => match fs.symlink_metadata(&path) {
             // An install's folder: the drift check above already matched
             // its whole tree, or `force` was given and the backup holds it.
@@ -6354,6 +6401,15 @@ fn restore_event_body(
         }
     };
     let mutation_result = content_result.and_then(|()| {
+        if let Some(exchange) = &repair_exchange {
+            exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, || {
+                session.store.patch_payload(
+                    &session.guard,
+                    &restore_id,
+                    serde_json::json!({"repair_published": true}),
+                )
+            })?;
+        }
         if let Some(owner) = &fork_owner {
             owner.restore_links(rt, &session.guard)?;
         }

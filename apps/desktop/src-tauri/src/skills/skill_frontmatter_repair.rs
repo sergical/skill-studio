@@ -1518,7 +1518,7 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup(|_| false).unwrap();
+        let rows = store.reconcile_at_startup(|_| Ok(false)).unwrap();
         let guard = home_guard(&home);
         reconcile_interrupted_frontmatter_repair_with(&store, &home, &rows[0], &guard, |_| {
             assert!(exclusive_lease_is_held(
@@ -1550,7 +1550,7 @@ mod tests {
             FrontmatterRepairApplyMode::ForkAndFix,
         );
         write_fork_registry(&home, &mut ForkRegistry::default()).unwrap();
-        let rows = store.reconcile_at_startup(|_| false).unwrap();
+        let rows = store.reconcile_at_startup(|_| Ok(false)).unwrap();
         assert!(reconcile_interrupted_frontmatter_repair(
             &store,
             &home,
@@ -1612,7 +1612,7 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup(|_| false).unwrap();
+        let rows = store.reconcile_at_startup(|_| Ok(false)).unwrap();
 
         let write_lease = super::super::write_lease::WriteLease::default();
         let guard = write_lease.try_acquire(&home).unwrap();

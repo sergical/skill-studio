@@ -290,6 +290,7 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
         .path()
         .join(MANUAL_SKILL_ROOT_RELATIVE)
         .join("zeta-bad/SKILL.md");
+    let before_repair = std::fs::read(&path).unwrap();
     let mut rt = runtime_for(temp.path());
     let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
     let preview = ops::preview_frontmatter_repair(
@@ -335,7 +336,8 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
         skill_studio_core::dto::RestoreCapability::Yes
     );
     rt.ports.ids = ids;
-    let later = b"The edit saved after the failed Undo";
+    // An editor can independently return to the old text after an Undo that never published.
+    let later = &before_repair;
     std::fs::write(&path, later).unwrap();
     let undone = ops::restore_event(
         &rt,
@@ -355,7 +357,62 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
         },
     )
     .unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), later);
+    assert_eq!(std::fs::read(path).unwrap(), *later);
+}
+
+#[test]
+fn a_crashed_repair_names_the_displaced_editor_save_before_settling_history() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::events::EventStatus;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let mut rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    let row = MutationSession::begin(&rt, &ctx())
+        .unwrap()
+        .store
+        .get(&event_id)
+        .unwrap()
+        .unwrap();
+    let stage = std::path::PathBuf::from(
+        row.payload["repair_exchange"]["recovery_file"]
+            .as_str()
+            .unwrap(),
+    );
+    // Reopen the same skill with the Activity row as it was immediately before publication.
+    rt.ports.history = Arc::new(SqliteHistoryOpener::new(
+        temp.path().join(".interrupted/events.sqlite3"),
+    ));
+    {
+        let mut session = MutationSession::begin(&rt, &ctx()).unwrap();
+        let mut draft: skill_studio_core::events::EventDraft =
+            serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
+        draft
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .remove("repair_published");
+        session
+            .store
+            .record(&session.guard, &event_id, &draft)
+            .unwrap();
+        std::fs::write(&stage, "last editor save").unwrap();
+    }
+    let error = MutationSession::begin(&rt, &ctx())
+        .err()
+        .expect("the displaced edit needs attention");
+    assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert!(error.message.contains(stage.to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+    std::fs::rename(&stage, temp.path().join("rescued.md")).unwrap();
+    let session = MutationSession::begin(&rt, &ctx()).unwrap();
+    assert_eq!(
+        session.store.get(&event_id).unwrap().unwrap().status,
+        EventStatus::Done
+    );
 }
 
 /// Mutating the repaired file between apply and restore is reported as
