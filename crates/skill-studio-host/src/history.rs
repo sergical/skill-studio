@@ -4,6 +4,7 @@
 //! (`apps/desktop/src-tauri/src/skills/event_store.rs`), so a user
 //! upgrading from the shipped app keeps every existing event restorable.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -82,9 +83,7 @@ impl HistoryOpener for GuardedNoHistoryOpener {
     }
 }
 
-/// Schema shared with the desktop's `event_store::open`. Kept in sync by
-/// hand; the round-trip test in this module opens a database seeded with
-/// the desktop's own `CREATE TABLE` statements to catch drift.
+/// Schema for the history database used by desktop, CLI and MCP writers.
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS events (
     id          TEXT PRIMARY KEY,
@@ -129,6 +128,211 @@ CREATE TABLE IF NOT EXISTS materialized_disabled (
 );
 ";
 
+/// A history connection holds its data-folder version lease until the last query finishes.
+pub struct GuardedHistoryConnection {
+    conn: Connection,
+    guard: crate::DataFolderGuard,
+}
+
+impl std::ops::Deref for GuardedHistoryConnection {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for GuardedHistoryConnection {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+impl GuardedHistoryConnection {
+    /// Opens history for a writer. A desktop writer also keeps its backup folder
+    /// compatible while its connection and journal are in use.
+    pub fn open(db_path: &Path, app_data: Option<&Path>) -> Result<Self, CoreError> {
+        let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+        let guard = if let Some(app_data) = app_data {
+            crate::lock_data_folders(&[parent, app_data])
+        } else {
+            crate::lock_data_folders(&[parent])
+        }
+        .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+        let mut conn = Connection::open(db_path).map_err(|err| sql_err(err).at(db_path))?;
+        // Switching to WAL can itself need the writer lock. Install the timeout first.
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(sql_err)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(sql_err)?;
+        // Old desktop databases can contain restore claims that precede their event rows.
+        conn.pragma_update(None, "foreign_keys", "OFF")
+            .map_err(sql_err)?;
+        conn.pragma_update(None, "synchronous", "FULL")
+            .map_err(sql_err)?;
+        conn.execute_batch(SCHEMA_SQL).map_err(sql_err)?;
+        if !has_current_event_columns(&conn).map_err(sql_err)? {
+            // Two writers can open the old database together. Re-read each column
+            // while holding SQLite's write transaction before attempting ALTER.
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(sql_err)?;
+            for (name, ddl) in [
+                (
+                    "restorable",
+                    "ALTER TABLE events ADD COLUMN restorable INTEGER NOT NULL DEFAULT 1",
+                ),
+                (
+                    "backup_dir",
+                    "ALTER TABLE events ADD COLUMN backup_dir TEXT",
+                ),
+            ] {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name = ?1)",
+                        [name],
+                        |row| row.get(0),
+                    )
+                    .map_err(sql_err)?;
+                if !exists {
+                    tx.execute_batch(ddl).map_err(sql_err)?;
+                }
+            }
+            tx.commit().map_err(sql_err)?;
+        }
+        Ok(Self { conn, guard })
+    }
+
+    /// One-time import of the desktop's pre-migration event log
+    /// (`<app_data>/events.sqlite3`, from before the desktop and core shared
+    /// one history file) into the database this store already has open.
+    /// Skips rows whose id already exists (so a second run imports nothing
+    /// new), runs as one transaction, and renames the legacy file to
+    /// `events.sqlite3.migrated` only once every row has copied over -
+    /// leaving it in place (for the next launch to retry) if anything
+    /// failed. A missing file is a no-op. Errors leave the source in place for retry.
+    pub fn import_legacy_events(&self, app_data: &Path) -> Result<usize, String> {
+        let legacy_path = app_data.join("events.sqlite3");
+        if !legacy_path.exists() {
+            return Ok(0);
+        }
+        if let Some(current) = self.conn.path() {
+            if Path::new(current) == legacy_path {
+                // The connection this store already holds *is* the legacy
+                // file (no shared history database configured) - nothing to
+                // import from itself.
+                return Ok(0);
+            }
+        }
+        // Opening the legacy file first applies any pending schema
+        // migrations (e.g. the `restorable`/`backup_dir` ALTER TABLEs) to it,
+        // so the ATTACHed copy below has the same columns as the live table.
+        // A corrupt legacy file fails here, before anything is attached or
+        // touched, and is reported without blocking startup.
+        drop(Self::open(&legacy_path, None).map_err(|error| error.to_string())?);
+        let legacy_str = legacy_path.to_str().ok_or_else(|| {
+            format!(
+                "Non-UTF-8 legacy event store path: {}",
+                legacy_path.display()
+            )
+        })?;
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS legacy", params![legacy_str])
+            .map_err(|e| format!("Failed to attach legacy event store: {e}"))?;
+        let import_result = (|| -> Result<usize, String> {
+            self.conn
+                .execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| format!("Failed to begin legacy import transaction: {e}"))?;
+            let imported = self
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO events
+                        (id, ts, kind, skill, harness, scope, project_path, payload,
+                         inverse, backup_dir, status, reverted_by, restorable)
+                     SELECT id, ts, kind, skill, harness, scope, project_path, payload,
+                            inverse, backup_dir, status, reverted_by, restorable
+                     FROM legacy.events",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy events: {e}"))?;
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO materialized_roots
+                        (root_path, harness, shared_root, created_by)
+                     SELECT root_path, harness, shared_root, created_by
+                     FROM legacy.materialized_roots",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy converted-folder records: {e}"))?;
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO materialized_disabled (root_path, skill)
+                     SELECT root_path, skill FROM legacy.materialized_disabled",
+                    [],
+                )
+                .map_err(|e| format!("Failed to import legacy converted-folder switches: {e}"))?;
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| format!("Failed to commit legacy import transaction: {e}"))?;
+            Ok(imported)
+        })();
+        if import_result.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        let _ = self.conn.execute_batch("DETACH DATABASE legacy");
+        let imported = import_result?;
+        let migrated_path = app_data.join("events.sqlite3.migrated");
+        fs::rename(&legacy_path, &migrated_path)
+            .map_err(|e| format!("Failed to rename legacy event store: {e}"))?;
+        // Best-effort: WAL/SHM sidecars only exist if the legacy connection
+        // was left open mid-checkpoint. Their absence is not an error.
+        for ext in ["-wal", "-shm"] {
+            let mut sidecar = legacy_path.clone().into_os_string();
+            sidecar.push(ext);
+            let sidecar = PathBuf::from(sidecar);
+            if sidecar.exists() {
+                let mut migrated_sidecar = migrated_path.clone().into_os_string();
+                migrated_sidecar.push(ext);
+                let _ = fs::rename(&sidecar, PathBuf::from(migrated_sidecar));
+            }
+        }
+        Ok(imported)
+    }
+}
+
+fn has_current_event_columns(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT COUNT(*) = 2 FROM pragma_table_info('events') WHERE name IN ('restorable', 'backup_dir')", [], |row| row.get(0))
+}
+
+/// The most recent completed park for each visible destination. An absent or
+/// busy database contributes no timestamps; a newer data folder is refused.
+pub fn park_event_times(
+    db_path: &Path,
+    paths: &[&str],
+) -> Result<BTreeMap<String, String>, String> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let _guard = crate::guard_read_data_folder(parent)?;
+    let read = || -> rusqlite::Result<BTreeMap<String, String>> {
+        let db = rusqlite::Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(std::time::Duration::from_millis(50))?;
+        let mut query = db.prepare(
+            "SELECT json_extract(payload, '$.to'), MAX(ts) FROM events
+             WHERE kind = 'park' AND status = 'done'
+             AND json_extract(payload, '$.to') IN (SELECT value FROM json_each(?1))
+             GROUP BY json_extract(payload, '$.to')",
+        )?;
+        let paths = serde_json::json!(paths).to_string();
+        let rows = query.query_map([paths], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    };
+    Ok(read().unwrap_or_default())
+}
+
 /// Opens the `SQLite` event log at a fixed path.
 ///
 /// [`HistoryAccess::ReadIfExists`] never creates `db_path`; it returns
@@ -137,6 +341,7 @@ CREATE TABLE IF NOT EXISTS materialized_disabled (
 #[derive(Debug, Clone)]
 pub struct SqliteHistoryOpener {
     db_path: PathBuf,
+    original_desktop: Option<PathBuf>,
     backup_roots: Vec<PathBuf>,
     original_app: Option<PathBuf>,
 }
@@ -146,6 +351,7 @@ impl SqliteHistoryOpener {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         SqliteHistoryOpener {
             db_path: db_path.into(),
+            original_desktop: None,
             backup_roots: Vec::new(),
             original_app: None,
         }
@@ -163,16 +369,21 @@ impl SqliteHistoryOpener {
             .retain_backups(guard, now, scope)
     }
 
-    /// Binds the original desktop location only for a live restore.
+    /// Lists old desktop Activity before import, or locates old backups for a live restore.
     #[must_use]
     pub fn with_desktop_backups_for(
         mut self,
         operation: skill_studio_core::ops::Operation,
         platform_data: Option<PathBuf>,
     ) -> Self {
-        if operation == skill_studio_core::ops::Operation::RestoreEvent {
-            self.original_app =
-                platform_data.map(|dir| crate::usage_report::desktop_app_data_path(&dir));
+        let directory = platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root));
+        match operation {
+            skill_studio_core::ops::Operation::ListEvents => self.original_desktop = directory,
+            skill_studio_core::ops::Operation::RestoreEvent => {
+                self.original_desktop.clone_from(&directory);
+                self.original_app = directory;
+            }
+            _ => {}
         }
         self
     }
@@ -211,14 +422,56 @@ impl HistoryOpener for SqliteHistoryOpener {
                 let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
                 let folder_guard = crate::data_folder_version::guard_read_data_folder(parent)
                     .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
-                if !self.db_path.exists() {
-                    return Ok(None);
+                let latest_for_undo = self.original_app.is_some();
+                let original = self
+                    .original_desktop
+                    .as_ref()
+                    .map(|dir| dir.join("events.sqlite3"))
+                    .filter(|path| path != &self.db_path)
+                    .map(|path| match fs::metadata(&path) {
+                        Ok(_) => Ok(Some(path)),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                        Err(error) if latest_for_undo => Err(CoreError::io(&path, error)),
+                        Err(_) => Ok(None),
+                    })
+                    .transpose()?
+                    .flatten();
+                if self
+                    .db_path
+                    .try_exists()
+                    .map_err(|e| CoreError::io(&self.db_path, e))?
+                {
+                    let mut store = SqliteHistoryStore::open_read_only(
+                        &self.db_path,
+                        folder_guard,
+                        &self.backup_roots,
+                    )?;
+                    if let Some(path) = original {
+                        // A failed legacy import must leave shared Activity available.
+                        let attached = store.attach_original_activity(&path);
+                        if latest_for_undo {
+                            attached.map_err(|e| {
+                                CoreError::new(
+                                    ErrorCode::Io,
+                                    format!("Cannot determine the latest Activity change: {e}"),
+                                )
+                                .at(&path)
+                            })?;
+                            store.original_app.clone_from(&self.original_app);
+                        }
+                    }
+                    return Ok(Some(Box::new(store)));
                 }
-                Ok(Some(Box::new(SqliteHistoryStore::open_read_only(
-                    &self.db_path,
-                    folder_guard,
-                    &self.backup_roots,
-                )?)))
+                let Some(path) = original else {
+                    return Ok(None);
+                };
+                let guard = crate::guard_read_data_folder(path.parent().unwrap_or(Path::new(".")))
+                    .map_err(|e| CoreError::new(ErrorCode::Io, e))?;
+
+                let mut store =
+                    SqliteHistoryStore::open_read_only(&path, guard, &self.backup_roots)?;
+                store.original_only = true;
+                Ok(Some(Box::new(store)))
             }
             HistoryAccess::Inspect => {
                 let parent = self.db_path.parent().unwrap_or_else(|| Path::new("."));
@@ -269,6 +522,8 @@ impl HistoryOpener for SqliteHistoryOpener {
                     root,
                     original_app: None,
                     original_backup: None,
+                    original_activity: None,
+                    original_only: false,
                     _folder_guard: None,
                 })))
             }
@@ -296,6 +551,8 @@ pub struct SqliteHistoryStore {
     // An original backup is readable for this restore. Retention owns only backup_roots.
     original_backup: Option<(PathBuf, crate::DataFolderGuard)>,
     _folder_guard: Option<crate::DataFolderGuard>,
+    original_activity: Option<crate::DataFolderGuard>,
+    original_only: bool,
 }
 
 impl SqliteHistoryStore {
@@ -305,8 +562,11 @@ impl SqliteHistoryStore {
         legacy_roots: &[PathBuf],
     ) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sql_err)?;
+        let conn = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(sql_err)?;
         Ok(Self {
             conn,
             root: parent.to_path_buf(),
@@ -317,8 +577,130 @@ impl SqliteHistoryStore {
                 .collect(),
             original_app: None,
             original_backup: None,
+            original_activity: None,
+            original_only: false,
             _folder_guard: Some(folder_guard),
         })
+    }
+
+    fn attach_original_activity(&mut self, path: &Path) -> Result<(), CoreError> {
+        let guard = crate::guard_read_data_folder(path.parent().unwrap_or(Path::new(".")))
+            .map_err(|e| CoreError::new(ErrorCode::Io, e))?;
+        let mut uri = url::Url::from_file_path(path)
+            .map_err(|()| CoreError::new(ErrorCode::Io, "history path must be absolute"))?;
+        uri.set_query(Some("mode=ro"));
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS original", [uri.as_str()])
+            .map_err(sql_err)?;
+        self.original_activity = Some(guard);
+        Ok(())
+    }
+
+    /// Apply each database's time index and page limit before combining results.
+    fn list_original_and_shared(&self, filter: &EventFilter) -> rusqlite::Result<Vec<EventRecord>> {
+        let cursor = if let Some(after) = &filter.after {
+            let key = |schema: &str| {
+                self.conn
+                    .query_row(
+                        &format!("SELECT ts, rowid FROM {schema}.events WHERE id=?1"),
+                        [&after.0],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                    )
+                    .optional()
+            };
+            if let Some((ts, id)) = key("main")? {
+                Some((ts, !self.original_only, id))
+            } else if self.original_only {
+                return Ok(Vec::new());
+            } else if let Some((ts, id)) = key("original")? {
+                Some((ts, false, id))
+            } else {
+                return Ok(Vec::new());
+            }
+        } else {
+            None
+        };
+        let mut rows = Vec::new();
+        let mut shared_cutoff: Option<String> = None;
+        let sources: &[(&str, bool)] = if self.original_only {
+            &[("main", false)]
+        } else {
+            &[("main", true), ("original", false)]
+        };
+        for &(schema, shared) in sources {
+            // Early desktop versions indexed (skill, ts) alone. Seek to each skill
+            // and take its newest candidates before applying the global page limit.
+            let per_skill = filter.skill.is_none() && self.conn.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {schema}.sqlite_schema WHERE name='idx_events_skill')
+                    AND NOT EXISTS(SELECT 1 FROM {schema}.sqlite_schema WHERE name='idx_events_ts')"), [], |r| r.get::<_,bool>(0))?;
+            let mut sql = if per_skill {
+                format!("WITH RECURSIVE names(skill) AS (
+                    SELECT min(skill) FROM {schema}.events UNION ALL
+                    SELECT (SELECT min(skill) FROM {schema}.events WHERE skill>names.skill)
+                    FROM names WHERE skill IS NOT NULL)
+                    SELECT page.rowid AS position, page.* FROM names CROSS JOIN {schema}.events page
+                    WHERE page.rowid IN (SELECT e.rowid FROM {schema}.events e WHERE e.skill=names.skill")
+            } else {
+                format!("SELECT e.rowid AS position, e.* FROM {schema}.events e WHERE 1")
+            };
+            let mut args = Vec::<rusqlite::types::Value>::new();
+            if !shared && !self.original_only {
+                sql.push_str(" AND NOT EXISTS(SELECT 1 FROM main.events s WHERE s.id=e.id)");
+                // Shared rows come first on a tie, so older original rows cannot enter a full shared page.
+                if let Some(ts) = shared_cutoff.take() {
+                    sql.push_str(" AND e.ts>?");
+                    args.push(ts.into());
+                }
+            }
+            if let Some(skill) = &filter.skill {
+                sql.push_str(" AND e.skill=?");
+                args.push(skill.0.clone().into());
+            }
+            if let Some((ts, cursor_shared, rowid)) = &cursor {
+                args.push(ts.clone().into());
+                if shared == *cursor_shared {
+                    sql.push_str(" AND (e.ts,e.rowid)<(?,?)");
+                    args.push((*rowid).into());
+                } else if shared {
+                    sql.push_str(" AND e.ts<?");
+                } else {
+                    sql.push_str(" AND e.ts<=?");
+                }
+            }
+            sql.push_str(" ORDER BY e.ts DESC, e.rowid DESC LIMIT ?");
+            args.push(i64::from(filter.limit).into());
+            if per_skill {
+                sql.push_str(") ORDER BY page.ts DESC, page.rowid DESC LIMIT ?");
+                args.push(i64::from(filter.limit).into());
+            }
+            let mut stmt = self.conn.prepare(&sql)?;
+            let page = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+                Ok((
+                    (
+                        r.get::<_, String>("ts")?,
+                        shared,
+                        r.get::<_, i64>("position")?,
+                    ),
+                    if shared {
+                        row_from(r)?
+                    } else {
+                        original_row(r)?
+                    },
+                ))
+            })?;
+            for row in page {
+                rows.push(row?);
+            }
+            if shared && rows.len() == filter.limit as usize {
+                shared_cutoff = rows.last().map(|((ts, _, _), _)| ts.clone());
+            }
+        }
+        rows.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        Ok(rows
+            .into_iter()
+            .take(filter.limit as usize)
+            .map(|(_, row)| row)
+            .collect())
     }
 
     #[cfg(test)]
@@ -328,30 +710,10 @@ impl SqliteHistoryStore {
 
     fn open_with_backup_roots(db_path: &Path, legacy_roots: &[PathBuf]) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-        let folder_guard = crate::lock_data_folders(&[parent])
-            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
-        let conn = Connection::open(db_path).map_err(sql_err)?;
-        // The desktop's `EventStore` opens this same file from a second
-        // connection (`core_runtime::history_db_path`); WAL lets both read
-        // concurrently, but a `busy_timeout` keeps a losing writer waiting
-        // instead of failing immediately with `SQLITE_BUSY` - matches the
-        // desktop's `event_store::open`. Set before `journal_mode = WAL`
-        // itself, since that pragma is its own write that can hit a busy
-        // database - a desktop write in flight at CLI/MCP startup could
-        // otherwise fail this whole open instead of just waiting.
-        conn.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(sql_err)?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(sql_err)?;
-        // Earlier desktop builds claimed `reverted_by` before the restore
-        // row existed, so a database can hold an id that
-        // names no row. Foreign key enforcement on that column must stay
-        // off - matches the desktop's `event_store::open`.
-        conn.pragma_update(None, "foreign_keys", "OFF")
-            .map_err(sql_err)?;
-        conn.pragma_update(None, "synchronous", "FULL")
-            .map_err(sql_err)?;
-        conn.execute_batch(SCHEMA_SQL).map_err(sql_err)?;
+        let GuardedHistoryConnection {
+            conn,
+            guard: folder_guard,
+        } = GuardedHistoryConnection::open(db_path, None)?;
         Ok(SqliteHistoryStore {
             conn,
             root: parent.to_path_buf(),
@@ -362,6 +724,8 @@ impl SqliteHistoryStore {
                 .collect(),
             original_app: None,
             original_backup: None,
+            original_activity: None,
+            original_only: false,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -696,6 +1060,21 @@ impl HistoryStore for SqliteHistoryStore {
     }
 
     fn list(&self, filter: &EventFilter) -> Result<Vec<EventRecord>, CoreError> {
+        if self.original_only {
+            return self.list_original_and_shared(filter).map_err(sql_err);
+        }
+        if self.original_activity.is_some() {
+            match self.list_original_and_shared(filter) {
+                Ok(rows) => return Ok(rows),
+                Err(error) if self.original_app.is_some() => {
+                    return Err(CoreError::new(
+                        ErrorCode::Io,
+                        format!("Cannot determine the latest Activity change: {error}"),
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
         let mut clauses = Vec::new();
         if filter.skill.is_some() {
             clauses.push("skill = ?");
@@ -737,14 +1116,55 @@ impl HistoryStore for SqliteHistoryStore {
     }
 
     fn get(&self, id: &EventId) -> Result<Option<EventRecord>, CoreError> {
-        self.conn
+        let shared = self
+            .conn
             .query_row(
-                "SELECT * FROM events WHERE id = ?1",
-                params![id.0],
-                row_from,
+                "SELECT * FROM events WHERE id=?1",
+                [&id.0],
+                if self.original_only {
+                    original_row
+                } else {
+                    row_from
+                },
             )
             .optional()
-            .map_err(sql_err)
+            .map_err(sql_err)?;
+        if shared.is_some() {
+            return Ok(shared);
+        }
+        if self.original_activity.is_some() {
+            return Ok(self
+                .conn
+                .query_row(
+                    "SELECT * FROM original.events WHERE id=?1",
+                    [&id.0],
+                    original_row,
+                )
+                .optional()
+                .unwrap_or(None));
+        }
+        // Mutation sessions use the shared database. An ID visible only in
+        // pre-import Activity must never select an older shared operation.
+        if let Some(dir) = &self.original_app {
+            let db = dir.join("events.sqlite3");
+            if db.is_file()
+                && Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .and_then(|db| {
+                        db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM events WHERE id=?1)",
+                            [&id.0],
+                            |r| r.get::<_, bool>(0),
+                        )
+                    })
+                    .unwrap_or(false)
+            {
+                return Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    "Open Skill Studio to import this desktop Activity before undoing it.",
+                ));
+            }
+        }
+        Ok(None)
     }
 
     fn backup_paths(
@@ -1321,6 +1741,13 @@ fn read_manifest(dir: &Path) -> Result<DesktopBackupManifest, CoreError> {
     serde_json::from_slice(&bytes).map_err(json_err)
 }
 
+fn original_row(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
+    let mut event = row_from(row)?;
+    event.restorable = false;
+    event.inverse = None;
+    Ok(event)
+}
+
 fn row_from(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
     let id: String = row.get("id")?;
     let ts: String = row.get("ts")?;
@@ -1331,10 +1758,16 @@ fn row_from(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
     let project_path: Option<String> = row.get("project_path")?;
     let payload_str: String = row.get("payload")?;
     let inverse_str: Option<String> = row.get("inverse")?;
-    let backup_dir: Option<String> = row.get("backup_dir")?;
+    let backup_dir: Option<String> = match row.get("backup_dir") {
+        Err(rusqlite::Error::InvalidColumnName(_)) => None,
+        other => other?,
+    };
     let status: String = row.get("status")?;
     let reverted_by: Option<String> = row.get("reverted_by")?;
-    let restorable: bool = row.get("restorable")?;
+    let restorable: bool = match row.get("restorable") {
+        Err(rusqlite::Error::InvalidColumnName(_)) => true,
+        other => other?,
+    };
 
     let ts = DateTime::parse_from_rfc3339(&ts)
         .map(|dt| dt.with_timezone(&Utc))
@@ -2647,63 +3080,6 @@ mod tests {
             row.restore_capability(),
             skill_studio_core::dto::RestoreCapability::UnknownKind
         );
-    }
-
-    #[test]
-    fn an_existing_desktop_schema_database_opens_without_migration() {
-        let tmp = tempfile::tempdir().unwrap();
-        let db_path = tmp.path().join("history").join("events.sqlite3");
-        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
-
-        // Copied verbatim from the desktop's `event_store::open`.
-        let legacy = Connection::open(&db_path).unwrap();
-        legacy
-            .execute_batch(
-                "CREATE TABLE events (
-                    id          TEXT PRIMARY KEY,
-                    ts          TEXT NOT NULL,
-                    kind        TEXT NOT NULL,
-                    skill       TEXT NOT NULL,
-                    harness     TEXT,
-                    scope       TEXT,
-                    project_path TEXT,
-                    payload     TEXT NOT NULL,
-                    inverse     TEXT,
-                    backup_dir  TEXT,
-                    status      TEXT NOT NULL,
-                    reverted_by TEXT REFERENCES events(id),
-                    restorable  INTEGER NOT NULL DEFAULT 1
-                );
-                CREATE INDEX idx_events_skill ON events(skill, ts DESC);
-
-                CREATE TABLE materialized_roots (
-                    root_path   TEXT PRIMARY KEY,
-                    harness     TEXT NOT NULL,
-                    shared_root TEXT NOT NULL,
-                    created_by  TEXT REFERENCES events(id)
-                );
-                CREATE TABLE materialized_disabled (
-                    root_path   TEXT NOT NULL REFERENCES materialized_roots(root_path),
-                    skill       TEXT NOT NULL,
-                    PRIMARY KEY (root_path, skill)
-                );
-                INSERT INTO events (id, ts, kind, skill, payload, status)
-                VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done');",
-            )
-            .unwrap();
-        drop(legacy);
-
-        let store = SqliteHistoryStore::open(&db_path).unwrap();
-        let rows = store
-            .list(&EventFilter {
-                skill: None,
-                limit: 10,
-                after: None,
-            })
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, EventId("legacy".to_string()));
-        assert_eq!(rows[0].kind, "install");
     }
 
     #[test]

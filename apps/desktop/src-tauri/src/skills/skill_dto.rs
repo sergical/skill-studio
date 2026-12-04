@@ -536,6 +536,8 @@ pub struct AddSkillOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AddSkillResult {
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_installed: bool,
     pub tool: String,
     pub command: String,
     pub deployments_created: Vec<String>,
