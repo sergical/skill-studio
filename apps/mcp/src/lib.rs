@@ -1260,7 +1260,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = format!("Install one skill by copy, dotagents or skills.sh, for a set of agents: {}. An empty set means universal. link_mode copy writes a real folder for each agent instead of links. An untrusted dotagents source returns NeedsTrust: call again with trust_confirmed. Undo with restore_event and the event_id from the result.", skill_studio_core::install_targets::INSTALL_TARGET_IDS.join(", ")),
+        description = format!("Install one skill by copy, dotagents or skills.sh for agents {} (empty means universal). link_mode copy writes real folders. An untrusted dotagents source needs trust_confirmed. Undo new installs via restore_event(event_id). An unchanged repeat returns already_installed.", skill_studio_core::install_targets::INSTALL_TARGET_IDS.join(", ")),
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn add(
@@ -1268,7 +1268,11 @@ impl SkillStudioServer {
         Parameters(req): Parameters<InstallRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        run_op(Operation::Install, true, &context, |rt, ctx| {
+        let project = match &req.scope {
+            skill_studio_core::identity::RootScope::Global => None,
+            skill_studio_core::identity::RootScope::Project(project) => Some(project.0.as_path()),
+        };
+        run_op_in_project(Operation::Install, true, project, &context, |rt, ctx| {
             ops::install(rt, ctx, &req)
         })
         .await
