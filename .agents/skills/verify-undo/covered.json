@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "4d90c7f823c5332b4f3690032815763e7239ab3f",
+  "accepted_on_top_of": "0e720aaeb366ce1be641ec90144e1b43b607f2f1",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -22,6 +22,7 @@
         "CoreRestoresAgentLinks",
         "CoreRecordsRestoreRow",
         "CoreClaims",
+        "CorePreparesInvocationParent",
         "CoreWritesAtOnce",
         "CoreStartsWrite",
         "CoreEndsWrite",
@@ -31,7 +32,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "638f1ba0a60c644f096733441e26c6cc65d09f232250a2ed332189975644b5bb"
+      "sha256": "423700059218c49afc808559a02a9bf45d2f9d35abb33c0f3fd0fb290a318cf4"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",

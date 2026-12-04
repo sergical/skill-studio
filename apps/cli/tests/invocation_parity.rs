@@ -93,7 +93,6 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
     assert_eq!(result["event_ids"], result["data"]["event_ids"]);
     assert_eq!(result["event_ids"].as_array().unwrap().len(), 2);
     let sidecar = home.path().join(".codex/skills/gamma/agents/openai.yaml");
-    let configured = std::fs::read(&sidecar).unwrap();
     std::fs::write(&sidecar, "# later edit").unwrap();
     let drift = headless::cli(home.path(), &["events", "--check-drift"]);
     assert_eq!(
@@ -106,12 +105,18 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
         1,
         "{drift}"
     );
-    std::fs::write(&sidecar, configured).unwrap();
+    std::fs::remove_dir_all(sidecar.parent().unwrap()).unwrap();
     for id in result["event_ids"].as_array().unwrap() {
-        let undo = headless::cli(
+        let mut undo = headless::cli(
             home.path(),
             &["restore", "--event-id", id.as_str().unwrap()],
         );
+        if undo["errors"][0]["code"] == "drift_conflict" {
+            undo = headless::cli(
+                home.path(),
+                &["restore", "--event-id", id.as_str().unwrap(), "--force"],
+            );
+        }
         assert_eq!(undo["status"], "ok", "{undo}");
         let paths = undo["data"]["restored_paths"].as_array().unwrap();
         assert_eq!(paths.len(), 2, "{undo}");

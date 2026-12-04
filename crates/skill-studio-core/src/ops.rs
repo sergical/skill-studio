@@ -5186,6 +5186,28 @@ fn bind_invocation_file(rt: &Runtime, path: &Path) -> Result<ScopedPath, CoreErr
     crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path)
 }
 
+// Undo may need to put a saved policy back after its agents directory was deleted.
+fn prepare_invocation_parent(rt: &Runtime, file: &Path) -> Result<(), CoreError> {
+    if !file.ends_with("agents/openai.yaml") {
+        return Ok(());
+    }
+    let scoped = bind_invocation_file(rt, file)?;
+    let agents = scoped
+        .as_path()
+        .parent()
+        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "Policy has no parent"))?;
+    let skill = agents.parent().ok_or_else(|| {
+        CoreError::new(ErrorCode::InvalidRequest, "Policy has no skill directory")
+    })?;
+    let fs = rt.ports.fs.as_ref();
+    let root = fsops::Root::open(fs, skill.to_owned())
+        .map_err(|error| CoreError::io(skill, std::io::Error::other(error)))?;
+    root.create_dirs(Path::new("agents"))
+        .map_err(|error| CoreError::io(agents, std::io::Error::other(error)))?;
+    bind_invocation_file(rt, file)?;
+    Ok(())
+}
+
 fn remove_invocation_file(
     fs: &dyn ScopeFs,
     guard: &ExclusiveGuard,
@@ -6136,36 +6158,50 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let content_result = match (review, original_content) {
-        (Some(review), _) => review.apply(
-            rt,
-            &session.guard,
-            &target.skill,
-            retry.as_ref().map_or(&restore_id, |first| &first.id),
-        ),
-        (None, None) if invocation_files => remove_invocation_file(fs, &session.guard, &scoped),
-        (None, None) => match fs.symlink_metadata(&path) {
-            // An install's folder: the drift check above already matched
-            // its whole tree, or `force` was given and the backup holds it.
-            Ok(facts) if facts.kind == FileKind::Dir => {
-                crate::ops_remove::remove_tree_best_effort(fs, &path);
-                if fs.symlink_metadata(&path).is_ok() {
-                    Err(CoreError::new(
-                        ErrorCode::Io,
-                        "could not remove the folder this event wrote",
-                    )
-                    .at(&path))
-                } else {
-                    Ok(())
+    let content_result = (|| {
+        if invocation_files {
+            if original_content.is_some() {
+                prepare_invocation_parent(rt, &path)?;
+            }
+            for (other, plan) in &extra_plans {
+                if matches!(plan, RestorePlan::Restore(_)) {
+                    prepare_invocation_parent(rt, other)?;
                 }
             }
-            Ok(_) => fs
-                .remove_file(&session.guard, &scoped)
-                .map_err(|e| CoreError::io(&path, e)),
-            Err(_) => Ok(()),
-        },
-        (None, Some(content)) => apply_backup_content(rt, &session.guard, &path, &scoped, &content),
-    };
+        }
+        match (review, original_content) {
+            (Some(review), _) => review.apply(
+                rt,
+                &session.guard,
+                &target.skill,
+                retry.as_ref().map_or(&restore_id, |first| &first.id),
+            ),
+            (None, None) if invocation_files => remove_invocation_file(fs, &session.guard, &scoped),
+            (None, None) => match fs.symlink_metadata(&path) {
+                // An install's folder: the drift check above already matched
+                // its whole tree, or `force` was given and the backup holds it.
+                Ok(facts) if facts.kind == FileKind::Dir => {
+                    crate::ops_remove::remove_tree_best_effort(fs, &path);
+                    if fs.symlink_metadata(&path).is_ok() {
+                        Err(CoreError::new(
+                            ErrorCode::Io,
+                            "could not remove the folder this event wrote",
+                        )
+                        .at(&path))
+                    } else {
+                        Ok(())
+                    }
+                }
+                Ok(_) => fs
+                    .remove_file(&session.guard, &scoped)
+                    .map_err(|e| CoreError::io(&path, e)),
+                Err(_) => Ok(()),
+            },
+            (None, Some(content)) => {
+                apply_backup_content(rt, &session.guard, &path, &scoped, &content)
+            }
+        }
+    })();
     let mutation_result = content_result.and_then(|()| {
         if let Some(owner) = &fork_owner {
             owner.restore_links(rt, &session.guard)?;

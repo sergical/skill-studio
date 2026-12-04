@@ -30,6 +30,7 @@ import { ClippedTooltip } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
 import { deploymentLabelFromAgentId, formatRelativeTime } from "@skill-studio/lib";
 import type { SkillEvent } from "@skill-studio/lib";
+import { useWindowEvent } from "../../hooks/useWindowEvent";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import {
@@ -313,6 +314,7 @@ export function SkillHistorySection() {
   });
   const events = history.data ?? (history.error === null ? null : []);
   const refresh = history.reload;
+  useWindowEvent("focus", refresh);
 
   return (
     <PageSection title="History">
