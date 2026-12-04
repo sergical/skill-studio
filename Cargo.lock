@@ -4844,6 +4844,7 @@ version = "0.4.2"
 dependencies = [
  "chrono",
  "dirs",
+ "httpdate",
  "libc",
  "notify-debouncer-mini",
  "proptest",
