@@ -265,14 +265,23 @@ pub fn run_stdio() -> anyhow::Result<()> {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        let service = handler.serve(stdio()).await?;
+        let shutdown = async {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = interrupt.recv() => {}
+            }
+        };
+        tokio::pin!(shutdown);
+        let service = tokio::select! {
+            result = handler.serve(stdio()) => result?,
+            () = &mut shutdown => return Ok(()),
+        };
         let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
         let completed = tokio::select! {
             result = &mut waiting => Some(result),
-            _ = terminate.recv() => None,
-            _ = interrupt.recv() => None,
+            () = shutdown => None,
         };
         stopping.store(true, Ordering::Release);
         stop.cancel();

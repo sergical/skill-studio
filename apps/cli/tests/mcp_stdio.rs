@@ -10,7 +10,7 @@
 #[path = "support/test_home.rs"]
 mod test_home;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -108,7 +108,7 @@ struct UndoMcp {
     input: std::process::ChildStdin,
     lines: mpsc::Receiver<String>,
     next_id: u64,
-    reader: Option<std::thread::JoinHandle<()>>,
+    reader: Option<std::thread::JoinHandle<std::process::ChildStdout>>,
 }
 
 impl UndoMcp {
@@ -116,7 +116,19 @@ impl UndoMcp {
         Self::start(home, test_home::command(undo_fixtures::cli_binary(), home))
     }
 
-    fn start(home: &std::path::Path, mut command: std::process::Command) -> Self {
+    fn start(home: &std::path::Path, command: std::process::Command) -> Self {
+        let mut session = Self::uninitialized(home, command);
+        session.rpc("initialize",&serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"undo-test","version":"0"}}));
+        writeln!(
+            session.input,
+            "{}",
+            serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+        )
+        .unwrap();
+        session
+    }
+
+    fn uninitialized(home: &std::path::Path, mut command: std::process::Command) -> Self {
         let mut child = command
             .arg("mcp")
             .env("HOME", home)
@@ -128,30 +140,23 @@ impl UndoMcp {
             .spawn()
             .unwrap();
         let input = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
         let (sender, lines) = mpsc::channel();
         let reader = std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
+            for line in BufReader::new(&mut stdout).lines() {
                 if sender.send(line.unwrap()).is_err() {
                     break;
                 }
             }
+            stdout
         });
-        let mut session = Self {
+        Self {
             child,
             input,
             lines,
             next_id: 1,
             reader: Some(reader),
-        };
-        session.rpc("initialize",&serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"undo-test","version":"0"}}));
-        writeln!(
-            session.input,
-            "{}",
-            serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"})
-        )
-        .unwrap();
-        session
+        }
     }
 
     fn rpc(&mut self, method: &str, params: &serde_json::Value) -> serde_json::Value {
@@ -190,6 +195,34 @@ impl Drop for UndoMcp {
         self.child.kill().ok();
         self.child.wait().ok();
     }
+}
+
+#[test]
+fn stopping_mcp_before_initialize_exits_while_the_client_keeps_stdin_open() {
+    let home = tempfile::tempdir().unwrap();
+    let mut server = UndoMcp::uninitialized(
+        home.path(),
+        test_home::command(undo_fixtures::cli_binary(), home.path()),
+    );
+    // A pre-initialize ping proves the server has entered the handshake and installed its handlers.
+    server.rpc("ping", &serde_json::json!({}));
+    assert!(test_home::command("/bin/kill", home.path())
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        server
+            .child
+            .try_wait()
+            .unwrap()
+            .is_some_and(|status| status.success()),
+        "MCP did not stop during initialization"
+    );
 }
 
 #[test]
@@ -253,13 +286,20 @@ fn stopping_mcp_reaps_the_running_update_check_with_stdin_still_open() {
         serde_json::json!({"jsonrpc":"2.0","id":3,"method":"ping"})
     )
     .unwrap();
-    server.reader.take().unwrap().join().unwrap();
+    let mut output = server.reader.take().unwrap().join().unwrap();
+    // An echoed ID larger than a stdio pipe keeps the response in flight
+    // until the client disconnects after its first byte.
+    let id = "r".repeat(2 * 1024 * 1024);
     writeln!(
         server.input,
         "{}",
-        serde_json::json!({"jsonrpc":"2.0","id":4,"method":"ping"})
+        serde_json::json!({"jsonrpc":"2.0","id":id,"method":"ping"})
     )
     .unwrap();
+    let mut first = [0];
+    output.read_exact(&mut first).unwrap();
+    assert_eq!(first, [b'{']);
+    drop(output);
     assert!(signal("-TERM", &server.child.id().to_string()));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
