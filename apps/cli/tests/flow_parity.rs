@@ -691,8 +691,17 @@ echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":
     let add = || f.raw_with_env(&[], "add", "install", &args, &env);
     let first = add();
     assert_eq!(first["data"]["kind"], "installed", "{first}");
+    let folder = project.join(".agents/skills/example");
+    assert_eq!(first["data"]["deployment_path"], json!(folder));
+    let file = folder.join("SKILL.md");
+    let original = std::fs::read(&file).unwrap();
+    let history = || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+    let recorded = history();
     let second = add();
     assert_eq!(second["data"]["kind"], "already_installed", "{second}");
+    assert_eq!(second["data"]["deployment_path"], json!(folder));
+    assert_eq!(std::fs::read(file).unwrap(), original);
+    assert_eq!(history(), recorded);
     assert_eq!(
         std::fs::read_to_string(f.home.path().join("installer-calls")).unwrap(),
         "add\n"
