@@ -67,6 +67,7 @@ export interface BulkFailure {
 export interface BulkRunResult {
   succeeded: InstalledSkill[];
   failed: BulkFailure[];
+  copies?: { attempted: number; succeeded: number };
   /** Names of forked skills whose pull left conflict markers; set only for an update. */
   conflicted?: string[];
 }
@@ -181,8 +182,12 @@ export function bulkUpdateResult(
     items: (Pick<UpdateAllItem, "skill" | "error" | "target_path"> & { outcome: unknown })[];
     errors: Record<string, string>;
   },
-): BulkRunResult {
-  const result: BulkRunResult = { succeeded: [], failed: [] };
+): BulkRunResult & { copies: NonNullable<BulkRunResult["copies"]> } {
+  const copies = {
+    attempted: outcome.items.length,
+    succeeded: outcome.items.filter((item) => item.outcome !== null).length,
+  };
+  const result: BulkRunResult & { copies: typeof copies } = { succeeded: [], failed: [], copies };
   for (const skill of skills) {
     const items = outcome.items.filter((item) => item.skill === skill.name);
     const reasons = items
@@ -304,11 +309,15 @@ export async function runBulkUpdate(
     if (total !== plannedTotal) onProgress(done, total);
   };
   retotal(forked.length);
+  let batchSucceeded = 0;
+  let pluginSucceeded = 0;
+  let pluginsAttempted = 0;
   if (batched.length > 0) {
     const outcome = await deps.updateAll(batchTargets, (done) =>
       onProgress(forked.length + done, total),
     );
     const batchResult = bulkUpdateResult(batched, outcome);
+    batchSucceeded = batchResult.copies.succeeded;
     for (const skill of batchResult.succeeded) {
       if (!forkedOthers.has(skill)) result.succeeded.push(skill);
     }
@@ -336,6 +345,8 @@ export async function runBulkUpdate(
         onProgress(forked.length + batchTargets.length + pluginsDone, total);
       }),
     );
+    pluginSucceeded = outcome.succeeded;
+    pluginsAttempted = pluginsDone;
     const failureByKey = new Map(
       outcome.failures.map((failure) => [pluginTargetKey(failure.target), failure.message]),
     );
@@ -360,6 +371,10 @@ export async function runBulkUpdate(
     }
     result.succeeded = [...succeeded];
   }
+  result.copies = {
+    attempted: forked.length + batchTargets.length + pluginsAttempted,
+    succeeded: forked.length - forkFailed.size + batchSucceeded + pluginSucceeded,
+  };
   if (conflicted.length > 0) result.conflicted = conflicted;
   return result;
 }
@@ -459,8 +474,26 @@ export function bulkActionToast(
   const changed = result.succeeded.length;
   const parts: string[] = [];
   if (plan.skipped.length > 0) parts.push(describeSkipped(plan.skipped));
-  if (result.failed.length > 0) parts.push(`${result.failed.length} failed`);
-  const subject = changed === total ? skillCount(total) : `${changed} of ${skillCount(total)}`;
+  const copies = result.copies;
+  const showCopies =
+    action.kind === "update" &&
+    copies &&
+    copies.succeeded > 0 &&
+    copies.succeeded < copies.attempted &&
+    result.failed.length > 0 &&
+    (copies.succeeded !== changed || copies.attempted !== plan.applicable.length);
+  if (result.failed.length > 0) {
+    parts.push(
+      showCopies
+        ? `${skillCount(result.failed.length)} with errors`
+        : `${result.failed.length} failed`,
+    );
+  }
+  const subject = showCopies
+    ? `${copies.succeeded} of ${copies.attempted} copies`
+    : changed === total
+      ? skillCount(total)
+      : `${changed} of ${skillCount(total)}`;
   const title = [`${pastTitle(action)} ${subject}`, ...parts].join(" · ");
   const conflictNote = conflictedSkillsNote(result.conflicted ?? []);
   if (result.failed.length === 0) {
@@ -472,7 +505,7 @@ export function bulkActionToast(
     .map(({ skill, error }) => `${skill.name}: ${error}`)
     .join("; ");
   return {
-    type: changed === 0 ? "error" : "warning",
+    type: changed > 0 || showCopies ? "warning" : "error",
     title,
     message: conflictNote ? `${failureMessage}. ${conflictNote}` : failureMessage,
   };

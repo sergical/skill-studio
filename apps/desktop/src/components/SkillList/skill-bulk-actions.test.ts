@@ -320,6 +320,9 @@ describe("bulk targets across locations", () => {
     });
     expect(names(result.failed.map((failure) => failure.skill))).toEqual(["both"]);
     expect(result.succeeded).toEqual([]);
+    const toast = bulkActionToast({ kind: "update" }, { applicable: [skill], skipped: [] }, result);
+    expect(toast.type).toBe("warning");
+    expect(toast.title).toContain("1 of 2 copies");
   });
 });
 

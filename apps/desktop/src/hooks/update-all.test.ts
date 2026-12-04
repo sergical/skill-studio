@@ -395,7 +395,7 @@ describe("updateAllOutdatedSkills", () => {
 
 it("names the failed copy of a partly updated skill", async () => {
   const target = `/work/${"long-folder/".repeat(18)}.agents/skills/alpha`;
-  const manifest = "/work/.agents/agents.toml";
+  const manifest = `/work/${"project/".repeat(25)}.agents/agents.toml`;
   const tally = await updateAllOutdatedSkills(
     [ownerSkill("alpha", "owner:global"), ownerSkill("alpha", "owner:project")],
     async () => {
@@ -408,7 +408,11 @@ it("names the failed copy of a partly updated skill", async () => {
           skill: "alpha",
           outcome: null,
           target_path: target,
-          error: { code: "invalid_request", message: "Invalid manifest", path: manifest },
+          error: {
+            code: "invalid_request",
+            message: `${manifest} is not valid TOML: missing bracket`,
+            path: manifest,
+          },
         },
       ],
       errors: { alpha: "Invalid manifest" },
@@ -416,7 +420,9 @@ it("names the failed copy of a partly updated skill", async () => {
     }),
   );
   expect(updateAllTitle(tally)).toBe("Updated 1 of 2 copies");
-  expect(updateAllFailureMessage(tally)).toBe(`1 failed: ${target}: ${manifest}: Invalid manifest`);
+  expect(updateAllFailureMessage(tally)).toBe(
+    `1 failed: ${target}: ${manifest}: is not valid TOML: missing bracket`,
+  );
 });
 
 describe("updateAllFailureMessage", () => {

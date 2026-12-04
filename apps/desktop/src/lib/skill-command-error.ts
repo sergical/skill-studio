@@ -54,8 +54,13 @@ export function updateFailureText(
   messages: Record<string, string>,
 ): string {
   const problem = item.error;
+  const path = problem?.path;
+  const message =
+    path && problem.message.startsWith(`${path} `)
+      ? problem.message.slice(path.length).trimStart()
+      : problem?.message;
   const reason = problem
-    ? [problem.message, problem.detail].filter(Boolean).join(": ")
+    ? [message, problem.detail].filter(Boolean).join(": ")
     : (messages[item.skill] ?? `${item.skill} failed`);
   const short = reason.length > 140 ? `${reason.slice(0, 139)}…` : reason;
   const cause = problem?.path;
