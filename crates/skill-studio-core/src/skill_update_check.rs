@@ -347,11 +347,6 @@ pub(crate) fn currency_per_target(
                         let commits = |repo: &str, path: &str, installed: &str| {
                             note(commits(repo, path, installed))
                         };
-                        let plugins = |marketplace: &str, plugin: &str| {
-                            let result = plugins(marketplace, plugin);
-                            lookup_failed.set(lookup_failed.get() || result.is_err());
-                            result
-                        };
                         let record = match target.source_kind {
                             SourceKind::SkillsSh => skills_sh_currency(
                                 fs,

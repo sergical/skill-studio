@@ -4369,11 +4369,13 @@ impl SplitFromLock {
         Self { lock, copies }
     }
 
-    /// The skills.sh owner of `deployment` when it is a global per-agent copy
-    /// split from the lock row for `skill`.
+    /// The skills.sh owner of `deployment` when it is an unedited global
+    /// per-agent copy split from the lock row for `skill`. Update refuses an
+    /// edited copy, so it is not tracked either.
     fn owner(&self, skill: &str, deployment: &DeploymentDto) -> Option<OwnerId> {
         let entry = self.lock.as_ref()?.skills.get(skill)?;
-        let split_from_lock = deployment.owner_id.is_none()
+        let split_from_lock = deployment.owner_kind == LifecycleOwnerKind::Copy
+            && deployment.owner_id.is_none()
             && deployment.root.scope == RootScope::Global
             && deployment.destination == SkillDestination::PerHarness
             && entry.source_type == "github"
