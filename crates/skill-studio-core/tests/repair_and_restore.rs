@@ -467,40 +467,58 @@ fn a_skill_folder_removed_during_a_crashed_repair_does_not_block_other_changes()
 #[test]
 fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
     use skill_studio_core::dto::RepairOutcome;
-    let temp = tempfile::tempdir().unwrap();
-    repairable_home(temp.path());
-    let skills = temp.path().join(MANUAL_SKILL_ROOT_RELATIVE);
-    let rt = runtime_for(temp.path());
-    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
-        panic!("expected a repair");
-    };
-    let undo = ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: undo.restore_event_id,
-            force: false,
-        },
-    )
-    .unwrap();
+    fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.symlink_metadata().unwrap().is_dir() {
+                found.extend(files_in(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+    // A plain skill, and one whose SKILL.md links to a document inside it.
+    for linked in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let skill = home.join(MANUAL_SKILL_ROOT_RELATIVE).join("zeta-bad");
+        if linked {
+            repairable_home_with_linked_skill_md(&home, &skill.join("docs/source.md"));
+        } else {
+            repairable_home(&home);
+        }
+        let before = files_in(&skill);
+        let rt = runtime_for(&home);
+        let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+            panic!("expected a repair");
+        };
+        let undo = ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id,
+                force: false,
+            },
+        )
+        .unwrap();
+        ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id: undo.restore_event_id,
+                force: false,
+            },
+        )
+        .unwrap();
 
-    // A copy, a fork or an install update of this folder sees only the skill.
-    let names: Vec<_> = std::fs::read_dir(skills.join("zeta-bad"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["SKILL.md"]);
-    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-    assert_eq!(inventory.skills.len(), 1);
+        // A copy, a fork or an install update of this folder sees only the skill.
+        assert_eq!(files_in(&skill), before, "linked: {linked}");
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        assert_eq!(inventory.skills.len(), 1);
+    }
 }
 
 /// Mutating the repaired file between apply and restore is reported as

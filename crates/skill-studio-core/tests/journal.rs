@@ -215,6 +215,55 @@ fn reopening_after_a_stopped_write_preserves_the_editors_later_save() {
 
 #[cfg(unix)]
 #[test]
+fn recovery_keeps_a_later_save_through_a_handle_on_the_rolled_back_file() {
+    use std::io::Write as _;
+    let (directory, fs, journal, guard) = real_journal_fixture();
+    let home = directory.path().join("home");
+    let path = home.join("skill/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"original").unwrap();
+    let root = Root::open(fs.as_ref(), home.clone()).unwrap();
+    let plan = PlanWriter::begin(
+        &journal,
+        &guard,
+        PlanId("held-file".into()),
+        Utc::now(),
+        "update",
+        home.clone(),
+        Vec::new(),
+    )
+    .unwrap();
+    fsops::write_file(
+        &root,
+        &plan,
+        Path::new("skill/SKILL.md"),
+        b"applied",
+        &read_stamp(fs.as_ref(), &path).unwrap(),
+    )
+    .unwrap();
+    drop(plan);
+    let mut editor = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    skill_studio_core::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    editor.set_len(0).unwrap();
+    editor.write_all(b"saved through the handle").unwrap();
+    drop(editor);
+
+    // The save is kept beside the skill folder, never inside it.
+    let kept: Vec<_> = std::fs::read_dir(&home)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| std::fs::read(p).is_ok_and(|b| b == b"saved through the handle"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn journal_recovery_recreates_a_raw_relative_link_or_returns_a_plain_file() {
     let (directory, fs, journal, guard) = real_journal_fixture();
     let home = directory.path().join("home");

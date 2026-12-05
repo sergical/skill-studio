@@ -1080,6 +1080,14 @@ fn reverse_steps(
                 previous_mode,
                 written,
             } => {
+                // Where this step keeps a displaced file an editor may still hold open.
+                let saved = crate::fsops::retained_file_path(
+                    &plan.root,
+                    &format!(
+                        "rollback-{}-{index}",
+                        crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes()).bare_hex()
+                    ),
+                );
                 if let Some(temporary) = temporary {
                     if let (Some(expected), Some(entry)) = (written, backup) {
                         if let Some(staged) = crate::events::fingerprint_path(fs, temporary)
@@ -1104,11 +1112,6 @@ fn reverse_steps(
                     .as_ref()
                     .filter(|_| backup.is_none() && previous_link.is_none())
                 {
-                    let key = crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes());
-                    let saved = crate::fsops::retained_file_path(
-                        &plan.root,
-                        &format!("rollback-{}-{index}", key.bare_hex()),
-                    );
                     recover_created_file(fs, path, &saved, expected)?;
                     sync_step_parents(fs, step)?;
                     root.revalidate().map_err(std::io::Error::other)?;
@@ -1180,6 +1183,7 @@ fn reverse_steps(
                                     *previous_mode,
                                     missing,
                                     written.as_ref(),
+                                    &saved,
                                 )?;
                             }
                         }
@@ -1252,6 +1256,7 @@ fn restore_file_from_backup(
     mode: Option<u32>,
     missing: bool,
     written: Option<&crate::identity::Fingerprint>,
+    saved: &Path,
 ) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new("/")).to_path_buf();
     let leaf = path.file_name().and_then(|s| s.to_str()).unwrap_or("write");
@@ -1311,8 +1316,20 @@ fn restore_file_from_backup(
                     tmp_path.display()
                 )));
             }
+            fs.fsops_remove_file(&tmp_path)?;
+        } else {
+            // Keep the displaced inode outside the folder: an editor that
+            // opened it can still save through its handle.
+            match fs.fsops_rename_new(&tmp_path, saved) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fs.fsops_remove_file(&tmp_path)?;
+                }
+                other => other?,
+            }
+            if let Some(dir) = saved.parent() {
+                fs.fsops_fsync_dir(dir)?;
+            }
         }
-        fs.fsops_remove_file(&tmp_path)?;
     } else {
         fs.fsops_rename(&tmp_path, path)?;
     }

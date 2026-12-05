@@ -5157,22 +5157,25 @@ fn apply_frontmatter_repair_body(
     })
 }
 
-/// Opens the folder above the skill folder, so the recovery file a repair keeps
-/// lands outside the skill, and returns the skill file's name inside it.
+/// Opens the folder that holds a repair's recovery file, confined to the home
+/// or a project, and returns the skill file's name inside it.
 fn open_repair_root<'a>(
     fs: &'a dyn crate::ports::ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    root: &Path,
     file: &Path,
 ) -> Result<(fsops::Root<'a>, PathBuf), CoreError> {
-    let (root, name) = crate::events::RepairExchange::write_root(file).ok_or_else(|| {
+    crate::ports::confine(scope, fs, root)?;
+    let name = file.strip_prefix(root).map_err(|_| {
         CoreError::new(
             ErrorCode::InvalidRequest,
-            "Skill file needs a parent folder",
+            "Skill file is outside its recovery folder",
         )
         .at(file)
     })?;
-    let root = fsops::Root::open(fs, root.to_path_buf())
+    let opened = fsops::Root::open(fs, root.to_path_buf())
         .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(file))?;
-    Ok((root, name))
+    Ok((opened, name.to_path_buf()))
 }
 
 fn publication_patch(step: &fsops::Publication) -> serde_json::Value {
@@ -5199,7 +5202,14 @@ fn write_frontmatter_repair(
     let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
     // Back up and replace the same physical file even for an aliased skill root.
     let bound = scoped.root().join(scoped.in_root());
-    let (root, leaf) = open_repair_root(fs, &bound)?;
+    let skill_dir = fs
+        .canonicalize(&deployment.path)
+        .map_err(|e| CoreError::io(&deployment.path, e))?;
+    let recovery_root =
+        crate::events::RepairExchange::root_for(&bound, &skill_dir).ok_or_else(|| {
+            CoreError::new(ErrorCode::InvalidRequest, "Skill folder has no parent").at(&path)
+        })?;
+    let (root, leaf) = open_repair_root(fs, &rt.scope, &recovery_root, &bound)?;
     let id = rt.ports.ids.next_event_id();
     let manifest = store.backup_paths(guard, &id, std::slice::from_ref(&bound))?;
     let pre_fingerprint = manifest
@@ -5209,6 +5219,7 @@ fn write_frontmatter_repair(
     let post = crate::events::regular_file_fingerprint(proposed_content.as_bytes());
     let exchange = crate::events::RepairExchange::new(
         bound.clone(),
+        recovery_root,
         &id,
         pre_fingerprint.cloned(),
         Some(post.clone()),
@@ -5872,17 +5883,22 @@ fn restore_event_body(
     }
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
-    let repair_file = if inverse["physical_repair_file"] == true {
-        Some(crate::events::bind_physical_repair_file(
-            fs, &rt.scope, &path,
-        )?)
+    let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
+    let (repair_file, physical_repair) = if inverse["physical_repair_file"] == true {
+        let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path)?;
+        (Some(bound), true)
+    } else if (repair_kind && session.store.bind_original_backup(&target)?)
+        || inverse.get("repair_file_parent").is_some()
+    {
+        (Some(bind_repair_file(rt, &path, inverse)?), false)
+    } else if repair_kind {
+        // A CLI or MCP repair from before the marker wrote this same file in
+        // place; Undo it with the same exchange when the path is still physical.
+        let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path).ok();
+        let physical = bound.is_some();
+        (bound, physical)
     } else {
-        let original_repair = target.kind()
-            == Some(crate::events::EventKind::RepairSkillFrontmatter)
-            && session.store.bind_original_backup(&target)?;
-        (original_repair || inverse.get("repair_file_parent").is_some())
-            .then(|| bind_repair_file(rt, &path, inverse))
-            .transpose()?
+        (None, false)
     };
     let repair_error = |error: fsops::FsOpsError| match error {
         fsops::FsOpsError::StaleRead { .. } | fsops::FsOpsError::RootMoved { .. } => {
@@ -5895,7 +5911,21 @@ fn restore_event_body(
     };
     let repair_write = repair_file
         .as_ref()
-        .map(|file| open_repair_root(fs, &file.root().join(file.in_root())))
+        .map(|file| {
+            let bound = file.root().join(file.in_root());
+            let root = crate::events::RepairExchange::recorded_root(&target.payload)
+                .or_else(|| {
+                    // An older repair: the skill file is in its own skill folder.
+                    bound
+                        .parent()
+                        .and_then(|dir| crate::events::RepairExchange::root_for(&bound, dir))
+                })
+                .ok_or_else(|| {
+                    CoreError::new(ErrorCode::InvalidRequest, "skill file needs a parent")
+                        .at(&bound)
+                })?;
+            open_repair_root(fs, &rt.scope, &root, &bound)
+        })
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     if review.is_none() {
@@ -6203,6 +6233,11 @@ fn restore_event_body(
     } else {
         None
     };
+    // A save that reached the earlier attempt's displaced file must be moved
+    // before that attempt's backup stands in for the current file.
+    if let Some(first) = &retry {
+        crate::events::check_preserved_repair_edit(fs, &rt.scope, &first.id.0, &first.payload)?;
+    }
     // Origin notes are files and must replay with the folders they describe.
     let mut removed_copies: Vec<PathBuf> = remove_copies
         .iter()
@@ -6227,7 +6262,7 @@ fn restore_event_body(
     if invocation_files {
         restore_inverse["invocation_files"] = true.into();
     }
-    if inverse["physical_repair_file"] == true {
+    if physical_repair {
         restore_inverse["physical_repair_file"] = true.into();
     } else if let Some(file) = &repair_file {
         restore_inverse["repair_file_parent"] =
@@ -6380,6 +6415,7 @@ fn restore_event_body(
             .map(|((root, name), output)| {
                 crate::events::RepairExchange::new(
                     root.path().join(name),
+                    root.path().to_path_buf(),
                     &restore_id,
                     restore_pre_fingerprint.clone(),
                     output.clone(),

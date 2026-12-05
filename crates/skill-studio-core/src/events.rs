@@ -648,6 +648,8 @@ pub(crate) fn bind_physical_repair_file(
 #[derive(Serialize, Deserialize)]
 pub(crate) struct RepairExchange {
     file: PathBuf,
+    /// The folder that holds the recovery file and bounds every write.
+    pub(crate) root: PathBuf,
     pub(crate) recovery_file: PathBuf,
     before: Option<Fingerprint>,
     after: Option<Fingerprint>,
@@ -657,8 +659,6 @@ pub(crate) struct RepairExchange {
 struct ExchangeEvidence {
     /// The live name holds, or held, the replacement.
     landed: bool,
-    /// The recovery file still holds the staged replacement: it never left.
-    staged_unpublished: bool,
     /// The recovery file holds bytes that are neither side of the exchange.
     preserved_edit: bool,
 }
@@ -666,36 +666,49 @@ struct ExchangeEvidence {
 impl RepairExchange {
     pub(crate) fn new(
         file: PathBuf,
+        root: PathBuf,
         id: &EventId,
         before: Option<Fingerprint>,
         after: Option<Fingerprint>,
     ) -> Self {
-        let recovery_file = Self::staging_path(&file, &id.0);
+        let recovery_file = Self::staging_path(&root, &file, &id.0);
         Self {
             file,
+            root,
             recovery_file,
             before,
             after,
         }
     }
 
-    /// The folder above the skill folder, and the skill file relative to it.
-    /// Writes go through this root so the recovery file stays outside the skill.
-    pub(crate) fn write_root(file: &Path) -> Option<(&Path, PathBuf)> {
-        let root = file.parent()?.parent()?;
-        Some((root, file.strip_prefix(root).ok()?.to_path_buf()))
+    /// The folder for a repair's recovery file: the one holding the skill
+    /// folder when the file is inside it, so copies of the skill never include
+    /// it, otherwise the folder of the linked file itself.
+    pub(crate) fn root_for(file: &Path, skill_dir: &Path) -> Option<PathBuf> {
+        if file.starts_with(skill_dir) {
+            skill_dir.parent().map(Path::to_path_buf)
+        } else {
+            file.parent().map(Path::to_path_buf)
+        }
     }
 
-    fn staging_path(file: &Path, id: &str) -> PathBuf {
+    /// The root recorded by an earlier repair or Undo of this file.
+    pub(crate) fn recorded_root(payload: &serde_json::Value) -> Option<PathBuf> {
+        payload
+            .get("repair_exchange")
+            .and_then(|saved| serde_json::from_value::<Self>(saved.clone()).ok())
+            .map(|exchange| exchange.root)
+    }
+
+    fn staging_path(root: &Path, file: &Path, id: &str) -> PathBuf {
         let key = Fingerprint::of_bytes(id.as_bytes());
-        let (root, name) = Self::write_root(file)
-            .unwrap_or((file.parent().unwrap_or(file), PathBuf::from("SKILL.md")));
-        let folder = name
-            .components()
-            .next()
+        let first = file
+            .strip_prefix(root)
+            .ok()
+            .and_then(|name| name.components().next())
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .unwrap_or_default();
-        crate::fsops::retained_file_path(root, &format!("recovery-{folder}-{}", key.bare_hex()))
+        crate::fsops::retained_file_path(root, &format!("recovery-{first}-{}", key.bare_hex()))
     }
 
     fn inspect(
@@ -707,7 +720,7 @@ impl RepairExchange {
         prepared: Option<(u64, u64)>,
     ) -> Result<ExchangeEvidence, CoreError> {
         let stage = &self.recovery_file;
-        if *stage != Self::staging_path(&self.file, id) {
+        if *stage != Self::staging_path(&self.root, &self.file, id) {
             return Err(
                 CoreError::new(ErrorCode::InvalidRequest, "Invalid repair recovery file").at(stage),
             );
@@ -727,7 +740,6 @@ impl RepairExchange {
         let moved_original = staged.is_some() && staged == self.before && self.before != self.after;
         Ok(ExchangeEvidence {
             landed: published || live_is_prepared || moved_original,
-            staged_unpublished: staged.is_some() && staged == self.after,
             preserved_edit: staged.is_some() && staged != self.before && staged != self.after,
         })
     }
@@ -834,11 +846,10 @@ pub fn settle_pending_repair(
         }
         return Ok(PendingRepair::Unknown);
     }
-    // Publication records the staged identity first, so without it the live
-    // name was never touched. Matching text an editor wrote is not this repair.
-    let never_left = exchange.after.is_some()
-        && !evidence.preserved_edit
-        && (prepared.is_none() || evidence.staged_unpublished);
+    // The live name holds neither the staged inode nor did the original move
+    // to the recovery file: the replacement never landed. Text an editor
+    // wrote, even the proposed text, is not this repair.
+    let never_left = exchange.after.is_some() && !evidence.preserved_edit;
     Ok(if never_left {
         PendingRepair::NeverApplied
     } else {

@@ -262,19 +262,25 @@ it, confirm the symlink is back.
 ### Recovery files for frontmatter repair
 
 Repair, Undo and Redo keep the file they replace next to the skill folder, not
-inside it, as `.skill-studio-recovery-<skill folder>-<event hash>`. Root
-readers skip dot-prefixed entries, and copies, forks, hashes and installs of the
-skill never include it. The original editor can keep saving through its open
+inside it, as `.skill-studio-recovery-<skill folder>-<event hash>`. When
+`SKILL.md` links to a file outside the skill folder, the recovery file sits
+beside that linked file. Activity records the folder, which must be inside the
+home or a project. Root readers skip dot-prefixed entries, and copies, forks,
+hashes and installs of the skill never include it. Undo of a CLI or MCP repair
+recorded before this change uses the same exchange when its path is still the
+physical file. The original editor can keep saving through its open
 file handle after the window shows a newer version. Close that editor before
 inspecting, moving or deleting its recovery file. Activity keeps its separate
-backup for Undo. Interrupted rollback of a newly created file likewise retains
+backup for Undo. Interrupted rollback of a journaled file write likewise retains
 the displaced file at the top of the write's root folder as
-`.skill-studio-rollback-<plan hash>-<step>`; invocation edits use the folder
-above the skill as that root.
+`.skill-studio-rollback-<plan hash>-<step>`, both for a new file and for one it
+replaced; invocation edits use the folder above the skill as that root.
 
 Recovery settles each pending repair on its own. A missing folder, an
 unreadable file or a preserved editor save leaves that row interrupted and never
 blocks other changes. A repair whose staged file never reached the live name is
 marked as having nothing to undo, so Activity offers no Undo even when an editor
 saved the same text. Undo of a change whose recovery file holds a later editor
-save refuses and names that file.
+save refuses and names that file. A forced retry that would reuse an earlier
+attempt's backup refuses the same way when that attempt's recovery file holds
+a later save.
