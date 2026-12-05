@@ -1245,7 +1245,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
-        let project = tmp.path().join("proj");
+        let project = home.join("proj");
         let app_data = tmp.path().join("app-data");
         std::fs::create_dir_all(&app_data).unwrap();
         let _home_guard = super::super::test_support::HomeGuard::new(&home);
@@ -1288,6 +1288,30 @@ mod tests {
             RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()))
         );
         assert_eq!(req.source.as_deref(), Some("o/r"));
+        let target = LifecycleTarget {
+            owner_id: deployment.owner_id.clone(),
+            deployment_id: None,
+        };
+        std::fs::write(
+            project.join("agents.toml"),
+            "[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nexclude = [\"docs\" \"tests\"]\n",
+        )
+        .unwrap();
+        let prior = build_update_request(&app_data, &snapshot, skill, deployment).unwrap_err();
+        let fresh = discovered_dotagents_snapshot(&home, std::slice::from_ref(&project));
+        let after_refresh =
+            skill_lifecycle::resolve_lifecycle_target_checked(&fresh, &target, "Update")
+                .unwrap_err();
+        for failure in [prior, after_refresh] {
+            let refused = unresolved_update_target(&fresh, &target, failure);
+            assert_eq!(refused.target_path.as_deref(), skill_dir.to_str());
+            assert_eq!(refused.error.path.as_deref(), Some("~/proj/agents.toml"));
+            assert!(
+                refused.error.message.contains("missing comma"),
+                "{}",
+                refused.error
+            );
+        }
     }
 
     /// A `Copy` update request whose only file is `SKILL.md` = `body`.

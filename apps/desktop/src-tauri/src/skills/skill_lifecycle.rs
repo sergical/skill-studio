@@ -163,8 +163,7 @@ pub(super) fn resolve_lifecycle_target_checked(
                 .map_err(|message| ErrorEntry::new(ErrorCode::NotFound, message))?;
             revalidate_deployment(deployment, id)
                 .map_err(|message| ErrorEntry::new(ErrorCode::StaleProposal, message))?;
-            require_direct_deployment_mutable(deployment, action)
-                .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))?;
+            require_mutable_target(deployment, action)?;
             revalidate_deployment_fingerprint(deployment, action)?;
             Ok((skill.clone(), deployment.clone()))
         }
@@ -194,8 +193,7 @@ pub(super) fn resolve_lifecycle_target_checked(
                 .unwrap_or(&affected[0]);
             let (skill, deployment) = find_deployment(snapshot, &selected.id)
                 .map_err(|message| ErrorEntry::new(ErrorCode::NotFound, message))?;
-            require_owner_adapter_deployment_mutable(deployment, action)
-                .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))?;
+            require_mutable_target(deployment, action)?;
             Ok((skill.clone(), deployment.clone()))
         }
         _ => Err(ErrorEntry::new(
@@ -257,6 +255,9 @@ pub fn dotagents_update_entry<'a>(
             "Update is not available: the matching ownership ledger is missing",
         )
     })?;
+    if let Some(error) = &ledger.ledger_error {
+        return Err(error.clone());
+    }
     let entry = ledger
         .dotagents
         .iter()
@@ -314,14 +315,19 @@ pub fn update_refusal(
     None
 }
 
-/// Require the deployment selected to represent an owner group to be mutable.
-/// Read-only dependent links in that group are validated separately and stay
-/// in the affected set because the owner adapter can clean them up indirectly.
-fn require_owner_adapter_deployment_mutable(
-    deployment: &Deployment,
-    action: &str,
-) -> Result<(), String> {
+fn require_mutable_target(deployment: &Deployment, action: &str) -> Result<(), ErrorEntry> {
+    // A refreshed scan also classifies a locked name as wildcard when its manifest cannot be read.
+    if action == "Update" && deployment.owner_kind == LifecycleOwnerKind::WildcardDotagents {
+        let home = dirs::home_dir().ok_or_else(|| {
+            ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
+        })?;
+        super::skill_ownership::read_dotagents_skills(
+            &home,
+            deployment.project_path.as_deref().map(Path::new),
+        )?;
+    }
     require_direct_deployment_mutable(deployment, action)
+        .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))
 }
 
 /// Every deployment sharing `owner_id` in the current snapshot, including
