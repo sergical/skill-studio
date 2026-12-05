@@ -246,6 +246,16 @@ removed; do not list individual source files here.
   prove a change against the real `npx skills` and real files, use the
   `verify-skill-studio` skill (`.agents/skills/verify-skill-studio/`): a
   disposable home, a local git pack, and saved evidence for each command.
+- Telemetry: a change to what Sentry receives is done when data from the
+  released build shows it, not when a test event does. A test event proves
+  that Sentry can read an event; it does not prove that production sends a
+  complete one. Before the PR, check the change as close to production as
+  you can and say in the PR what only the next release or deploy can prove.
+  After the release or deploy, read the result back from production data.
+  The monitors in [launch-alerts.json](docs/observability/launch-alerts.json)
+  alert on production data without a release or environment. A test event
+  you send to a Sentry project uses a non-production environment, and you
+  resolve the issue it opens once you have checked it.
 - Cost: a change to a user flow shows what that flow costs before and after
   the change. This list is the one checklist; the PR template and the
   `verify-skill-studio` skill point here.
