@@ -294,6 +294,18 @@ impl ScopeFs for RealFs {
         fs::rename(from, to)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            from,
+            rustix::fs::CWD,
+            to,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .map_err(io::Error::from)
+    }
+
     fn fsops_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
         std::os::unix::fs::symlink(target, link)
     }
@@ -720,17 +732,20 @@ impl ScopeFs for BoundFs {
         self.dir.remove_file(self.relative(path)?)
     }
     fn fsops_exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
-        exchange_in(&self.dir, self.relative(a)?, self.relative(b)?)
+        rename_in(&self.dir, self.relative(a)?, self.relative(b)?, false)
+    }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        rename_in(&self.dir, self.relative(from)?, self.relative(to)?, true)
     }
     fn fsops_bind_root(&self, root: &Path) -> io::Result<Option<Box<dyn ScopeFs + '_>>> {
         RealFs.fsops_bind_root(root)
     }
 }
 
-/// [`atomic_exchange::exchange`] for two entries inside `dir`: each parent
+/// Rename with exclusive destination or exchange semantics. Each parent
 /// folder is opened through `dir`, so neither can be a link out of it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn exchange_in(dir: &Dir, a: &Path, b: &Path) -> io::Result<()> {
+fn rename_in(dir: &Dir, a: &Path, b: &Path, no_replace: bool) -> io::Result<()> {
     let (a_parent, a_leaf) = split_leaf(a)?;
     let (b_parent, b_leaf) = split_leaf(b)?;
     rustix::fs::renameat_with(
@@ -738,13 +753,20 @@ fn exchange_in(dir: &Dir, a: &Path, b: &Path) -> io::Result<()> {
         a_leaf,
         dir.open_dir(b_parent)?,
         b_leaf,
-        rustix::fs::RenameFlags::EXCHANGE,
+        if no_replace {
+            rustix::fs::RenameFlags::NOREPLACE
+        } else {
+            rustix::fs::RenameFlags::EXCHANGE
+        },
     )
     .map_err(io::Error::from)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn exchange_in(_dir: &Dir, a: &Path, b: &Path) -> io::Result<()> {
+fn rename_in(_dir: &Dir, a: &Path, b: &Path, no_replace: bool) -> io::Result<()> {
+    if no_replace {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     atomic_exchange::exchange(a, b)
 }
 

@@ -476,25 +476,14 @@ pub struct BackupManifest {
 pub struct RecoveryReport {
     /// Rows flipped from `pending` to `interrupted`.
     pub interrupted: Vec<EventId>,
-    /// Reserved for a future fingerprint-based recovery that finishes a row
-    /// whose target already matches its proposed outcome. This PR mirrors
-    /// the desktop's `reconcile_at_startup` exactly (a pure `pending` ->
-    /// `interrupted` flip, no auto-completion), so this is always empty
-    /// today; a caller must not depend on it being populated yet.
+    /// Repairs confirmed on disk by the replacement fingerprint recorded before writing.
     pub completed: Vec<EventId>,
 }
 
-/// Flips every `pending` row to `interrupted`, and releases every revert
-/// claim that no finished restore holds, so a change is marked undone only
-/// when an undo of it finished.
-///
-/// Ports the desktop's `reconcile_at_startup`
-/// (`apps/desktop/src-tauri/src/skills/event_store.rs`) byte-for-byte in
-/// behavior: a `pending` row only ever means the process died between
-/// `record` and `finish`, so the safe, restorable state is `interrupted`,
-/// never a guess at whether the write landed. Idempotent: `store.pending()`
-/// only returns rows still in `pending` status, so a second call finds
-/// nothing left to flip.
+/// Completes an in-place repair whose proposed bytes are on disk, marks other
+/// pending operations interrupted (a repair that never reached the file also
+/// records that it has nothing to undo), and releases unfinished restore claims.
+/// Recovery changes Activity without rewriting an editor's files.
 ///
 /// Runs only under the exclusive guard, before the first mutation of a
 /// session, and never from a read operation. Reports through `sink` as
@@ -503,9 +492,9 @@ pub fn recover_interrupted(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
     sink: &dyn EventSink,
 ) -> Result<RecoveryReport, CoreError> {
-    let _ = fs;
     let mut report = RecoveryReport::default();
     // The releases come first: a crash before the flip leaves the row
     // `pending`, so the next pass flips it.
@@ -513,12 +502,44 @@ pub fn recover_interrupted(
         release_restore_claim(guard, store, &claim)?;
     }
     for row in store.pending()? {
+        let settled = settle_pending_repair(
+            fs,
+            scope,
+            &row.id.0,
+            &row.kind,
+            &row.payload,
+            row.inverse.as_ref(),
+            || {
+                store.patch_payload(
+                    guard,
+                    &row.id,
+                    serde_json::json!({"repair_published": true}),
+                )
+            },
+        )?;
+        if settled == PendingRepair::Completed {
+            store.finish(guard, &row.id, EventStatus::Done, None)?;
+            report.completed.push(row.id);
+            continue;
+        }
+        if settled == PendingRepair::NeverApplied {
+            store.patch_payload(
+                guard,
+                &row.id,
+                serde_json::json!({ ROLLED_BACK_PAYLOAD_KEY: true }),
+            )?;
+        }
         store.finish(guard, &row.id, EventStatus::Interrupted, None)?;
         report.interrupted.push(row.id);
     }
-    if !report.interrupted.is_empty() {
+    if !report.interrupted.is_empty() || !report.completed.is_empty() {
         sink.notify(CoreNotice::Recovered {
-            events: report.interrupted.clone(),
+            events: report
+                .interrupted
+                .iter()
+                .chain(&report.completed)
+                .cloned()
+                .collect(),
         });
     }
     Ok(report)
@@ -580,6 +601,304 @@ pub(crate) fn link_fingerprint(target: &Path) -> Fingerprint {
     Fingerprint::of_bytes(&buf)
 }
 
+/// File bytes framed as they are in an Activity backup or a live-file drift check.
+pub(crate) fn regular_file_fingerprint(bytes: &[u8]) -> Fingerprint {
+    use sha2::Digest as _;
+    let mut hasher = regular_file_hasher(bytes.len() as u64);
+    hasher.update(bytes);
+    finish_file_fingerprint(hasher)
+}
+
+fn regular_file_hasher(len: u64) -> sha2::Sha256 {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(b"F");
+    hasher.update(len.to_le_bytes());
+    hasher
+}
+
+fn finish_file_fingerprint(hasher: sha2::Sha256) -> Fingerprint {
+    use sha2::Digest as _;
+    Fingerprint::from_digest(hasher.finalize().into())
+}
+
+/// A repair and its Undo both address the physical file the repair backed up.
+pub(crate) fn bind_physical_repair_file(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    path: &Path,
+) -> Result<crate::ports::ScopedPath, CoreError> {
+    let scoped = crate::ports::confine(scope, fs, path)?;
+    let file_or_missing = match fs.symlink_metadata(path) {
+        Ok(facts) => facts.kind == FileKind::File,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(CoreError::io(path, error)),
+    };
+    if scoped.root().join(scoped.in_root()) != path || !file_or_missing {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The repaired file changed location. Return it to its original location before restoring.",
+        )
+        .at(path));
+    }
+    Ok(scoped)
+}
+
+/// The exchange file is named in Activity before it can hold displaced editor bytes.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RepairExchange {
+    file: PathBuf,
+    /// The folder that holds the recovery file and bounds every write.
+    pub(crate) root: PathBuf,
+    pub(crate) recovery_file: PathBuf,
+    before: Option<Fingerprint>,
+    after: Option<Fingerprint>,
+}
+
+/// What the files show about one exchange, read without changing anything.
+struct ExchangeEvidence {
+    /// The live name holds, or held, the replacement.
+    landed: bool,
+    /// The recovery file holds bytes that are neither side of the exchange.
+    preserved_edit: bool,
+}
+
+impl RepairExchange {
+    pub(crate) fn new(
+        file: PathBuf,
+        root: PathBuf,
+        id: &EventId,
+        before: Option<Fingerprint>,
+        after: Option<Fingerprint>,
+    ) -> Self {
+        let recovery_file = Self::staging_path(&root, &file, &id.0);
+        Self {
+            file,
+            root,
+            recovery_file,
+            before,
+            after,
+        }
+    }
+
+    /// The folder for a repair's recovery file: the one holding the skill
+    /// folder when the file is inside it, so copies of the skill never include
+    /// it, otherwise the folder beside the linked file.
+    pub(crate) fn root_for(fs: &dyn ScopeFs, file: &Path, skill_dir: &Path) -> Option<PathBuf> {
+        if file.starts_with(skill_dir) {
+            skill_dir.parent().map(Path::to_path_buf)
+        } else {
+            Self::root_beside(fs, file)
+        }
+    }
+
+    /// The linked file's folder, or the folder above it when that folder is
+    /// itself a skill, so the recovery file never lands inside another skill.
+    pub(crate) fn root_beside(fs: &dyn ScopeFs, file: &Path) -> Option<PathBuf> {
+        let folder = file.parent()?;
+        if fs.symlink_metadata(&folder.join("SKILL.md")).is_ok() {
+            folder.parent().map(Path::to_path_buf)
+        } else {
+            Some(folder.to_path_buf())
+        }
+    }
+
+    /// The root recorded by an earlier repair or Undo of this file.
+    pub(crate) fn recorded_root(payload: &serde_json::Value) -> Option<PathBuf> {
+        payload
+            .get("repair_exchange")
+            .and_then(|saved| serde_json::from_value::<Self>(saved.clone()).ok())
+            .map(|exchange| exchange.root)
+    }
+
+    fn staging_path(root: &Path, file: &Path, id: &str) -> PathBuf {
+        let key = Fingerprint::of_bytes(id.as_bytes());
+        let first = file
+            .strip_prefix(root)
+            .ok()
+            .and_then(|name| name.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::fsops::retained_file_path(root, &format!("recovery-{first}-{}", key.bare_hex()))
+    }
+
+    fn inspect(
+        &self,
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        id: &str,
+        published: bool,
+        prepared: Option<(u64, u64)>,
+    ) -> Result<ExchangeEvidence, CoreError> {
+        let stage = &self.recovery_file;
+        if *stage != Self::staging_path(&self.root, &self.file, id) {
+            return Err(
+                CoreError::new(ErrorCode::InvalidRequest, "Invalid repair recovery file").at(stage),
+            );
+        }
+        bind_physical_repair_file(fs, scope, stage)?;
+        bind_physical_repair_file(fs, scope, &self.file)?;
+        let staged = fingerprint_path(fs, stage)?;
+        let live_is_prepared = if let Some(identity) = prepared {
+            match fs.fsops_device_inode(&self.file) {
+                Ok(live) => live == identity,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(CoreError::io(&self.file, e)),
+            }
+        } else {
+            false
+        };
+        let moved_original = staged.is_some() && staged == self.before && self.before != self.after;
+        Ok(ExchangeEvidence {
+            landed: published || live_is_prepared || moved_original,
+            preserved_edit: staged.is_some() && staged != self.before && staged != self.after,
+        })
+    }
+
+    /// The displaced inode stays named: an editor can save through an open handle
+    /// after the exchange and the publication record are both complete.
+    pub(crate) fn settle_exchange(
+        &self,
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        id: &str,
+        published: bool,
+        prepared: Option<(u64, u64)>,
+        record_publication: impl FnOnce() -> Result<(), CoreError>,
+    ) -> Result<bool, CoreError> {
+        let evidence = self.inspect(fs, scope, id, published, prepared)?;
+        if evidence.landed {
+            record_publication()?;
+        }
+        if evidence.preserved_edit {
+            return Err(self.preserved_edit_error());
+        }
+        Ok(evidence.landed)
+    }
+
+    fn preserved_edit_error(&self) -> CoreError {
+        CoreError::new(
+            ErrorCode::RecoveryPending,
+            format!(
+                "An editor save was preserved at {}. Move it to a safe location before retrying.",
+                self.recovery_file.display()
+            ),
+        )
+        .at(&self.recovery_file)
+    }
+}
+
+/// Refuses to act on a change whose recovery file holds an editor save that is
+/// neither side of the replacement, and names that file. Unreadable evidence is
+/// left to the checks that follow.
+pub(crate) fn check_preserved_repair_edit(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    payload: &serde_json::Value,
+) -> Result<(), CoreError> {
+    let Some(exchange) = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())
+    else {
+        return Ok(());
+    };
+    match exchange.inspect(fs, scope, id, false, None) {
+        Ok(evidence) if evidence.preserved_edit => Err(exchange.preserved_edit_error()),
+        _ => Ok(()),
+    }
+}
+
+/// How startup settles one pending row that may be an in-place repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingRepair {
+    /// The replacement is on disk and still in place: the row is done.
+    Completed,
+    /// The replacement never reached the live name: nothing to undo.
+    NeverApplied,
+    /// Not a repair, or the files cannot show what happened: interrupted.
+    Unknown,
+}
+
+/// Settles one pending row from its recorded repair exchange. Only a failed
+/// Activity write is an error: a missing folder, an unreadable file or a
+/// preserved editor save settles this row alone and never blocks other work.
+pub fn settle_pending_repair(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    kind: &str,
+    payload: &serde_json::Value,
+    inverse: Option<&serde_json::Value>,
+    record_publication: impl FnOnce() -> Result<(), CoreError>,
+) -> Result<PendingRepair, CoreError> {
+    let Some(exchange) = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())
+    else {
+        return Ok(PendingRepair::Unknown);
+    };
+    let prepared = match payload.get("repair_prepared") {
+        None => None,
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(identity) => Some(identity),
+            Err(_) => return Ok(PendingRepair::Unknown),
+        },
+    };
+    let published = payload["repair_published"] == true;
+    // A replacement records its staged file before it can reach the live
+    // name, so without that record whatever the recovery path holds is a
+    // partial staged write, not a displaced save.
+    if prepared.is_none() && !published && exchange.after.is_some() {
+        return Ok(PendingRepair::NeverApplied);
+    }
+    let Ok(evidence) = exchange.inspect(fs, scope, id, published, prepared) else {
+        return Ok(PendingRepair::Unknown);
+    };
+    if evidence.landed {
+        record_publication()?;
+        if !evidence.preserved_edit && completed_in_place_repair(fs, scope, kind, inverse) {
+            return Ok(PendingRepair::Completed);
+        }
+        return Ok(PendingRepair::Unknown);
+    }
+    // The live name holds neither the staged inode nor did the original move
+    // to the recovery file: the replacement never landed. Text an editor
+    // wrote, even the proposed text, is not this repair.
+    let never_left = exchange.after.is_some() && !evidence.preserved_edit;
+    Ok(if never_left {
+        PendingRepair::NeverApplied
+    } else {
+        PendingRepair::Unknown
+    })
+}
+
+/// Recognizes a completed single-file repair without replaying a write over a later edit.
+fn completed_in_place_repair(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    kind: &str,
+    inverse: Option<&serde_json::Value>,
+) -> bool {
+    let Some(inverse) = inverse else {
+        return false;
+    };
+    if kind != EventKind::RepairSkillFrontmatter.as_str() || inverse["physical_repair_file"] != true
+    {
+        return false;
+    }
+    let Some((path, _, Some(post))) = parse_restore_backup_inverse(inverse) else {
+        return false;
+    };
+    if bind_physical_repair_file(fs, scope, &path).is_err() {
+        return false;
+    }
+    fingerprint_path(fs, &path)
+        .ok()
+        .flatten()
+        .is_some_and(|fp| fp.bare_hex() == post)
+}
+
 /// The same framing is used when matching incoming Copy bytes in a bound directory.
 pub(crate) fn add_directory_child(buf: &mut Vec<u8>, name: &str, child: &Fingerprint) {
     let name_bytes = name.as_bytes();
@@ -595,10 +914,8 @@ pub(crate) fn fingerprint_file(
     len: u64,
     path: &Path,
 ) -> Result<Fingerprint, CoreError> {
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
-    hash.update(b"F");
-    hash.update(len.to_le_bytes());
+    use sha2::Digest as _;
+    let mut hash = regular_file_hasher(len);
     let mut buffer = [0u8; 8192];
     let mut length = 0u64;
     loop {
@@ -616,13 +933,7 @@ pub(crate) fn fingerprint_file(
             CoreError::new(ErrorCode::Io, "file changed while its fingerprint was read").at(path),
         );
     }
-    use std::fmt::Write as _;
-    let digest: [u8; 32] = hash.finalize().into();
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    Fingerprint::parse(&hex)
+    Ok(finish_file_fingerprint(hash))
 }
 
 /// One entry of [`fingerprint_path`]'s recursion; `kind` is the caller's

@@ -591,7 +591,7 @@ impl<'a> PlanWriter<'a> {
     /// backup, so reversal can read them back. Called before the rename
     /// that puts the new bytes in place.
     pub fn record_write_file(&self, path: &Path, previous: Option<&[u8]>) -> Result<(), CoreError> {
-        self.record_write_file_with_state(path, previous, None, None, None)
+        self.record_write_file_with_state(path, previous, None, None, None, None)
     }
 
     /// Records the original kind, mode and exact temp name for reversal.
@@ -602,6 +602,7 @@ impl<'a> PlanWriter<'a> {
         temporary: Option<PathBuf>,
         previous_link: Option<PathBuf>,
         previous_mode: Option<u32>,
+        written: Option<crate::identity::Fingerprint>,
     ) -> Result<(), CoreError> {
         let backup = match previous {
             Some(bytes) => {
@@ -625,6 +626,7 @@ impl<'a> PlanWriter<'a> {
                 temporary,
                 previous_link,
                 previous_mode,
+                written,
             },
         )
     }
@@ -894,9 +896,8 @@ fn is_link_restore_temp_name(name: &str, temp_prefix: &str) -> bool {
 ///   `previous_target` itself goes through the same temp-name-then-rename
 ///   shape `fsops::link` uses, so `path` only ever shows a complete link -
 ///   never briefly absent - and a crash mid-restore is simply retried.
-/// - `WriteFile`: landed iff the live bytes at `path` no longer match the
-///   backup (the backup was fsynced durable before the rename that would
-///   have changed them).
+/// - `WriteFile`: only reverse the recorded replacement. Older plans use the
+///   durable pre-write backup when they have no replacement fingerprint.
 ///
 /// Each of these probes disk state through a fallible call (`read_link`,
 /// `fsops_device_inode`, `read_capped`); only a `NotFound` error means "the
@@ -916,7 +917,7 @@ fn reverse_steps(
     let root =
         Root::open(fs, plan.root.clone()).map_err(|e| std::io::Error::other(e.to_string()))?;
     let fs = root.writer();
-    for step in plan.steps.iter().rev() {
+    for (index, step) in plan.steps.iter().enumerate().rev() {
         for path in step_paths(step) {
             confine_to_root(&root, &plan.root, path)?;
         }
@@ -1077,9 +1078,81 @@ fn reverse_steps(
                 temporary,
                 previous_link,
                 previous_mode,
+                written,
             } => {
+                // Where this step keeps a displaced file an editor may still hold open.
+                let saved = crate::fsops::retained_file_path(
+                    &plan.root,
+                    &format!(
+                        "rollback-{}-{index}",
+                        crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes()).bare_hex()
+                    ),
+                );
                 if let Some(temporary) = temporary {
-                    remove_tree(fs, temporary)?;
+                    let mut holds_written = false;
+                    if let (Some(expected), Some(entry)) = (written, backup) {
+                        if let Some(staged) = crate::events::fingerprint_path(fs, temporary)
+                            .map_err(std::io::Error::other)?
+                        {
+                            holds_written = &staged == expected;
+                            if !holds_written {
+                                let previous = journal
+                                    .read_backup(&plan.id, &entry.relative)
+                                    .map_err(std::io::Error::other)?;
+                                if staged != crate::events::regular_file_fingerprint(&previous) {
+                                    return Err(std::io::Error::other(format!(
+                                        "An editor save is preserved at {}. Move it before retrying recovery.",
+                                        temporary.display()
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                    // An earlier rollback may have exchanged the written file out of
+                    // the live name, where an editor can still hold it open.
+                    let kept = holds_written
+                        && match fs.fsops_rename_new(temporary, &saved) {
+                            Ok(()) => true,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+                            Err(e) => return Err(e),
+                        };
+                    if kept {
+                        if let Some(dir) = saved.parent() {
+                            fs.fsops_fsync_dir(dir)?;
+                        }
+                    } else {
+                        remove_tree(fs, temporary)?;
+                    }
+                }
+                if let Some(expected) = written
+                    .as_ref()
+                    .filter(|_| backup.is_none() && previous_link.is_none())
+                {
+                    recover_created_file(fs, path, &saved, expected)?;
+                    sync_step_parents(fs, step)?;
+                    root.revalidate().map_err(std::io::Error::other)?;
+                    continue;
+                }
+                if let Some(written) = written {
+                    let matches = match fs.symlink_metadata(path) {
+                        Ok(facts) if facts.kind == FileKind::File => {
+                            crate::events::fingerprint_path(fs, path)
+                                .map_err(std::io::Error::other)?
+                                .as_ref()
+                                == Some(written)
+                        }
+                        Ok(_) => false,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            backup.is_some() || previous_link.is_some()
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    if !matches {
+                        // A replacement that never landed or a later editor save needs no reversal.
+                        sync_step_parents(fs, step)?;
+                        root.revalidate().map_err(std::io::Error::other)?;
+                        continue;
+                    }
                 }
                 if let Some(previous_link) = previous_link {
                     if fs.read_link(path).ok().as_ref() != Some(previous_link) {
@@ -1099,15 +1172,22 @@ fn reverse_steps(
                             let backup_bytes = journal
                                 .read_backup(&plan.id, &entry.relative)
                                 .map_err(|e| std::io::Error::other(e.to_string()))?;
-                            let landed = match fs.read_capped(path, u64::MAX) {
-                                Ok(live) => live != backup_bytes,
+                            let (landed, missing) = match fs.read_capped(path, u64::MAX) {
+                                Ok(live) => (
+                                    live != backup_bytes
+                                        && written.as_ref().is_none_or(|expected| {
+                                            &crate::events::regular_file_fingerprint(&live)
+                                                == expected
+                                        }),
+                                    false,
+                                ),
                                 // A backup means a file was at `path` before the
                                 // plan, and the forward write's rename never leaves
                                 // `path` empty. A missing file is what a reversal
                                 // from before the atomic restore below left when it
                                 // crashed between its remove and its write: still
                                 // landed, and the backup is the only copy left.
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (true, true),
                                 Err(e) => return Err(e),
                             };
                             if landed {
@@ -1117,6 +1197,9 @@ fn reverse_steps(
                                     &backup_bytes,
                                     temporary.as_deref(),
                                     *previous_mode,
+                                    missing,
+                                    written.as_ref(),
+                                    &saved,
                                 )?;
                             }
                         }
@@ -1133,17 +1216,64 @@ fn reverse_steps(
     Ok(())
 }
 
+/// Move a created file out of the live name before checking the inode actually
+/// displaced. Keeping that inode also preserves later saves through open handles.
+fn recover_created_file(
+    fs: &dyn ScopeFs,
+    path: &Path,
+    saved: &Path,
+    written: &crate::identity::Fingerprint,
+) -> std::io::Result<()> {
+    let fingerprint =
+        |p: &Path| crate::events::fingerprint_path(fs, p).map_err(std::io::Error::other);
+    let saved_exists = match fs.symlink_metadata(saved) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if !saved_exists {
+        match fs.symlink_metadata(path) {
+            Ok(facts) if facts.kind == FileKind::File => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        if fingerprint(path)?.as_ref() != Some(written) {
+            return Ok(());
+        }
+        match fs.fsops_rename_new(path, saved) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+    if fingerprint(saved)?.as_ref() != Some(written) {
+        match fs.fsops_rename_new(saved, path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(std::io::Error::other(format!("A file already exists at {}. Move the preserved editor save at {} to a safe location before retrying.", path.display(), saved.display())));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Puts `backup` back at `path` through a temp file and a rename, so a
 /// crash mid-restore leaves `path` showing either its post-write bytes or
 /// the backup, never no file at all. Leftover temps from a crashed earlier
 /// attempt are removed first, but only those holding exactly `backup`: a
 /// file with the same name pattern and other bytes is the user's own.
+#[allow(clippy::too_many_arguments)]
 fn restore_file_from_backup(
     fs: &dyn ScopeFs,
     path: &Path,
     backup: &[u8],
     temporary: Option<&Path>,
     mode: Option<u32>,
+    missing: bool,
+    written: Option<&crate::identity::Fingerprint>,
+    saved: &Path,
 ) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new("/")).to_path_buf();
     let leaf = path.file_name().and_then(|s| s.to_str()).unwrap_or("write");
@@ -1180,7 +1310,46 @@ fn restore_file_from_backup(
     );
     fs.fsops_write_new_file_with_mode(&tmp_path, backup, mode.unwrap_or(0o644))?;
     fs.fsops_fsync_file(&tmp_path)?;
-    fs.fsops_rename(&tmp_path, path)?;
+    if missing {
+        match fs.fsops_rename_new(&tmp_path, path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                fs.fsops_remove_file(&tmp_path)?;
+            }
+            other => other?,
+        }
+    } else if let Some(expected) = written.filter(|_| temporary.is_some()) {
+        fs.fsops_exchange(&tmp_path, path)?;
+        let displaced =
+            crate::events::fingerprint_path(fs, &tmp_path).map_err(std::io::Error::other)?;
+        if displaced.as_ref() == Some(expected) {
+            // Keep the displaced inode outside the folder: an editor that
+            // opened it can still save through its handle.
+            match fs.fsops_rename_new(&tmp_path, saved) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fs.fsops_remove_file(&tmp_path)?;
+                }
+                other => other?,
+            }
+            if let Some(dir) = saved.parent() {
+                fs.fsops_fsync_dir(dir)?;
+            }
+        } else {
+            // Put the editor's save back. Another save during this second exchange
+            // remains at the recorded temp path for the next recovery to report.
+            fs.fsops_exchange(&tmp_path, path)?;
+            let staged =
+                crate::events::fingerprint_path(fs, &tmp_path).map_err(std::io::Error::other)?;
+            if staged != Some(crate::events::regular_file_fingerprint(backup)) {
+                return Err(std::io::Error::other(format!(
+                    "Review the preserved edit at {}",
+                    tmp_path.display()
+                )));
+            }
+            fs.fsops_remove_file(&tmp_path)?;
+        }
+    } else {
+        fs.fsops_rename(&tmp_path, path)?;
+    }
     fs.fsops_fsync_dir(&parent)
 }
 
@@ -1833,6 +2002,18 @@ mod tests {
         }
         let mut out = std::collections::BTreeMap::new();
         visit(fs, root, &mut out);
+        // Recovery may have displaced either created file before the simulated crash.
+        // Validate each retained copy; the rest of the tree must match exactly.
+        let plan_hash = crate::identity::Fingerprint::of_bytes(b"matrix");
+        for (step, bytes) in [b"new a", b"new b"].into_iter().enumerate() {
+            let saved = root.join(format!(
+                ".skill-studio-rollback-{}-{step}",
+                plan_hash.bare_hex()
+            ));
+            if let Some(entry) = out.remove(&saved) {
+                assert_eq!(entry, (FileKind::File, bytes.to_vec()));
+            }
+        }
         out
     }
 
@@ -2936,7 +3117,7 @@ mod tests {
             "a write_file step whose rename landed must still be fully reversible, not {report:?}"
         );
 
-        let after = tree_snapshot(&fixture, &root_path);
+        let after = without_retained(tree_snapshot(&fixture, &root_path), b"new bytes");
         assert_eq!(
             after, before,
             "reconciliation must restore the previous bytes, or name the lost backup"
@@ -3038,7 +3219,7 @@ mod tests {
             "a write_file step whose backup exceeds MAX_JOURNAL_JSON_BYTES must still be reversible, not {report:?}"
         );
 
-        let after = tree_snapshot(&fixture, &root_path);
+        let after = without_retained(tree_snapshot(&fixture, &root_path), b"new bytes");
         assert_eq!(
             after, before,
             "reconciliation must restore the oversized backup byte-for-byte, or names the cap that blocked it"
@@ -3333,7 +3514,7 @@ mod tests {
             .find(|p| p.id == id)
             .expect("the plan begun above");
         let failing = FailingFs::wrap(Arc::new(fixture.clone()));
-        failing.fail_next_fsops_rename();
+        failing.fail_next_fsops_exchange();
         reverse_steps(&journal, &record, &failing)
             .expect_err("the restore rename must fail, or this test proves nothing");
         assert_eq!(
@@ -3346,7 +3527,7 @@ mod tests {
         let report = reconcile(&journal, &g, &fixture).expect("reconciliation must run");
         assert!(report.reversed.contains(&id), "not reversed: {report:?}");
         assert_eq!(
-            tree_snapshot(&fixture, Path::new("/root")),
+            without_retained(tree_snapshot(&fixture, Path::new("/root")), b"new bytes"),
             before,
             "the retried reversal must restore the backup and remove its leaked temp"
         );
@@ -3894,6 +4075,25 @@ mod tests {
     /// Recursively reads every file's and symlink's content under `root`,
     /// keyed by path, so a test can compare a tree before and after some
     /// operation without typing literal paths into the assertion.
+    /// The tree without the file a rollback keeps for an editor that may hold
+    /// it open, after checking that it holds exactly the reversed write.
+    fn without_retained(
+        mut tree: std::collections::BTreeMap<PathBuf, Vec<u8>>,
+        written: &[u8],
+    ) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let kept: Vec<_> = tree
+            .keys()
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(".skill-studio-rollback-"))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(kept.len(), 1, "one displaced file is kept: {tree:?}");
+        assert_eq!(tree.remove(&kept[0]).unwrap(), written);
+        tree
+    }
+
     fn tree_snapshot(
         fs: &dyn ScopeFs,
         root: &Path,
@@ -3958,7 +4158,7 @@ mod tests {
         drop(plan);
         assert_eq!(reconcile(&journal, &guard, &fs).unwrap().reversed.len(), 1);
         assert_eq!(
-            tree_snapshot(&fs, Path::new("/root")),
+            without_retained(tree_snapshot(&fs, Path::new("/root")), b"after"),
             before,
             "only the recorded temp belongs to this plan"
         );

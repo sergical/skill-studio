@@ -739,7 +739,9 @@ fn startup_reconciliation_leaves_a_completed_core_event_untouched() {
         .expect("the completed remove event must exist");
     assert_eq!(row_before.status, "done");
 
-    let flipped = store.reconcile_at_startup().unwrap();
+    let flipped = store
+        .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+        .unwrap();
     assert!(
         flipped.is_empty(),
         "reconciliation must not touch any completed event"
@@ -1306,7 +1308,9 @@ fn reconcile_at_startup_interrupts_every_pending_row_and_leaves_done_rows_alone(
         .unwrap();
     store.finish("sigma-done", EventStatus::Done).unwrap();
 
-    let flipped = store.reconcile_at_startup().unwrap();
+    let flipped = store
+        .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+        .unwrap();
     let flipped_ids: Vec<&str> = flipped.iter().map(|r| r.id.as_str()).collect();
     assert!(flipped_ids.contains(&"sigma-pending-1"));
     assert!(flipped_ids.contains(&"sigma-pending-2"));

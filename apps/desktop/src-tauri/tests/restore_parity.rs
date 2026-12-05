@@ -111,6 +111,29 @@ fn snapshot_materialized_tree(home: &Path) -> BTreeMap<PathBuf, Entry> {
     out
 }
 
+/// Shared repair also keeps the files displaced from the live name, beside the
+/// skill folder. Check their contents separately when comparing the installed
+/// tree with legacy desktop history.
+fn shared_repair_tree(home: &Path, retained: &[(&str, &[u8])]) -> BTreeMap<PathBuf, Entry> {
+    let mut tree = snapshot_materialized_tree(home);
+    for (event, bytes) in retained {
+        let key = skill_studio_core::identity::Fingerprint::of_bytes(event.as_bytes());
+        let skill = Path::new(REPAIRABLE_SKILL_RELATIVE);
+        let path = skill.parent().unwrap().join(format!(
+            ".skill-studio-recovery-{}-{}",
+            skill.file_name().unwrap().to_string_lossy(),
+            key.bare_hex()
+        ));
+        assert_eq!(
+            tree.remove(&path),
+            Some(Entry::File(bytes.to_vec())),
+            "{}",
+            path.display()
+        );
+    }
+    tree
+}
+
 fn walk_tree(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Entry>) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -349,10 +372,12 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
     let repair_id_b = core_apply_repair(&rt_b);
     let events_b = ops::list_events(&rt_b, &ctx(), &ListEventsRequest::default()).unwrap();
     let dto_b = events_b.iter().find(|e| e.id == repair_id_b).unwrap();
+    let repaired = fs::read(&skill_md_a).unwrap();
+    let mut retained = vec![(repair_id_b.0.as_str(), MALFORMED_FRONTMATTER)];
 
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b),
+        shared_repair_tree(&home_b, &retained),
         "trees diverged right after the repair was applied"
     );
     assert_eq!(desktop_wire_shape(&row_a), core_wire_shape(dto_b));
@@ -369,10 +394,11 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
     )
     .unwrap();
     assert_eq!(outcome_b.reverted_event_id, repair_id_b);
+    retained.push((&outcome_b.restore_event_id.0, &repaired));
 
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b),
+        shared_repair_tree(&home_b, &retained),
         "trees diverged after restore"
     );
     let row_a = store_a.get(&repair_id_a).unwrap().unwrap();
@@ -567,13 +593,14 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
     let rt_b = core_runtime_for(&home_b);
     let repair_id_b = core_apply_repair(&rt_b);
 
+    let mut retained = vec![(repair_id_b.0.as_str(), MALFORMED_FRONTMATTER)];
     // Drift both trees identically, bypassing each implementation.
     fs::write(&skill_md_a, b"drifted by another process\n").unwrap();
     let skill_md_b = home_b.join(REPAIRABLE_SKILL_RELATIVE).join("SKILL.md");
     fs::write(&skill_md_b, b"drifted by another process\n").unwrap();
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b)
+        shared_repair_tree(&home_b, &retained)
     );
 
     // Without force: refused on both, tree unchanged.
@@ -594,7 +621,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
     assert_eq!(err_b.code, skill_studio_core::ErrorCode::DriftConflict);
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b)
+        shared_repair_tree(&home_b, &retained)
     );
 
     // With force: proceeds on both, and the trees stay identical (both
@@ -605,15 +632,19 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
         &rt_b,
         &ctx(),
         &RestoreRequest {
-            event_id: repair_id_b,
+            event_id: repair_id_b.clone(),
             force: true,
         },
     )
     .unwrap();
     assert!(!outcome_b.restored_paths.is_empty());
+    retained.push((
+        &outcome_b.restore_event_id.0,
+        b"drifted by another process\n",
+    ));
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b)
+        shared_repair_tree(&home_b, &retained)
     );
 
     // Restoring the restore itself brings back the drifted bytes, on both.
@@ -623,7 +654,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
         .into_iter()
         .find(|e| e.kind == "restore")
         .unwrap();
-    ops::restore_event(
+    let redo = ops::restore_event(
         &rt_b,
         &ctx(),
         &RestoreRequest {
@@ -632,6 +663,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
         },
     )
     .unwrap();
+    retained.push((&redo.restore_event_id.0, MALFORMED_FRONTMATTER));
     assert_eq!(
         fs::read(&skill_md_a).unwrap(),
         b"drifted by another process\n"
@@ -642,7 +674,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
     );
     assert_eq!(
         snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b)
+        shared_repair_tree(&home_b, &retained)
     );
 
     fs::remove_dir_all(&home_a).ok();
