@@ -95,7 +95,7 @@ Statuses == {"none", "pending", "done", "failed", "interrupted"}
 Steps == {
     "idle",
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
-    "core_read", "core_record", "core_claim", "core_write", "core_write_rest",
+    "core_read", "core_record", "core_claim", "core_write", "core_policy_ready", "core_write_rest",
     "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_prepared",
     "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish",
     "desk_read", "desk_check", "desk_record", "desk_claim", "desk_apply",
@@ -317,8 +317,13 @@ CoreRestoresAgentLinks ==
 
 \* The write lands at once: `write_atomic`, `remove_file`, or the folder
 \* exchange of a swap.
+CorePreparesInvocationParent ==
+    /\ pc = "core_write" /\ shape = "plain"
+    /\ GoTo("core_policy_ready")
+    /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
+
 CoreWritesAtOnce ==
-    /\ \/ pc = "core_write" /\ shape = "plain"
+    /\ \/ pc \in {"core_write", "core_policy_ready"} /\ shape = "plain"
        \/ pc = "core_swap"
        \/ pc = "core_repair_prepared"
     /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
@@ -349,7 +354,7 @@ CoreFindsFilesAlreadyBack ==
 \* The write is under way and the files are neither old nor new, as when
 \* `remove_tree_best_effort` has deleted some entries of a folder.
 CoreStartsWrite ==
-    /\ \/ pc = "core_write" /\ shape = "plain"
+    /\ \/ pc \in {"core_write", "core_policy_ready"} /\ shape = "plain"
        \/ pc = "core_swap"
        \/ pc = "core_repair_prepared"
     /\ files' = "partial"
@@ -376,7 +381,7 @@ CoreClosesPlan ==
 \* the failed write left them, and a swap's plan stays open: for instance
 \* the move to quarantine fails after the folders were exchanged.
 CoreWriteFails ==
-    /\ pc \in {"core_write", "core_write_rest", "core_swap", "core_swap_rest",
+    /\ pc \in {"core_write", "core_policy_ready", "core_write_rest", "core_swap", "core_swap_rest",
               "core_plan_done", "core_owner_returned", "core_agent_links", "core_finish",
               "core_repair_receipt", "core_repair_prepared"}
     /\ ~Broken("core_finish_before_mutation")
@@ -599,6 +604,7 @@ Next ==
     \/ CoreOwnerChangesFolder
     \/ CoreRestoresAgentLinks
     \/ CoreOpensSwapPlan
+    \/ CorePreparesInvocationParent
     \/ CoreWritesAtOnce
     \/ CoreRecordsRepairPublication
     \/ CorePreparesRepairPublication

@@ -313,6 +313,49 @@ fn parkable_skill(home: &Path, skill: &str) {
 }
 
 #[test]
+fn invocation_activity_shows_later_changes_and_forced_undo_finishes_after_policy_folder_removal() {
+    use skill_studio_core::dto::DriftState;
+    use skill_studio_core::frontmatter::InvocationPolicy;
+    use skill_studio_core::ops_invocation::{invocation, InvocationRequest};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let data = data_root_for(&home);
+    write_manual_universal_skill(&home, "gamma");
+    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma");
+    let original = std::fs::read(folder.join("SKILL.md")).unwrap();
+    let rt = runtime_with_fake_spawner(&home, &data);
+    let edit = invocation(
+        &rt,
+        &ctx(),
+        &InvocationRequest {
+            skill: Some(SkillName("gamma".into())),
+            policy: Some(InvocationPolicy::UserOnly),
+            deployment_id: None,
+        },
+    )
+    .unwrap();
+    let store = desktop_store(&home, &data);
+    let id = &edit.event_ids[0].0;
+    let row = store
+        .list(10, Some("gamma"))
+        .unwrap()
+        .into_iter()
+        .find(|row| &row.id == id)
+        .unwrap();
+    let drift = || dto_from_row(&store, &home, &data, row.clone()).drift;
+    assert_eq!(drift(), Some(DriftState::Clean));
+    std::fs::write(folder.join("agents/openai.yaml"), "# saved in an editor").unwrap();
+    assert_eq!(drift(), Some(DriftState::Drifted));
+    assert!(restore_event_with_runtime(&store, &home, &data, id, false).is_err());
+    std::fs::remove_file(folder.join("agents/openai.yaml")).unwrap();
+    std::fs::remove_dir(folder.join("agents")).unwrap();
+    restore_event_with_runtime(&store, &home, &data, id, true).unwrap();
+    assert_eq!(std::fs::read(folder.join("SKILL.md")).unwrap(), original);
+    assert!(!folder.join("agents").exists());
+}
+
+#[test]
 fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_skill() {
     let home = unique_temp_dir("undo_table_test");
     std::fs::create_dir_all(&home).unwrap();

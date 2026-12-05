@@ -180,7 +180,7 @@ fn plan_dotagents_update(
     let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
         CoreError::new(
             ErrorCode::InvalidRequest,
-            format!("{} is not valid TOML: {e}", config.display()),
+            format!("Invalid TOML: {}", e.message()),
         )
         .at(&config)
     })?;
@@ -2245,12 +2245,19 @@ fn update_all_body(
         match result {
             Ok(outcome) => items.push(UpdateAllItem {
                 skill: req.skill.clone(),
+                error: None,
+                target_path: None,
                 outcome: Some(outcome),
             }),
             Err(e) => {
                 errors.insert(req.skill.0.clone(), e.text());
                 items.push(UpdateAllItem {
                     skill: req.skill.clone(),
+                    target_path: Some(
+                        rt.scope
+                            .display_path(&shared_root(rt, &req.scope).join(&req.skill.0)),
+                    ),
+                    error: Some(e.sanitized(&rt.scope)),
                     outcome: None,
                 });
             }

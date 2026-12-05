@@ -150,6 +150,10 @@ export type FrontmatterRepairKind =
 export type InvocationConflictChoice = "user-only" | "model-only";
 export type FrontmatterRepairApplyMode = "apply-fix" | "fix-installed-copy" | "fork-and-fix";
 /**
+ * Whether the files an event touched still hold the bytes it recorded.
+ */
+export type DriftState = "unchecked" | "clean" | "drifted";
+/**
  * Where a root lives.
  */
 export type RootScope =
@@ -1883,6 +1887,10 @@ export interface FrontmatterRepairPreview {
  */
 export interface SkillEventDto {
   /**
+   * Whether files covered by an invocation Undo have changed since the action.
+   */
+  drift?: DriftState | null;
+  /**
    * The install method when it changes the action shown in Activity.
    */
   method?: string | null;
@@ -3140,7 +3148,7 @@ export interface UpdateAllOutcome {
    */
   items: UpdateAllItem[];
   /**
-   * `skill.0` -> error message, for every item whose `outcome` is `None`.
+   * One message per failed skill name. Use each item’s error for failures on distinct copies.
    */
   errors: {
     [k: string]: string;
@@ -3164,11 +3172,59 @@ export interface UpdateAllItem {
    */
   skill: string;
   /**
-   * `Some` on success, `None` when this skill's update failed - the
-   * failure's message is the matching entry in
-   * [`UpdateAllOutcome::errors`].
+   * The updated copy, when this request succeeded.
    */
   outcome: UpdateOutcome | null;
+  /**
+   * Folder of the copy whose update failed, when the request identified one.
+   */
+  target_path?: string | null;
+  /**
+   * The specific refusal or failure for this request, including a child process's details.
+   */
+  error?: ErrorEntry1 | null;
+}
+/**
+ * Wire form of a [`CoreError`], as carried by the result envelope.
+ */
+export interface ErrorEntry1 {
+  /**
+   * Current lease holder, when known. Its age is a duration in seconds and nanoseconds.
+   */
+  busy?: LeaseBusy | null;
+  /**
+   * Stable code.
+   */
+  code:
+    | "invalid_request"
+    | "not_found"
+    | "internal"
+    | "invalid_scope"
+    | "ambiguous_target"
+    | "unsupported"
+    | "backup_expired"
+    | "execution_failed"
+    | "io"
+    | "scope_busy"
+    | "stale_proposal"
+    | "drift_conflict"
+    | "ownership_changed"
+    | "already_reverted"
+    | "recovery_pending"
+    | "incomplete"
+    | "cancelled";
+  /**
+   * Human-readable message. It can quote names and paths from disk.
+   */
+  message: string;
+  /**
+   * Display path relative to the scope home, when there is one.
+   */
+  path: string | null;
+  /**
+   * Third-party text behind the error, such as child process stderr.
+   */
+  detail?: string | null;
 }
 /**
  * Result of `doctor`: one pass over every lifecycle invariant in

@@ -38,6 +38,7 @@ import type {
   SplitCopy,
   SplitOutcome,
   TrackedProjects,
+  UpdateAllItem,
 } from "@skill-studio/lib";
 import type { EditorChoices, EditorOption } from "@skill-studio/lib";
 import {
@@ -1717,7 +1718,7 @@ export function installMockTauri(
             path: string;
             copy: Deployment;
           }
-          const items: { skill: string; outcome: Record<string, string> | null }[] = [];
+          const items: UpdateAllItem[] = [];
           const errors: Record<string, string> = {};
           const runs: UpdateRun[] = [];
           let finished = 0;
@@ -1732,27 +1733,42 @@ export function installMockTauri(
             const skillItem = skillsByName.get(name);
             const copy = skillItem && updateCopy(target, name);
             const method = copy?.owner_kind;
-            const refusal =
-              copy &&
-              (updateTargetRefusal(copy, name, target.owner_id) ??
-                changedSinceChecked(name, copy, approved));
-            if (!copy || refusal || (method !== "skills-sh" && method !== "dotagents")) {
-              errors[name] = !copy
-                ? `Update refused: no copy of ${name} matches ${JSON.stringify(target)}`
-                : (refusal ?? "Update is not available for this deployment owner");
-              items.push({ skill: name, outcome: null });
-              // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in target order, as the real op does
-              await progress(name);
-              continue;
+            let refusal: NonNullable<UpdateAllItem["error"]>;
+            if (copy) {
+              const targetError = updateTargetRefusal(copy, name, target.owner_id);
+              const changed = changedSinceChecked(name, copy, approved);
+              if (targetError) {
+                refusal = targetError;
+              } else if (changed) {
+                refusal = { code: "stale_proposal", message: changed, path: null };
+              } else if (method === "skills-sh" || method === "dotagents") {
+                runs.push({
+                  name,
+                  ownerId: target.owner_id ?? copy.owner_id ?? null,
+                  method,
+                  scope: copy.project_path ?? "global",
+                  path: copy.path,
+                  copy,
+                });
+                continue;
+              } else {
+                refusal = {
+                  code: "unsupported",
+                  message: "Update is not available for this deployment owner",
+                  path: null,
+                };
+              }
+            } else {
+              refusal = {
+                code: "not_found",
+                message: `Update refused: no copy of ${name} matches ${JSON.stringify(target)}`,
+                path: null,
+              };
             }
-            runs.push({
-              name,
-              ownerId: target.owner_id ?? copy.owner_id ?? null,
-              method,
-              scope: copy.project_path ?? "global",
-              path: copy.path,
-              copy,
-            });
+            errors[name] = refusal.message;
+            items.push({ skill: name, outcome: null, target_path: copy?.path, error: refusal });
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in target order, as the real op does
+            await progress(name);
           }
           // One command per run, as the real updater sends: consecutive skills.sh owners of one
           // scope share one `npx skills update`, and one `dotagents install` refreshes every
@@ -1792,7 +1808,12 @@ export function installMockTauri(
             for (const { run: left, why } of refused) {
               done.add(left);
               errors[left.name] = why;
-              items.push({ skill: left.name, outcome: null });
+              items.push({
+                skill: left.name,
+                target_path: left.path,
+                outcome: null,
+                error: { code: "stale_proposal", message: why, path: null },
+              });
               // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in order, as the real op does
               await progress(left.name);
             }

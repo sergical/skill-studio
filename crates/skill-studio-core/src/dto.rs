@@ -1330,10 +1330,15 @@ pub struct UpdateOutcome {
 pub struct UpdateAllItem {
     /// The skill this result is for.
     pub skill: SkillName,
-    /// `Some` on success, `None` when this skill's update failed - the
-    /// failure's message is the matching entry in
-    /// [`UpdateAllOutcome::errors`].
+    /// The updated copy, when this request succeeded.
     pub outcome: Option<UpdateOutcome>,
+    /// Folder of the copy whose update failed, when the request identified one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub target_path: Option<String>,
+    /// The specific refusal or failure for this request, including a child process's details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::error::ErrorEntry>,
 }
 
 /// Result of `update_all`: one [`UpdateAllItem`] per requested skill, in the
@@ -1343,7 +1348,7 @@ pub struct UpdateAllItem {
 pub struct UpdateAllOutcome {
     /// One entry per skill `update_all` was asked to refresh.
     pub items: Vec<UpdateAllItem>,
-    /// `skill.0` -> error message, for every item whose `outcome` is `None`.
+    /// One message per failed skill name. Use each item’s error for failures on distinct copies.
     #[serde(default)]
     #[schemars(extend("x-untrusted" = true))]
     pub errors: std::collections::BTreeMap<String, String>,

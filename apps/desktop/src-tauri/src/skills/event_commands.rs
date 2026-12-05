@@ -138,6 +138,16 @@ pub fn dto_from_row(
     data_root: &Path,
     row: EventRow,
 ) -> SkillEventDto {
+    project_event(store, home, data_root, row, &std::cell::OnceCell::new())
+}
+
+fn project_event(
+    store: &EventStore,
+    home: &Path,
+    data_root: &Path,
+    row: EventRow,
+    runtime: &std::cell::OnceCell<Result<skill_studio_core::ports::Runtime, String>>,
+) -> SkillEventDto {
     let expired = skill_studio_core::backup_retention::backup_is_expired(&row.payload);
     let restorable = row.restorable
         && !expired
@@ -163,7 +173,28 @@ pub fn dto_from_row(
         && row.kind != "make_independent_copy"
         && (row.kind != "explode_shared_dir"
             || skill_materialize::restore_guard_for_explode(store, &row, home).is_ok());
+    let drift = row
+        .inverse
+        .as_ref()
+        .filter(|i| restorable && i["invocation_files"] == true)
+        .map(|inverse| {
+            runtime
+                .get_or_init(|| {
+                    super::core_runtime::build_runtime_write_at_with_search_dirs(
+                        home,
+                        data_root,
+                        Vec::new(),
+                    )
+                })
+                .as_ref()
+                .ok()
+                .and_then(|rt| {
+                    skill_studio_core::ops_invocation::invocation_file_drift(rt, inverse).ok()
+                })
+                .unwrap_or(skill_studio_core::dto::DriftState::Unchecked)
+        });
     SkillEventDto {
+        drift,
         method: row
             .payload
             .get("method")
@@ -208,9 +239,10 @@ pub async fn list_skill_events(
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
         let data_root = super::core_runtime::data_root();
         let rows = store.list(limit.unwrap_or(200), skill.as_deref())?;
+        let runtime = std::cell::OnceCell::new();
         Ok(rows
             .into_iter()
-            .map(|row| dto_from_row(store, &home, &data_root, row))
+            .map(|row| project_event(store, &home, &data_root, row, &runtime))
             .collect())
     })
     .await

@@ -22,6 +22,63 @@ use skill_studio_host::FileLease;
 #[path = "support/test_home.rs"]
 mod test_home;
 
+#[test]
+fn a_batch_update_names_each_target_copy_and_its_invalid_manifest() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let agents = home.path().join(".agents");
+    for skill in ["alpha", "beta"] {
+        let folder = agents.join("skills").join(skill);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {skill}\ndescription: installed\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        agents.join("agents.toml"),
+        format!("bad = [\"{}\" ?]\n", "a".repeat(300)),
+    )
+    .unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for (name, body) in [("node", "echo v22.0.0"), ("npx", "exit 78")] {
+        let tool = bin.join(name);
+        std::fs::write(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let result = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
+        .env("PATH", bin)
+        .env("SKILL_STUDIO_HOME", home.path())
+        .args([
+            "update",
+            "--method",
+            "dotagents",
+            "--skill",
+            "alpha",
+            "--skill",
+            "beta",
+            "--source",
+            "owner/skills",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let errors = String::from_utf8(result.stderr).unwrap();
+    for name in ["alpha", "beta"] {
+        assert!(
+            errors
+                .lines()
+                .any(|line| line.contains(&format!(".agents/skills/{name}"))
+                    && line.contains("agents.toml")
+                    && line.contains("missing comma")
+                    && !line.contains("aaaaaaaaaa")),
+            "{errors}"
+        );
+    }
+}
+
 fn complete_folder_tree(root: &Path) -> Vec<(PathBuf, u64, Vec<u8>)> {
     fn walk(root: &Path, path: &Path, entries: &mut Vec<(PathBuf, u64, Vec<u8>)>) {
         let metadata = std::fs::symlink_metadata(path).unwrap();

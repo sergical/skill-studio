@@ -984,13 +984,13 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
         fork_registry.forks.keys().cloned().collect();
 
     for ledger in load_ownership_ledgers(home, project_paths) {
-        if ledger.lock_failed || ledger.ledger_failed {
+        if ledger.lock_failed || ledger.ledger_error.is_some() {
             failed_roots.push(owner_id_for(&ledger, ""));
             errors.push(format!(
                 "Failed to read update sources under {} (skills lock: {}, ownership ledger: {})",
                 ledger.agents_dir.display(),
                 ledger.lock_failed,
-                ledger.ledger_failed,
+                ledger.ledger_error.is_some(),
             ));
         }
         let owner_id = |name: &str| owner_id_for(&ledger, name);
@@ -1035,7 +1035,7 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
             let Some(repo) = dotagents_ledger::github_repo_from_source(&entry.source) else {
                 continue;
             };
-            if ledger.ledger_failed || registry_shadow_unknown {
+            if ledger.ledger_error.is_some() || registry_shadow_unknown {
                 unverified_ids.insert(owner_id(name));
             }
             let Some(skill_path) = &entry.skill_path else {

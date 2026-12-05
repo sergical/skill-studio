@@ -568,6 +568,15 @@ pub fn fingerprint_path(fs: &dyn ScopeFs, path: &Path) -> Result<Option<Fingerpr
     fingerprint_entry(fs, path, meta.kind).map(Some)
 }
 
+/// The fingerprint of the exact bytes a file writer will publish.
+pub(crate) fn file_fingerprint(bytes: &[u8]) -> Fingerprint {
+    let mut frame = Vec::with_capacity(9 + bytes.len());
+    frame.push(b'F');
+    frame.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    frame.extend_from_slice(bytes);
+    Fingerprint::of_bytes(&frame)
+}
+
 /// The [`fingerprint_path`] of a link whose raw target text is `target`,
 /// known before the link exists.
 pub(crate) fn link_fingerprint(target: &Path) -> Fingerprint {

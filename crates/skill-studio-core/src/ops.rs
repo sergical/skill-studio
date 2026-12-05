@@ -318,7 +318,9 @@ impl Outcome for RestoreOutcome {
 }
 impl Outcome for crate::dto::BatchParkOutcome {
     fn status(&self) -> OpStatus {
-        if self.failure.is_some() {
+        if self.failure.is_some() && self.items.is_empty() {
+            OpStatus::Error
+        } else if self.failure.is_some() {
             OpStatus::Partial
         } else {
             OpStatus::Ok
@@ -337,7 +339,9 @@ impl Outcome for crate::dto::BatchParkOutcome {
 }
 impl Outcome for crate::dto::BatchUnparkOutcome {
     fn status(&self) -> OpStatus {
-        if self.failure.is_some() {
+        if self.failure.is_some() && self.items.is_empty() {
+            OpStatus::Error
+        } else if self.failure.is_some() {
             OpStatus::Partial
         } else {
             OpStatus::Ok
@@ -425,6 +429,26 @@ impl Outcome for crate::dto::UpdateAllOutcome {
         } else {
             OpStatus::Error
         }
+    }
+
+    fn errors(&self) -> Vec<ErrorEntry> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let mut error = item.error.clone()?;
+                let target = item.target_path.as_deref();
+                error.message = match (target, error.path.as_deref()) {
+                    (Some(target), Some(cause)) if target != cause => {
+                        format!("{} ({target}): {}", item.skill.0, error.message)
+                    }
+                    _ => format!("{}: {}", item.skill.0, error.message),
+                };
+                if error.path.is_none() {
+                    error.path.clone_from(&item.target_path);
+                }
+                Some(error)
+            })
+            .collect()
     }
 
     fn found_issues(&self) -> bool {
@@ -539,12 +563,10 @@ impl<T: Outcome> ResultEnvelope<T> {
                 let event_ids = value.event_ids();
                 (status, Some(value), errors, event_ids)
             }
-            Err(err) => (
-                OpStatus::Error,
-                None,
-                vec![err.sanitized(scope)],
-                err.completed_event_ids.into_vec(),
-            ),
+            Err(err) => {
+                let (errors, event_ids) = err.into_entries(scope);
+                (OpStatus::Error, None, errors, event_ids)
+            }
         };
         let event_id = event_ids
             .last()
@@ -573,7 +595,10 @@ impl<T: Outcome> ResultEnvelope<T> {
             OpStatus::Ok if self.data.as_ref().is_some_and(Outcome::found_issues) => 1,
             OpStatus::Ok => 0,
             OpStatus::Partial => ErrorCode::Incomplete.exit_status(),
-            OpStatus::Error => self.errors.first().map_or(1, |e| e.code.exit_status()),
+            OpStatus::Error => self.errors.first().map_or_else(
+                || ErrorCode::Internal.exit_status(),
+                |error| error.code.exit_status(),
+            ),
         }
     }
 }
@@ -4221,7 +4246,8 @@ fn outdated_body(
             })
         })
         .collect();
-    let mut result = crate::skill_update_check::outdated(
+    let mut result = crate::skill_update_check::outdated_with_cancel(
+        ctx.cancel.as_ref(),
         rt.ports.fs.as_ref(),
         &rt.scope.home.lexical,
         &targets,
@@ -4229,6 +4255,7 @@ fn outdated_body(
         commit_lookup,
         plugin_lookup,
     );
+    ctx.checkpoint()?;
     for entry in inventory.lock_only {
         result.entry(entry.name.0).or_insert_with(|| {
             use crate::skill_update_check::{Currency, OutdatedRecord};
@@ -4248,7 +4275,7 @@ fn outdated_body(
 /// or links there, while a different project's copy still needs its own check.
 fn outdated_targets(
     skill: &InstalledSkillDto,
-    plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
+    plugin_targets: impl Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>,
 ) -> Vec<crate::skill_update_check::OutdatedTarget> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
     for deployment in &skill.deployments {
@@ -5341,11 +5368,13 @@ fn list_events_body(
                 };
                 continue;
             }
+            if inverse["invocation_files"] == true {
+                dto.drift = crate::ops_invocation::invocation_file_drift(rt, inverse)?;
+                continue;
+            }
             let live = crate::events::fingerprint_path(fs, Path::new(path))?;
-            let live = live
-                .as_ref()
-                .map_or("absent", super::identity::Fingerprint::bare_hex);
-            dto.drift = if live == post {
+            let clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
+            dto.drift = if clean {
                 DriftState::Clean
             } else {
                 DriftState::Drifted
@@ -5360,6 +5389,46 @@ fn list_events_body(
         vec![list_step, drift_step],
     ));
     Ok(dtos)
+}
+
+/// An invocation records the physical paths of the files it changed. A later
+/// directory link or linked file must never redirect Undo to a different skill.
+fn bind_invocation_file(rt: &Runtime, path: &Path) -> Result<ScopedPath, CoreError> {
+    crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path)
+}
+
+// Undo may need to put a saved policy back after its agents directory was deleted.
+fn prepare_invocation_parent(rt: &Runtime, file: &Path) -> Result<(), CoreError> {
+    if !file.ends_with("agents/openai.yaml") {
+        return Ok(());
+    }
+    let scoped = bind_invocation_file(rt, file)?;
+    let agents = scoped
+        .as_path()
+        .parent()
+        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "Policy has no parent"))?;
+    let skill = agents.parent().ok_or_else(|| {
+        CoreError::new(ErrorCode::InvalidRequest, "Policy has no skill directory")
+    })?;
+    let fs = rt.ports.fs.as_ref();
+    let root = fsops::Root::open(fs, skill.to_owned())
+        .map_err(|error| CoreError::io(skill, std::io::Error::other(error)))?;
+    root.create_dirs(Path::new("agents"))
+        .map_err(|error| CoreError::io(agents, std::io::Error::other(error)))?;
+    bind_invocation_file(rt, file)?;
+    Ok(())
+}
+
+fn remove_invocation_file(
+    fs: &dyn ScopeFs,
+    guard: &ExclusiveGuard,
+    file: &ScopedPath,
+) -> Result<(), CoreError> {
+    match fs.remove_file(guard, file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CoreError::io(file.as_path(), error)),
+    }
 }
 
 enum BackupContent {
@@ -5880,6 +5949,13 @@ fn restore_event_body(
         .map(|(path, _)| path.clone())
         .collect();
     let secondary_post = crate::events::parse_restore_secondary_post(inverse);
+    let invocation_files = inverse["invocation_files"] == true;
+    if invocation_files {
+        bind_invocation_file(rt, &path)?;
+        for (other, _) in &secondary_post {
+            bind_invocation_file(rt, other)?;
+        }
+    }
     let remove_links = crate::events::parse_restore_remove_links(inverse);
     let write_back = crate::events::parse_restore_write_back(inverse);
     if !req.force {
@@ -6141,6 +6217,9 @@ fn restore_event_body(
         ),
         &removed_copies,
     );
+    if invocation_files {
+        restore_inverse["invocation_files"] = true.into();
+    }
     if inverse["physical_repair_file"] == true {
         restore_inverse["physical_repair_file"] = true.into();
     } else if let Some(file) = &repair_file {
@@ -6311,7 +6390,9 @@ fn restore_event_body(
     // failure here must leave the target event revertible, not stuck behind
     // a claim nothing ever undoes. A path to write back goes through a
     // linked config file; a path to remove is the link itself.
-    let scoped = if let Some(file) = repair_file {
+    let scoped = if invocation_files {
+        bind_invocation_file(rt, &path)?
+    } else if let Some(file) = repair_file {
         file
     } else if pre.is_some() {
         crate::ports::confine_write_through(&rt.scope, fs, &path)?
@@ -6347,69 +6428,84 @@ fn restore_event_body(
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
-    let content_result = match (
-        review,
-        original_content,
-        repair_write.as_ref().zip(repair_exchange.as_ref()),
-    ) {
-        (_, _, _) if repair_drifted => Err(CoreError::restore_conflict(
-            "The skill file changed before Undo could back it up.",
-        )
-        .at(&path)),
-        (Some(review), _, _) => review.apply(
-            rt,
-            &session.guard,
-            &target.skill,
-            retry.as_ref().map_or(&restore_id, |first| &first.id),
-        ),
-        (None, Some(BackupContent::File(bytes)), Some(((root, name), exchange))) => {
-            fsops::replace_backed_up_file(
+    let content_result = (|| {
+        if invocation_files {
+            if original_content.is_some() {
+                prepare_invocation_parent(rt, &path)?;
+            }
+            for (other, plan) in &extra_plans {
+                if matches!(plan, RestorePlan::Restore(_)) {
+                    prepare_invocation_parent(rt, other)?;
+                }
+            }
+        }
+        match (
+            review,
+            original_content,
+            repair_write.as_ref().zip(repair_exchange.as_ref()),
+        ) {
+            (_, _, _) if repair_drifted => Err(CoreError::restore_conflict(
+                "The skill file changed before Undo could back it up.",
+            )
+            .at(&path)),
+            (Some(review), _, _) => review.apply(
+                rt,
+                &session.guard,
+                &target.skill,
+                retry.as_ref().map_or(&restore_id, |first| &first.id),
+            ),
+            (None, Some(BackupContent::File(bytes)), Some(((root, name), exchange))) => {
+                fsops::replace_backed_up_file(
+                    root,
+                    name,
+                    &exchange.recovery_file,
+                    &bytes,
+                    restore_pre_fingerprint.as_ref(),
+                    |identity| {
+                        session.store.patch_payload(
+                            &session.guard,
+                            &restore_id,
+                            serde_json::json!({"repair_prepared": identity}),
+                        )
+                    },
+                )
+                .map_err(&repair_error)
+            }
+            (None, None, Some(((root, name), exchange))) => fsops::remove_backed_up_file(
                 root,
                 name,
                 &exchange.recovery_file,
-                &bytes,
                 restore_pre_fingerprint.as_ref(),
-                |identity| {
-                    session.store.patch_payload(
-                        &session.guard,
-                        &restore_id,
-                        serde_json::json!({"repair_prepared": identity}),
-                    )
-                },
             )
-            .map_err(&repair_error)
-        }
-        (None, None, Some(((root, name), exchange))) => fsops::remove_backed_up_file(
-            root,
-            name,
-            &exchange.recovery_file,
-            restore_pre_fingerprint.as_ref(),
-        )
-        .map_err(&repair_error),
-        (None, None, _) => match fs.symlink_metadata(&path) {
-            // An install's folder: the drift check above already matched
-            // its whole tree, or `force` was given and the backup holds it.
-            Ok(facts) if facts.kind == FileKind::Dir => {
-                crate::ops_remove::remove_tree_best_effort(fs, &path);
-                if fs.symlink_metadata(&path).is_ok() {
-                    Err(CoreError::new(
-                        ErrorCode::Io,
-                        "could not remove the folder this event wrote",
-                    )
-                    .at(&path))
-                } else {
-                    Ok(())
-                }
+            .map_err(&repair_error),
+            (None, None, _) if invocation_files => {
+                remove_invocation_file(fs, &session.guard, &scoped)
             }
-            Ok(_) => fs
-                .remove_file(&session.guard, &scoped)
-                .map_err(|e| CoreError::io(&path, e)),
-            Err(_) => Ok(()),
-        },
-        (None, Some(content), _) => {
-            apply_backup_content(rt, &session.guard, &path, &scoped, &content)
+            (None, None, _) => match fs.symlink_metadata(&path) {
+                // An install's folder: the drift check above already matched
+                // its whole tree, or `force` was given and the backup holds it.
+                Ok(facts) if facts.kind == FileKind::Dir => {
+                    crate::ops_remove::remove_tree_best_effort(fs, &path);
+                    if fs.symlink_metadata(&path).is_ok() {
+                        Err(CoreError::new(
+                            ErrorCode::Io,
+                            "could not remove the folder this event wrote",
+                        )
+                        .at(&path))
+                    } else {
+                        Ok(())
+                    }
+                }
+                Ok(_) => fs
+                    .remove_file(&session.guard, &scoped)
+                    .map_err(|e| CoreError::io(&path, e)),
+                Err(_) => Ok(()),
+            },
+            (None, Some(content), _) => {
+                apply_backup_content(rt, &session.guard, &path, &scoped, &content)
+            }
         }
-    };
+    })();
     let mutation_result = content_result.and_then(|()| {
         if let Some(exchange) = &repair_exchange {
             exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, None, || {
@@ -6539,6 +6635,19 @@ fn restore_event_body(
     // put back: the restore is incomplete, not done (see after the lock and registry steps).
     let mut unrestored: Vec<PathBuf> = Vec::new();
     for (other_path, other_plan) in &extra_plans {
+        if invocation_files {
+            let result = bind_invocation_file(rt, other_path).and_then(|scoped| match other_plan {
+                RestorePlan::Restore(content) => {
+                    apply_backup_content(rt, &session.guard, other_path, &scoped, content)
+                }
+                RestorePlan::RemoveIfPresent => remove_invocation_file(fs, &session.guard, &scoped),
+            });
+            if let Err(error) = result {
+                copy_errors.push(error.to_string());
+                unrestored.push(other_path.clone());
+            }
+            continue;
+        }
         let required = dotagents_paths.contains(other_path)
             || (secondary_post.iter().any(|(p, _)| p == other_path)
                 && !matches!(other_plan, RestorePlan::RemoveIfPresent));
@@ -6749,7 +6858,15 @@ fn restore_event_body(
         restore_event_id: restore_id,
         pinned_commit,
         reverted_event_id: target.id,
-        restored_paths: std::iter::once(path).chain(write_back).collect(),
+        restored_paths: std::iter::once(path)
+            .chain(write_back)
+            .chain(
+                extra_plans
+                    .into_iter()
+                    .filter(|_| invocation_files)
+                    .map(|(path, _)| path),
+            )
+            .collect(),
     })
 }
 
@@ -6997,14 +7114,22 @@ pub fn resolve_batch_names(
     match errors.len() {
         0 => Ok(ids),
         1 if names.len() == 1 => Err(errors.remove(0).1),
-        _ => Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            errors
+        _ => {
+            let failures: Vec<_> = errors
+                .into_iter()
+                .map(|(name, error)| {
+                    let mut entry = error.sanitized(&rt.scope);
+                    entry.message = format!("{}: {}", name.0, entry.message);
+                    entry
+                })
+                .collect();
+            let message = failures
                 .iter()
-                .map(|(name, error)| format!("{name}: {}", error.sanitized(&rt.scope)))
+                .map(ToString::to_string)
                 .collect::<Vec<_>>()
-                .join("\n"),
-        )),
+                .join("\n");
+            Err(CoreError::new(failures[0].code, message).with_batch_errors(failures))
+        }
     }
 }
 

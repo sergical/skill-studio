@@ -65,6 +65,7 @@ const labels = {
   CoreRestoresAgentLinks: () => "the original agent links are put back",
   CoreClaims: () => "the change is marked undone",
   CoreOpensSwapPlan: () => "the folder swap is noted in the journal",
+  CorePreparesInvocationParent: () => "the missing policy folder is recreated",
   CoreRecordsRepairPublication: () => "Activity records the file replacement",
   CorePreparesRepairPublication: () => "the proposed file identity is recorded",
   CoreWritesAtOnce: () => "the files are put back",

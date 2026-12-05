@@ -203,7 +203,11 @@ mod tests {
             super::super::skill_lifecycle::require_direct_deployment_mutable(&deployment, "Update")
                 .map_err(|message| UnresolvedUpdateTarget {
                     skill: SkillName(name.clone()),
-                    message,
+                    target_path: Some(deployment.path.clone()),
+                    error: Box::new(skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        message,
+                    )),
                 })?;
             Ok((
                 UpdateRequest {
@@ -234,6 +238,8 @@ mod tests {
                 for request in requests {
                     on_finished(&request.skill.0);
                     items.push(UpdateAllItem {
+                        target_path: None,
+                        error: None,
                         skill: request.skill.clone(),
                         outcome: Some(UpdateOutcome {
                             event_id: EventId("event".to_string()),
@@ -263,6 +269,14 @@ mod tests {
             .collect();
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].skill.0, "read-only");
+        assert_eq!(
+            failed[0].target_path.as_deref(),
+            Some("/home/.agents/skills/read-only")
+        );
+        assert_eq!(
+            failed[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
         assert!(
             outcome.errors["read-only"].contains("wildcard-dotagents (read-only)"),
             "{:?}",
@@ -314,7 +328,11 @@ mod tests {
             |_| {
                 Err(UnresolvedUpdateTarget {
                     skill: skill_studio_core::identity::SkillName("only".to_string()),
-                    message: "Update is not available".to_string(),
+                    target_path: None,
+                    error: Box::new(skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        "Update is not available",
+                    )),
                 })
             },
             |_, _| panic!("no request resolved, so nothing should run"),
@@ -325,6 +343,10 @@ mod tests {
         assert_eq!(outcome.items.len(), 1);
         assert!(outcome.items[0].outcome.is_none());
         assert_eq!(outcome.errors["only"], "Update is not available");
+        assert_eq!(
+            outcome.items[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
         assert!(owners.is_empty());
     }
 
@@ -1155,7 +1177,11 @@ mod tests {
             &dotagents_deployment_for("missing"),
         )
         .unwrap_err();
-        assert!(err.contains("not in the matching agents.lock"), "{err}");
+        assert_eq!(err.code, skill_studio_core::ErrorCode::NotFound);
+        assert!(
+            err.message.contains("not in the matching agents.lock"),
+            "{err}"
+        );
 
         // 2. Wildcard dotagents entry (has_manifest_row == false).
         let wildcard = installed_skill_fixture("wildcard");
@@ -1166,7 +1192,8 @@ mod tests {
             &dotagents_deployment_for("wildcard"),
         )
         .unwrap_err();
-        assert!(err.contains("wildcard dotagents entry"), "{err}");
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Unsupported);
+        assert!(err.message.contains("wildcard dotagents entry"), "{err}");
 
         // 2b. A `path:` entry `dotagents sync` adopted: the folder is the
         // only copy, so there is nothing upstream to update from.
@@ -1178,7 +1205,8 @@ mod tests {
             &dotagents_deployment_for("adopted"),
         )
         .unwrap_err();
-        assert!(err.contains("local folder"), "{err}");
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Unsupported);
+        assert!(err.message.contains("local folder"), "{err}");
 
         // 3. Pinned entry needs "Check for updates": no update-check store entry
         // yet, so there is no `latest_commit` to pin the update to.
@@ -1190,7 +1218,8 @@ mod tests {
             &dotagents_deployment_for("pinned"),
         )
         .unwrap_err();
-        assert!(err.contains("Check for updates"), "{err}");
+        assert_eq!(err.code, skill_studio_core::ErrorCode::StaleProposal);
+        assert!(err.message.contains("Check for updates"), "{err}");
 
         // 4. Accepted: a `SkillsSh`-owned deployment never touches the
         // ledger or the update-check store, so it always builds a request.
@@ -1216,7 +1245,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
-        let project = tmp.path().join("proj");
+        let project = home.join("proj");
         let app_data = tmp.path().join("app-data");
         std::fs::create_dir_all(&app_data).unwrap();
         let _home_guard = super::super::test_support::HomeGuard::new(&home);
@@ -1259,6 +1288,30 @@ mod tests {
             RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()))
         );
         assert_eq!(req.source.as_deref(), Some("o/r"));
+        let target = LifecycleTarget {
+            owner_id: deployment.owner_id.clone(),
+            deployment_id: None,
+        };
+        std::fs::write(
+            project.join("agents.toml"),
+            "[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nexclude = [\"docs\" \"tests\"]\n",
+        )
+        .unwrap();
+        let prior = build_update_request(&app_data, &snapshot, skill, deployment).unwrap_err();
+        let fresh = discovered_dotagents_snapshot(&home, std::slice::from_ref(&project));
+        let after_refresh =
+            skill_lifecycle::resolve_lifecycle_target_checked(&fresh, &target, "Update")
+                .unwrap_err();
+        for failure in [prior, after_refresh] {
+            let refused = unresolved_update_target(&fresh, &target, failure);
+            assert_eq!(refused.target_path.as_deref(), skill_dir.to_str());
+            assert_eq!(refused.error.path.as_deref(), Some("~/proj/agents.toml"));
+            assert!(
+                refused.error.message.contains("missing comma"),
+                "{}",
+                refused.error
+            );
+        }
     }
 
     /// A `Copy` update request whose only file is `SKILL.md` = `body`.
@@ -1355,10 +1408,14 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    target_path: None,
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("global", "/home/.agents/skills/alpha")),
                 },
                 UpdateAllItem {
+                    target_path: None,
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for(
                         "project",
@@ -1425,10 +1482,14 @@ mod tests {
         let outcome = UpdateAllOutcome {
             items: vec![
                 UpdateAllItem {
+                    target_path: None,
+                    error: None,
                     skill: SkillName("beta".to_string()),
                     outcome: None,
                 },
                 UpdateAllItem {
+                    target_path: None,
+                    error: None,
                     skill: SkillName("alpha".to_string()),
                     outcome: Some(outcome_for("alpha", "/home/.agents/skills/alpha")),
                 },
@@ -1944,9 +2005,10 @@ pub(super) fn build_update_request(
     snapshot: &skill_refresh::SkillSnapshot,
     skill: &InstalledSkill,
     deployment: &super::skill_dto::Deployment,
-) -> Result<skill_studio_core::dto::UpdateRequest, String> {
+) -> Result<skill_studio_core::dto::UpdateRequest, skill_studio_core::ErrorEntry> {
     use skill_studio_core::dto::{InstallMethod, UpdateRequest};
     use skill_studio_core::identity::{ProjectRef, RootScope, SkillName};
+    use skill_studio_core::{ErrorCode, ErrorEntry};
 
     let scope = match (deployment.scope.as_str(), &deployment.project_path) {
         ("global", _) => RootScope::Global,
@@ -1954,9 +2016,9 @@ pub(super) fn build_update_request(
             RootScope::Project(ProjectRef(PathBuf::from(project_path)))
         }
         _ => {
-            return Err(format!(
-                "Update is not available for {} scope",
-                deployment.scope
+            return Err(ErrorEntry::new(
+                ErrorCode::Unsupported,
+                format!("Update is not available for {} scope", deployment.scope),
             ))
         }
     };
@@ -1964,24 +2026,29 @@ pub(super) fn build_update_request(
 
     match deployment.owner_kind {
         super::skill_ownership::LifecycleOwnerKind::Dotagents => {
-            let home = dirs::home_dir().ok_or("Could not find home directory")?;
+            let home = dirs::home_dir().ok_or_else(|| {
+                ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
+            })?;
             let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
             let ledgers = super::skill_ownership::load_ownership_ledgers(&home, &project_paths);
             let entry = skill_lifecycle::dotagents_update_entry(&ledgers, deployment, &skill.name)?;
             let ref_pin = if entry.declared_ref.is_some() {
                 let store = skill_update_check::read_update_check_store(app_data);
-                let owner_id = deployment.owner_id.as_deref().ok_or(
-                    "Update is not available: the selected deployment has no owner identity",
-                )?;
+                let owner_id = deployment.owner_id.as_deref().ok_or_else(|| {
+                    ErrorEntry::new(
+                        ErrorCode::OwnershipChanged,
+                        "Update is not available: the selected deployment has no owner identity",
+                    )
+                })?;
                 let current_owner_ids = skill_refresh::snapshot_owner_ids(&snapshot.skills);
                 let latest =
                     skill_update_check::state_for_owner(&store, owner_id, &current_owner_ids)
                         .and_then(|state| state.latest_commit.clone());
                 Some(latest.ok_or_else(|| {
-                    format!(
+                    ErrorEntry::new(ErrorCode::StaleProposal, format!(
                         "Update is not available yet: run \"Check for updates\" to find {}'s latest commit first",
                         skill.name
-                    )
+                    ))
                 })?)
             } else {
                 None
@@ -2005,10 +2072,14 @@ pub(super) fn build_update_request(
             ref_pin: None,
             expected_folders: None,
         }),
-        super::skill_ownership::LifecycleOwnerKind::Fork => {
-            Err("Forked skills update with Pull upstream".to_string())
-        }
-        _ => Err("Update is not available for this deployment owner".to_string()),
+        super::skill_ownership::LifecycleOwnerKind::Fork => Err(ErrorEntry::new(
+            ErrorCode::Unsupported,
+            "Forked skills update with Pull upstream",
+        )),
+        _ => Err(ErrorEntry::new(
+            ErrorCode::Unsupported,
+            "Update is not available for this deployment owner",
+        )),
     }
 }
 
@@ -2165,7 +2236,10 @@ pub async fn update_skill(
                 &deployment,
             );
         }
-        let mut req = build_update_request(&app_data, &snapshot, &skill, &deployment)?;
+        let mut req =
+            build_update_request(&app_data, &snapshot, &skill, &deployment).map_err(|error| {
+                crate::timing_log::CommandError::with_code(error.code, error.message)
+            })?;
         req.expected_folders = Some(approved_folders);
         let result = skill_studio_core::ops::update(&rt, &ctx, &req);
         let outcome = super::core_runtime::finish_core_command(
@@ -2298,8 +2372,9 @@ pub struct UpdateAllProgress {
 
 /// A target the update path refused before it could run.
 struct UnresolvedUpdateTarget {
+    target_path: Option<String>,
     skill: skill_studio_core::identity::SkillName,
-    message: String,
+    error: Box<skill_studio_core::ErrorEntry>,
 }
 
 /// One target resolved to its request plus the row `owners_to_clear` needs.
@@ -2340,14 +2415,20 @@ fn run_update_all_batch(
                 requests.push(request);
                 owners.push(owner);
             }
-            Err(UnresolvedUpdateTarget { skill, message }) => {
+            Err(UnresolvedUpdateTarget {
+                skill,
+                error,
+                target_path,
+            }) => {
                 on_progress(UpdateAllProgress {
                     done: refused_items.len() + 1,
                     total,
                     skill_name: skill.0.clone(),
                 });
-                refused_errors.insert(skill.0.clone(), message);
+                refused_errors.insert(skill.0.clone(), error.message.clone());
                 refused_items.push(skill_studio_core::dto::UpdateAllItem {
+                    error: Some(*error),
+                    target_path,
                     skill,
                     outcome: None,
                 });
@@ -2380,24 +2461,43 @@ fn run_update_all_batch(
     Ok((outcome, owners))
 }
 
-/// The skill name a target the update path refused belongs to, for its
-/// failed item: the owner id encodes it, a deployment id is looked up in the
-/// snapshot, and the raw id is the last resort.
-fn unresolved_target_skill(
+/// Match a preflight refusal to its copy while the snapshot that refused it is still available.
+fn unresolved_update_target(
     snapshot: &skill_refresh::SkillSnapshot,
     target: &LifecycleTarget,
-) -> skill_studio_core::identity::SkillName {
-    let name = match (&target.owner_id, &target.deployment_id) {
-        (Some(owner_id), _) => super::skill_ownership::parse_owner_id(owner_id)
-            .map_or_else(|| owner_id.clone(), |parsed| parsed.name),
-        (None, Some(id)) => snapshot
-            .skills
-            .iter()
-            .find(|skill| skill.deployments.iter().any(|d| &d.id == id))
-            .map_or_else(|| id.clone(), |skill| skill.name.clone()),
-        (None, None) => "unknown".to_string(),
+    error: skill_studio_core::ErrorEntry,
+) -> UnresolvedUpdateTarget {
+    let copy = snapshot.skills.iter().find_map(|skill| {
+        let deployment = match (&target.deployment_id, &target.owner_id) {
+            (Some(id), None) => skill.deployments.iter().find(|d| &d.id == id),
+            (None, Some(owner)) => skill_lifecycle::owner_adapter_deployment(
+                skill
+                    .deployments
+                    .iter()
+                    .filter(|d| d.owner_id.as_ref() == Some(owner)),
+            ),
+            _ => None,
+        }?;
+        Some((skill, deployment))
+    });
+    let (skill, target_path) = if let Some((skill, deployment)) = copy {
+        (skill.name.clone(), Some(deployment.path.clone()))
+    } else {
+        let name = target
+            .owner_id
+            .as_deref()
+            .and_then(super::skill_ownership::parse_owner_id)
+            .map(|owner| owner.name)
+            .or_else(|| target.deployment_id.clone())
+            .or_else(|| target.owner_id.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        (name, None)
     };
-    skill_studio_core::identity::SkillName(name)
+    UnresolvedUpdateTarget {
+        skill: skill_studio_core::identity::SkillName(skill),
+        target_path,
+        error: Box::new(error),
+    }
 }
 
 /// Whether the running "Update all" batch should stop before its next skill.
@@ -2501,12 +2601,10 @@ pub async fn update_all_skills(
         let (outcome, owners) = run_update_all_batch(
             &targets,
             |target| {
-                let unresolved = |message| UnresolvedUpdateTarget {
-                    skill: unresolved_target_skill(&snapshot, target),
-                    message,
-                };
+                let unresolved = |error| unresolved_update_target(&snapshot, target, error);
                 let (skill, deployment) =
-                    resolve_lifecycle_target(&snapshot, target, "Update").map_err(unresolved)?;
+                    skill_lifecycle::resolve_lifecycle_target_checked(&snapshot, target, "Update")
+                        .map_err(unresolved)?;
                 let mut request = build_update_request(&app_data, &snapshot, &skill, &deployment)
                     .map_err(unresolved)?;
                 request.expected_folders = Some(approved_folders.clone());

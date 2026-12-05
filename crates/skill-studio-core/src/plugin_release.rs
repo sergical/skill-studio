@@ -1,4 +1,6 @@
 //! Claude Code plugin release comparisons shared by installed desktop and headless skills.
+pub mod hosted;
+
 use crate::ports::ScopeFs;
 use crate::skill_update_check::LookupCache;
 use serde::Deserialize;
@@ -55,11 +57,24 @@ pub fn parse_installs(installed_json: &str) -> BTreeMap<String, Vec<PluginInstal
         .collect()
 }
 
+/// The release metadata Claude Code recorded for a selected installed skill.
+#[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
+pub struct InstalledPlugin {
+    /// Registered marketplace.
+    pub marketplace: String,
+    /// Plugin name in that marketplace.
+    pub name: String,
+    /// Installed release version.
+    pub version: Option<String>,
+    /// Installed revision, for an unversioned remote source.
+    pub commit: Option<String>,
+}
+
 pub(crate) fn installed_targets(
     rt: &crate::Runtime,
     deployment: &crate::dto::DeploymentDto,
     installs: &std::cell::OnceCell<BTreeMap<String, Vec<PluginInstall>>>,
-) -> Vec<(String, String, Option<String>)> {
+) -> Vec<InstalledPlugin> {
     let Some(plugin) = deployment.plugin.as_ref() else {
         return Vec::new();
     };
@@ -99,12 +114,11 @@ pub(crate) fn installed_targets(
                 live.starts_with(p) || fs.canonicalize(p).is_ok_and(|p| live.starts_with(p))
             })
         })
-        .map(|install| {
-            (
-                plugin.marketplace.clone(),
-                plugin.plugin.clone(),
-                install.version.clone(),
-            )
+        .map(|install| InstalledPlugin {
+            marketplace: plugin.marketplace.clone(),
+            name: plugin.plugin.clone(),
+            version: install.version.clone(),
+            commit: install.git_commit_sha.clone(),
         })
         .collect()
 }
@@ -169,38 +183,82 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
 
-/// Pure decision for one install. Version precedence follows Claude Code:
-/// manifest `version`, then marketplace `version`, then the sha.
+/// The version (or unversioned source commit) an installed plugin can be checked against.
+#[derive(Debug, Clone)]
+pub enum PublishedRevision {
+    /// The version supplied by the manifest or its marketplace.
+    Version(String),
+    /// A remote plugin with neither version is identified by its pinned commit.
+    Commit(String),
+}
+
+impl PublishedRevision {
+    fn for_release(manifest: &ManifestVersion, release: &MarketplaceRelease) -> Option<Self> {
+        if matches!(manifest, ManifestVersion::Unknown) {
+            return None;
+        }
+        if let Some(version) = release_version(manifest, release) {
+            return Some(Self::Version(version.to_owned()));
+        }
+        match &release.source {
+            PluginSource::Remote(remote) => {
+                non_empty(remote.sha.as_deref()).map(|sha| Self::Commit(sha.to_owned()))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Version(value) | Self::Commit(value) => value,
+        }
+    }
+
+    pub(crate) fn compare<'a>(
+        &self,
+        version: Option<&'a str>,
+        sha: Option<&'a str>,
+    ) -> (Option<&'a str>, PluginUpdateVerdict) {
+        let (installed, same) = match self {
+            Self::Version(latest) => (version, installed_version_matches(version, latest)),
+            Self::Commit(latest) => {
+                let Some(installed) = non_empty(sha) else {
+                    return (None, PluginUpdateVerdict::NoClaim);
+                };
+                (
+                    Some(installed),
+                    latest.starts_with(installed) || installed.starts_with(latest),
+                )
+            }
+        };
+        (
+            installed,
+            if same {
+                PluginUpdateVerdict::Current
+            } else {
+                PluginUpdateVerdict::Available
+            },
+        )
+    }
+}
+
+/// Compares the manifest version, marketplace version, or pinned source commit in that order.
 pub fn plugin_update_verdict(
     install: &PluginInstall,
     manifest: &ManifestVersion,
     release: &MarketplaceRelease,
 ) -> PluginUpdateVerdict {
-    if matches!(manifest, ManifestVersion::Unknown) {
-        return PluginUpdateVerdict::NoClaim;
-    }
-    if let Some(latest) = release_version(manifest, release) {
-        return if installed_version_matches(install.version.as_deref(), latest) {
-            PluginUpdateVerdict::Current
-        } else {
-            PluginUpdateVerdict::Available
-        };
-    }
-    if let (PluginSource::Remote(remote), Some(installed)) = (
-        &release.source,
-        non_empty(install.git_commit_sha.as_deref()),
-    ) {
-        if let Some(latest) = non_empty(remote.sha.as_deref()) {
-            // Claude Code records full shas, marketplaces sometimes abbreviate.
-            let same = latest.starts_with(installed) || installed.starts_with(latest);
-            return if same {
-                PluginUpdateVerdict::Current
-            } else {
-                PluginUpdateVerdict::Available
-            };
-        }
-    }
-    PluginUpdateVerdict::NoClaim
+    PublishedRevision::for_release(manifest, release).map_or(
+        PluginUpdateVerdict::NoClaim,
+        |revision| {
+            revision
+                .compare(
+                    install.version.as_deref(),
+                    install.git_commit_sha.as_deref(),
+                )
+                .1
+        },
+    )
 }
 
 fn release_version<'a>(
@@ -376,11 +434,15 @@ impl<'a> LocalPluginManifestLookup<'a> {
         serde_json::from_str(&read_plugin_json(self.fs, &resolved)?).ok()
     }
 
+    fn registration(&self, marketplace: &str) -> Option<&Value> {
+        self.known
+            .get_or_init(|| self.read_json(&self.plugins.join("known_marketplaces.json")))
+            .as_ref()?
+            .get(marketplace)
+    }
+
     fn catalog(&self, marketplace: &str, allow_cached_checkout: bool) -> Option<Arc<LocalCatalog>> {
-        let known = self
-            .known
-            .get_or_init(|| self.read_json(&self.plugins.join("known_marketplaces.json")));
-        let entry = known.as_ref().and_then(|doc| doc.get(marketplace));
+        let entry = self.registration(marketplace);
         let source = entry
             .and_then(|entry| entry.pointer("/source/source"))
             .and_then(Value::as_str);
@@ -396,7 +458,9 @@ impl<'a> LocalPluginManifestLookup<'a> {
             {
                 return None;
             }
-            let location = if registered_local {
+            let location = if registered_local
+                || entry.is_some_and(|row| row.get("installLocation").is_some())
+            {
                 PathBuf::from(entry?.get("installLocation")?.as_str()?)
             } else {
                 self.plugins.join("marketplaces").join(marketplace)
@@ -410,6 +474,8 @@ impl<'a> LocalPluginManifestLookup<'a> {
             }
             let file = if source == Some("file") {
                 PathBuf::from(entry?.pointer("/source/path")?.as_str()?)
+            } else if matches!(source, Some("github" | "git")) {
+                root.join(hosted::registered_catalog_path(entry?)?)
             } else {
                 root.join(".claude-plugin/marketplace.json")
             };

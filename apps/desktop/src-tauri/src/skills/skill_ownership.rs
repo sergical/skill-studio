@@ -71,7 +71,7 @@ pub struct OwnershipLedgers {
     /// The dotagents ledger for this root exists but could not be read or
     /// parsed, so `dotagents` may be missing skills, and a `lock` entry it
     /// would have shadowed may be stale.
-    pub ledger_failed: bool,
+    pub ledger_error: Option<skill_studio_core::ErrorEntry>,
 }
 
 /// Load the home Universal ledger (`~/.agents`) plus one ledger per project
@@ -103,7 +103,7 @@ pub fn load_ownership_ledgers(home: &Path, project_paths: &[PathBuf]) -> Vec<Own
 }
 
 /// The ledgers for one root. A file that exists but failed to read reads as
-/// empty and sets `lock_failed` or `ledger_failed`, so a caller that prunes can skip that root.
+/// empty for discovery. Keep the dotagents error so an update can explain the refusal.
 fn read_ledgers(
     home: &Path,
     agents_dir: PathBuf,
@@ -112,10 +112,11 @@ fn read_ledgers(
 ) -> OwnershipLedgers {
     let fs = skill_studio_host::RealFs::new();
     let lock = lock_file::read_lock_file(&fs, &lock_file::lock_file_path_in(&agents_dir));
-    let dotagents_dir = dotagents_ledger::dotagents_dir(home, project_path.as_deref());
-    let dotagents = dotagents_ledger::read_dotagents_ledger(&fs, &dotagents_dir);
+    let (dotagents, ledger_error) = match read_dotagents_skills(home, project_path.as_deref()) {
+        Ok(skills) => (skills, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     let lock_failed = lock.is_err();
-    let ledger_failed = dotagents.is_err();
     OwnershipLedgers {
         agents_dir,
         scope,
@@ -124,10 +125,19 @@ fn read_ledgers(
             version: 3,
             skills: HashMap::new(),
         }),
-        dotagents: dotagents.unwrap_or_default(),
+        dotagents,
         lock_failed,
-        ledger_failed,
+        ledger_error,
     }
+}
+
+pub(super) fn read_dotagents_skills(
+    home: &Path,
+    project: Option<&Path>,
+) -> Result<Vec<DotagentsSkill>, skill_studio_core::ErrorEntry> {
+    let dir = dotagents_ledger::dotagents_dir(home, project);
+    dotagents_ledger::read_dotagents_ledger(&skill_studio_host::RealFs, &dir)
+        .map_err(|error| error.sanitized(&home))
 }
 
 pub fn owner_id_for(ledger: &OwnershipLedgers, name: &str) -> String {

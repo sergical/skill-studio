@@ -29,6 +29,14 @@ pub fn plugin_owner_id(plugin_id: &str) -> String {
     format!("plugin:{plugin_id}")
 }
 
+#[cfg(test)]
+use skill_studio_core::plugin_release::hosted::decode_base64;
+use skill_studio_core::plugin_release::hosted::{
+    catalog_plugin_remote, fetch_manifest_version, github_repo, is_resolvable, GithubMarketplace,
+};
+pub use skill_studio_core::plugin_release::hosted::{
+    gh_manifest_api_path, CachedCatalog, CommitLookup, ManifestFetch, PluginRemote,
+};
 pub use skill_studio_core::plugin_release::{
     manifest_version_from_json, marketplace_release, parse_installs, plugin_update_verdict,
     LocalPluginManifestLookup, ManifestVersion, MarketplaceRelease, PluginInstall, PluginSource,
@@ -56,19 +64,6 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedPluginVersion {
     pub version: Option<String>,
-}
-
-/// A marketplace's `marketplace.json` as fetched from its GitHub repo, with
-/// the commit it was read at. Claude Code does not refresh a third-party
-/// marketplace checkout by default, so this is the newer view of the catalog.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CachedCatalog {
-    pub url: String,
-    /// The ref `commit` was resolved from; empty in caches written before it was stored.
-    #[serde(default)]
-    pub git_ref: String,
-    pub commit: String,
-    pub body: String,
 }
 
 /// `<app data>/skill-studio/plugin-versions.json`. `catalogs` maps a
@@ -145,190 +140,41 @@ fn pinned_remote(remote: &RemoteSource, versions: &PluginVersionCache) -> Option
     })
 }
 
-/// A branch or tag name safe to put in a `gh api` path.
-fn is_safe_ref(git_ref: &str) -> bool {
-    !git_ref.is_empty()
-        && !git_ref.contains("..")
-        && !git_ref.starts_with(['/', '-'])
-        && !git_ref.ends_with('/')
-        && git_ref
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
-}
-
-/// True when a source with no sha can be resolved and fetched through `gh`.
-fn is_resolvable(remote: &RemoteSource) -> bool {
-    let probe = RemoteSource {
-        sha: Some("0".to_string()),
-        ..remote.clone()
-    };
-    gh_manifest_api_path(&probe).is_some()
-        && non_empty(remote.git_ref.as_deref()).is_none_or(is_safe_ref)
-}
-
-fn is_name_part(part: &str) -> bool {
-    !part.is_empty()
-        && part != "."
-        && part != ".."
-        && part
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// `owner/repo` of a `https://github.com/<owner>/<repo>[.git]` URL, with both
-/// halves limited to URL-safe name characters.
-fn github_repo(url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix("https://github.com/")?;
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let (owner, repo) = rest.split_once('/')?;
-    (is_name_part(owner) && is_name_part(repo)).then(|| (owner.to_string(), repo.to_string()))
-}
-
-/// The `gh api` path of a remote source's manifest at its pinned sha. `None`
-/// for a non-github URL, an unsafe name or path (`..`, odd characters), or a
-/// missing sha.
-pub fn gh_manifest_api_path(remote: &RemoteSource) -> Option<String> {
-    let (owner, repo) = github_repo(&remote.url)?;
-    let sha = non_empty(remote.sha.as_deref())?;
-    if !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut folder = String::new();
-    let path = remote.path.as_deref().unwrap_or("");
-    let path = path.strip_prefix("./").unwrap_or(path).trim_matches('/');
-    if !path.is_empty() {
-        if !path.split('/').all(is_name_part) {
-            return None;
-        }
-        folder = format!("{path}/");
-    }
-    Some(format!(
-        "repos/{owner}/{repo}/contents/{folder}.claude-plugin/plugin.json?ref={sha}"
-    ))
-}
-
-/// Decodes the standard-alphabet base64 GitHub returns, newlines included.
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() / 4 * 3);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for byte in input.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            b'\n' | b'\r' | b' ' => continue,
-            _ => return None,
-        };
-        acc = (acc << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
-/// What one GitHub contents lookup came back with.
-pub enum ManifestFetch {
-    /// The `.content` field, base64.
-    Content(String),
-    /// GitHub has no manifest at that sha.
-    Missing,
-    /// Network, auth, or rate-limit trouble: record nothing.
-    Failed,
-}
-
-/// What one commit lookup came back with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommitLookup {
-    Sha(String),
-    /// GitHub says the repo or ref does not exist (HTTP 404 or 422).
-    Gone,
-    /// Network, auth, or rate-limit trouble: keep what the last check knew.
-    Failed,
-}
-
-/// The GitHub lookups a refresh makes.
-pub trait PluginRemote {
-    /// The file at `api_path` (see [`gh_manifest_api_path`]); also used for a
-    /// marketplace's `marketplace.json`.
-    fn manifest(&self, api_path: &str) -> ManifestFetch;
-    /// The commit sha `git_ref` points at in `owner/repo`.
-    fn commit_sha(&self, owner: &str, repo: &str, git_ref: &str) -> CommitLookup;
-}
-
-/// Output bound for a manifest or catalog fetch. The contents API caps files
-/// at 1 MB (about 1.4 MB as base64); this leaves room above that.
-const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
-
 /// The `gh` binary plus one shared deadline for every call of a refresh.
 struct GhRemote<'a>(&'a Path, AddOperationControl);
 
 impl PluginRemote for GhRemote<'_> {
     fn manifest(&self, api_path: &str) -> ManifestFetch {
-        match gh_cli::run_gh_controlled_whole(
-            self.0,
-            &["api", api_path, "--jq", ".content"],
-            &self.1,
-            MAX_MANIFEST_BYTES,
-        ) {
-            Ok(stdout) => {
-                ManifestFetch::Content(String::from_utf8_lossy(&stdout).trim().to_string())
-            }
-            Err(gh_cli::GhError::Failed(message)) if message.contains("HTTP 404") => {
-                ManifestFetch::Missing
-            }
-            Err(_) => ManifestFetch::Failed,
-        }
+        ManifestFetch::from_gh(
+            gh_cli::run_gh_controlled_whole(
+                self.0,
+                &[
+                    "api",
+                    api_path,
+                    "--jq",
+                    ".content",
+                    "--hostname",
+                    "github.com",
+                ],
+                &self.1,
+                skill_studio_core::plugin_release::hosted::MAX_MANIFEST_BYTES,
+            )
+            .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+            .map_err(|error| error.message()),
+        )
     }
 
     fn commit_sha(&self, owner: &str, repo: &str, git_ref: &str) -> CommitLookup {
         let api_path = format!("repos/{owner}/{repo}/commits/{git_ref}");
-        match gh_cli::run_gh_controlled(self.0, &["api", &api_path, "--jq", ".sha"], &self.1) {
-            Ok(stdout) => {
-                let sha = String::from_utf8_lossy(&stdout).trim().to_string();
-                if sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    CommitLookup::Sha(sha)
-                } else {
-                    CommitLookup::Failed
-                }
-            }
-            Err(gh_cli::GhError::Failed(message))
-                if message.contains("HTTP 404") || message.contains("HTTP 422") =>
-            {
-                CommitLookup::Gone
-            }
-            Err(_) => CommitLookup::Failed,
-        }
-    }
-}
-
-/// One marketplace in `known_marketplaces.json` that lives on GitHub.
-struct GithubMarketplace {
-    owner: String,
-    repo: String,
-    git_ref: Option<String>,
-}
-
-impl GithubMarketplace {
-    fn url(&self) -> String {
-        format!("https://github.com/{}/{}", self.owner, self.repo)
-    }
-
-    fn git_ref(&self) -> &str {
-        self.git_ref.as_deref().unwrap_or("HEAD")
-    }
-
-    /// False once the marketplace name points at another repo or ref, whose
-    /// releases the old catalog does not describe.
-    fn matches(&self, catalog: &CachedCatalog) -> bool {
-        catalog.url == self.url() && catalog.git_ref == self.git_ref()
+        CommitLookup::from_gh(
+            gh_cli::run_gh_controlled(
+                self.0,
+                &["api", &api_path, "--jq", ".sha", "--hostname", "github.com"],
+                &self.1,
+            )
+            .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+            .map_err(|error| error.message()),
+        )
     }
 }
 
@@ -346,10 +192,6 @@ fn current_catalogs(
         .collect()
 }
 
-fn is_safe_marketplace_name(name: &str) -> bool {
-    !name.contains(['/', '\\']) && name != ".."
-}
-
 /// The GitHub-hosted marketplaces Claude Code knows, by name. A source that is
 /// not GitHub, or has an unsafe name or ref, is left out and keeps its local
 /// checkout.
@@ -362,47 +204,11 @@ fn github_marketplaces(plugins_dir: &Path) -> BTreeMap<String, GithubMarketplace
     };
     known
         .iter()
-        .filter(|(name, _)| is_safe_marketplace_name(name))
         .filter_map(|(name, entry)| {
-            let source = entry.get("source")?;
-            let field = |key: &str| source.get(key).and_then(Value::as_str);
-            let (owner, repo) = match field("source")? {
-                "github" => {
-                    let (owner, repo) = field("repo")?.split_once('/')?;
-                    (is_name_part(owner) && is_name_part(repo))
-                        .then(|| (owner.to_string(), repo.to_string()))?
-                }
-                "git" | "url" => github_repo(field("url")?)?,
-                _ => return None,
-            };
-            let git_ref = non_empty(field("ref")).map(str::to_string);
-            if git_ref
-                .as_deref()
-                .is_some_and(|git_ref| !is_safe_ref(git_ref))
-            {
-                return None;
-            }
-            Some((
-                name.clone(),
-                GithubMarketplace {
-                    owner,
-                    repo,
-                    git_ref,
-                },
-            ))
+            GithubMarketplace::from_registration(name, entry)
+                .map(|marketplace| (name.clone(), marketplace))
         })
         .collect()
-}
-
-/// The remote source of a relative-path plugin of a fetched catalog: its
-/// folder in the marketplace repo, at the commit the catalog was read from.
-fn catalog_plugin_remote(catalog: &CachedCatalog, relative: &str) -> RemoteSource {
-    RemoteSource {
-        url: catalog.url.clone(),
-        path: Some(relative.to_string()),
-        sha: Some(catalog.commit.clone()),
-        git_ref: None,
-    }
 }
 
 /// Fetches the catalog of every installed plugin's GitHub marketplace at the
@@ -423,62 +229,8 @@ fn refresh_catalogs(
         if !installed_here {
             continue;
         }
-        let git_ref = marketplace.git_ref();
-        let url = marketplace.url();
-        let keep_previous = |next: &mut PluginVersionCache| {
-            if let Some(catalog) = previous
-                .catalogs
-                .get(&name)
-                .filter(|catalog| marketplace.matches(catalog))
-            {
-                next.catalogs.insert(name.clone(), catalog.clone());
-            }
-        };
-        let commit = match remote_api.commit_sha(&marketplace.owner, &marketplace.repo, git_ref) {
-            CommitLookup::Sha(commit) => commit,
-            CommitLookup::Gone => continue,
-            CommitLookup::Failed => {
-                keep_previous(next);
-                continue;
-            }
-        };
-        if let Some(cached) = previous
-            .catalogs
-            .get(&name)
-            .filter(|cached| cached.commit == commit && marketplace.matches(cached))
-        {
-            next.catalogs.insert(name, cached.clone());
-            continue;
-        }
-        let api_path = format!(
-            "repos/{}/{}/contents/.claude-plugin/marketplace.json?ref={commit}",
-            marketplace.owner, marketplace.repo
-        );
-        match remote_api.manifest(&api_path) {
-            ManifestFetch::Content(content) => {
-                let body = decode_base64(&content)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .filter(|body| serde_json::from_str::<Value>(body).is_ok());
-                if let Some(body) = body {
-                    next.catalogs.insert(
-                        name,
-                        CachedCatalog {
-                            url,
-                            git_ref: git_ref.to_string(),
-                            commit,
-                            body,
-                        },
-                    );
-                } else {
-                    // GitHub's contents API returns no content for a file over 1 MB.
-                    eprintln!(
-                        "plugin versions: catalog of {name} has no readable content; using the previous or local catalog"
-                    );
-                    keep_previous(next);
-                }
-            }
-            ManifestFetch::Missing => {}
-            ManifestFetch::Failed => keep_previous(next),
+        if let Some(catalog) = marketplace.catalog(remote_api, previous.catalogs.get(&name), || eprintln!("plugin versions: catalog of {name} has no readable content; using the previous or local catalog")) {
+            next.catalogs.insert(name, catalog);
         }
     }
 }
@@ -528,7 +280,7 @@ fn wanted_remote_sources(
         let remote = match (release.source, catalogs.get(marketplace)) {
             (PluginSource::Remote(remote), _) => remote,
             (PluginSource::Relative(relative), Some(catalog)) => {
-                catalog_plugin_remote(catalog, &relative)
+                catalog_plugin_remote(&catalog.url, &catalog.commit, &relative)
             }
             _ => continue,
         };
@@ -622,21 +374,10 @@ fn refresh_plugin_versions_selected_with(
             next.entries.insert(key, cached.clone());
             continue;
         }
-        let sha = non_empty(remote.sha.as_deref()).unwrap_or_default();
-        let version = match remote_api.manifest(&api_path) {
-            ManifestFetch::Content(content) => decode_base64(&content)
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .and_then(|body| match manifest_version_from_json(&body) {
-                    ManifestVersion::Version(version) => Some(Some(version)),
-                    ManifestVersion::NoVersion => Some(None),
-                    ManifestVersion::Unknown => None,
-                }),
-            ManifestFetch::Missing => matches!(
-                remote_api.commit_sha(&owner, &repo, sha),
-                CommitLookup::Sha(_)
-            )
-            .then_some(None),
-            ManifestFetch::Failed => None,
+        let version = match fetch_manifest_version(remote_api, &remote, &api_path) {
+            ManifestVersion::Version(version) => Some(Some(version)),
+            ManifestVersion::NoVersion => Some(None),
+            ManifestVersion::Unknown => None,
         };
         if let Some(version) = version {
             next.entries.insert(key, CachedPluginVersion { version });
@@ -747,7 +488,11 @@ fn manifest_version_for(
     };
     match &release.source {
         PluginSource::Relative(relative) => match versions.catalogs.get(marketplace) {
-            Some(catalog) => cached_version(Some(catalog_plugin_remote(catalog, relative))),
+            Some(catalog) => cached_version(Some(catalog_plugin_remote(
+                &catalog.url,
+                &catalog.commit,
+                relative,
+            ))),
             None => local.manifest(marketplace, relative),
         },
         PluginSource::Remote(remote) => cached_version(pinned_remote(remote, versions)),
@@ -2001,6 +1746,7 @@ mod tests {
                 CachedCatalog {
                     url: "https://github.com/o/market".to_string(),
                     git_ref: "HEAD".to_string(),
+                    catalog_path: None,
                     commit: commit.to_string(),
                     body: catalog_body.to_string(),
                 },

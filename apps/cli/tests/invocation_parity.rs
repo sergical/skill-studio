@@ -77,14 +77,52 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
         assert!(yaml.contains("  other: true # keep\n"));
         assert!(yaml.contains("  display_name: 'Gamma' # keep\n"));
     }
+    let history = || headless::cli(home.path(), &["events"])["data"].clone();
+    let backups = || {
+        std::fs::read_dir(home.path().join(".skill-studio/history/backups"))
+            .unwrap()
+            .count()
+    };
+    let recorded = history();
+    let saved = backups();
+    let repeated = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(history(), recorded);
+    assert_eq!(backups(), saved);
+    assert_eq!(repeated["status"], "ok", "{repeated}");
+    assert_eq!(repeated["data"]["event_ids"], json!([]));
     assert_eq!(result["event_ids"], result["data"]["event_ids"]);
     assert_eq!(result["event_ids"].as_array().unwrap().len(), 2);
+    let sidecar = home.path().join(".codex/skills/gamma/agents/openai.yaml");
+    std::fs::write(&sidecar, "# later edit").unwrap();
+    let drift = headless::cli(home.path(), &["events", "--check-drift"]);
+    let mut changed = drift["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["drift"] == "drifted");
+    let codex_event = changed.next().expect("Codex policy was edited");
+    assert!(changed.next().is_none(), "{drift}");
+    let md = home.path().join(".codex/skills/gamma/SKILL.md");
+    let before_undo = std::fs::read(&md).unwrap();
+    let policy_dir = sidecar.parent().unwrap();
+    std::fs::remove_dir_all(policy_dir).unwrap();
+    let codex_id = codex_event["id"].as_str().unwrap();
+    let refused = headless::cli(home.path(), &["restore", "--event-id", codex_id]);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert_eq!(std::fs::read(&md).unwrap(), before_undo);
+    assert!(!policy_dir.exists());
     for id in result["event_ids"].as_array().unwrap() {
-        let undo = headless::cli(
-            home.path(),
-            &["restore", "--event-id", id.as_str().unwrap()],
-        );
+        let mut args = vec!["restore", "--event-id", id.as_str().unwrap()];
+        if id.as_str() == Some(codex_id) {
+            args.push("--force");
+        }
+        let undo = headless::cli(home.path(), &args);
         assert_eq!(undo["status"], "ok", "{undo}");
+        let paths = undo["data"]["restored_paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2, "{undo}");
+        assert!(paths
+            .iter()
+            .any(|p| p.as_str().unwrap().ends_with("agents/openai.yaml")));
     }
     for root in [".claude/skills", ".codex/skills"] {
         let dir = home.path().join(root).join("gamma");
@@ -94,6 +132,41 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
             YAML
         );
     }
+}
+
+#[test]
+fn undo_of_a_sidecar_only_change_keeps_a_later_edit_to_the_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".agents/skills/gamma");
+    std::fs::create_dir_all(&dir).unwrap();
+    let md = dir.join("SKILL.md");
+    let manual = MD.replace("license:", "disable-model-invocation: true\nlicense:");
+    std::fs::write(&md, &manual).unwrap();
+
+    let set = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    let event = set["data"]["event_ids"][0].as_str().unwrap();
+    assert!(dir.join("agents/openai.yaml").is_file());
+    let edited = format!("{manual}New instructions.\n");
+    std::fs::write(&md, &edited).unwrap();
+    let sibling = dir.join("agents/notes.txt");
+    std::fs::write(&sibling, "notes from the editor").unwrap();
+    let settings = dir.join("agents");
+    let moved = dir.join("previous-agent-settings");
+    std::fs::rename(&settings, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &settings).unwrap();
+    let refused = headless::cli(home.path(), &["restore", "--event-id", event]);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert!(moved.join("openai.yaml").is_file());
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::rename(&moved, &settings).unwrap();
+    let undo = headless::cli(home.path(), &["restore", "--event-id", event]);
+    assert_eq!(undo["status"], "ok", "{undo}");
+    assert_eq!(std::fs::read_to_string(md).unwrap(), edited);
+    assert!(!dir.join("agents/openai.yaml").exists());
+    assert_eq!(
+        std::fs::read_to_string(sibling).unwrap(),
+        "notes from the editor"
+    );
 }
 
 #[test]
@@ -160,6 +233,10 @@ fn invocation_manual_creates_codex_policy_and_auto_clears_it_without_claiming_un
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), MD).unwrap();
     }
+    let initial = headless::cli(home.path(), &["invocation", "gamma", "--auto"]);
+    assert_eq!(initial["status"], "ok", "{initial}");
+    assert_eq!(initial["data"]["event_ids"], json!([]));
+    assert!(!home.path().join(".agents/skills/gamma/agents").exists());
     for flag in ["--manual", "--auto"] {
         let result = headless::cli(home.path(), &["invocation", "gamma", flag]);
         assert_eq!(result["status"], "ok", "{result}");

@@ -24,6 +24,7 @@ import {
   uniquePluginTargets,
   updatePluginTargets,
 } from "../lib/skill-lifecycle-target";
+import { updateFailureText } from "../lib/skill-command-error";
 import type { PluginInstallUpdater, PluginUpdateTarget } from "../lib/skill-lifecycle-target";
 
 interface UpdateAllTally {
@@ -42,22 +43,24 @@ interface UpdateAllTally {
   updated: string[];
 }
 
-const MAX_ERROR_LENGTH = 140;
+/** Use copy counts when a mixed result would hide an updated or failed copy. */
+function reportCopies(tally: UpdateAllTally): boolean {
+  return tally.failures > 0 && tally.succeeded > 0;
+}
 
-/** The "Update all" toast title: "Updated N of M skills", or "Stopped. Updated N of M skills." after a stop. */
 export function updateAllTitle(tally: UpdateAllTally): string {
-  const { skillsAttempted, skillsSucceeded } = tally;
-  const counts = `Updated ${skillsSucceeded} of ${skillsAttempted} skill${skillsAttempted === 1 ? "" : "s"}`;
+  const counts = reportCopies(tally)
+    ? `Updated ${tally.succeeded} of ${tally.attempted} copies`
+    : `Updated ${tally.skillsSucceeded} of ${tally.skillsAttempted} skill${tally.skillsAttempted === 1 ? "" : "s"}`;
   return tally.stopped ? `Stopped. ${counts}.` : counts;
 }
 
-/** "1 failed: <reasons>" for the toast, or `undefined` when nothing failed. Counts skills, matching the toast title; a skill with any failed copy counts once. */
 export function updateAllFailureMessage(tally: UpdateAllTally): string | undefined {
   if (tally.failures === 0) return undefined;
-  const failedSkills = tally.skillsAttempted - tally.skillsSucceeded;
-  if (tally.errors.length === 0) return `${failedSkills} failed`;
-  const reasons = tally.errors;
-  return `${failedSkills} failed: ${reasons.map((reason) => (reason.length > MAX_ERROR_LENGTH ? `${reason.slice(0, MAX_ERROR_LENGTH - 1)}…` : reason)).join("; ")}`;
+  const count = reportCopies(tally)
+    ? tally.failures
+    : tally.skillsAttempted - tally.skillsSucceeded;
+  return tally.errors.length ? `${count} failed: ${tally.errors.join("; ")}` : `${count} failed`;
 }
 
 /**
@@ -263,8 +266,8 @@ export async function updateAllOutdatedSkills(
       for (const item of failedItems) {
         failedSkillNames.add(item.skill);
         copyFailedNames.add(item.skill);
+        fail(1, updateFailureText(item, outcome.errors));
       }
-      for (const item of failedItems) fail(1, outcome.errors[item.skill] ?? `${item.skill} failed`);
     } catch (error) {
       // Every skill in the rejected batch failed, including a forked skill's other copies.
       for (const skill of skills) {

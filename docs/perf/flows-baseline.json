@@ -45,7 +45,7 @@
     "cli.invocation_set.answer_bytes": 4583,
     "cli.invocation_restore.npx_calls": 0,
     "cli.invocation_restore.journal_events": 1,
-    "cli.invocation_restore.answer_bytes": 3511,
+    "cli.invocation_restore.answer_bytes": 3586,
     "mcp.connect.tools": 47,
     "mcp.connect.tools_list_bytes": 97736,
     "mcp.connect.instructions_bytes": 881,
@@ -103,7 +103,7 @@
     "mcp.invocation_set.model_bytes": 4712,
     "mcp.invocation_restore.npx_calls": 0,
     "mcp.invocation_restore.journal_events": 1,
-    "mcp.invocation_restore.answer_bytes": 7566,
-    "mcp.invocation_restore.model_bytes": 3605
+    "mcp.invocation_restore.answer_bytes": 7718,
+    "mcp.invocation_restore.model_bytes": 3680
   }
 }
