@@ -3385,6 +3385,25 @@ fn a_dotagents_install_does_not_run_over_another_declared_skill_that_changed_aft
 
         let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
 
+        let envelope = skill_studio_core::ops::ResultEnvelope::from_result(
+            ops::Operation::UpdateAll,
+            &rt.scope,
+            &ctx(),
+            Ok(outcome.clone()),
+        );
+        assert_eq!(
+            envelope.exit_status(),
+            ErrorCode::StaleProposal.exit_status()
+        );
+        assert!(envelope
+            .errors
+            .iter()
+            .all(|entry| entry.code == ErrorCode::StaleProposal));
+        assert_eq!(envelope.errors.len(), requests.len());
+        for item in &outcome.items {
+            let target = rt.scope.display_path(&dir_of(&home, &item.skill.0));
+            assert_eq!(item.target_path.as_deref(), Some(target.as_str()));
+        }
         assert_eq!(
             outcome.errors.len(),
             requests.len(),

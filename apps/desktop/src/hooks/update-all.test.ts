@@ -12,7 +12,7 @@ import type {
   UpdateAllOutcome,
   UpdateOutcome,
 } from "@skill-studio/lib";
-import { updateAllFailureMessage, updateAllOutdatedSkills } from "./update-all";
+import { updateAllFailureMessage, updateAllOutdatedSkills, updateAllTitle } from "./update-all";
 
 const noDeployments: Deployment[] = [];
 
@@ -263,11 +263,29 @@ describe("updateAllOutdatedSkills", () => {
       async () => {
         throw new Error("no forks in this batch");
       },
-      // The real backend resolves each target's skill name server-side;
-      // both owners here are "alpha", so `failAll`'s `errors` (keyed by
-      // name) collapses to one key while `items` keeps both entries -
-      // same as production.
-      async (targets) => failAll(targets.map(() => "alpha")),
+      async () => ({
+        items: [
+          {
+            skill: "alpha",
+            outcome: null,
+            target_path: "/work/.agents/skills/alpha",
+            error: { code: "stale_proposal", message: "Copy changed", path: null },
+          },
+          {
+            skill: "alpha",
+            outcome: null,
+            target_path: "~/.agents/skills/alpha",
+            error: {
+              code: "execution_failed",
+              message: "Update failed",
+              detail: "Reference unavailable",
+              path: null,
+            },
+          },
+        ],
+        errors: { alpha: "Update failed: Reference unavailable" },
+        not_run: [],
+      }),
     );
 
     expect(tally).toEqual({
@@ -276,7 +294,10 @@ describe("updateAllOutdatedSkills", () => {
       failures: 2,
       skillsAttempted: 1,
       skillsSucceeded: 0,
-      errors: ["update failed"],
+      errors: [
+        "/work/.agents/skills/alpha: Copy changed",
+        "~/.agents/skills/alpha: Update failed: Reference unavailable",
+      ],
       updated: [],
     });
   });
@@ -373,7 +394,7 @@ describe("updateAllOutdatedSkills", () => {
 });
 
 describe("updateAllFailureMessage", () => {
-  it("update_all_toast_names_the_first_error_and_truncates_a_long_one_or_hides_why_it_failed", () => {
+  it("update_all_toast_reports_failed_skills_and_the_reason", () => {
     const tally = {
       attempted: 5,
       succeeded: 2,
@@ -385,9 +406,6 @@ describe("updateAllFailureMessage", () => {
     };
     expect(updateAllFailureMessage(tally)).toBe("3 failed: read-only");
     expect(updateAllFailureMessage({ ...tally, failures: 0, errors: [] })).toBeUndefined();
-    const long = updateAllFailureMessage({ ...tally, errors: ["x".repeat(500)] }) ?? "";
-    expect(long.length).toBeLessThan(170);
-    expect(long.endsWith("…")).toBe(true);
   });
 
   it("update_all_toast_counts_skills_not_copies_so_it_agrees_with_its_title", () => {
@@ -402,7 +420,7 @@ describe("updateAllFailureMessage", () => {
         skillsSucceeded: 0,
       }),
     ).toBe("1 failed: read-only");
-    // Three copies failed across two skills, one skill fully updated: one skill failed, not three.
+    // The title counts copies when some succeeded and others failed.
     expect(
       updateAllFailureMessage({
         ...base,
@@ -412,7 +430,7 @@ describe("updateAllFailureMessage", () => {
         skillsAttempted: 2,
         skillsSucceeded: 1,
       }),
-    ).toBe("1 failed: read-only");
+    ).toBe("3 failed: read-only");
   });
 });
 
@@ -748,6 +766,53 @@ describe("updateAllOutdatedSkills with plugin updates", () => {
       },
     ],
     deployments: noDeployments,
+  });
+
+  it("names the failed copy of a partly updated skill", async () => {
+    const target = `/work/${"long-folder/".repeat(18)}.agents/skills/alpha`;
+    const manifest = `~/${"project/".repeat(25)}.agents/agents.toml`;
+    const tally = await updateAllOutdatedSkills(
+      [
+        {
+          ...ownerSkill("alpha", "owner:global"),
+          update_owner_ids: ["owner:global", "owner:project"],
+          update_owners: ["owner:global", "owner:project"].map((owner_id) => ({
+            owner_id,
+            latest_commit: "next",
+            latest_commit_at: null,
+          })),
+        },
+        pluginOwner("beta"),
+        pluginOwner("gamma"),
+      ],
+      async () => {
+        throw new Error("no fork in this batch");
+      },
+      async () => ({
+        items: [
+          { skill: "alpha", outcome: outcomeFor("alpha") },
+          {
+            skill: "alpha",
+            outcome: null,
+            target_path: target,
+            error: {
+              code: "invalid_request",
+              message: "Invalid TOML: missing bracket",
+              path: manifest,
+            },
+          },
+        ],
+        errors: { alpha: "Invalid manifest" },
+        not_run: [],
+      }),
+      undefined,
+      undefined,
+      async () => ({ outcome: "updated", message: null }),
+    );
+    expect(updateAllTitle(tally)).toBe("Updated 2 of 3 copies");
+    expect(updateAllFailureMessage(tally)).toBe(
+      `1 failed: ${target}: ${manifest}: Invalid TOML: missing bracket`,
+    );
   });
 
   it("update_all_updates_a_plugin_shared_by_two_skills_once_and_counts_both_skills", async () => {

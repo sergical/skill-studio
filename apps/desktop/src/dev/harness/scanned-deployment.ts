@@ -9,7 +9,7 @@
 // ============================================================================
 
 import { HARNESS_CATALOG } from "@skill-studio/lib";
-import type { AgentMatrixLabel, Deployment } from "@skill-studio/lib";
+import type { AgentMatrixLabel, Deployment, UpdateAllItem } from "@skill-studio/lib";
 
 /** What core `ops.rs`'s `harness_slot` returns for each root label. */
 const SLOT_FOR_ROOT_LABEL = new Map<string, string>([
@@ -161,21 +161,39 @@ export function updateTargetRefusal(
   copy: Deployment,
   skillName: string,
   ownerId: string | null | undefined,
-): string | null {
-  if (!copy.id.startsWith("dep:v1/")) return `Not a copy id: ${copy.id}`;
+): NonNullable<UpdateAllItem["error"]> | null {
+  if (!copy.id.startsWith("dep:v1/"))
+    return { code: "stale_proposal", message: `Not a copy id: ${copy.id}`, path: null };
   // The scanner derives a copy's id from where it sits, so an id that names another project,
   // agent or folder can never reach the desktop.
   const scanned = candidateIdentity({ ...copy, name: entryName(copy.path) }).id;
-  if (copy.id !== scanned) return `Copy id drifted: expected ${scanned}, found ${copy.id}`;
+  if (copy.id !== scanned)
+    return {
+      code: "stale_proposal",
+      message: `Copy id drifted: expected ${scanned}, found ${copy.id}`,
+      path: null,
+    };
   const [idScope, , idDestination] = copy.id.slice("dep:v1/".length).split("/");
   if (idScope !== copy.scope) {
-    return `Copy scope drifted: id has ${idScope}, snapshot has ${copy.scope}`;
+    return {
+      code: "stale_proposal",
+      message: `Copy scope drifted: id has ${idScope}, snapshot has ${copy.scope}`,
+      path: null,
+    };
   }
   if (idDestination !== copy.destination) {
-    return `Copy destination drifted: id has ${idDestination}, snapshot has ${copy.destination}`;
+    return {
+      code: "stale_proposal",
+      message: `Copy destination drifted: id has ${idDestination}, snapshot has ${copy.destination}`,
+      path: null,
+    };
   }
   if (ownerId != null && ownerId !== scannerOwnerId(copy.scope, copy.project_path, skillName)) {
-    return `Update refused: ${ownerId} is not the owner of ${copy.path}`;
+    return {
+      code: "ownership_changed",
+      message: `Update refused: ${ownerId} is not the owner of ${copy.path}`,
+      path: null,
+    };
   }
   return null;
 }

@@ -127,6 +127,12 @@ fn display_under_home(path: &Path, homes: &[&Path]) -> String {
     path.display().to_string()
 }
 
+impl ScopePathDisplay for &Path {
+    fn display_path(&self, path: &Path) -> String {
+        display_under_home(path, &[*self])
+    }
+}
+
 impl ScopePathDisplay for RuntimeScope {
     fn display_path(&self, path: &Path) -> String {
         display_under_home(path, &[&self.home_root])

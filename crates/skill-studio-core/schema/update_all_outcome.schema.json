@@ -12,7 +12,7 @@
       }
     },
     "errors": {
-      "description": "`skill.0` -> error message, for every item whose `outcome` is `None`.",
+      "description": "One message per failed skill name. Use each item’s error for failures on distinct copies.",
       "type": "object",
       "additionalProperties": {
         "type": "string"
@@ -42,10 +42,29 @@
           "$ref": "#/$defs/SkillName"
         },
         "outcome": {
-          "description": "`Some` on success, `None` when this skill's update failed - the\nfailure's message is the matching entry in\n[`UpdateAllOutcome::errors`].",
+          "description": "The updated copy, when this request succeeded.",
           "anyOf": [
             {
               "$ref": "#/$defs/UpdateOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_path": {
+          "description": "Folder of the copy whose update failed, when the request identified one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "error": {
+          "description": "The specific refusal or failure for this request, including a child process's details.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorEntry"
             },
             {
               "type": "null"
@@ -99,6 +118,181 @@
     "EventId": {
       "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
       "type": "string"
+    },
+    "ErrorEntry": {
+      "description": "Wire form of a [`CoreError`], as carried by the result envelope.",
+      "type": "object",
+      "properties": {
+        "busy": {
+          "description": "Current lease holder, when known. Its age is a duration in seconds and nanoseconds.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeaseBusy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "description": "Stable code.",
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "description": "Human-readable message. It can quote names and paths from disk.",
+          "type": "string",
+          "x-untrusted": true
+        },
+        "path": {
+          "description": "Display path relative to the scope home, when there is one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "detail": {
+          "description": "Third-party text behind the error, such as child process stderr.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "LeaseBusy": {
+      "description": "Who holds a lease a [`ErrorCode::ScopeBusy`] error bounced off.\n\nA [`LeaseProvider`](crate::ports::LeaseProvider) fills this in when it\nfinds the lease already held; a caller decides whether to retry or\nsurface the holder to a person.",
+      "type": "object",
+      "properties": {
+        "pid": {
+          "description": "Process id of the current holder.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "age": {
+          "description": "How long the holder has held the lease so far.",
+          "$ref": "#/$defs/Duration"
+        }
+      },
+      "required": [
+        "pid",
+        "age"
+      ]
+    },
+    "Duration": {
+      "type": "object",
+      "properties": {
+        "secs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "nanos": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "secs",
+        "nanos"
+      ]
+    },
+    "ErrorCode": {
+      "description": "Stable error code.\n\nInvariant: the serialized name (`snake_case`) and the exit status of a\nvariant never change once released. New variants may be added.",
+      "oneOf": [
+        {
+          "description": "The request itself is malformed (missing field, bad id syntax).",
+          "type": "string",
+          "const": "invalid_request"
+        },
+        {
+          "description": "The requested skill, deployment, pack or event does not exist.",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "The operation encountered inconsistent internal state.",
+          "type": "string",
+          "const": "internal"
+        },
+        {
+          "description": "The scope cannot be used (missing home, override outside fixture mode).",
+          "type": "string",
+          "const": "invalid_scope"
+        },
+        {
+          "description": "A target id matched more than one deployment.",
+          "type": "string",
+          "const": "ambiguous_target"
+        },
+        {
+          "description": "The harness has no support for the requested mechanism.",
+          "type": "string",
+          "const": "unsupported"
+        },
+        {
+          "description": "Retention has expired the backup needed to undo an event.",
+          "type": "string",
+          "const": "backup_expired"
+        },
+        {
+          "description": "A child process or external tool failed.",
+          "type": "string",
+          "const": "execution_failed"
+        },
+        {
+          "description": "A filesystem or store read or write failed.",
+          "type": "string",
+          "const": "io"
+        },
+        {
+          "description": "Another process holds the lease and the wait budget ran out.",
+          "type": "string",
+          "const": "scope_busy"
+        },
+        {
+          "description": "The proposal fingerprint no longer matches the file on disk.",
+          "type": "string",
+          "const": "stale_proposal"
+        },
+        {
+          "description": "The live content drifted from the fingerprint recorded in history.",
+          "type": "string",
+          "const": "drift_conflict"
+        },
+        {
+          "description": "The owner of the deployment changed between preview and apply.",
+          "type": "string",
+          "const": "ownership_changed"
+        },
+        {
+          "description": "The event was already reverted by another restore.",
+          "type": "string",
+          "const": "already_reverted"
+        },
+        {
+          "description": "An interrupted write is not recovered yet, so no new write ran.",
+          "type": "string",
+          "const": "recovery_pending"
+        },
+        {
+          "description": "The operation finished but some roots could not be read in time.",
+          "type": "string",
+          "const": "incomplete"
+        },
+        {
+          "description": "The caller cancelled the operation.",
+          "type": "string",
+          "const": "cancelled"
+        }
+      ]
     }
   }
 }

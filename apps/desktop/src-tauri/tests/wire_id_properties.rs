@@ -71,7 +71,7 @@ fn ledger(scope: InstallScope, project_path: Option<&str>) -> OwnershipLedgers {
         },
         dotagents: Vec::new(),
         lock_failed: false,
-        ledger_failed: false,
+        ledger_error: None,
     }
 }
 
