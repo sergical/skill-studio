@@ -44,9 +44,6 @@ Other refusals, also before the cache and the rate limit:
 - `405` `{ "error": "Method not allowed" }` for any method other than `GET`
   under `/api/v1/`.
 
-The detail route itself answers `400` `{ "error": "Invalid skill detail path" }`
-when its parts are not safe once decoded.
-
 `contents=false` on the detail route answers with each file's `path` but no
 `contents`. Every other field is unchanged, and leaving the flag out keeps the
 full answer the desktop reads. Both share one cached copy.

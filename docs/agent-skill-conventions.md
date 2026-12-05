@@ -108,9 +108,10 @@ Global Universal deployments go in `~/.agents/skills`. Project Universal deploym
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
 directly. For each selected agent with its own folder (Claude Code and Grok Build,
 and pi for native Copy and dotagents installs), a Universal install also writes into
-that folder, as skills CLI 1.8.1 does (`install_targets.rs`): a per-skill link with
-Link, a real folder with Copy. Selecting an agent that reads `.agents/skills` only
-changes visibility.
+that folder, as skills CLI 1.8.1 does: a per-skill link to the shared copy with Link,
+a real folder with Copy. The shared copy in `.agents/skills` is written with Link, or
+with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
+the agents you pick decide which folders get a copy.
 
 Per harness never writes `.agents/skills` and never creates links back to Universal.
 Each selected harness gets its own directory copy. Each copy has an independent
@@ -355,13 +356,13 @@ every change that tool has a command for. Where the tool has no command for the
 job, Skill Studio edits that tool's file itself, while it holds its own write
 lock (`ExclusiveGuard`). These are the only such writes:
 
-| Write                                                            | Files                                                                                                                      | Code                                                                          |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Turn a parked dotagents skill back on (dotagents has no command) | `agents.toml`, `agents.lock`, `.gitignore`                                                                                 | `ops_park_dotagents.rs`                                                       |
-| Pin a dotagents skill to a commit before `dotagents install`     | `agents.toml` (`ref`)                                                                                                      | `ops_update.rs`, `plan_dotagents_update`                                      |
-| Set `skillFolderHash` after a skills.sh update                   | `.skill-lock.json`                                                                                                         | `lock_file.rs`, `set_skill_folder_hash_with_undo`                             |
-| Undo of a dotagents or skills.sh Remove                          | the saved `.skill-lock.json` entry, or the saved `agents.toml` and `agents.lock` sections; other edits to those files stay | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
-| Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml`                                                                           | `listing_setting_edit.rs`                                                     |
+| Write                                                            | Files                                                                                                                                                                                                                  | Code                                                                          |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Turn a parked dotagents skill back on (dotagents has no command) | `agents.toml`, `agents.lock`, `.gitignore`                                                                                                                                                                             | `ops_park_dotagents.rs`                                                       |
+| Pin a dotagents skill to a commit before `dotagents install`     | `agents.toml` (`ref`)                                                                                                                                                                                                  | `ops_update.rs`, `plan_dotagents_update`                                      |
+| Set `skillFolderHash` after a skills.sh update                   | `.skill-lock.json`                                                                                                                                                                                                     | `lock_file.rs`, `set_skill_folder_hash_with_undo`                             |
+| Undo of a dotagents or skills.sh Remove or Update                | Remove: the saved `.skill-lock.json` entry, or the saved `agents.toml` and `agents.lock` sections, keeping other edits. Update: the saved `.skill-lock.json` entry, or the whole saved `agents.toml` and `agents.lock` | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
+| Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml`                                                                                                                                                                       | `listing_setting_edit.rs`                                                     |
 
 Turning a parked dotagents skill back on records no undo; its backup is for
 recovery by hand. The listing budget settings are `skillListingBudgetFraction` and

@@ -160,11 +160,12 @@ Every mutating command wraps its work in these durable phases, in order:
   claimed it, and the new restore aborts before touching the filesystem.
   (The shared write lease serializes writers across the desktop, CLI and
   MCP; the claim guards against crashed half-restores.)
-- Now: below the event rows, install, update, invocation settings, listing
-  budget edits and Undo's folder swap run their file steps
-  inside a journal plan (`crates/skill-studio-core/src/journal.rs`). Other
-  steps, such as Undo removing a path or writing back one file, run under
-  the write lease without a plan. A plan is fsynced before its first step; after a crash, recovery reverses the steps that landed. While
+- Now: below the event rows, some file steps run inside a journal plan
+  (`crates/skill-studio-core/src/journal.rs`): the folder swap of a native
+  Copy install or update, invocation settings, listing budget edits, and
+  Undo's folder swap. Steps that `npx skills` or dotagents run, the links an
+  install creates, and Undo removing a path or writing back one file run
+  under the write lease without a plan. A plan is fsynced before its first step; after a crash, recovery reverses the steps that landed. While
   a plan cannot be recovered, writes refuse with `recovery_pending`;
   `recovery list` and `recovery drop` show and give up the plan, and the
   drop records a `recovery_plan_dropped` event.

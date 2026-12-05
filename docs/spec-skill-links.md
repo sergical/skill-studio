@@ -299,8 +299,9 @@ skill-studio links [<skill>] [--agent <id>] [--missing] [--unverified]
 ```
 
 Today it prints one line per link: `<from> <needs|runs|mentions|lists> <to>
-[<agent> <state>, ...]  <file>:<line>  <text>`, then any unmatched text and
-the skills whose folder could not be read
+[<agent> [in <project>] <state>, ...]  <file>:<line>  <text>`, then any
+unmatched text, the skills whose folder could not be read, and
+`<n> links, <n> broken for some agent`
 ([`print_links_table`](../apps/cli/src/output.rs)). The grouped view below is
 planned (slices 2 and 4):
 
