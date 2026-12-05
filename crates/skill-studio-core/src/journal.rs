@@ -1248,6 +1248,7 @@ fn recover_created_file(
 /// the backup, never no file at all. Leftover temps from a crashed earlier
 /// attempt are removed first, but only those holding exactly `backup`: a
 /// file with the same name pattern and other bytes is the user's own.
+#[allow(clippy::too_many_arguments)]
 fn restore_file_from_backup(
     fs: &dyn ScopeFs,
     path: &Path,
@@ -1304,7 +1305,19 @@ fn restore_file_from_backup(
         fs.fsops_exchange(&tmp_path, path)?;
         let displaced =
             crate::events::fingerprint_path(fs, &tmp_path).map_err(std::io::Error::other)?;
-        if displaced.as_ref() != Some(expected) {
+        if displaced.as_ref() == Some(expected) {
+            // Keep the displaced inode outside the folder: an editor that
+            // opened it can still save through its handle.
+            match fs.fsops_rename_new(&tmp_path, saved) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fs.fsops_remove_file(&tmp_path)?;
+                }
+                other => other?,
+            }
+            if let Some(dir) = saved.parent() {
+                fs.fsops_fsync_dir(dir)?;
+            }
+        } else {
             // Put the editor's save back. Another save during this second exchange
             // remains at the recorded temp path for the next recovery to report.
             fs.fsops_exchange(&tmp_path, path)?;
@@ -1317,18 +1330,6 @@ fn restore_file_from_backup(
                 )));
             }
             fs.fsops_remove_file(&tmp_path)?;
-        } else {
-            // Keep the displaced inode outside the folder: an editor that
-            // opened it can still save through its handle.
-            match fs.fsops_rename_new(&tmp_path, saved) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    fs.fsops_remove_file(&tmp_path)?;
-                }
-                other => other?,
-            }
-            if let Some(dir) = saved.parent() {
-                fs.fsops_fsync_dir(dir)?;
-            }
         }
     } else {
         fs.fsops_rename(&tmp_path, path)?;
