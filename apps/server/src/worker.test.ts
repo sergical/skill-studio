@@ -47,6 +47,25 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   });
 }
 
+/** The fields these tests read from a span item and an event item. */
+interface SentItem {
+  items?: { is_segment: boolean; attributes: { "sentry.release"?: { value: string } } }[];
+  release?: string;
+}
+
+/** The payloads of every envelope item of `type`. An envelope is a header line,
+ * then a header line and a payload line per item. */
+function envelopeItems(envelopes: string[], type: string): SentItem[] {
+  return envelopes.flatMap((envelope) => {
+    const lines = envelope.split("\n").filter(Boolean);
+    const items: SentItem[] = [];
+    for (let i = 1; i + 1 < lines.length; i += 2) {
+      if (JSON.parse(lines[i]).type === type) items.push(JSON.parse(lines[i + 1]));
+    }
+    return items;
+  });
+}
+
 interface CallOptions {
   method?: string;
   path?: string;
@@ -92,7 +111,7 @@ async function callWorker({
   for (let settled = 0; settled < pending.length; settled = pending.length) {
     await Promise.all(pending);
   }
-  return { response, payload: sentToSentry.join("\n") };
+  return { response, payload: sentToSentry.join("\n"), envelopes: [...sentToSentry] };
 }
 
 beforeAll(() => {
@@ -131,12 +150,14 @@ it("pauses catalog requests until the operator resumes the proxy", async () => {
 
 describe("Worker tracing", () => {
   it("sends the request trace using its route template", async () => {
-    const { payload } = await callWorker();
+    const { payload, envelopes } = await callWorker();
 
     expect(payload).toContain("skill_studio.proxy.request.duration");
     expect(payload).toContain('"type":"span"');
     expect(payload).toContain("GET /api/v1/skills/search");
-    expect(payload).toContain(`"sentry.release":{"value":"${WORKER_VERSION}"`);
+    const spans = envelopeItems(envelopes, "span").flatMap((item) => item.items ?? []);
+    const requestSpan = spans.find((span) => span.is_segment);
+    expect(requestSpan?.attributes["sentry.release"]).toMatchObject({ value: WORKER_VERSION });
     for (const detail of [...CALLER_DETAILS, API_KEY]) expect(payload).not.toContain(detail);
   });
 
@@ -161,12 +182,12 @@ describe("Worker tracing", () => {
 
   it("keeps the caller's details and the skills.sh key out of the error a 5xx upstream reports", async () => {
     upstreamStatus = 503;
-    const { payload, response } = await callWorker();
+    const { payload, response, envelopes } = await callWorker();
     expect(response.headers.get("Retry-After")).toBe("120");
 
     expect(payload).toContain("skills.sh answered 503");
     expect(payload).toContain('"environment":"staging"');
-    expect(payload).toContain(`"release":"${WORKER_VERSION}"`);
+    expect(envelopeItems(envelopes, "event")[0]?.release).toBe(WORKER_VERSION);
     expect(payload).toContain("Skills proxy request failed");
     expect(payload).toMatch(/"type":"log"/);
     for (const detail of [...CALLER_DETAILS, API_KEY]) {
