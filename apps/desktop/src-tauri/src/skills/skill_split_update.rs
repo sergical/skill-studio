@@ -14,11 +14,11 @@ use skill_studio_core::ops;
 use skill_studio_core::ports::{OpContext, Runtime};
 use skill_studio_core::{SplitCopiesOutcome, SplitCopiesUpdate};
 
+use super::github_lookup::{CommitLookup, TreeLookup};
 use super::skill_deployment::SkillDestination;
 use super::skill_dto::{ParsedSkillSource, ParsedSkillSourceKind};
 use super::skill_fork::UpstreamFetch;
 use super::skill_install::gather_copy_files;
-use super::skill_update_check::{CommitLookup, TreeLookup};
 
 /// The source of `name` as `npx skills` recorded it. A split leaves that
 /// lock row alone, so it still names where the copies came from.

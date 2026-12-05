@@ -4429,8 +4429,8 @@ mod tests {
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
-    /// and pi copies with the real core split, seeds an update-check store
-    /// that reports a newer commit, and builds the snapshot. `edit_registry`
+    /// and pi copies with the real core split, runs Home's update check
+    /// against a source with a newer tree, and builds the snapshot. `edit_registry`
     /// can change the registry rows the split wrote before the build.
     fn snapshot_of_split_foo(edit_registry: impl FnOnce(&mut serde_json::Value)) -> SkillSnapshot {
         let tmp = tempfile::tempdir().unwrap();
@@ -4494,18 +4494,31 @@ mod tests {
         edit_registry(&mut registry);
         fs::write(&registry_path, registry.to_string()).unwrap();
 
+        struct NewerTree;
+        impl skill_studio_core::skill_update_check::SourceTreeLookup for NewerTree {
+            fn tree_shas_at_head(
+                &self,
+                _: &str,
+            ) -> Result<std::collections::HashMap<String, String>, skill_studio_core::CoreError>
+            {
+                Ok([("skills/foo".to_string(), "newer".to_string())].into())
+            }
+        }
+        struct NoCommits;
+        impl skill_studio_core::skill_update_check::CommitLookup for NoCommits {
+            fn latest_commit(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<
+                Option<skill_studio_core::skill_update_check::CommitInfo>,
+                skill_studio_core::CoreError,
+            > {
+                panic!("a skills.sh copy needs no commit lookup")
+            }
+        }
+        skill_update_check::run_update_check(&home, &[], &app_data, &NewerTree, &NoCommits, None);
         let update_check_path = skill_update_check::update_check_path(&app_data);
-        fs::create_dir_all(update_check_path.parent().unwrap()).unwrap();
-        let now = Utc::now().to_rfc3339();
-        let store = serde_json::json!({
-            "version": 2, "checked_at": now, "gh_status": { "kind": "ok" },
-            "owners": { ("owner:v1/global/foo"): {
-                "repo": "someorg/foo", "path": "skills/foo",
-                "installed_commit": "a".repeat(40), "latest_commit": "b".repeat(40),
-                "latest_commit_at": now, "checked_at": now, "error": null,
-            }}
-        });
-        fs::write(&update_check_path, store.to_string()).unwrap();
 
         let mut invocation_index = SkillInvocationIndex::default();
         let cache_path = tmp.path().join("cache.json");
@@ -4988,7 +5001,8 @@ mod tests {
     }
 
     fn startup_project_cache_check(malformed_registry: bool) {
-        use super::super::skill_update_check::{CommitLookup, TreeLookup, UpstreamAhead};
+        use super::super::skill_update_check::UpstreamAhead;
+        use skill_studio_core::skill_update_check::{CommitInfo, CommitLookup, SourceTreeLookup};
 
         struct OfflineLookup;
         impl CommitLookup for OfflineLookup {
@@ -4996,16 +5010,19 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
-                _: Option<&str>,
-            ) -> Result<Option<(String, String)>, String> {
-                Err("offline".into())
+            ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
+                Err(skill_studio_core::CoreError::new(
+                    skill_studio_core::ErrorCode::Unsupported,
+                    "offline",
+                ))
             }
         }
-        impl TreeLookup for OfflineLookup {
-            fn tree_shas_at_head_uncached(
+        impl SourceTreeLookup for OfflineLookup {
+            fn tree_shas_at_head(
                 &self,
                 _: &str,
-            ) -> Result<std::collections::HashMap<String, String>, String> {
+            ) -> Result<std::collections::HashMap<String, String>, skill_studio_core::CoreError>
+            {
                 panic!("dotagents owners do not need tree lookups")
             }
         }
@@ -5027,7 +5044,14 @@ resolved_commit = "old"
 "#,
         )
         .unwrap();
-        let mut seeded = skill_update_check::run_update_check_with_projects(
+        let skill_dir = project.join(".agents/skills/project-skill");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: project-skill\ndescription: Fixture.\n---\nBody.\n",
+        )
+        .unwrap();
+        let mut seeded = skill_update_check::run_update_check(
             &home,
             std::slice::from_ref(&project),
             &app_data,
@@ -5078,7 +5102,7 @@ resolved_commit = "old"
             super::super::background_work::BackgroundWorker::UpdateCheck,
             || {
                 let projects = state.update_check_projects(&home)?;
-                skill_update_check::run_update_check_with_projects(
+                skill_update_check::run_update_check(
                     &home,
                     &projects,
                     &app_data,
