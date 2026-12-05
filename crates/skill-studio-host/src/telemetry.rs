@@ -35,6 +35,11 @@ pub use webview::{WebviewBundle, WebviewItem, WebviewTelemetry, WEBVIEW_ERROR_CA
 /// Run-time fallback for the compile-time DSN; see [`resolve_dsn`].
 const DSN_ENV_VAR: &str = "SKILL_STUDIO_SENTRY_DSN";
 
+/// Every crate of ours starts with this: `skill_studio` (the CLI),
+/// `skill_studio_core`, `skill_studio_host`, `skill_studio_mcp`, and the
+/// desktop's `skill_studio_lib` and `skill_studio_desktop`.
+const IN_APP_PREFIX: &str = "skill_studio";
+
 /// Flush budget for [`shutdown`] - also `ClientOptions::shutdown_timeout`,
 /// so a slow client-side flush attempt and the caller's own patience agree.
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
@@ -212,6 +217,10 @@ fn client_options(
     options.server_name = Some("skill-studio".into());
     options.send_default_pii = false;
     options.attach_stacktrace = true;
+    // Marks our crates' frames in-app. Sentry marks a native frame the SDK
+    // left unmarked as not in-app, and with no frame marked the SDK marks
+    // every unlisted crate in-app, ours and third-party alike.
+    options.in_app_include = vec![IN_APP_PREFIX];
     options.auto_session_tracking = surface == Surface::Desktop && consent.enabled();
     options.max_breadcrumbs = 0;
     options.shutdown_timeout = SHUTDOWN_FLUSH;
@@ -1839,6 +1848,9 @@ mod tests {
         opts.integrations.push(Arc::new(
             sentry::integrations::backtrace::AttachStacktraceIntegration,
         ));
+        opts.integrations.push(Arc::new(
+            sentry::integrations::backtrace::ProcessStacktraceIntegration,
+        ));
 
         let span = CommandSpan::start(Trigger::User, None);
         let events = sentry::test::with_captured_events_options(
@@ -1887,6 +1899,7 @@ mod tests {
 
         let mut saw_function = false;
         let mut saw_stacktrace = false;
+        let mut saw_panicking_frame = false;
         for thread in &event.threads.values {
             if let Some(stacktrace) = &thread.stacktrace {
                 saw_stacktrace = true;
@@ -1895,9 +1908,19 @@ mod tests {
                         frame.abs_path.is_none(),
                         "a frame kept its absolute path: {frame:?}"
                     );
-                    if frame.function.is_some() {
-                        saw_function = true;
-                    }
+                    let Some(function) = frame.function.as_deref() else {
+                        continue;
+                    };
+                    saw_function = true;
+                    // Ours in-app, everything else (std, sentry, libtest) not.
+                    let ours = function.starts_with(IN_APP_PREFIX);
+                    assert_eq!(
+                        frame.in_app == Some(true),
+                        ours,
+                        "wrong in_app on {function}: {:?}",
+                        frame.in_app
+                    );
+                    saw_panicking_frame |= function.ends_with("panic_with_a_sensitive_message");
                 }
             }
         }
@@ -1906,6 +1929,7 @@ mod tests {
             saw_function,
             "expected at least one frame with a function name"
         );
+        assert!(saw_panicking_frame, "expected the panicking frame");
 
         let serialized = serde_json::to_string(event).expect("serialize event");
         assert!(

@@ -358,6 +358,17 @@ injected JavaScript. Both workflows use the GitHub Actions secret
 secret emits a workflow warning and skips the upload. With the secret set,
 an upload failure stops the release or Worker deployment.
 
+Before the desktop release goes public, `scripts/release/sentry-release.sh`
+sets the release's commits and declares code mappings for both desktop
+projects, then reads them back: the release must list commits, and
+Sentry's stack-trace link for a known Rust path and a known WebView path
+must point to `sergical/skill-studio`. A missing secret or a failed check
+stops the release. Source maps name files by repo path (`apps/desktop/…`).
+Rust frames keep the CI runner's absolute path, because remapping it drops
+our own crates from the packed dSYM, so the Rust mapping starts at the
+runner's checkout. After publication the release is finalized and gets a
+`production` deploy.
+
 Debug files provide names and source lines for native addresses. CPU
 sampling on macOS uses the [local performance tools](perf/README.md).
 Sentry's JavaScript browser profiler depends on Chromium's self-profiling

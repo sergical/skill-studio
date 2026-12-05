@@ -8,6 +8,14 @@ import { webviewBundle } from "./webview-bundle";
 const host = process.env.TAURI_DEV_HOST;
 // @ts-expect-error process is a nodejs global
 const uploadSourceMaps = process.env.SKILL_STUDIO_WEBVIEW_SOURCE_MAPS === "1";
+const REPO_ROOT = new URL("../../", import.meta.url).href;
+
+/** Source map entries become repo paths (`apps/desktop/src/main.tsx`), which
+ * the release's declared Sentry code mapping links to GitHub. */
+function repoPath(source: string, sourcemapPath: string): string {
+  const file = new URL(source, `file://${sourcemapPath}`).href;
+  return file.startsWith(REPO_ROOT) ? decodeURIComponent(file.slice(REPO_ROOT.length)) : source;
+}
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
@@ -28,6 +36,7 @@ export default defineConfig(async () => ({
     sourcemap: uploadSourceMaps ? "hidden" : false,
     rolldownOptions: {
       output: {
+        sourcemapPathTransform: repoPath,
         minify: {
           compress: { keepNames: { function: true, class: true } },
           mangle: { keepNames: { function: true, class: true } },
