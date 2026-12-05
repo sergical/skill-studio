@@ -2228,6 +2228,11 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         assert_eq!(answer["counts"]["skills"], 2, "{answer}");
         // A park call needs complete evidence.
         assert!(answer["unused"].get("call").is_none(), "{answer}");
+        for tool in ["history", "extras"] {
+            let during =
+                schema_2_answer(&call_tool_result(&client, tool, serde_json::json!({})).await);
+            assert_eq!(during["partial"], true, "{tool}: {during}");
+        }
     }
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);

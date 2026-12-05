@@ -97,7 +97,9 @@ change more than the person asked for.
    a map.
 9. **Reads change nothing.** A tool with `readOnlyHint: true` leaves every
    file in the home as it was, history included; a test calls each one and
-   compares the home byte for byte. On a home Skill Studio never wrote to,
+   compares the home byte for byte. Two exceptions: a history read records
+   its read position in SQLite's shared-memory file (`-shm`, which holds no
+   data) when a `-wal` is there; and on a home Skill Studio never wrote to,
    the schema 1 reads still create Skill Studio's own lease lock file once,
    so a scan cannot race the first write; they are hidden in slice 5.
 10. **The product's words.** agent (never harness or client), use and used,

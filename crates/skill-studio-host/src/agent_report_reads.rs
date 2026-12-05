@@ -70,6 +70,7 @@ pub fn extras_answer(
     ctx: &OpContext,
     request: &ExtrasListRequest,
 ) -> Result<ExtrasAnswer, CoreError> {
+    let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
     let report = skill_studio_core::ops::extras(
         rt,
         ctx,
@@ -171,9 +172,9 @@ pub fn usage_answer(
             },
         ) {
             Ok(report) => {
-                if read_sessions_cut(&report.sessions, window_since) {
+                if read_sessions_cut(&report.sessions) {
                     notes.push(format!(
-                        "Only the newest {} sessions per agent were read, so older sessions in the window are not listed.",
+                        "Only the newest {} sessions per agent were read, so older sessions in the window may be missing.",
                         skill_studio_core::skill_sessions::DEFAULT_SESSIONS
                     ));
                 }
@@ -221,31 +222,16 @@ pub fn usage_answer(
     ))
 }
 
-/// True when an agent's session list stopped at the read limit before
-/// reaching `since`, so sessions in the window may be missing.
-fn read_sessions_cut(
-    sessions: &[skill_studio_core::skill_sessions::SessionSummary],
-    since: DateTime<Utc>,
-) -> bool {
-    let mut per_agent: std::collections::BTreeMap<_, (usize, Option<DateTime<Utc>>)> =
-        std::collections::BTreeMap::new();
+/// True when an agent's session list reached the read limit, so older
+/// sessions in the window may be missing.
+fn read_sessions_cut(sessions: &[skill_studio_core::skill_sessions::SessionSummary]) -> bool {
+    let mut per_agent = std::collections::BTreeMap::new();
     for session in sessions {
-        let at = session
-            .at
-            .as_deref()
-            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.with_timezone(&Utc));
-        let (count, oldest) = per_agent.entry(&session.harness).or_default();
-        *count += 1;
-        *oldest = match (*oldest, at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        *per_agent.entry(&session.harness).or_insert(0_usize) += 1;
     }
-    per_agent.values().any(|(count, oldest)| {
-        *count >= skill_studio_core::skill_sessions::DEFAULT_SESSIONS
-            && oldest.is_some_and(|oldest| oldest > since)
-    })
+    per_agent
+        .values()
+        .any(|count| *count >= skill_studio_core::skill_sessions::DEFAULT_SESSIONS)
 }
 
 /// The `history` answer: changes in the window older than `cursor`,
@@ -269,6 +255,7 @@ pub fn history_answer(
             "Invalid cursor {cursor}. Pass the page's next, or call again without a cursor."
         )));
     }
+    let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
     let mut after = cursor.map(|c| EventId(c.to_owned()));
     let mut events = Vec::new();
     let mut more = false;
