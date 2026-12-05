@@ -5248,9 +5248,8 @@ fn write_frontmatter_repair(
     };
     match result {
         Ok(()) => {
-            exchange.settle_exchange(fs, &rt.scope, &id.0, true, None, || {
-                store.patch_payload(guard, &id, serde_json::json!({"repair_published": true}))
-            })?;
+            // The writer recorded publication when the file landed.
+            exchange.settle_exchange(fs, &rt.scope, &id.0, true, None, || Ok(()))?;
             store.finish(guard, &id, crate::events::EventStatus::Done, None)?;
         }
         Err(fsops::FsOpsError::StaleRead { .. }) => {
@@ -6523,13 +6522,8 @@ fn restore_event_body(
     })();
     let mutation_result = content_result.and_then(|()| {
         if let Some(exchange) = &repair_exchange {
-            exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, None, || {
-                session.store.patch_payload(
-                    &session.guard,
-                    &restore_id,
-                    serde_json::json!({"repair_published": true}),
-                )
-            })?;
+            // The writer recorded publication when the file landed.
+            exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, None, || Ok(()))?;
         }
         if let Some(owner) = &fork_owner {
             owner.restore_links(rt, &session.guard)?;
