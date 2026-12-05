@@ -38,6 +38,13 @@
                 "targetIdentifier": "4505994951065600"
               },
               "data": {}
+            },
+            {
+              "type": "webhook",
+              "config": {
+                "targetIdentifier": "nominal"
+              },
+              "data": {}
             }
           ]
         }
@@ -50,17 +57,7 @@
       "config": {
         "frequency": 30
       },
-      "detectorIds": [
-        "11130865",
-        "11130866",
-        "11130867",
-        "11130868",
-        "11130869",
-        "11167437",
-        "11167438",
-        "11167439",
-        "11167440"
-      ],
+      "detectorIds": ["11130865", "11130866", "11130867", "11130868", "11130869"],
       "triggers": {
         "logicType": "any",
         "conditions": [],
@@ -76,6 +73,50 @@
               "config": {
                 "targetType": "team",
                 "targetIdentifier": "4505994951065600"
+              },
+              "data": {}
+            },
+            {
+              "type": "webhook",
+              "config": {
+                "targetIdentifier": "nominal"
+              },
+              "data": {}
+            }
+          ]
+        }
+      ]
+    },
+    "6459210": {
+      "name": "Skill Studio – data without a release or environment",
+      "enabled": true,
+      "environment": null,
+      "config": {
+        "frequency": 30
+      },
+      "detectorIds": ["11167437", "11167438", "11167439", "11167440"],
+      "triggers": {
+        "logicType": "any",
+        "conditions": [],
+        "actions": []
+      },
+      "actionFilters": [
+        {
+          "logicType": "all",
+          "conditions": [],
+          "actions": [
+            {
+              "type": "email",
+              "config": {
+                "targetType": "team",
+                "targetIdentifier": "4505994951065600"
+              },
+              "data": {}
+            },
+            {
+              "type": "webhook",
+              "config": {
+                "targetIdentifier": "nominal"
               },
               "data": {}
             }
@@ -309,7 +350,7 @@
           "queryObj": {
             "snubaQuery": {
               "dataset": "events_analytics_platform",
-              "query": "!has:release OR !has:environment",
+              "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
               "timeWindow": 3600,
               "environment": null,
@@ -348,7 +389,7 @@
           "queryObj": {
             "snubaQuery": {
               "dataset": "events_analytics_platform",
-              "query": "!has:release OR !has:environment",
+              "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
               "timeWindow": 3600,
               "environment": null,
@@ -387,7 +428,7 @@
           "queryObj": {
             "snubaQuery": {
               "dataset": "events_analytics_platform",
-              "query": "!has:release OR !has:environment",
+              "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
               "timeWindow": 3600,
               "environment": null,
@@ -426,7 +467,7 @@
           "queryObj": {
             "snubaQuery": {
               "dataset": "events_analytics_platform",
-              "query": "!has:release OR !has:environment",
+              "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
               "timeWindow": 3600,
               "environment": null,
