@@ -95,28 +95,28 @@ fn invocation_manual_preserves_other_keys_and_undo_restores_instead_of_losing_by
     let sidecar = home.path().join(".codex/skills/gamma/agents/openai.yaml");
     std::fs::write(&sidecar, "# later edit").unwrap();
     let drift = headless::cli(home.path(), &["events", "--check-drift"]);
-    assert_eq!(
-        drift["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["drift"] == "drifted")
-            .count(),
-        1,
-        "{drift}"
-    );
-    std::fs::remove_dir_all(sidecar.parent().unwrap()).unwrap();
+    let mut changed = drift["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["drift"] == "drifted");
+    let codex_event = changed.next().expect("Codex policy was edited");
+    assert!(changed.next().is_none(), "{drift}");
+    let md = home.path().join(".codex/skills/gamma/SKILL.md");
+    let before_undo = std::fs::read(&md).unwrap();
+    let policy_dir = sidecar.parent().unwrap();
+    std::fs::remove_dir_all(policy_dir).unwrap();
+    let codex_id = codex_event["id"].as_str().unwrap();
+    let refused = headless::cli(home.path(), &["restore", "--event-id", codex_id]);
+    assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+    assert_eq!(std::fs::read(&md).unwrap(), before_undo);
+    assert!(!policy_dir.exists());
     for id in result["event_ids"].as_array().unwrap() {
-        let mut undo = headless::cli(
-            home.path(),
-            &["restore", "--event-id", id.as_str().unwrap()],
-        );
-        if undo["errors"][0]["code"] == "drift_conflict" {
-            undo = headless::cli(
-                home.path(),
-                &["restore", "--event-id", id.as_str().unwrap(), "--force"],
-            );
+        let mut args = vec!["restore", "--event-id", id.as_str().unwrap()];
+        if id.as_str() == Some(codex_id) {
+            args.push("--force");
         }
+        let undo = headless::cli(home.path(), &args);
         assert_eq!(undo["status"], "ok", "{undo}");
         let paths = undo["data"]["restored_paths"].as_array().unwrap();
         assert_eq!(paths.len(), 2, "{undo}");
