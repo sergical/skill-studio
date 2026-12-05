@@ -1,5 +1,7 @@
 //! Invocation checks and journaled edits for all installed copies.
+use crate::dto::DriftState;
 use crate::frontmatter::InvocationPolicy;
+use crate::identity::Fingerprint;
 use crate::identity::{AgentId, DeploymentId, DeploymentMutability, EventId, PlanId, SkillName};
 use crate::ops::{Operation, Outcome};
 use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
@@ -7,7 +9,7 @@ use crate::view::ViewList;
 use crate::{CoreError, ErrorCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 /// Check a scope or set invocation for one skill.
@@ -139,6 +141,17 @@ pub fn invocation(
                 if edits.iter().any(|(path, _, _)| path == &dir) {
                     continue;
                 }
+                let agents = dir.join("agents");
+                if fs
+                    .symlink_metadata(&agents)
+                    .is_ok_and(|facts| facts.kind == crate::ports::FileKind::Symlink)
+                {
+                    return Err(CoreError::new(
+                        ErrorCode::Unsupported,
+                        "Agent settings are linked; edit their owner.",
+                    )
+                    .at(&agents));
+                }
                 let md = dir.join("SKILL.md");
                 let yaml = dir.join("agents/openai.yaml");
                 let root = crate::fsops::Root::open(fs, dir.clone())
@@ -180,20 +193,44 @@ pub fn invocation(
                         )
                     }
                     .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&path))?;
-                    writes.push((path, stamp, updated));
+                    if updated != text {
+                        writes.push((path, stamp, updated));
+                    }
                 }
                 edits.push((dir, owner.clone(), writes));
             }
             for (dir, d, writes) in edits {
+                let Some(((primary, _, primary_text), secondary)) = writes.split_first() else {
+                    continue;
+                };
+                let paths: Vec<_> = writes.iter().map(|(path, _, _)| path.clone()).collect();
                 let id = rt.ports.ids.next_event_id();
-                let manifest =
-                    session
-                        .store
-                        .backup_paths(&session.guard, &id, std::slice::from_ref(&dir))?;
+                let manifest = session.store.backup_paths(&session.guard, &id, &paths)?;
                 let fingerprint = manifest
                     .entries
-                    .first()
-                    .and_then(|e| e.fingerprint.as_ref());
+                    .iter()
+                    .find(|entry| entry.original == *primary)
+                    .and_then(|entry| entry.fingerprint.as_ref());
+                // The inverse guards the bytes we intend to publish. A concurrent edit
+                // after the write must never become part of the expected Undo state.
+                let post: Vec<_> = secondary
+                    .iter()
+                    .map(|(path, _, text)| {
+                        (
+                            path.clone(),
+                            Ok(Some(crate::events::file_fingerprint(text.as_bytes()))),
+                        )
+                    })
+                    .collect();
+                let mut inverse = crate::events::with_secondary_post(
+                    crate::events::restore_backup_inverse(
+                        primary,
+                        fingerprint,
+                        Some(&crate::events::file_fingerprint(primary_text.as_bytes())),
+                    ),
+                    &post,
+                );
+                inverse["invocation_files"] = true.into();
                 session.store.record(
                     &session.guard,
                     &id,
@@ -204,11 +241,7 @@ pub fn invocation(
                         scope: None,
                         project_path: None,
                         payload: serde_json::json!({"deployment_id":d.id, "policy":policy}),
-                        inverse: Some(crate::events::restore_backup_inverse(
-                            &dir,
-                            fingerprint,
-                            None,
-                        )),
+                        inverse: Some(inverse),
                         backup_dir: Some(manifest.backup_dir),
                     },
                 )?;
@@ -228,9 +261,15 @@ pub fn invocation(
                     dir.clone(),
                     Vec::new(),
                 )?;
-                let agents = crate::ports::confine(&rt.scope, fs, &dir.join("agents"))?;
-                fs.create_dir_all(&session.guard, &agents)
-                    .map_err(|e| CoreError::io(dir.join("agents"), e))?;
+                let agents_dir = dir.join("agents");
+                if writes
+                    .iter()
+                    .any(|(path, _, _)| path.parent() == Some(&agents_dir))
+                {
+                    let agents = crate::ports::confine(&rt.scope, fs, &agents_dir)?;
+                    fs.create_dir_all(&session.guard, &agents)
+                        .map_err(|e| CoreError::io(&agents_dir, e))?;
+                }
                 for (path, stamp, text) in writes {
                     crate::fsops::write_file(
                         &root,
@@ -244,12 +283,11 @@ pub fn invocation(
                     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
                 }
                 plan.finish(PlanStatus::Done)?;
-                let post = crate::events::fingerprint_path(fs, &dir)?;
                 session.store.finish(
                     &session.guard,
                     &id,
                     crate::events::EventStatus::Done,
-                    post,
+                    None,
                 )?;
                 event_ids.push(id);
             }
@@ -393,4 +431,33 @@ fn codex_manual_only(rt: &Runtime, d: &crate::dto::DeploymentDto) -> Result<bool
 
 fn is_link(d: &crate::dto::DeploymentDto) -> bool {
     d.is_symlink || d.backing == crate::identity::BackingRelationship::LinkedTo
+}
+
+/// Checks the exact files a recorded invocation policy change will restore.
+pub fn invocation_file_drift(
+    rt: &Runtime,
+    inverse: &serde_json::Value,
+) -> Result<DriftState, CoreError> {
+    let (Some(path), Some(post)) = (
+        inverse["path"].as_str(),
+        inverse["post_fingerprint"].as_str(),
+    ) else {
+        return Ok(DriftState::Unchecked);
+    };
+    let matches = |path: &Path, expected: &str| -> Result<bool, CoreError> {
+        if crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path).is_err() {
+            return Ok(false);
+        }
+        let fingerprint = crate::events::fingerprint_path(rt.ports.fs.as_ref(), path)?;
+        Ok(fingerprint.as_ref().map_or("absent", Fingerprint::bare_hex) == expected)
+    };
+    if !matches(Path::new(path), post)? {
+        return Ok(DriftState::Drifted);
+    }
+    for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
+        if !matches(&other, &expected)? {
+            return Ok(DriftState::Drifted);
+        }
+    }
+    Ok(DriftState::Clean)
 }
