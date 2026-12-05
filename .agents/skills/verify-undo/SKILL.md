@@ -234,7 +234,8 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 - A file read that fails for a reason other than "not found". One place
   matters. When an undo has to remove the change's path, `restore_event_body`
   treats any error from `symlink_metadata` as "already gone"
-  (`Err(_) => Ok(())` under `RestorePlan::RemoveIfPresent`). A passing I/O
+  (`Err(_) => Ok(())` in the `(None, None)` arm, the change's own path with
+  no saved content). A passing I/O
   error there would let the core record the undo as finished with the path
   still present. The model's no-write step runs only when the files are
   back, so it cannot show this.

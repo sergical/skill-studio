@@ -1,6 +1,10 @@
 # Shared core primitives
 
-Status: draft for review. Crate: `crates/skill-studio-core`.
+Status: phases 1 to 3 shipped; checked against the code on 2026-12-04.
+Sections 1 to 8 describe the core as it is. Sections 6.3, 9 to 13 and the
+coverage review are the original plan and keep their old names; the
+[flow map](flows.md) names the current operation for each workflow.
+Crate: `crates/skill-studio-core`.
 Inputs: `docs/research/harness-primitives.md`,
 `docs/spec-headless-performance-observability.md`,
 `docs/flows.md`, `docs/spec-event-store.md`.
@@ -24,9 +28,11 @@ In scope for this document:
 - The error model, the result envelope, and the transport contracts.
 - The migration order and the verification loop.
 
-Out of scope: install through external CLIs, forks, trials, update
-checks, and the frontend. Section 6.3 sketches where
-they go later.
+When this was written, installs through external CLIs, forks, update
+checks and the frontend were out of scope, and section 6.3 sketched where
+they would go. All but the frontend now live in the core (`ops_install*`,
+`ops_fork`, `ops_update`, `ops_remove`, `skill_update_check`). Trials were
+removed (#285).
 
 Content facts are in scope but were not in phase 1. `ops::scan` classifies
 a deployment: where it is, which harness reads it, who owns it. It does not
@@ -61,7 +67,7 @@ Each decision names its reason and the alternative that was rejected.
 | D11 | History rows keep `kind` as a string column. `EventKind` is a typed view; unknown literals load and render as not restorable.                                                             | Rows written by older versions must load without a migration.                                                                        | Migrate the column to an enum. Old rows would fail to load.                                                  |
 | D12 | `Partial` is a status, not an error. A partial `scan` returns data and exit status 4.                                                                                                     | The user sees what was read and what was skipped.                                                                                    | Fail the whole scan when one root times out.                                                                 |
 | D13 | Each MCP call builds its own runtime and resolves its scope. The server keeps a shared usage index in memory.                                                                             | Calls have no conversation state and need no prior request.                                                                          | A server with a `subscribe_snapshot` tool.                                                                   |
-| D14 | The core owns SHA-256 (in-crate).                                                                                                                                                         | The dependency list for the core is fixed; `sha2` is not on it. The routine is 80 lines and has a known-vector test.                 | Add `sha2`. Rejected only because the list was fixed; revisit in PR 4 if the list opens.                     |
+| D14 | The core owns SHA-256 (in-crate). Superseded: the list opened in PR 8 (13.3), and the core now depends on `sha2`.                                                                         | The dependency list for the core was fixed; `sha2` was not on it. The routine was 80 lines and had a known-vector test.              | Add `sha2`. Rejected only because the list was fixed; the list later opened.                                 |
 | D15 | The `testing` module ships in the core under a feature flag.                                                                                                                              | Adapters and the parity harness share one fixture builder and one normalizer.                                                        | A separate `skill-studio-testkit` crate. One more crate to version for no gain yet.                          |
 
 Overrides of the winning design ("verification-first"):
@@ -93,6 +99,10 @@ RuntimeScope {
   history_binding: Default | Override,       // Override only in Fixture
   cache_root: Option<PathBuf>,
   data_root: Option<PathBuf>,                // forks/, runs/, update-check.json, invocation cache
+  opencode_config_root: Option<PathBuf>,     // OPENCODE_CONFIG_DIR or XDG config, resolved by the host
+  opencode_databases: Option<Vec<PathBuf>>,  // OpenCode history databases, resolved by the host
+  codex_home: Option<PathBuf>,               // CODEX_HOME, resolved by the host
+  agent_home_roots: BTreeMap<String, PathBuf>, // CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, GROK_HOME
   read_timeout_ms: 2000, write_timeout_ms: 10000,  // lease waits
   scan_budget_ms: None,                      // scan walk budget; None reads every root
 }
@@ -203,16 +213,16 @@ Facts per harness:
 | `usage_source`                              | Session record shape support and relative path.                                                                                                                                                                                                                           |
 | `runner`                                    | Binary name and support.                                                                                                                                                                                                                                                  |
 
-Built-in rows (sources in `harness.rs`):
+Built-in rows (sources in `harness.rs`, which wins where they differ):
 
 | Harness       | Discovery                                                                                                                       | Universal | Native disable                                                                                                       | Notes                                                                                                                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `claude-code` | `.claude/skills` global and project; plugin cache                                                                               | No        | `skillOverrides` in `settings.json`; writable Yes (the switch writes it)                                             | Per-skill link support Unknown. `usage_source.shape` is `Yes` with `Inferred` evidence (`skill_invocations.rs` reads `.claude/projects` transcripts today), so `observe_usage` is allowed. |
+| `claude-code` | `.claude/skills` global and project; plugin cache                                                                               | No        | `skillOverrides` in `settings.json`; writable Yes (Skill Studio only reads it)                                       | Per-skill link support Unknown. `usage_source.shape` is `Yes` with `Inferred` evidence (`skill_invocations.rs` reads `.claude/projects` transcripts today), so `observe_usage` is allowed. |
 | `codex`       | `.agents/skills`; `.codex/skills` (inferred, contradiction in issue 22590); plugin cache                                        | Yes       | `[[skills.config]]`, global only, writable Yes                                                                       | Follows per-skill links Yes                                                                                                                                                                |
-| `open-code`   | `.claude/skills`, `.agents/skills`, `.config/opencode/skills`, `.opencode/skills` (v2, all recursive); legacy singular `skill/` | Yes       | v2 permission rule `{action:"skill",resource,effect}` (v1 `permission.skill`); writable Partial (`.jsonc` read-only) | Beta v2 baseline; separate `opencode2` binary during migration                                                                                                                             |
+| `opencode`    | `.claude/skills`, `.agents/skills`, `.config/opencode/skills`, `.opencode/skills` (v2, all recursive); legacy singular `skill/` | Yes       | v2 permission rule `{action:"skill",resource,effect}` (v1 `permission.skill`); writable Partial (`.jsonc` read-only) | Beta v2 baseline; separate `opencode2` binary during migration                                                                                                                             |
 | `pi`          | `.pi/agent/skills`, `.pi/skills`, `.agents/skills`; recursive                                                                   | Yes       | `pi config` toggle; writable Unknown                                                                                 |                                                                                                                                                                                            |
-| `cursor`      | `.cursor/skills` (inferred)                                                                                                     | Unknown   | none                                                                                                                 | Runner No                                                                                                                                                                                  |
-| `grok-build`  | `.grok/skills` (inferred)                                                                                                       | Unknown   | none                                                                                                                 | Runner No                                                                                                                                                                                  |
+| `cursor`      | `.cursor/skills` (verified from docs)                                                                                           | Yes       | none                                                                                                                 | Runner No                                                                                                                                                                                  |
+| `grok-build`  | `.grok/skills` (verified from docs)                                                                                             | Yes       | none                                                                                                                 | Runner No                                                                                                                                                                                  |
 
 `CapabilityReport::from_facts(facts, observed)` derives per-operation
 support (`set_harness_enabled`, `set_claude_link`, `materialize_root`,
@@ -245,7 +255,9 @@ not decide policy.
 | `ProcessSpawner`                         | `run(&ProcessSpec, &dyn CancelToken) -> ProcessOutput`                                                                                                   | Optional in `Ports`. Blocks until exit; one output. Phase 1 and 2 do not use it. A streaming variant is a later-phase port (6.3).                                                                           |
 | `CancelToken`                            | `is_cancelled`                                                                                                                                           | `OpContext::checkpoint()` returns `cancelled`.                                                                                                                                                              |
 
-`Ports { fs, clock, ids, leases, history, sink, spawner, discovery, tools, catalog }` and
+`Ports { fs, clock, ids, leases, history, sink, spawner, discovery, tools, catalog, telemetry, scan_memo }`
+(`crates/skill-studio-core/src/ports.rs`; `telemetry` records operation
+timings, `scan_memo` keeps each folder's facts between desktop scans) and
 `Runtime { scope: NormalizedScope, ports }` are what an operation
 receives. `MutationSession::begin(rt, ctx)` acquires the exclusive
 guard, opens the store `ReadWrite`, runs recovery, and rescans; it exposes
@@ -279,31 +291,32 @@ Every operation has the shape
 Rows are from `docs/flows.md`. Each row names the core
 operation it becomes, the lease it needs, and the primitive that must
 exist first when the crate does not have it yet ("Needs first"; empty
-when phase 1 and 2 primitives are enough).
+when phase 1 and 2 primitives are enough). This table is the original
+plan; the shipped names differ where noted.
 
-| Workflow row                                        | Core operation                                                         | Lease               | Phase   | Needs first                                                                                                                                                                   |
-| --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Manual rescan                                       | `scan`                                                                 | shared              | 1       |                                                                                                                                                                               |
-| Home dashboard, skills list, coverage matrix        | `diagnose` + adapter projection                                        | shared              | 1       |                                                                                                                                                                               |
-| Skill details, compare deployments                  | `read_skill`, `compare_deployments`                                    | shared              | 3       | `SkillContentDto { body, provenance, update_status }`; `DeploymentComparison` DTO                                                                                             |
-| Edit installed SKILL.md                             | `write_skill_content` (guarded by fingerprint)                         | exclusive           | 3       | `WriteSkillContentRequest { deployment_id, expected_fingerprint, content }` and its outcome DTO                                                                               |
-| Native harness visibility                           | `set_harness_enabled`                                                  | exclusive           | 3       | `NativeConfigStore` port for Codex `config.toml` and OpenCode `opencode.json(c)`; TOML and JSONC crates added to the 11.4 list                                                |
-| Disable/restore an eligible independent deployment  | `move_aside`, `move_aside_restore`                                     | exclusive           | 3       |                                                                                                                                                                               |
-| Change invocation policy                            | `set_invocation_policy`                                                | exclusive           | 3       | `InvocationPolicy` DTO; YAML write for Codex `agents/openai.yaml` through `NativeConfigStore`                                                                                 |
-| Park / Unpark                                       | `park`, `unpark`                                                       | exclusive           | 3       |                                                                                                                                                                               |
-| Materialize a linked root                           | `materialize_root`                                                     | exclusive           | 4       |                                                                                                                                                                               |
-| Make independent copy                               | `make_independent_copy`                                                | exclusive           | 4       | `copy_tree` helper over `ScopeFs` (composable today; the helper removes repetition)                                                                                           |
-| Relink / remove a broken link                       | `repair_link`                                                          | exclusive           | 4       |                                                                                                                                                                               |
-| Remove a deployment, delete scratch folder          | `remove_deployment`                                                    | exclusive + spawner | 5       | `ScopeFs::remove_dir_all(guard, ScopedPath)` for `Copy`, `Fork`, and `Manual` deployments                                                                                     |
-| Update managed skill, check for updates             | `update_skill`, `check_updates`                                        | exclusive + spawner | 5       | `data_root/update-check.json`; `UpdateCheckSummary` DTO; a `GithubFetch` port over the spawner                                                                                |
-| Fork, pull upstream, un-fork                        | `fork`, `pull_fork`, `unfork`                                          | exclusive + spawner | 5       | `data_root/forks` base snapshots; `GithubFetch` port; `ForkMergeReport` conflict DTO; `remove_dir_all`                                                                        |
-| Plugin skills view                                  | `diagnose` + adapter projection                                        | shared              | 1       | (`DeploymentDto.plugin` carries marketplace, plugin, version)                                                                                                                 |
-| Add skill from a pasted or untrusted source         | `add_skill`                                                            | exclusive + spawner | 5       | `Confirm` port for the trust prompt; per-item `CoreNotice::ItemOutcome`; `CoreNotice::NeedsConfirmation`                                                                      |
-| Invocation activity, heatmap, dashboard usage tiles | `observe_usage`                                                        | shared              | later   | `SkillInvocation`, `InvocationHeatmap`, `SkillInvocationStats` DTOs; invocation cache under `data_root` (Claude Code evidence is now `Inferred`, so the operation is allowed) |
-| Trial expiry (`skills://trial-expired`)             | adapter only                                                           |                     | adapter | Trials stay outside the core; the desktop keeps emitting the event.                                                                                                           |
-| Add a tracked project, stop tracking                | adapter preference; changes `RuntimeScope.projects`                    | none                | adapter | A `PreferenceStore` port when the CLI needs shared, versioned project preferences                                                                                             |
-| Browse, search, install through skills.sh           | out of scope for the core until the spawner port is used in production |                     | later   |                                                                                                                                                                               |
-| Reveal folder, open editor                          | adapter only                                                           |                     | adapter |                                                                                                                                                                               |
+| Workflow row                                        | Core operation                                                                  | Lease               | Phase   | Needs first                                                                                                                                                                   |
+| --------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual rescan                                       | `scan`                                                                          | shared              | 1       |                                                                                                                                                                               |
+| Home dashboard, skills list, coverage matrix        | `diagnose` + adapter projection                                                 | shared              | 1       |                                                                                                                                                                               |
+| Skill details, compare deployments                  | `read_skill`, `compare_deployments`                                             | shared              | 3       | `SkillContentDto { body, provenance, update_status }`; `DeploymentComparison` DTO                                                                                             |
+| Edit installed SKILL.md                             | `write_skill_content` (guarded by fingerprint)                                  | exclusive           | 3       | `WriteSkillContentRequest { deployment_id, expected_fingerprint, content }` and its outcome DTO                                                                               |
+| Native harness visibility                           | `set_harness_enabled`                                                           | exclusive           | 3       | `NativeConfigStore` port for Codex `config.toml` and OpenCode `opencode.json(c)`; TOML and JSONC crates added to the 11.4 list                                                |
+| Disable/restore an eligible independent deployment  | `move_aside`, `move_aside_restore`                                              | exclusive           | 3       |                                                                                                                                                                               |
+| Change invocation policy                            | `set_invocation_policy`                                                         | exclusive           | 3       | `InvocationPolicy` DTO; YAML write for Codex `agents/openai.yaml` through `NativeConfigStore`                                                                                 |
+| Park / Unpark                                       | `park`, `unpark`                                                                | exclusive           | 3       |                                                                                                                                                                               |
+| Materialize a linked root                           | `materialize_root`                                                              | exclusive           | 4       |                                                                                                                                                                               |
+| Make independent copy                               | `make_independent_copy`                                                         | exclusive           | 4       | `copy_tree` helper over `ScopeFs` (composable today; the helper removes repetition)                                                                                           |
+| Relink / remove a broken link                       | `repair_link`                                                                   | exclusive           | 4       |                                                                                                                                                                               |
+| Remove a deployment, delete scratch folder          | `remove` (planned as `remove_deployment`)                                       | exclusive + spawner | 5       | `ScopeFs::remove_dir_all(guard, ScopedPath)` for `Copy`, `Fork`, and `Manual` deployments                                                                                     |
+| Update managed skill, check for updates             | `update`, `update_all`, `outdated` (planned as `update_skill`, `check_updates`) | exclusive + spawner | 5       | `data_root/update-check.json`; `UpdateCheckSummary` DTO; a `GithubFetch` port over the spawner                                                                                |
+| Fork, pull upstream, un-fork                        | `fork`, `pull_upstream`, `unfork` (planned as `pull_fork`)                      | exclusive + spawner | 5       | `data_root/forks` base snapshots; `GithubFetch` port; `ForkMergeReport` conflict DTO; `remove_dir_all`                                                                        |
+| Plugin skills view                                  | `diagnose` + adapter projection                                                 | shared              | 1       | (`DeploymentDto.plugin` carries marketplace, plugin, version)                                                                                                                 |
+| Add skill from a pasted or untrusted source         | `install` (planned as `add_skill`)                                              | exclusive + spawner | 5       | `Confirm` port for the trust prompt; per-item `CoreNotice::ItemOutcome`; `CoreNotice::NeedsConfirmation`                                                                      |
+| Invocation activity, heatmap, dashboard usage tiles | `observe_usage`                                                                 | shared              | later   | `SkillInvocation`, `InvocationHeatmap`, `SkillInvocationStats` DTOs; invocation cache under `data_root` (Claude Code evidence is now `Inferred`, so the operation is allowed) |
+| Trial expiry (`skills://trial-expired`)             | adapter only                                                                    |                     | adapter | Trials stay outside the core; the desktop keeps emitting the event.                                                                                                           |
+| Add a tracked project, stop tracking                | adapter preference; changes `RuntimeScope.projects`                             | none                | adapter | A `PreferenceStore` port when the CLI needs shared, versioned project preferences                                                                                             |
+| Browse, search, install through skills.sh           | `install` through `npx skills` (planned as out of scope)                        |                     | later   |                                                                                                                                                                               |
+| Reveal folder, open editor                          | adapter only                                                                    |                     | adapter |                                                                                                                                                                               |
 
 ## 7. Error codes and exit status
 
@@ -315,6 +328,7 @@ when phase 1 and 2 primitives are enough).
 | `invalid_scope`     | Relative home, override outside fixture mode, missing root | 2    |
 | `ambiguous_target`  | Target resolves to more than one deployment                | 2    |
 | `unsupported`       | The harness fact is `No` or `Unknown` for this action      | 2    |
+| `backup_expired`    | Retention deleted the backup Undo needs                    | 2    |
 | `execution_failed`  | A child process failed                                     | 5    |
 | `io`                | Filesystem or database failure                             | 74   |
 | `scope_busy`        | Lease wait ran out                                         | 3    |
@@ -330,8 +344,11 @@ Exit 0 is a full result. Exit 1 is a full `diagnose` that found at least
 one warning or error. `Partial` wins over issues. `ResultEnvelope::exit_status`
 is the only place this table is applied.
 
-`CoreError { code, message, path, source }`. `sanitized(scope)` yields
-`ErrorEntry { code, message, path }` with the home rendered as `~`.
+`CoreError { code, message, path, source, busy, detail, force_restorable }`
+(plus private batch details). `sanitized(scope)` yields
+`ErrorEntry { code, message, path, busy, detail }` with the home rendered as
+`~`. `busy` names the lease holder (pid and age) on `scope_busy`; `detail`
+carries third-party text such as child process stderr.
 
 ## 8. Transport contracts
 
@@ -687,7 +704,7 @@ Differences:
 | D9: every write takes a `ScopedPath`                                  | `ScopeFs::symlink(guard, target: &Path, link: &ScopedPath)` accepts an unconfined target                                      | A link to a path outside the scope is a scope escape on the next scan; confine `target` too, or document why not. |
 | §11.4 dependency list                                                 | `Cargo.toml` matches (serde, serde_json, schemars, thiserror, chrono, ulid)                                                   | None now; phase 3 native-config workflows need TOML, JSONC, and YAML, so the list must open before phase 3.       |
 | Headless spec `list_events`: "filters, pagination", "drift state"     | `ListEventsRequest { skill, limit }`, no cursor; `EventDto` has no drift state                                                | Add `after: Option<EventId>` and a drift field, or amend the headless spec.                                       |
-| `docs/spec-event-store.md` lists 15 kinds                             | `EventKind` has 21                                                                                                            | Code is right; update the event-store spec.                                                                       |
+| `docs/spec-event-store.md` lists 15 kinds                             | `EventKind` had 21 (26 on 2026-12-04)                                                                                         | Code is right; update the event-store spec.                                                                       |
 | §4 table and §3.2 text                                                | Match `harness.rs` and `identity.rs`                                                                                          | None.                                                                                                             |
 | §5 `CoreNotice`, `HistoryStore`, `ScopeFs` method lists               | Match `ports.rs`                                                                                                              | None.                                                                                                             |
 

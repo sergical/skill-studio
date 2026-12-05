@@ -873,8 +873,8 @@ fn cursor() -> HarnessFacts {
 fn grok_build() -> HarnessFacts {
     let ev = || Evidence::inferred(CODE_SURVEY);
     let doc = || Evidence::verified(GROK_SKILLS_DOC);
-    // `$GROK_HOME` moves `~/.grok` (https://docs.x.ai/build/settings); host root
-    // resolution does not honour it yet. The project `.grok/skills` is also
+    // `$GROK_HOME` moves `~/.grok` (https://docs.x.ai/build/settings); the host
+    // resolves it into `RuntimeScope::agent_home_roots`. The project `.grok/skills` is also
     // found in every parent folder up to the repo root.
     let mut roots = vec![
         root(

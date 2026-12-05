@@ -201,6 +201,8 @@ removed; do not list individual source files here.
 │   ├── npm/                      # npm packages for the CLI, outside the pnpm workspace
 │   └── ui/                       # Shared UI primitives (@skill-studio/ui)
 ├── docs/                         # Specs and reference docs
+├── fixtures/                     # Test fixtures shared across crates
+├── scripts/                      # Gate, release, verify and nightly scripts
 ├── tools/
 │   └── oxlint/anti-slop/         # Local oxlint JS plugin
 └── pnpm-workspace.yaml           # pnpm workspace
@@ -286,9 +288,11 @@ The shared guard proposed in #531 was not built; #531 was also closed. Before yo
    and say why in the PR.
 2. Check that the approach follows the rules in
    `docs/agent-skill-conventions.md`. The main rule: the tool that owns a file
-   writes it. Skill Studio runs `npx skills` and `npx @sentry/dotagents`. It
-   does not hand-edit `agents.toml`, `agents.lock`, `.gitignore` or
-   `.skill-lock.json`.
+   writes it. Skill Studio runs `npx skills` and `npx @sentry/dotagents` for
+   every change they have a command for. Where they have none, Skill Studio
+   edits their file itself; each such write is listed in
+   [who writes a tool's files](docs/agent-skill-conventions.md#who-writes-a-tools-files).
+   A new one needs a row there and a reason in its PR.
 3. For edits that happen at the same time, use one shared guard: read, keep
    the hash, check again before the write, and refuse on change. Do not add a guard for one case only.
 4. A rare race or a rare layout becomes a follow-up issue, not part of the PR.
@@ -358,7 +362,7 @@ The shared guard proposed in #531 was not built; #531 was also closed. Before yo
 - [CLI](apps/cli/README.md), [MCP](apps/mcp/README.md) and
   [skills.sh proxy](apps/server/README.md) cover the adapters.
 - [Shared skill types](packages/lib/src/skill-types.ts),
-  [core scanner](crates/skill-studio-core/src/scan.rs) and
+  [core scanner](crates/skill-studio-core/src/ops.rs) (`scan`) and
   [desktop commands](apps/desktop/src-tauri/src/skills/commands.rs) are
   starting points for code changes.
 - [Performance checks](docs/perf/README.md), [verification notes](docs/verification)

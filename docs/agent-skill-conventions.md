@@ -106,8 +106,10 @@ Choose a scope and a destination separately:
 
 Global Universal deployments go in `~/.agents/skills`. Project Universal deployments
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
-directly. Claude Code can use a per-skill link to the same deployment. Selecting these
-readers changes visibility. It does not create more deployments.
+directly. A Universal install also puts a per-skill link (a folder with Copy) in the
+Claude Code and Grok Build folders, and in pi's own folder for native Copy and dotagents
+installs, as skills CLI 1.8.1 does (`install_targets.rs`). Selecting these readers
+changes visibility. It does not create more deployments.
 
 Per harness never writes `.agents/skills` and never creates links back to Universal.
 Each selected harness gets its own directory copy. Each copy has an independent
@@ -116,27 +118,31 @@ dotagents and skills.sh, including Store installs, support Universal only.
 
 ### Parking (disable globally, for every harness)
 
-Parking is Skill Studio's own global disable: it moves a skill's Universal
-deployment from `~/.agents/skills/<name>` to `~/.agents/skills-parked/<name>`
-(a rename, not a copy), removing a per-skill Claude Code symlink first if one
-exists. Every harness that reads the Universal folder loses the skill at once;
-unparking reverses both steps. The registry (`~/.agents/skill-studio.json`)
-records `parked: {name: {parked_at, source_kind, claude_link}}` so unparking
-knows whether to recreate a Claude Code link.
+Parking is Skill Studio's own way to turn a skill off. It moves a real copy (a
+rename, not a copy) under the global `~/.agents/skills-parked/`, after removing
+every link into it (`park_layout.rs`):
 
-Because parking only moves the Universal folder, a `sync`/`update`/reinstall run
-while a skill is parked can recreate `~/.agents/skills/<name>` on its own -
-Skill Studio still shows the skill as parked (from the registry record), but
-flags it as `parked-but-reinstalled` until it's unparked. Unparking then
-reconciles the two copies: if the reinstalled copy is byte-identical to the
-parked one, the parked copy is simply discarded; otherwise it's moved to
-`~/.agents/skills-trash/<name>-<timestamp>` rather than silently overwriting
-either copy.
+- `universal/<name>` for the global `~/.agents/skills/<name>`;
+- `<agent-id>/<name>` for a global agent folder, such as `~/.codex/skills/<name>`;
+- `projects/<project-key>/<universal|agent-id>/<name>` for a project copy.
+  `projects/<project-key>/.origin` holds the project path.
+
+The park is a `park` row in the event journal, with the links it removed. Unpark
+moves the copy back and recreates those links. The old flat
+`skills-parked/<name>` layout (global Universal only) is still scanned and
+unparked. A dotagents skill is parked through `dotagents remove` (see
+[who writes a tool's files](#who-writes-a-tools-files)).
+
+An install or update can bring a live copy back while the parked one exists.
+The skill page shows both, and the parked row offers **Keep live** (delete the
+parked copy) or **Keep parked** (delete the live copy).
 
 ### Agent settings that hide a skill (read only)
 
-Park is the only way Skill Studio turns a skill off. It never writes an
-agent's own config file. It does read these settings and shows them on the
+Park is the only way Skill Studio turns a skill off. It never writes these
+off settings. (The listing budget settings in
+[Model listing budgets](#model-listing-budgets) are the one place it edits an
+agent's config file.) It does read these settings and shows them on the
 skill page as "Hidden by <agent> setting", with an "Open" action for the file:
 
 - **Claude Code**: `~/.claude/settings.json` → `skillOverrides.<name> = "off"`.
@@ -155,16 +161,16 @@ loads their events.
 
 ## Discovery paths
 
-| Agent       | Project                               | Global                                                  | Notes                                                                                                                                                                              |
-| ----------- | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/skills/`                     | `$CLAUDE_CONFIG_DIR/skills/` or `~/.claude/skills/`     | also plugin cache `~/.claude/plugins/cache`; nested `.claude/skills/` in subdirs                                                                                                   |
-| Codex       | `.codex/skills/`                      | `~/.codex/skills/`                                      | also plugin cache `~/.codex/plugins/cache`                                                                                                                                         |
-| OpenCode    | `.opencode/skills/` (legacy `skill/`) | `~/.config/opencode/skills/` (legacy `skill/`)          | also reads the .agents and .claude skill dirs; walks up to the git worktree root                                                                                                   |
-| pi          | `.pi/skills/`                         | `$PI_CODING_AGENT_DIR/skills/` or `~/.pi/agent/skills/` | root `.md` files with valid frontmatter count too                                                                                                                                  |
-| Cursor      | `.cursor/skills/`                     | `~/.cursor/skills/`                                     | also reads .agents, .claude and .codex skill dirs; plugins in ~/.cursor/plugins/{cache,local}                                                                                      |
-| Grok Build  | `.grok/skills/`                       | `$GROK_HOME/skills/` or `~/.grok/skills/`               | also reads .agents and .claude skill dirs; project .grok/skills walks up to the repo root; plugins in ~/.grok/plugins, marketplaces in ~/.grok/config.toml [[marketplace.sources]] |
-| Universal   | `.agents/skills/`                     | `~/.agents/skills/`                                     | Canonical deployment. Codex, OpenCode, pi, Cursor and Grok Build read it directly. Claude Code needs a symlink.                                                                    |
-| parked      | n/a (global only)                     | `~/.agents/skills-parked/`                              | Skill Studio's own root for parked (disabled globally) skills - see "Parking" above; excluded from coverage                                                                        |
+| Agent       | Project                               | Global                                                  | Notes                                                                                                                                                                                                    |
+| ----------- | ------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `.claude/skills/`                     | `$CLAUDE_CONFIG_DIR/skills/` or `~/.claude/skills/`     | also plugin cache `~/.claude/plugins/cache`. Claude Code also reads nested `.claude/skills/` in subdirs; Skill Studio does not scan them yet                                                             |
+| Codex       | `.codex/skills/`                      | `~/.codex/skills/`                                      | also plugin cache `~/.codex/plugins/cache`                                                                                                                                                               |
+| OpenCode    | `.opencode/skills/` (legacy `skill/`) | `~/.config/opencode/skills/` (legacy `skill/`)          | also reads the .agents and .claude skill dirs; walks up to the git worktree root                                                                                                                         |
+| pi          | `.pi/skills/`                         | `$PI_CODING_AGENT_DIR/skills/` or `~/.pi/agent/skills/` | pi also reads root `.md` files with valid frontmatter; Skill Studio scans only `<name>/SKILL.md` folders                                                                                                 |
+| Cursor      | `.cursor/skills/`                     | `~/.cursor/skills/`                                     | also reads .agents, .claude and .codex skill dirs; Cursor plugins in ~/.cursor/plugins/{cache,local} are not scanned                                                                                     |
+| Grok Build  | `.grok/skills/`                       | `$GROK_HOME/skills/` or `~/.grok/skills/`               | also reads .agents and .claude skill dirs; project .grok/skills walks up to the repo root; Grok plugins in ~/.grok/plugins (marketplaces in ~/.grok/config.toml [[marketplace.sources]]) are not scanned |
+| Universal   | `.agents/skills/`                     | `~/.agents/skills/`                                     | Canonical deployment. Codex, OpenCode, pi, Cursor and Grok Build read it directly. Claude Code needs a symlink.                                                                                          |
+| parked      | n/a (global only)                     | `~/.agents/skills-parked/`                              | Skill Studio's own root for parked skills, global and project - see "Parking" above; excluded from coverage                                                                                              |
 
 Plugin caches also hold the harness's bookkeeping, which is never a plugin.
 Claude Code writes `<plugin>/<version>/.in_use/<pid>` each time one of its
@@ -177,20 +183,20 @@ does not rescan when they change (`harness::is_plugin_cache_bookkeeping`).
 
 ## Local data sources Skill Studio reads
 
-| Purpose                            | Location                                                                                           | Shape                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Installed-skill lock               | `~/.agents/.skill-lock.json`                                                                       | `{version, skills: {name: {source, sourceType, sourceUrl, skillFolderHash, installedAt, updatedAt}}}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| dotagents declared skills          | `~/.agents/agents.toml`                                                                            | `[[skills]]` rows: `{name, source, path, ref?}` - `ref` absent means unpinned; no `[[skills]]` row for a lock entry means a wildcard (`--all`) install                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| dotagents resolved skills          | `~/.agents/agents.lock`                                                                            | `[skills.<name>]` tables: `{source, resolved_path, resolved_commit}` - the commit actually on disk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Fork registry (Skill Studio-owned) | `~/.agents/skill-studio.json`                                                                      | `{version, forks: {name: {forked_at, origin_tool, origin_source, repo, path, declared_ref, base_commit}}, pack_originals: {scope: {skill: [{source, original, linked_at}]}}, parked: {name: {parked_at, source_kind, claude_link?}}, harness_disabled: {name: {"claude-code": {link_target}}}, projects: {added: [path], excluded: [path]}, discovery: {harness: false}}` - a harness id mapped to `false` switches its project history off for discovery in the desktop, CLI, and MCP server; a missing key means on. Trials were removed in #285; a leftover `trials` map from before that round-trips unchanged and is otherwise ignored |
-| Skill uses                         | see [Skill uses](#skill-uses)                                                                      | one reader per harness                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Projects list (Codex)              | `~/.codex/config.toml`                                                                             | `[projects."/abs/path"]` sections                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Projects list (Claude Code)        | `~/.claude/projects/<encoded-path>/`                                                               | `cwd` field inside the transcripts (dir name encoding is lossy)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Projects list (pi)                 | `~/.pi/agent/sessions/--<encoded-cwd>--/*.jsonl`                                                   | `cwd` in the first (`"type":"session"`) record (dir name encoding is lossy: `/ \ :` all become `-`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Projects list (Cursor)             | `<user data dir>/Cursor/User/workspaceStorage/<hash>/workspace.json`                               | `{folder: "file:///abs/path"}`; `workspace` (multi-root) and `vscode-remote://` entries name no local folder. User data dir: `~/Library/Application Support` (macOS), `~/.config` (Linux), `%APPDATA%` (Windows). Not documented by Cursor                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Projects list (OpenCode)           | `~/.local/share/opencode/opencode.db`, `opencode-<channel>.db`; legacy `storage/project/<id>.json` | `project.worktree` (SQLite, WAL mode) and the legacy `worktree` key. Channels `latest`, `beta` and `prod` use `opencode.db`; any other channel (`next` = v2 beta, `local` = source build) uses `opencode-<channel>.db`. Sessions outside a project have worktree `/`. Open with `mode=ro` only while both `-wal` and `-shm` exist, else `mode=ro&immutable=1`: a plain read-only open creates the missing files. `$XDG_DATA_HOME` and `OPENCODE_DB` move the files; Skill Studio reads only the default location                                                                                                                            |
-| Projects list (Grok Build)         | `~/.grok/sessions/<encoded-cwd>/<session-id>/`                                                     | Folder name is the cwd percent-encoded (only `A-Z a-z 0-9 - _ . ~` kept, so `/` is `%2F`) while that fits in 255 bytes. A longer cwd gets `<slug>-<blake3 hex16>` and a `.cwd` file with the path; a slug never decodes to an absolute path. Source: `encode_cwd_dirname` / `decode_cwd_from_dirname` in xai-org/grok-build `crates/codegen/xai-grok-config/src/paths.rs`. `$GROK_HOME` moves the store; Skill Studio uses the resolved root                                                                                                                                                                                                |
-| skills.sh search                   | `https://skills.sh/api/v1/skills/search`                                                           | `{data: [{id, name, installs, source}]}` (`source`, not `topSource`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Purpose                            | Location                                                                                           | Shape                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installed-skill lock               | `~/.agents/.skill-lock.json`                                                                       | `{version, skills: {name: {source, sourceType, sourceUrl, skillFolderHash, installedAt, updatedAt}}}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| dotagents declared skills          | `~/.agents/agents.toml`                                                                            | `[[skills]]` rows: `{name, source, path, ref?}` - `ref` absent means unpinned; no `[[skills]]` row for a lock entry means a wildcard (`--all`) install                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| dotagents resolved skills          | `~/.agents/agents.lock`                                                                            | `[skills.<name>]` tables: `{source, resolved_path, resolved_commit}` - the commit actually on disk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Fork registry (Skill Studio-owned) | `~/.agents/skill-studio.json`                                                                      | `{version, write_version, forks: {name: {forked_at, origin_tool, origin_source, repo, path, declared_ref, base_commit}}, copies: {deployment_id: {name, path, scope, destination, project_path?, content_hash, disabled}}, pack_originals: {scope: {skill: [{source, original, linked_at}]}}, projects: {added: [path], excluded: [path]}, discovery: {harness: false}, trusted_dotagents_sources: [source], skills_sh_api_key?, server_url?, preferred_editor?, telemetry_enabled, automatic_app_updates_disabled, harnesses?}` plus the legacy `parked`, `harness_disabled` and `packs` maps that older builds wrote. Park now records in the event journal, not here - a harness id mapped to `false` switches its project history off for discovery in the desktop, CLI, and MCP server; a missing key means on. Trials were removed in #285; a leftover `trials` map from before that round-trips unchanged and is otherwise ignored |
+| Skill uses                         | see [Skill uses](#skill-uses)                                                                      | one reader per harness                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Projects list (Codex)              | `~/.codex/config.toml`                                                                             | `[projects."/abs/path"]` sections                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Projects list (Claude Code)        | `~/.claude/projects/<encoded-path>/`                                                               | `cwd` field inside the transcripts (dir name encoding is lossy)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Projects list (pi)                 | `~/.pi/agent/sessions/--<encoded-cwd>--/*.jsonl`                                                   | `cwd` in the first (`"type":"session"`) record (dir name encoding is lossy: `/ \ :` all become `-`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Projects list (Cursor)             | `<user data dir>/Cursor/User/workspaceStorage/<hash>/workspace.json`                               | `{folder: "file:///abs/path"}`; `workspace` (multi-root) and `vscode-remote://` entries name no local folder. User data dir: `~/Library/Application Support` (macOS), `~/.config` (Linux), `%APPDATA%` (Windows). Not documented by Cursor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Projects list (OpenCode)           | `~/.local/share/opencode/opencode.db`, `opencode-<channel>.db`; legacy `storage/project/<id>.json` | `project.worktree` (SQLite, WAL mode) and the legacy `worktree` key. Channels `latest`, `beta` and `prod` use `opencode.db`; any other channel (`next` = v2 beta, `local` = source build) uses `opencode-<channel>.db`. Sessions outside a project have worktree `/`. Open with `mode=ro` only while both `-wal` and `-shm` exist, else `mode=ro&immutable=1`: a plain read-only open creates the missing files. `$XDG_DATA_HOME` and `OPENCODE_DB` move the files; Skill Studio follows both (`opencode_db.rs`)                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Projects list (Grok Build)         | `~/.grok/sessions/<encoded-cwd>/<session-id>/`                                                     | Folder name is the cwd percent-encoded (only `A-Z a-z 0-9 - _ . ~` kept, so `/` is `%2F`) while that fits in 255 bytes. A longer cwd gets `<slug>-<blake3 hex16>` and a `.cwd` file with the path; a slug never decodes to an absolute path. Source: `encode_cwd_dirname` / `decode_cwd_from_dirname` in xai-org/grok-build `crates/codegen/xai-grok-config/src/paths.rs`. `$GROK_HOME` moves the store; Skill Studio uses the resolved root                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| skills.sh search                   | `https://skills.sh/api/v1/skills/search`                                                           | `{data: [{id, name, installs, source}]}` (`source`, not `topSource`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Skill uses
 
@@ -266,19 +272,19 @@ index in memory.
 
 ## Update check
 
-`src-tauri/src/skills/skill_update_check.rs` compares each global-scope,
-GitHub-backed skill's installed commit against the newest commit `gh api`
-reports for its path, on a 6-hour timer plus a manual "Check for updates" (Issues
-view). For a dotagents skill the installed commit comes straight from
-`agents.lock`; for a skills.sh skill it's the newest commit at or before the
-lock entry's `updatedAt` (cached until `updatedAt` changes, so a lock entry
-that hasn't moved never re-queries its baseline). Results persist at
-`<app data dir>/skill-studio/update-check.json` so a full snapshot rebuild can
-read them without shelling out. Access is read-only (`gh api repos/.../commits`)
-through the user's own `gh` CLI login; the app stores no tokens itself, and
-"Update" runs the tool that owns the skill (`npx @sentry/dotagents add|install`
-or `npx skills update`) rather than writing to `agents.toml`, `agents.lock`, or
-`.skill-lock.json` directly.
+`src-tauri/src/skills/skill_update_check.rs` checks each global-scope,
+GitHub-backed skill on a 6-hour timer and from Home's **Check for updates**. A
+dotagents skill compares the commit in `agents.lock` with the newest commit
+`gh api` reports for its path. A skills.sh skill compares the lock entry's
+`skillFolderHash` with the source repo's tree SHA at HEAD for that path, one
+tree call per repo. The CLI and MCP `outdated` use the same rules from
+`crates/skill-studio-core/src/skill_update_check.rs`. The desktop saves results at
+`<app data dir>/skill-studio/update-check.json`, so a snapshot rebuild can
+read them without shelling out. Access is read-only through the user's own
+`gh` login; the app stores no tokens. "Update" runs the tool that owns the
+skill (`npx @sentry/dotagents install` or `npx skills update`). The two writes
+it makes itself, a commit pin and `skillFolderHash`, are listed in
+[who writes a tool's files](#who-writes-a-tools-files).
 
 ## Fork / Pull upstream / Un-fork
 
@@ -337,7 +343,28 @@ are refused.
 Lifecycle commands reject read-only deployments. They do not guess an owner or
 delete a path found during discovery. Source reads, update checks, plugin-cache
 enumeration, and GitHub fetches do not write to those sources. Managed updates and
-removals run the owning CLI instead of editing its lock or manifest files.
+removals run the owning CLI; the only direct edits to its files are listed below.
+
+### Who writes a tool's files
+
+Skill Studio runs the owning tool (`npx skills`, `npx @sentry/dotagents`) for
+every change that tool has a command for. Where the tool has no command for the
+job, Skill Studio edits that tool's file itself, while it holds its own write
+lock (`ExclusiveGuard`). These are the only such writes:
+
+| Write                                                            | Files                                            | Code                                              |
+| ---------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| Turn a parked dotagents skill back on (dotagents has no command) | `agents.toml`, `agents.lock`, `.gitignore`       | `ops_park_dotagents.rs`                           |
+| Pin a dotagents skill to a commit before `dotagents install`     | `agents.toml` (`ref`)                            | `ops_update.rs`, `plan_dotagents_update`          |
+| Set `skillFolderHash` after a skills.sh update                   | `.skill-lock.json`                               | `lock_file.rs`, `set_skill_folder_hash_with_undo` |
+| Undo of the writes above, or of a dotagents or skills.sh Remove  | the saved bytes of the files above               | `ops.rs` (`restore_event_body`), `lock_file.rs`   |
+| Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml` | `listing_setting_edit.rs`                         |
+
+The listing budget settings are `skillListingBudgetFraction` and
+`skillListingMaxDescChars` for Claude Code and `skills.max_context_tokens` for
+Codex. A chezmoi-managed file is not written; the desktop opens its source.
+Each new direct write must be added to this table, with its reason in the PR
+that adds it.
 
 ### Compatibility identifiers
 
@@ -355,7 +382,7 @@ The "Add skill" sheet (`src/components/AddSkill/AddSkillSheet.tsx`, backend
 `owner/repo/<path>`, a `github.com` URL (bare, `/tree/<ref>/<path>`, or
 `/blob/<ref>/<path>/SKILL.md`), a `skills.sh/<owner>/<repo>/<skill>` URL,
 `git:<url>` or a bare `*.git` URL, or an absolute/`~/` local path - parsed by
-`src/lib/skill-source-parse.ts` into a `ParsedSkillSource`. One of three
+`packages/lib/src/skill-source-parse.ts` into a `ParsedSkillSource`. One of three
 methods installs it: **dotagents** (`npx -y @sentry/dotagents add`, tracked in
 `agents.toml`/`agents.lock`), **skills.sh** (tracked in `.skill-lock.json`;
 GitHub sources only), or **Copy** (untracked, with no update ledger).
@@ -377,7 +404,7 @@ owns. It refuses a folder that already exists.
 
 The 24-hour trial install was removed in #285. There is no time-boxed install
 mode anymore. To switch a skill off without deleting it, use park
-(`park_skill`/`unpark_skill`, `src-tauri/src/skills/skill_park.rs`) - see
+(`park_skills`/`unpark_skills`, `src-tauri/src/skills/skill_park.rs`) - see
 [Flows](flows.md). A `trials` map left over
 in `~/.agents/skill-studio.json` from before #285 round-trips unchanged and is
 otherwise ignored.
@@ -385,26 +412,26 @@ otherwise ignored.
 ## Navigation
 
 The app shell keeps two different jobs apart: the sidebar (`Sidebar.tsx`) holds
-_places_ - Home, Skills, Activity, and Parked - and the Skills view's
+_places_ - Home, Skills (with a Parked row when something is parked), Plugins
+(when any plugin skill exists), Packs, Agents and Activity - and the Skills view's
 filter bar (`SkillListFilterBar.tsx`) holds _filters_ over that one list:
 scope (all/global/project), harness, source, a coverage toggle, and a
 free-text query. There is no separate page per scope, per harness, or per
 issue kind; every one of those is a value of `SkillListFilter`
-(`src/lib/skill-list-filter.ts`), applied to the same `SkillsView`. Deep
+(`packages/lib/src/skill-list-filter.ts`), applied to the same `SkillsView`. Deep
 links (Home's "N missing" card, the sidebar's Parked row) work by handing
 `ActiveView`'s `{ kind: "skills", filter }` a partial filter, not by routing
 to a different view.
 
-Plugin-shipped skills are a _source_ of skills, not a managed primitive of
-their own: `source_kind: "plugin"` is one value of the Skills view's Source
-filter, on the same list and the same `SkillListTable`/`SkillCoverageMatrix`
-as every other skill - see `ownSkillsView`/`pluginSkillsView` in
-`skill-plugin-partition.ts`. There is no standalone "Plugins" page.
+Plugin-shipped skills have their own Plugins page (`PluginSkillsView`), which
+lists them by plugin. The Skills list holds the skills you manage - see
+`ownSkillsView`/`pluginSkillsView` in
+`packages/lib/src/skill-plugin-partition.ts`.
 
-Health issues (`collectDashboardIssues`, `src/lib/skill-health.ts`) are
+Health issues (`collectDashboardIssues`, `packages/lib/src/skill-health.ts`) are
 surfaced on Home's "Needs attention" card and reachable from the Skills view
 via `filter.issue`. The kinds are: `parked-but-reinstalled`, `duplicate`,
-`broken-symlink`, `spec-violation` (error-severity agentskills.io violations, see
+`broken-symlink`, `linked-root`, `spec-violation` (error-severity agentskills.io violations, see
 `specViolationSeverity`), `spec-warning`, and `lock-only`. Two things that look like
 issues deliberately are not: a skill that has never been invoked (noise, not
 something worth fixing for every skill) and a skill with an update available
@@ -726,11 +753,13 @@ Sources: [Claude settings](https://code.claude.com/docs/en/settings),
 
 The host resolves these roots for scan, extras, and skill operations; project paths do not move. Explicit `--home` and fixture scopes use defaults under the selected home and ignore these variables.
 
-| Agent       | Variable and meaning                                                                                                                                                                           | Source checked on 2026-11-11                                                                                                                                                                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude Code | Non-empty `CLAUDE_CONFIG_DIR` replaces `~/.claude`. Skills, settings, plugins and sessions move with it. The global MCP file moves from `~/.claude.json` to `$CLAUDE_CONFIG_DIR/.claude.json`. | Installed `~/.local/share/claude/versions/2.1.319`, embedded `Ue`, `G` and `PFr` path functions.                                                                                                 |
-| pi          | Non-empty `PI_CODING_AGENT_DIR` replaces `~/.pi/agent`, including skills, settings and sessions. A leading `~/` expands to the home directory.                                                 | Installed `~/.volta/tools/image/packages/@earendil-works/pi-coding-agent/lib/node_modules/@earendil-works/pi-coding-agent/dist/config.js`, `getAgentDir` and `expandTildePath`.                  |
-| Grok Build  | Non-empty `GROK_HOME` replaces `~/.grok`, including skills, hooks, config, plugins and sessions. The value is a directory path used as given.                                                  | Grok is not installed on this machine. Checked upstream `xai-org/grok-build`, `crates/codegen/xai-dirs/src/lib.rs`, `resolve_grok_home_from`, and `crates/codegen/xai-grok-config/src/paths.rs`. |
+| Agent       | Variable and meaning                                                                                                                                                                                                                                                                   | Source checked on 2026-11-11                                                                                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code | Non-empty `CLAUDE_CONFIG_DIR` replaces `~/.claude`. Skills, settings, plugins and sessions move with it. The global MCP file moves from `~/.claude.json` to `$CLAUDE_CONFIG_DIR/.claude.json`.                                                                                         | Installed `~/.local/share/claude/versions/2.1.319`, embedded `Ue`, `G` and `PFr` path functions.                                                                                                 |
+| Codex       | Non-empty `CODEX_HOME` replaces `~/.codex`, including skills, config, plugins and sessions.                                                                                                                                                                                            | `codex_home` in `crates/skill-studio-host/src/discovery.rs` and `RuntimeScope::global_root_path`.                                                                                                |
+| OpenCode    | Non-empty `OPENCODE_CONFIG_DIR` replaces `~/.config/opencode`; otherwise `$XDG_CONFIG_HOME/opencode` when set. Skills and `opencode.json` move with it. History databases follow `XDG_DATA_HOME` and `OPENCODE_DB` (see [Local data sources](#local-data-sources-skill-studio-reads)). | `opencode_config_dir` in `crates/skill-studio-host/src/discovery.rs`, matching upstream `packages/core/src/global.ts`.                                                                           |
+| pi          | Non-empty `PI_CODING_AGENT_DIR` replaces `~/.pi/agent`, including skills, settings and sessions. A leading `~/` expands to the home directory.                                                                                                                                         | Installed `~/.volta/tools/image/packages/@earendil-works/pi-coding-agent/lib/node_modules/@earendil-works/pi-coding-agent/dist/config.js`, `getAgentDir` and `expandTildePath`.                  |
+| Grok Build  | Non-empty `GROK_HOME` replaces `~/.grok`, including skills, hooks, config, plugins and sessions. The value is a directory path used as given.                                                                                                                                          | Grok is not installed on this machine. Checked upstream `xai-org/grok-build`, `crates/codegen/xai-dirs/src/lib.rs`, `resolve_grok_home_from`, and `crates/codegen/xai-grok-config/src/paths.rs`. |
 
 On macOS, the desktop app started from Finder does not receive shell environment variables.
 

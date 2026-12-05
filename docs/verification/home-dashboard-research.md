@@ -1,5 +1,14 @@
 # What belongs on Skill Studio’s Home
 
+> Status: research from before [#801](https://github.com/sergical/skill-studio/pull/801)
+> (merged 2026-11-28). "What shipped" below describes that earlier Home.
+> Home today has three parts: the skills that need you
+> ([`HomeNeeds.tsx`](../../apps/desktop/src/components/Home/HomeNeeds.tsx)),
+> This week, whose chart opens Activity with no date filter and whose most-used
+> rows open each skill
+> ([`HomeWeek.tsx`](../../apps/desktop/src/components/Home/HomeWeek.tsx)), and
+> Agents ([`HomeAgents.tsx`](../../apps/desktop/src/components/Home/HomeAgents.tsx)).
+
 Someone who has installed a skill still has two questions. Did an agent use it during recent work? Did that agent receive enough of its description to choose it? Skill Studio can answer both across agents from local records. A folder scan, a skill list estimate, a recorded skill list and a recorded use each answer a different part of the question.
 
 | Evidence                                                                                                                                                                                                                      | What it implies for Home                                                                                                                |

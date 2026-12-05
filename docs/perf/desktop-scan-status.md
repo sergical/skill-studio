@@ -20,7 +20,7 @@ error. Overlapping runs remain busy until both finish.
   scans a real 400-skill fixture. A logical clock makes the second scan exceed
   its budget. It sends the partial inventory through the same merge and
   publication path as production. Removing that merge makes the test fail.
-- `skill_refresh.rs::failed_rebuild_returns_its_error_and_preserves_the_published_snapshot_or_silently_clears_the_list`
+- `skill_refresh.rs::manual_refresh_with_failed_scan_dependency_preserves_revision_and_returns_error_or_publishes_partial_success`
   fails if a failed build publishes or loses its error.
 - `background_work.rs` tests cover errors and overlapping workers.
 - `e2e/background-refresh.e2e.ts` runs the whole app: a running refresh

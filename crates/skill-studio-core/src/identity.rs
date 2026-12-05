@@ -344,7 +344,10 @@ pub enum BackingRelationship {
 pub enum DeploymentMutability {
     /// Writes are allowed.
     Mutable,
-    /// Plugin caches and managed ledgers: writes are refused.
+    /// Plugin caches, wildcard dotagents, in-repo, manual and ambiguous
+    /// deployments, and links to a deployment another owner holds: writes
+    /// are refused. skills.sh and dotagents deployments stay `Mutable`;
+    /// their changes run through the owning tool.
     ReadOnly,
 }
 
