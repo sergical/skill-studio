@@ -22,6 +22,14 @@ fn output_to_a_closed_pipe_ends_quietly_with_the_sigpipe_status() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("panicked"), "stderr: {stderr}");
-    assert_eq!(output.status.code(), Some(141), "stderr: {stderr}");
+    assert!(stderr.is_empty(), "stderr: {stderr}");
+    // 141 is what a shell reports for a process SIGPIPE ended, so either is
+    // the quiet ending a reader of `| head` expects.
+    let ended_by_sigpipe =
+        std::os::unix::process::ExitStatusExt::signal(&output.status) == Some(13);
+    assert!(
+        output.status.code() == Some(141) || ended_by_sigpipe,
+        "status: {:?}",
+        output.status
+    );
 }
