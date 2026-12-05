@@ -1054,11 +1054,11 @@ mod tests {
             // v0.4.2 sent these spans without either, so Sentry showed none.
             assert_eq!(
                 actual["attributes"]["sentry.release"]["value"],
-                super::super::release("9.9.9")
+                "skill-studio@9.9.9"
             );
             assert_eq!(
                 actual["attributes"]["sentry.environment"]["value"],
-                super::super::SentryTelemetry::environment()
+                "development"
             );
         }
         assert_eq!(payload["items"][1]["name"], "scan_skills");

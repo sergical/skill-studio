@@ -151,8 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
-            echo "::warning::SENTRY_AUTH_TOKEN is missing. Skipping WebView source map upload."
-            exit 0
+            echo "::error::SENTRY_AUTH_TOKEN is missing, so Sentry could not show file and line for this release's WebView frames."
+            exit 1
           fi
           sentry_auth_token="$SENTRY_AUTH_TOKEN"
           unset SENTRY_AUTH_TOKEN
@@ -487,6 +487,7 @@ jobs:
       - name: Set the release's commits and code mappings, and read them back
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
           RUST_BUILD_ROOT: ${{ needs.build.outputs.rust_build_root }}
         run: scripts/release/sentry-release.sh "skill-studio@${GITHUB_REF_NAME#v}" "$RUST_BUILD_ROOT"
 

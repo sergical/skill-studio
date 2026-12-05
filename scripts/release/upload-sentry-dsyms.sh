@@ -2,8 +2,8 @@
 set -euo pipefail
 
 if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
-  echo "::warning::SENTRY_AUTH_TOKEN is missing. Skipping native Sentry debug file upload."
-  exit 0
+  echo "::error::SENTRY_AUTH_TOKEN is missing, so Sentry could not show file and line for this release's native frames."
+  exit 1
 fi
 
 # Sentry links Rust frames through a code mapping that starts at this folder

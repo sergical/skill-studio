@@ -22,7 +22,7 @@ release="$SENTRY_ORG/$version"
 sentry() { pnpm exec sentry "$@"; }
 
 sentry release create "$release" --project skill-studio-desktop-rust,skill-studio-desktop-react
-sentry release set-commits "$release" --auto
+sentry release set-commits "$release" --commit "$repo@$commit"
 
 # Sentry needs a non-empty root on both sides, so each top-level folder that
 # holds our code gets its own mapping.
@@ -34,27 +34,36 @@ jq -n '[{stackRoot: "apps/", sourceRoot: "apps/"}, {stackRoot: "packages/", sour
 SENTRY_PROJECT=skill-studio-desktop-react sentry code-mappings upload "$mappings" --repo "$repo" --default-branch main
 
 # The same lookup Sentry's issue page makes for a frame. Its `error` field can
-# name another mapping that did not match, so only `sourceUrl` counts.
+# name another mapping that did not match, so only `sourceUrl` counts. The
+# lookup needs project:read, which an organization token (org:ci) lacks.
 check_link() {
-  local project="$1" query="$2" url
-  url="$(sentry api "/projects/$SENTRY_ORG/$project/stacktrace-link/?$query&commitId=$commit" | jq -r '.sourceUrl // empty')"
-  if [[ "$url" != "https://github.com/$repo/blob/"* ]]; then
-    echo "::error::Sentry does not link $project frames to $repo ($query): '${url}'"
+  local project="$1" file="$2" query="$3" response url
+  if ! response="$(SENTRY_AUTH_TOKEN="${SENTRY_READ_TOKEN:-$SENTRY_AUTH_TOKEN}" \
+    sentry api "/projects/$SENTRY_ORG/$project/stacktrace-link/?$query&commitId=$commit")"; then
+    echo "::error::Sentry refused the stack-trace link lookup. Set the SENTRY_READ_TOKEN secret to a token with project:read."
+    return 1
+  fi
+  url="$(jq -r '.sourceUrl // empty' <<< "$response")"
+  if [[ "$url" != "https://github.com/$repo/blob/$commit/$file" ]]; then
+    echo "::error::Sentry does not link $project frames to $repo at $commit ($query): '${url}'"
     return 1
   fi
   echo "$project: $url"
 }
-check_link skill-studio-desktop-rust "file=main.rs&absPath=$rust_root/apps/cli/src/main.rs&platform=native"
-check_link skill-studio-desktop-react "file=apps/desktop/src/main.tsx&absPath=app:///assets/apps/desktop/src/main.tsx&platform=javascript"
+check_link skill-studio-desktop-rust apps/cli/src/main.rs \
+  "file=main.rs&absPath=$rust_root/apps/cli/src/main.rs&platform=native"
+check_link skill-studio-desktop-react apps/desktop/src/main.tsx \
+  "file=apps/desktop/src/main.tsx&absPath=app:///assets/apps/desktop/src/main.tsx&platform=javascript"
 
-# Sentry fetches the commits from GitHub after set-commits returns.
+# Sentry fetches the commits from GitHub after set-commits returns. A re-pushed
+# tag keeps the earlier commits until then, so wait for this tag's commit.
 for _ in $(seq 30); do
-  count="$(sentry release view "$release" --fresh --json --fields commitCount | jq -r '.commitCount // 0')"
-  if ((count > 0)); then
-    echo "$version has $count commits"
+  last="$(sentry release view "$release" --fresh --json --fields commitCount,lastCommit)"
+  if [[ "$(jq -r '.lastCommit.id // empty' <<< "$last")" == "$commit" ]]; then
+    echo "$version has $(jq -r '.commitCount' <<< "$last") commits, ending at $commit"
     exit 0
   fi
   sleep 10
 done
-echo "::error::$version still has no commits after 5 minutes."
+echo "::error::Sentry does not list $commit as $version's last commit after 5 minutes."
 exit 1

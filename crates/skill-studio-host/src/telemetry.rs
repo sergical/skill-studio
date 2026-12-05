@@ -1913,7 +1913,7 @@ mod tests {
                     };
                     saw_function = true;
                     // Ours in-app, everything else (std, sentry, libtest) not.
-                    let ours = function.starts_with(IN_APP_PREFIX);
+                    let ours = function.starts_with("skill_studio");
                     assert_eq!(
                         frame.in_app == Some(true),
                         ours,
