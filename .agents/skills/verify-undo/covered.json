@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "0e720aaeb366ce1be641ec90144e1b43b607f2f1",
+  "accepted_on_top_of": "ca396c90acf2cdb49a24270647e1b6ea61ac6f01",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -24,7 +24,7 @@
         "CoreClaims",
         "CoreWritesAtOnce",
         "CoreRecordsRepairPublication",
-        "CoreRetiresExchangeFile",
+        "CorePreparesRepairPublication",
         "CoreStartsWrite",
         "CoreEndsWrite",
         "CoreWriteFails",
@@ -33,7 +33,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "026c7fbaf93f01265659a2af79102842dc5f843293aa34b4aa476601e67af861"
+      "sha256": "8a34dda1582964965e7c44cef7074015026bbe7b416e9e28c0e715a072eca5b8"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -63,7 +63,7 @@
       "file": "crates/skill-studio-core/src/events.rs",
       "function": "recover_interrupted",
       "mirrors": ["RecoveryReleasesClaim", "RecoveryMarksRowInterrupted", "RecoveryDoneWithRows"],
-      "sha256": "9bd0653dfd272ff9e1d0e889c953203613f3917aadb6092f8d0cf41dfb26933a"
+      "sha256": "20d91062049b62e00413649ed581579eb45bdb7ffdf861a2f5c08a079ec5280e"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -126,7 +126,7 @@
       "file": "crates/skill-studio-core/src/journal.rs",
       "function": "reverse_steps",
       "mirrors": ["RecoveryStartsPuttingFolderBack", "RecoveryPutsSwappedFolderBack"],
-      "sha256": "38a812aff4ebe76ac1731cc3c0fa3c7d952c6a19085b6bec2de3619cce4918f9"
+      "sha256": "d6456b3b03aed7137582e847823d19d04df5605296ffa5d2239333adcd008556"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",
@@ -292,7 +292,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "83642a24afbef4722f78b4ab22a6cf95aabbbce7ad4a1c1ead20c9727bc2d589"
+      "sha256": "14ee14668efb0c0ef956f5531af1b5f81f4fb791b8557df6eea150018442aa71"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

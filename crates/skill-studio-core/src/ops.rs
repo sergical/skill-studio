@@ -5196,13 +5196,16 @@ fn write_frontmatter_repair(
             &exchange.recovery_file,
             proposed_content.as_bytes(),
             pre_fingerprint,
+            |identity| {
+                store.patch_payload(guard, &id, serde_json::json!({"repair_prepared": identity}))
+            },
         )
     } else {
         Err(fsops::FsOpsError::StaleRead { path: bound })
     };
     match result {
         Ok(()) => {
-            exchange.settle_exchange(fs, &rt.scope, &id.0, true, || {
+            exchange.settle_exchange(fs, &rt.scope, &id.0, true, None, || {
                 store.patch_payload(guard, &id, serde_json::json!({"repair_published": true}))
             })?;
             store.finish(guard, &id, crate::events::EventStatus::Done, None)?;
@@ -6366,6 +6369,13 @@ fn restore_event_body(
                 &exchange.recovery_file,
                 &bytes,
                 restore_pre_fingerprint.as_ref(),
+                |identity| {
+                    session.store.patch_payload(
+                        &session.guard,
+                        &restore_id,
+                        serde_json::json!({"repair_prepared": identity}),
+                    )
+                },
             )
             .map_err(&repair_error)
         }
@@ -6402,7 +6412,7 @@ fn restore_event_body(
     };
     let mutation_result = content_result.and_then(|()| {
         if let Some(exchange) = &repair_exchange {
-            exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, || {
+            exchange.settle_exchange(fs, &rt.scope, &restore_id.0, true, None, || {
                 session.store.patch_payload(
                     &session.guard,
                     &restore_id,

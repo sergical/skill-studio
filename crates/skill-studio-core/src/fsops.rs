@@ -758,6 +758,7 @@ pub(crate) fn replace_backed_up_file(
     temporary: &Path,
     bytes: &[u8],
     expected: Option<&crate::identity::Fingerprint>,
+    record_prepared: impl FnOnce((u64, u64)) -> Result<(), CoreError>,
 ) -> Result<(), FsOpsError> {
     root.revalidate()?;
     let path = root.confine(name)?;
@@ -779,6 +780,9 @@ pub(crate) fn replace_backed_up_file(
         .fs_err(temporary)?;
     let publish = || {
         writer.fsops_fsync_file(temporary).fs_err(temporary)?;
+        writer.fsops_fsync_dir(root.path()).fs_err(root.path())?;
+        let identity = writer.fsops_device_inode(temporary).fs_err(temporary)?;
+        record_prepared(identity).map_err(FsOpsError::Journal)?;
         check_backed_up_file(root, &path, expected)?;
         if kind.is_some() {
             writer.fsops_exchange(temporary, &path)
@@ -792,15 +796,14 @@ pub(crate) fn replace_backed_up_file(
         return Err(error);
     }
     if kind.is_some() {
-        // Inspect the entry the exchange actually displaced. Only a verified
-        // backup may be discarded, even if another editor saved after preflight.
+        // Put back an intervening save observed on the displaced inode.
         if let Err(conflict) = check_backed_up_file(root, temporary, expected) {
             writer.fsops_exchange(temporary, &path).fs_err(temporary)?;
             let ours = crate::events::regular_file_fingerprint(bytes);
             if check_backed_up_file(root, temporary, Some(&ours)).is_err() {
                 return Err(preserved_edit(temporary));
             }
-            writer.fsops_remove_file(temporary).fs_err(temporary)?;
+            // An editor may still hold the inode that briefly occupied the live name.
             return Err(match conflict {
                 FsOpsError::StaleRead { .. } => FsOpsError::StaleRead { path },
                 error => error,

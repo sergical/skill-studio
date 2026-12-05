@@ -28,7 +28,7 @@ attempt already put them back. This is about the change's main path only; see "N
 covered". A finished undo keeps its claim, so a change cannot be undone twice
 (`FinishedUndoKeepsClaim`).
 
-After a repair writes the file, `CoreRecordsRepairPublication` and `CoreRetiresExchangeFile` model the separate receipt and cleanup. Recovery may stop on a preserved editor save before it settles a pending row.
+Before publishing, `CorePreparesRepairPublication` stores the proposed file identity. After publication, `CoreRecordsRepairPublication` records success. The displaced inode remains available to its editor. Recovery may stop on a preserved editor save before it settles a pending row.
 
 The model is [model/UndoClaim.tla](model/UndoClaim.tla). It follows one change
 through Undo by the two pieces of code that can undo it: the core

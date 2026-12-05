@@ -70,7 +70,7 @@ fn reconcile_event_store_at_startup(
 ) {
     let fs = skill_studio_host::RealFs::new();
     match store.reconcile_at_startup(|row| {
-        skill_studio_core::events::recover_repair_exchange(
+        let published = skill_studio_core::events::recover_repair_exchange(
             &fs,
             scope,
             &row.id,
@@ -84,12 +84,13 @@ fn reconcile_event_store_at_startup(
             },
         )
         .map_err(|error| error.to_string())?;
-        Ok(skill_studio_core::events::completed_in_place_repair(
-            &fs,
-            scope,
-            &row.kind,
-            row.inverse.as_ref(),
-        ))
+        Ok(published
+            && skill_studio_core::events::completed_in_place_repair(
+                &fs,
+                scope,
+                &row.kind,
+                row.inverse.as_ref(),
+            ))
     }) {
         Ok(flipped) => {
             for row in &flipped {

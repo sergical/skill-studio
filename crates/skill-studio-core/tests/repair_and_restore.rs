@@ -367,6 +367,12 @@ fn a_crashed_repair_names_the_displaced_editor_save_before_settling_history() {
     use skill_studio_core::ports::MutationSession;
     let temp = tempfile::tempdir().unwrap();
     repairable_home(temp.path());
+    use std::io::Write as _;
+    let live = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let mut editor = std::fs::OpenOptions::new().write(true).open(&live).unwrap();
     let mut rt = runtime_for(temp.path());
     let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
         panic!("expected a repair");
@@ -399,12 +405,14 @@ fn a_crashed_repair_names_the_displaced_editor_save_before_settling_history() {
             .store
             .record(&session.guard, &event_id, &draft)
             .unwrap();
-        std::fs::write(&stage, "last editor save").unwrap();
+        editor.set_len(0).unwrap();
+        editor.write_all(b"last editor save").unwrap();
+        editor.sync_all().unwrap();
     }
     let error = MutationSession::begin(&rt, &ctx())
         .err()
         .expect("the displaced edit needs attention");
-    assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(error.code, skill_studio_core::ErrorCode::RecoveryPending);
     assert!(error.message.contains(stage.to_str().unwrap()));
     assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
     std::fs::rename(&stage, temp.path().join("rescued.md")).unwrap();

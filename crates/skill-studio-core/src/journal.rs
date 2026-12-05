@@ -917,7 +917,7 @@ fn reverse_steps(
     let root =
         Root::open(fs, plan.root.clone()).map_err(|e| std::io::Error::other(e.to_string()))?;
     let fs = root.writer();
-    for step in plan.steps.iter().rev() {
+    for (index, step) in plan.steps.iter().enumerate().rev() {
         for path in step_paths(step) {
             confine_to_root(&root, &plan.root, path)?;
         }
@@ -1100,6 +1100,20 @@ fn reverse_steps(
                     }
                     remove_tree(fs, temporary)?;
                 }
+                if let Some(expected) = written
+                    .as_ref()
+                    .filter(|_| backup.is_none() && previous_link.is_none())
+                {
+                    let key = crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes());
+                    let saved = path.with_file_name(format!(
+                        ".skill-studio-rollback-{}-{index}",
+                        key.bare_hex()
+                    ));
+                    recover_created_file(fs, path, &saved, expected)?;
+                    sync_step_parents(fs, step)?;
+                    root.revalidate().map_err(std::io::Error::other)?;
+                    continue;
+                }
                 if let Some(written) = written {
                     let matches = match fs.symlink_metadata(path) {
                         Ok(facts) if facts.kind == FileKind::File => {
@@ -1178,6 +1192,49 @@ fn reverse_steps(
         }
         sync_step_parents(fs, step)?;
         root.revalidate().map_err(std::io::Error::other)?;
+    }
+    Ok(())
+}
+
+/// Move a created file out of the live name before checking the inode actually
+/// displaced. Keeping that inode also preserves later saves through open handles.
+fn recover_created_file(
+    fs: &dyn ScopeFs,
+    path: &Path,
+    saved: &Path,
+    written: &crate::identity::Fingerprint,
+) -> std::io::Result<()> {
+    let fingerprint =
+        |p: &Path| crate::events::fingerprint_path(fs, p).map_err(std::io::Error::other);
+    let saved_exists = match fs.symlink_metadata(saved) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if !saved_exists {
+        match fs.symlink_metadata(path) {
+            Ok(facts) if facts.kind == FileKind::File => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        if fingerprint(path)?.as_ref() != Some(written) {
+            return Ok(());
+        }
+        match fs.fsops_rename_new(path, saved) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+    if fingerprint(saved)?.as_ref() != Some(written) {
+        match fs.fsops_rename_new(saved, path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(std::io::Error::other(format!("A file already exists at {}. Move the preserved editor save at {} to a safe location before retrying.", path.display(), saved.display())));
+            }
+            Err(e) => return Err(e),
+        }
     }
     Ok(())
 }
@@ -1911,6 +1968,18 @@ mod tests {
         }
         let mut out = std::collections::BTreeMap::new();
         visit(fs, root, &mut out);
+        // Recovery may have displaced either created file before the simulated crash.
+        // Validate each retained copy; the rest of the tree must match exactly.
+        let plan_hash = crate::identity::Fingerprint::of_bytes(b"matrix");
+        for (step, bytes) in [b"new a", b"new b"].into_iter().enumerate() {
+            let saved = root.join(format!(
+                ".skill-studio-rollback-{}-{step}",
+                plan_hash.bare_hex()
+            ));
+            if let Some(entry) = out.remove(&saved) {
+                assert_eq!(entry, (FileKind::File, bytes.to_vec()));
+            }
+        }
         out
     }
 

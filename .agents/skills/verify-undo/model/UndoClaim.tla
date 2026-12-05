@@ -96,7 +96,7 @@ Steps == {
     "idle",
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_write_rest",
-    "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_cleanup",
+    "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_prepared",
     "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish",
     "desk_read", "desk_check", "desk_record", "desk_claim", "desk_apply",
     "desk_apply_rest", "desk_finish", "desk_release", "desk_fail_finish",
@@ -320,19 +320,19 @@ CoreRestoresAgentLinks ==
 CoreWritesAtOnce ==
     /\ \/ pc = "core_write" /\ shape = "plain"
        \/ pc = "core_swap"
+       \/ pc = "core_repair_prepared"
     /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
-    /\ \/ GoTo(IF pc = "core_swap" THEN "core_plan_done" ELSE AfterCoreWrite)
-       \/ pc = "core_write" /\ GoTo("core_repair_receipt")
+    /\ GoTo(CASE pc = "core_swap" -> "core_plan_done" [] pc = "core_repair_prepared" -> "core_repair_receipt" [] OTHER -> AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
-\* A repair records that it displaced a file before it retires the exchange file.
-CoreRecordsRepairPublication ==
-    /\ pc = "core_repair_receipt"
-    /\ GoTo("core_repair_cleanup")
+\* A durable preparation identifies the staged inode before a repair can publish.
+CorePreparesRepairPublication ==
+    /\ pc = "core_write" /\ shape = "plain"
+    /\ GoTo("core_repair_prepared")
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
 
-CoreRetiresExchangeFile ==
-    /\ pc = "core_repair_cleanup"
+CoreRecordsRepairPublication ==
+    /\ pc = "core_repair_receipt"
     /\ GoTo(AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
 
@@ -351,6 +351,7 @@ CoreFindsFilesAlreadyBack ==
 CoreStartsWrite ==
     /\ \/ pc = "core_write" /\ shape = "plain"
        \/ pc = "core_swap"
+       \/ pc = "core_repair_prepared"
     /\ files' = "partial"
     /\ pc' = IF pc = "core_swap" THEN "core_swap_rest" ELSE "core_write_rest"
     /\ UNCHANGED <<revertedBy, row, shape, plan, job, cur, force, asked, crashes,
@@ -377,7 +378,7 @@ CoreClosesPlan ==
 CoreWriteFails ==
     /\ pc \in {"core_write", "core_write_rest", "core_swap", "core_swap_rest",
               "core_plan_done", "core_owner_returned", "core_agent_links", "core_finish",
-              "core_repair_receipt", "core_repair_cleanup"}
+              "core_repair_receipt", "core_repair_prepared"}
     /\ ~Broken("core_finish_before_mutation")
     /\ pc' = IF Broken("core_fail_finish_before_release")
                  THEN "core_fail_finish" ELSE "core_fail_release"
@@ -600,7 +601,7 @@ Next ==
     \/ CoreOpensSwapPlan
     \/ CoreWritesAtOnce
     \/ CoreRecordsRepairPublication
-    \/ CoreRetiresExchangeFile
+    \/ CorePreparesRepairPublication
     \/ CoreFindsFilesAlreadyBack
     \/ CoreStartsWrite
     \/ CoreEndsWrite

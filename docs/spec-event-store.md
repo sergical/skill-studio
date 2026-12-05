@@ -258,3 +258,13 @@ Frontend: `pnpm run check` (typecheck + lint + fmt + clippy + cargo test)
 is the acceptance gate. Manual smoke in the debug bundle: disable a
 harness link from an expanded shared group, see the History row, restore
 it, confirm the symlink is back.
+
+### Recovery files for frontmatter repair
+
+Repair, Undo and Redo keep a file they replace beside the skill document as
+`SKILL.md.recovery-<event hash>`. The original editor can keep saving through
+its open file handle after the window shows a newer version. Close that editor
+before inspecting, moving or deleting its recovery file. Activity keeps its
+separate backup for Undo. Interrupted rollback of a newly created file likewise
+retains the displaced file as `.skill-studio-rollback-<plan hash>-<step>` beside
+the original path. When recovery needs a decision it reports the preserved path.
