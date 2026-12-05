@@ -1105,10 +1105,10 @@ fn reverse_steps(
                     .filter(|_| backup.is_none() && previous_link.is_none())
                 {
                     let key = crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes());
-                    let saved = path.with_file_name(format!(
-                        ".skill-studio-rollback-{}-{index}",
-                        key.bare_hex()
-                    ));
+                    let saved = crate::fsops::retained_file_path(
+                        &plan.root,
+                        &format!("rollback-{}-{index}", key.bare_hex()),
+                    );
                     recover_created_file(fs, path, &saved, expected)?;
                     sync_step_parents(fs, step)?;
                     root.revalidate().map_err(std::io::Error::other)?;

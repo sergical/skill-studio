@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "0e720aaeb366ce1be641ec90144e1b43b607f2f1",
+  "accepted_on_top_of": "e4905481007ed416b59d21c35cce13e00b35206d",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "423700059218c49afc808559a02a9bf45d2f9d35abb33c0f3fd0fb290a318cf4"
+      "sha256": "b7fad46a4367f4d71db62dff6ae86865eb84c86b6c4c086376c08fdcc7c1a6ad"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -64,7 +64,7 @@
       "file": "crates/skill-studio-core/src/events.rs",
       "function": "recover_interrupted",
       "mirrors": ["RecoveryReleasesClaim", "RecoveryMarksRowInterrupted", "RecoveryDoneWithRows"],
-      "sha256": "20d91062049b62e00413649ed581579eb45bdb7ffdf861a2f5c08a079ec5280e"
+      "sha256": "822833d3b742259fc041eeda07d290e17967678cb4b7e636e523099db026b20e"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -127,7 +127,7 @@
       "file": "crates/skill-studio-core/src/journal.rs",
       "function": "reverse_steps",
       "mirrors": ["RecoveryStartsPuttingFolderBack", "RecoveryPutsSwappedFolderBack"],
-      "sha256": "d6456b3b03aed7137582e847823d19d04df5605296ffa5d2239333adcd008556"
+      "sha256": "d855b6c27908fc7286c3e295c6be55def6a740eee57e69df6add01f60ed9c440"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",
@@ -275,7 +275,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "reconcile_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "03f8903a95d46ddb7b7711259889077449e8cb7c16615adf4768849b4874e1d6"
+      "sha256": "bf406a05240f14f0c3fca0e6217d656c980077b7c44f5ca6fb5f5b44b20d2933"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
@@ -293,7 +293,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "14ee14668efb0c0ef956f5531af1b5f81f4fb791b8557df6eea150018442aa71"
+      "sha256": "f5399214104a9a3636a761a897dd61f6191ba52c83162a550aa4e8857db71991"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

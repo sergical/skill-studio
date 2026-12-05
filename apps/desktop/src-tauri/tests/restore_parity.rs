@@ -111,14 +111,19 @@ fn snapshot_materialized_tree(home: &Path) -> BTreeMap<PathBuf, Entry> {
     out
 }
 
-/// Shared repair also keeps the files displaced from the live name. Check their
-/// contents separately when comparing the installed tree with legacy desktop history.
+/// Shared repair also keeps the files displaced from the live name, beside the
+/// skill folder. Check their contents separately when comparing the installed
+/// tree with legacy desktop history.
 fn shared_repair_tree(home: &Path, retained: &[(&str, &[u8])]) -> BTreeMap<PathBuf, Entry> {
     let mut tree = snapshot_materialized_tree(home);
     for (event, bytes) in retained {
         let key = skill_studio_core::identity::Fingerprint::of_bytes(event.as_bytes());
-        let path = Path::new(REPAIRABLE_SKILL_RELATIVE)
-            .join(format!("SKILL.md.recovery-{}", key.bare_hex()));
+        let skill = Path::new(REPAIRABLE_SKILL_RELATIVE);
+        let path = skill.parent().unwrap().join(format!(
+            ".skill-studio-recovery-{}-{}",
+            skill.file_name().unwrap().to_string_lossy(),
+            key.bare_hex()
+        ));
         assert_eq!(
             tree.remove(&path),
             Some(Entry::File(bytes.to_vec())),

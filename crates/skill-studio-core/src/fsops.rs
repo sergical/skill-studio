@@ -751,6 +751,22 @@ pub(crate) fn write_file_with_create_mode(
     root.revalidate()
 }
 
+/// A durable fact about a backed-up replacement, recorded in Activity as it happens.
+pub(crate) enum Publication {
+    /// The staged file's device and inode, before it can reach the live name.
+    Prepared((u64, u64)),
+    /// The live name now holds the new state. Recorded before the folder sync,
+    /// so a later sync error cannot hide a replacement that already happened.
+    Published,
+}
+
+/// Where Skill Studio keeps a file it displaced: a hidden entry at the top of
+/// the write root. Root readers skip dot-prefixed entries, and the file stays
+/// out of the skill folder, so copies, hashes and installs never include it.
+pub(crate) fn retained_file_path(root: &Path, label: &str) -> PathBuf {
+    root.join(format!(".skill-studio-{label}"))
+}
+
 /// Publishes a regular file whose previous state is already backed up in Activity.
 pub(crate) fn replace_backed_up_file(
     root: &Root,
@@ -758,7 +774,7 @@ pub(crate) fn replace_backed_up_file(
     temporary: &Path,
     bytes: &[u8],
     expected: Option<&crate::identity::Fingerprint>,
-    record_prepared: impl FnOnce((u64, u64)) -> Result<(), CoreError>,
+    mut record: impl FnMut(Publication) -> Result<(), CoreError>,
 ) -> Result<(), FsOpsError> {
     root.revalidate()?;
     let path = root.confine(name)?;
@@ -778,11 +794,11 @@ pub(crate) fn replace_backed_up_file(
     writer
         .fsops_write_new_file_with_mode(temporary, bytes, mode)
         .fs_err(temporary)?;
-    let publish = || {
+    let mut publish = || {
         writer.fsops_fsync_file(temporary).fs_err(temporary)?;
         writer.fsops_fsync_dir(root.path()).fs_err(root.path())?;
         let identity = writer.fsops_device_inode(temporary).fs_err(temporary)?;
-        record_prepared(identity).map_err(FsOpsError::Journal)?;
+        record(Publication::Prepared(identity)).map_err(FsOpsError::Journal)?;
         check_backed_up_file(root, &path, expected)?;
         if kind.is_some() {
             writer.fsops_exchange(temporary, &path)
@@ -810,6 +826,7 @@ pub(crate) fn replace_backed_up_file(
             });
         }
     }
+    record(Publication::Published).map_err(FsOpsError::Journal)?;
     fsync_up_to_root(root, path.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
 }
@@ -837,6 +854,7 @@ pub(crate) fn remove_backed_up_file(
     name: &Path,
     temporary: &Path,
     expected: Option<&crate::identity::Fingerprint>,
+    mut record: impl FnMut(Publication) -> Result<(), CoreError>,
 ) -> Result<(), FsOpsError> {
     let target = root.confine(name)?;
     if expected.is_none() {
@@ -853,6 +871,7 @@ pub(crate) fn remove_backed_up_file(
             .map_err(|_| preserved_edit(temporary))?;
         return Err(FsOpsError::StaleRead { path: target });
     }
+    record(Publication::Published).map_err(FsOpsError::Journal)?;
     fsync_up_to_root(root, target.parent().unwrap_or(root.path()).to_owned())?;
     root.revalidate()
 }

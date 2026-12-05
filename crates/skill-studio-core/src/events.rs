@@ -481,7 +481,8 @@ pub struct RecoveryReport {
 }
 
 /// Completes an in-place repair whose proposed bytes are on disk, marks other
-/// pending operations interrupted, and releases unfinished restore claims.
+/// pending operations interrupted (a repair that never reached the file also
+/// records that it has nothing to undo), and releases unfinished restore claims.
 /// Recovery changes Activity without rewriting an editor's files.
 ///
 /// Runs only under the exclusive guard, before the first mutation of a
@@ -501,20 +502,35 @@ pub fn recover_interrupted(
         release_restore_claim(guard, store, &claim)?;
     }
     for row in store.pending()? {
-        let published = recover_repair_exchange(fs, scope, &row.id.0, &row.payload, || {
+        let settled = settle_pending_repair(
+            fs,
+            scope,
+            &row.id.0,
+            &row.kind,
+            &row.payload,
+            row.inverse.as_ref(),
+            || {
+                store.patch_payload(
+                    guard,
+                    &row.id,
+                    serde_json::json!({"repair_published": true}),
+                )
+            },
+        )?;
+        if settled == PendingRepair::Completed {
+            store.finish(guard, &row.id, EventStatus::Done, None)?;
+            report.completed.push(row.id);
+            continue;
+        }
+        if settled == PendingRepair::NeverApplied {
             store.patch_payload(
                 guard,
                 &row.id,
-                serde_json::json!({"repair_published": true}),
-            )
-        })?;
-        if published && completed_in_place_repair(fs, scope, &row.kind, row.inverse.as_ref()) {
-            store.finish(guard, &row.id, EventStatus::Done, None)?;
-            report.completed.push(row.id);
-        } else {
-            store.finish(guard, &row.id, EventStatus::Interrupted, None)?;
-            report.interrupted.push(row.id);
+                serde_json::json!({ ROLLED_BACK_PAYLOAD_KEY: true }),
+            )?;
         }
+        store.finish(guard, &row.id, EventStatus::Interrupted, None)?;
+        report.interrupted.push(row.id);
     }
     if !report.interrupted.is_empty() || !report.completed.is_empty() {
         sink.notify(CoreNotice::Recovered {
@@ -637,6 +653,16 @@ pub(crate) struct RepairExchange {
     after: Option<Fingerprint>,
 }
 
+/// What the files show about one exchange, read without changing anything.
+struct ExchangeEvidence {
+    /// The live name holds, or held, the replacement.
+    landed: bool,
+    /// The recovery file still holds the staged replacement: it never left.
+    staged_unpublished: bool,
+    /// The recovery file holds bytes that are neither side of the exchange.
+    preserved_edit: bool,
+}
+
 impl RepairExchange {
     pub(crate) fn new(
         file: PathBuf,
@@ -653,22 +679,33 @@ impl RepairExchange {
         }
     }
 
-    fn staging_path(file: &Path, id: &str) -> PathBuf {
-        let key = Fingerprint::of_bytes(id.as_bytes());
-        file.with_file_name(format!("SKILL.md.recovery-{}", key.bare_hex()))
+    /// The folder above the skill folder, and the skill file relative to it.
+    /// Writes go through this root so the recovery file stays outside the skill.
+    pub(crate) fn write_root(file: &Path) -> Option<(&Path, PathBuf)> {
+        let root = file.parent()?.parent()?;
+        Some((root, file.strip_prefix(root).ok()?.to_path_buf()))
     }
 
-    /// The displaced inode stays named: an editor can save through an open handle
-    /// after the exchange and the publication record are both complete.
-    pub(crate) fn settle_exchange(
+    fn staging_path(file: &Path, id: &str) -> PathBuf {
+        let key = Fingerprint::of_bytes(id.as_bytes());
+        let (root, name) = Self::write_root(file)
+            .unwrap_or((file.parent().unwrap_or(file), PathBuf::from("SKILL.md")));
+        let folder = name
+            .components()
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::fsops::retained_file_path(root, &format!("recovery-{folder}-{}", key.bare_hex()))
+    }
+
+    fn inspect(
         &self,
         fs: &dyn ScopeFs,
         scope: &crate::scope::NormalizedScope,
         id: &str,
         published: bool,
         prepared: Option<(u64, u64)>,
-        record_publication: impl FnOnce() -> Result<(), CoreError>,
-    ) -> Result<bool, CoreError> {
+    ) -> Result<ExchangeEvidence, CoreError> {
         let stage = &self.recovery_file;
         if *stage != Self::staging_path(&self.file, id) {
             return Err(
@@ -688,64 +725,129 @@ impl RepairExchange {
             false
         };
         let moved_original = staged.is_some() && staged == self.before && self.before != self.after;
-        let landed = published || live_is_prepared || moved_original;
-        if landed {
+        Ok(ExchangeEvidence {
+            landed: published || live_is_prepared || moved_original,
+            staged_unpublished: staged.is_some() && staged == self.after,
+            preserved_edit: staged.is_some() && staged != self.before && staged != self.after,
+        })
+    }
+
+    /// The displaced inode stays named: an editor can save through an open handle
+    /// after the exchange and the publication record are both complete.
+    pub(crate) fn settle_exchange(
+        &self,
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        id: &str,
+        published: bool,
+        prepared: Option<(u64, u64)>,
+        record_publication: impl FnOnce() -> Result<(), CoreError>,
+    ) -> Result<bool, CoreError> {
+        let evidence = self.inspect(fs, scope, id, published, prepared)?;
+        if evidence.landed {
             record_publication()?;
         }
-        if staged.is_some() && staged != self.before && staged != self.after {
-            return Err(CoreError::new(
-                ErrorCode::RecoveryPending,
-                format!(
-                    "An editor save was preserved at {}. Move it to a safe location before retrying.",
-                    stage.display()
-                ),
-            )
-            .at(stage));
+        if evidence.preserved_edit {
+            return Err(self.preserved_edit_error());
         }
-        Ok(landed)
+        Ok(evidence.landed)
+    }
+
+    fn preserved_edit_error(&self) -> CoreError {
+        CoreError::new(
+            ErrorCode::RecoveryPending,
+            format!(
+                "An editor save was preserved at {}. Move it to a safe location before retrying.",
+                self.recovery_file.display()
+            ),
+        )
+        .at(&self.recovery_file)
     }
 }
 
-/// Returns whether startup can credit a pending repair. Older events without
-/// an exchange record use the original inverse fingerprint check.
-pub fn recover_repair_exchange(
+/// Refuses to act on a change whose recovery file holds an editor save that is
+/// neither side of the replacement, and names that file. Unreadable evidence is
+/// left to the checks that follow.
+pub(crate) fn check_preserved_repair_edit(
     fs: &dyn ScopeFs,
     scope: &crate::scope::NormalizedScope,
     id: &str,
     payload: &serde_json::Value,
-    record_publication: impl FnOnce() -> Result<(), CoreError>,
-) -> Result<bool, CoreError> {
-    let Some(saved) = payload.get("repair_exchange") else {
-        return Ok(true);
+) -> Result<(), CoreError> {
+    let Some(exchange) = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())
+    else {
+        return Ok(());
     };
-    let exchange: RepairExchange = serde_json::from_value(saved.clone()).map_err(|e| {
-        CoreError::new(
-            ErrorCode::InvalidRequest,
-            format!("Invalid recorded repair: {e}"),
-        )
-    })?;
-    let prepared = payload
-        .get("repair_prepared")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|e| {
-            CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("Invalid prepared file identity: {e}"),
-            )
-        })?;
-    exchange.settle_exchange(
-        fs,
-        scope,
-        id,
-        payload["repair_published"] == true,
-        prepared,
-        record_publication,
-    )
+    match exchange.inspect(fs, scope, id, false, None) {
+        Ok(evidence) if evidence.preserved_edit => Err(exchange.preserved_edit_error()),
+        _ => Ok(()),
+    }
+}
+
+/// How startup settles one pending row that may be an in-place repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingRepair {
+    /// The replacement is on disk and still in place: the row is done.
+    Completed,
+    /// The replacement never reached the live name: nothing to undo.
+    NeverApplied,
+    /// Not a repair, or the files cannot show what happened: interrupted.
+    Unknown,
+}
+
+/// Settles one pending row from its recorded repair exchange. Only a failed
+/// Activity write is an error: a missing folder, an unreadable file or a
+/// preserved editor save settles this row alone and never blocks other work.
+pub fn settle_pending_repair(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    kind: &str,
+    payload: &serde_json::Value,
+    inverse: Option<&serde_json::Value>,
+    record_publication: impl FnOnce() -> Result<(), CoreError>,
+) -> Result<PendingRepair, CoreError> {
+    let Some(exchange) = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())
+    else {
+        return Ok(PendingRepair::Unknown);
+    };
+    let prepared = match payload.get("repair_prepared") {
+        None => None,
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(identity) => Some(identity),
+            Err(_) => return Ok(PendingRepair::Unknown),
+        },
+    };
+    let Ok(evidence) =
+        exchange.inspect(fs, scope, id, payload["repair_published"] == true, prepared)
+    else {
+        return Ok(PendingRepair::Unknown);
+    };
+    if evidence.landed {
+        record_publication()?;
+        if !evidence.preserved_edit && completed_in_place_repair(fs, scope, kind, inverse) {
+            return Ok(PendingRepair::Completed);
+        }
+        return Ok(PendingRepair::Unknown);
+    }
+    // Publication records the staged identity first, so without it the live
+    // name was never touched. Matching text an editor wrote is not this repair.
+    let never_left = exchange.after.is_some()
+        && !evidence.preserved_edit
+        && (prepared.is_none() || evidence.staged_unpublished);
+    Ok(if never_left {
+        PendingRepair::NeverApplied
+    } else {
+        PendingRepair::Unknown
+    })
 }
 
 /// Recognizes a completed single-file repair without replaying a write over a later edit.
-pub fn completed_in_place_repair(
+fn completed_in_place_repair(
     fs: &dyn ScopeFs,
     scope: &crate::scope::NormalizedScope,
     kind: &str,

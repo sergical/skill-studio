@@ -468,10 +468,12 @@ impl EventStore {
             .map_err(|e| format!("Failed to read interrupted frontmatter repair: {e}"))
     }
 
-    /// Settles each pending event once. A confirmed repair can finish; other operations stay interrupted.
+    /// Settles each pending event once. A confirmed repair can finish; other
+    /// operations stay interrupted, and a repair that never reached its file
+    /// records that it has nothing to undo.
     pub fn reconcile_at_startup(
         &self,
-        completed: impl Fn(&EventRow) -> Result<bool, String>,
+        settle: impl Fn(&EventRow) -> Result<skill_studio_core::events::PendingRepair, String>,
     ) -> Result<Vec<EventRow>, String> {
         let mut statement = self
             .conn
@@ -482,7 +484,12 @@ impl EventStore {
             .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .map_err(|e| format!("Failed to read pending events: {e}"))?;
         for row in &mut rows {
-            let status = if completed(row)? {
+            let settled = settle(row)?;
+            if settled == skill_studio_core::events::PendingRepair::NeverApplied {
+                row.payload[skill_studio_core::events::ROLLED_BACK_PAYLOAD_KEY] = true.into();
+                self.patch_event_payload(&row.id, &row.payload)?;
+            }
+            let status = if settled == skill_studio_core::events::PendingRepair::Completed {
                 "done"
             } else {
                 "interrupted"
@@ -1626,7 +1633,9 @@ mod tests {
                 &draft("install", "beta", serde_json::json!({}), None, None),
             )
             .unwrap();
-        store.reconcile_at_startup(|_| Ok(false)).unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         assert_eq!(status_of(&interrupted), "interrupted");
         store.finish(&interrupted, EventStatus::Failed).unwrap();
         assert_eq!(status_of(&interrupted), "failed");
@@ -2001,7 +2010,9 @@ mod tests {
             )
             .unwrap();
 
-        let flipped = store.reconcile_at_startup(|_| Ok(false)).unwrap();
+        let flipped = store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         assert_eq!(flipped.len(), 1);
         assert_eq!(flipped[0].id, pending_id);
         assert_eq!(flipped[0].status, "interrupted");

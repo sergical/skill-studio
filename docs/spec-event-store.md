@@ -261,10 +261,20 @@ it, confirm the symlink is back.
 
 ### Recovery files for frontmatter repair
 
-Repair, Undo and Redo keep a file they replace beside the skill document as
-`SKILL.md.recovery-<event hash>`. The original editor can keep saving through
-its open file handle after the window shows a newer version. Close that editor
-before inspecting, moving or deleting its recovery file. Activity keeps its
-separate backup for Undo. Interrupted rollback of a newly created file likewise
-retains the displaced file as `.skill-studio-rollback-<plan hash>-<step>` beside
-the original path. When recovery needs a decision it reports the preserved path.
+Repair, Undo and Redo keep the file they replace next to the skill folder, not
+inside it, as `.skill-studio-recovery-<skill folder>-<event hash>`. Root
+readers skip dot-prefixed entries, and copies, forks, hashes and installs of the
+skill never include it. The original editor can keep saving through its open
+file handle after the window shows a newer version. Close that editor before
+inspecting, moving or deleting its recovery file. Activity keeps its separate
+backup for Undo. Interrupted rollback of a newly created file likewise retains
+the displaced file at the top of the write's root folder as
+`.skill-studio-rollback-<plan hash>-<step>`; invocation edits use the folder
+above the skill as that root.
+
+Recovery settles each pending repair on its own. A missing folder, an
+unreadable file or a preserved editor save leaves that row interrupted and never
+blocks other changes. A repair whose staged file never reached the live name is
+marked as having nothing to undo, so Activity offers no Undo even when an editor
+saved the same text. Undo of a change whose recovery file holds a later editor
+save refuses and names that file.

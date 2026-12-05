@@ -194,6 +194,8 @@ RecoveryReleasesClaim ==
 \* events.rs `recover_interrupted`, second loop: one `finish(Interrupted)`
 \* per pending Undo attempt. In-place frontmatter repairs can finish from their
 \* recorded result; they are forward changes, outside the modeled Undo attempts.
+\* An Undo attempt whose file never changed also gets a `rolled_back` mark, a
+\* payload field outside this state: it only hides Redo of an Undo that never ran.
 RecoveryMarksRowInterrupted ==
     /\ pc = "rec_flip"
     /\ \E r \in Attempts :

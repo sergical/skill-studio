@@ -154,12 +154,15 @@ pub fn invocation(
                 }
                 let md = dir.join("SKILL.md");
                 let yaml = dir.join("agents/openai.yaml");
-                let root = crate::fsops::Root::open(fs, dir.clone())
+                // The write root is the folder above the skill, so a file the
+                // journal keeps after an interrupted rollback stays outside it.
+                let write_root = dir.parent().unwrap_or(&dir).to_path_buf();
+                let root = crate::fsops::Root::open(fs, write_root.clone())
                     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
                 let mut writes = Vec::new();
                 for (path, is_md) in [(md, true), (yaml, false)] {
                     root.confine(
-                        path.strip_prefix(&dir).map_err(|e| {
+                        path.strip_prefix(&write_root).map_err(|e| {
                             CoreError::new(ErrorCode::InvalidRequest, e.to_string())
                         })?,
                     )
@@ -250,7 +253,10 @@ pub fn invocation(
                     crate::ops_install::journal_root(&rt.scope.home.lexical),
                     rt.ports.fs.clone(),
                 );
-                let root = crate::fsops::Root::open(fs, dir.clone())
+                // The write root is the folder above the skill, so a file the
+                // journal keeps after an interrupted rollback stays outside it.
+                let write_root = dir.parent().unwrap_or(&dir).to_path_buf();
+                let root = crate::fsops::Root::open(fs, write_root.clone())
                     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
                 let plan = crate::journal::PlanWriter::begin(
                     &journal,
@@ -258,7 +264,7 @@ pub fn invocation(
                     PlanId(id.0.clone()),
                     rt.ports.clock.now(),
                     "invocation",
-                    dir.clone(),
+                    write_root.clone(),
                     Vec::new(),
                 )?;
                 let agents_dir = dir.join("agents");
@@ -274,7 +280,7 @@ pub fn invocation(
                     crate::fsops::write_file(
                         &root,
                         &plan,
-                        path.strip_prefix(&dir).map_err(|e| {
+                        path.strip_prefix(&write_root).map_err(|e| {
                             CoreError::new(ErrorCode::InvalidRequest, e.to_string())
                         })?,
                         text.as_bytes(),

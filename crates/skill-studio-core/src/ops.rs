@@ -5157,6 +5157,31 @@ fn apply_frontmatter_repair_body(
     })
 }
 
+/// Opens the folder above the skill folder, so the recovery file a repair keeps
+/// lands outside the skill, and returns the skill file's name inside it.
+fn open_repair_root<'a>(
+    fs: &'a dyn crate::ports::ScopeFs,
+    file: &Path,
+) -> Result<(fsops::Root<'a>, PathBuf), CoreError> {
+    let (root, name) = crate::events::RepairExchange::write_root(file).ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::InvalidRequest,
+            "Skill file needs a parent folder",
+        )
+        .at(file)
+    })?;
+    let root = fsops::Root::open(fs, root.to_path_buf())
+        .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(file))?;
+    Ok((root, name))
+}
+
+fn publication_patch(step: &fsops::Publication) -> serde_json::Value {
+    match step {
+        fsops::Publication::Prepared(identity) => serde_json::json!({"repair_prepared": identity}),
+        fsops::Publication::Published => serde_json::json!({"repair_published": true}),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_frontmatter_repair(
     rt: &Runtime,
@@ -5174,14 +5199,7 @@ fn write_frontmatter_repair(
     let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
     // Back up and replace the same physical file even for an aliased skill root.
     let bound = scoped.root().join(scoped.in_root());
-    let parent = bound.parent().ok_or_else(|| {
-        CoreError::new(ErrorCode::InvalidRequest, "Skill file has no parent").at(&path)
-    })?;
-    let leaf = Path::new(bound.file_name().ok_or_else(|| {
-        CoreError::new(ErrorCode::InvalidRequest, "Skill file has no name").at(&path)
-    })?);
-    let root = fsops::Root::open(fs, parent.to_path_buf())
-        .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&path))?;
+    let (root, leaf) = open_repair_root(fs, &bound)?;
     let id = rt.ports.ids.next_event_id();
     let manifest = store.backup_paths(guard, &id, std::slice::from_ref(&bound))?;
     let pre_fingerprint = manifest
@@ -5219,13 +5237,11 @@ fn write_frontmatter_repair(
     let result = if pre_fingerprint == Some(&crate::events::regular_file_fingerprint(original)) {
         fsops::replace_backed_up_file(
             &root,
-            leaf,
+            &leaf,
             &exchange.recovery_file,
             proposed_content.as_bytes(),
             pre_fingerprint,
-            |identity| {
-                store.patch_payload(guard, &id, serde_json::json!({"repair_prepared": identity}))
-            },
+            |step| store.patch_payload(guard, &id, publication_patch(&step)),
         )
     } else {
         Err(fsops::FsOpsError::StaleRead { path: bound })
@@ -5855,6 +5871,8 @@ fn restore_event_body(
         return Err(CoreError::new(ErrorCode::Unsupported,
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
+    // A save that reached the file this change displaced must be moved first.
+    crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_file = if inverse["physical_repair_file"] == true {
         Some(crate::events::bind_physical_repair_file(
             fs, &rt.scope, &path,
@@ -5878,17 +5896,7 @@ fn restore_event_body(
     };
     let repair_write = repair_file
         .as_ref()
-        .map(|file| {
-            let bound = file.root().join(file.in_root());
-            let parent = bound.parent().ok_or_else(|| {
-                CoreError::new(ErrorCode::InvalidRequest, "skill file needs a parent").at(&bound)
-            })?;
-            let name = bound.file_name().ok_or_else(|| {
-                CoreError::new(ErrorCode::InvalidRequest, "skill file needs a name").at(&bound)
-            })?;
-            let root = fsops::Root::open(fs, parent.to_owned()).map_err(&repair_error)?;
-            Ok::<_, CoreError>((root, PathBuf::from(name)))
-        })
+        .map(|file| open_repair_root(fs, &file.root().join(file.in_root())))
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     if review.is_none() {
@@ -6461,11 +6469,11 @@ fn restore_event_body(
                     &exchange.recovery_file,
                     &bytes,
                     restore_pre_fingerprint.as_ref(),
-                    |identity| {
+                    |step| {
                         session.store.patch_payload(
                             &session.guard,
                             &restore_id,
-                            serde_json::json!({"repair_prepared": identity}),
+                            publication_patch(&step),
                         )
                     },
                 )
@@ -6476,6 +6484,13 @@ fn restore_event_body(
                 name,
                 &exchange.recovery_file,
                 restore_pre_fingerprint.as_ref(),
+                |step| {
+                    session.store.patch_payload(
+                        &session.guard,
+                        &restore_id,
+                        publication_patch(&step),
+                    )
+                },
             )
             .map_err(&repair_error),
             (None, None, _) if invocation_files => {

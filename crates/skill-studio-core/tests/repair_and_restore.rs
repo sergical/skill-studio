@@ -360,8 +360,39 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
     assert_eq!(std::fs::read(path).unwrap(), *later);
 }
 
+/// Reopens Activity as it was just before the repair recorded its publication:
+/// the row is pending again, as after a crash, on a fresh database.
+fn reopen_as_unpublished(
+    rt: &mut Runtime,
+    home: &Path,
+    event_id: &skill_studio_core::identity::EventId,
+) {
+    use skill_studio_core::ports::MutationSession;
+    let row = MutationSession::begin(rt, &ctx())
+        .unwrap()
+        .store
+        .get(event_id)
+        .unwrap()
+        .unwrap();
+    rt.ports.history = Arc::new(SqliteHistoryOpener::new(
+        home.join(".interrupted/events.sqlite3"),
+    ));
+    let mut session = MutationSession::begin(rt, &ctx()).unwrap();
+    let mut draft: skill_studio_core::events::EventDraft =
+        serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
+    draft
+        .payload
+        .as_object_mut()
+        .unwrap()
+        .remove("repair_published");
+    session
+        .store
+        .record(&session.guard, event_id, &draft)
+        .unwrap();
+}
+
 #[test]
-fn a_crashed_repair_names_the_displaced_editor_save_before_settling_history() {
+fn a_crashed_repair_keeps_the_displaced_editor_save_and_names_it_on_undo() {
     use skill_studio_core::dto::RepairOutcome;
     use skill_studio_core::events::EventStatus;
     use skill_studio_core::ports::MutationSession;
@@ -377,50 +408,99 @@ fn a_crashed_repair_names_the_displaced_editor_save_before_settling_history() {
     let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
         panic!("expected a repair");
     };
-    let row = MutationSession::begin(&rt, &ctx())
-        .unwrap()
-        .store
-        .get(&event_id)
-        .unwrap()
-        .unwrap();
+    reopen_as_unpublished(&mut rt, temp.path(), &event_id);
+    editor.set_len(0).unwrap();
+    editor.write_all(b"last editor save").unwrap();
+    editor.sync_all().unwrap();
+
+    // Other changes go ahead; the repair row settles alone.
+    let session = MutationSession::begin(&rt, &ctx()).unwrap();
+    let row = session.store.get(&event_id).unwrap().unwrap();
+    drop(session);
+    assert_eq!(row.status, EventStatus::Interrupted);
     let stage = std::path::PathBuf::from(
         row.payload["repair_exchange"]["recovery_file"]
             .as_str()
             .unwrap(),
     );
-    // Reopen the same skill with the Activity row as it was immediately before publication.
-    rt.ports.history = Arc::new(SqliteHistoryOpener::new(
-        temp.path().join(".interrupted/events.sqlite3"),
-    ));
-    {
-        let mut session = MutationSession::begin(&rt, &ctx()).unwrap();
-        let mut draft: skill_studio_core::events::EventDraft =
-            serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
-        draft
-            .payload
-            .as_object_mut()
-            .unwrap()
-            .remove("repair_published");
-        session
-            .store
-            .record(&session.guard, &event_id, &draft)
-            .unwrap();
-        editor.set_len(0).unwrap();
-        editor.write_all(b"last editor save").unwrap();
-        editor.sync_all().unwrap();
-    }
-    let error = MutationSession::begin(&rt, &ctx())
-        .err()
-        .expect("the displaced edit needs attention");
+    assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+    let error = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: true,
+        },
+    )
+    .unwrap_err();
     assert_eq!(error.code, skill_studio_core::ErrorCode::RecoveryPending);
     assert!(error.message.contains(stage.to_str().unwrap()));
     assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
-    std::fs::rename(&stage, temp.path().join("rescued.md")).unwrap();
+}
+
+#[test]
+fn a_skill_folder_removed_during_a_crashed_repair_does_not_block_other_changes() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::events::EventStatus;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let mut rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    reopen_as_unpublished(&mut rt, temp.path(), &event_id);
+    std::fs::remove_dir_all(
+        temp.path()
+            .join(MANUAL_SKILL_ROOT_RELATIVE)
+            .join("zeta-bad"),
+    )
+    .unwrap();
+
     let session = MutationSession::begin(&rt, &ctx()).unwrap();
     assert_eq!(
         session.store.get(&event_id).unwrap().unwrap().status,
-        EventStatus::Done
+        EventStatus::Interrupted
     );
+}
+
+#[test]
+fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
+    use skill_studio_core::dto::RepairOutcome;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let skills = temp.path().join(MANUAL_SKILL_ROOT_RELATIVE);
+    let rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    let undo = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undo.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    // A copy, a fork or an install update of this folder sees only the skill.
+    let names: Vec<_> = std::fs::read_dir(skills.join("zeta-bad"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["SKILL.md"]);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    assert_eq!(inventory.skills.len(), 1);
 }
 
 /// Mutating the repaired file between apply and restore is reported as
