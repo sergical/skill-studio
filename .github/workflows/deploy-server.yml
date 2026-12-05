@@ -66,3 +66,4 @@ jobs:
         run: apps/server/scripts/sentry-worker.sh release "$WORKER_VERSION" "$GITHUB_SHA"
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}

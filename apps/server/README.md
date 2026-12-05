@@ -84,7 +84,8 @@ change under `apps/server/` lands on `main`, and on demand
 (`workflow_dispatch`), using the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key. It
 needs the `SENTRY_AUTH_TOKEN` repo secret, an organization token (scope
-`org:ci`), and fails without it. [`scripts/sentry-worker.sh`](scripts/sentry-worker.sh)
+`org:ci`), and fails without it. The GitHub link lookup needs `project:read`,
+which an organization token lacks, so it uses the `SENTRY_READ_TOKEN` secret. [`scripts/sentry-worker.sh`](scripts/sentry-worker.sh)
 names each source by its repository path (`/apps/server/src/…`) in the source
 map, uploads it, declares the [code mapping](sentry-code-mappings.json), and
 makes the Cloudflare version ID a Sentry release with its commits and a

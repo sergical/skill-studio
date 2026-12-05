@@ -7,6 +7,8 @@
 #   release <version> <commit>           release, commits and production deploy, then the read-back
 #
 # <version> is the Cloudflare version ID the Worker reports as its release.
+# SENTRY_AUTH_TOKEN is an organization token (org:ci). SENTRY_READ_TOKEN, a
+# token with project:read, is used only for the stack-trace link lookup.
 # SENTRY_PROJECT overrides the project for a rehearsal against a scratch project.
 set -euo pipefail
 
@@ -67,9 +69,12 @@ release() {
   ((commits > 0)) || fail "Sentry release $version has no commits after 10 minutes."
   echo "Sentry release $version has $commits commits."
 
-  local link
-  link=$(sentry api "/projects/$org/$project/stacktrace-link/?file=$known_frame&platform=javascript&commitId=$commit" |
-    jq -r '.sourceUrl // ("none: " + (.error // "unknown"))')
+  # The link lookup needs project:read, which an organization token (org:ci) lacks.
+  local response link
+  response=$(SENTRY_AUTH_TOKEN="${SENTRY_READ_TOKEN:-${SENTRY_AUTH_TOKEN:-}}" \
+    sentry api "/projects/$org/$project/stacktrace-link/?file=$known_frame&platform=javascript&commitId=$commit") ||
+    fail "Sentry refused the stack-trace link lookup. Set the SENTRY_READ_TOKEN secret to a token with project:read."
+  link=$(jq -r '.sourceUrl // ("none: " + (.error // "unknown"))' <<<"$response")
   [[ $link == "https://github.com/$repo/blob/$commit/apps/server/src/skills-proxy-app.ts" ]] ||
     fail "Sentry links $known_frame to $link, not to $repo at $commit."
   echo "Sentry links $known_frame to $link."
