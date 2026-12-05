@@ -390,11 +390,7 @@ pub(crate) fn read_toml<T: for<'de> Deserialize<'de>>(
         .at(path)
     })?;
     toml::from_str(text).map(Some).map_err(|e| {
-        CoreError::new(
-            ErrorCode::InvalidRequest,
-            format!("Invalid TOML: {}", e.message()),
-        )
-        .at(path)
+        CoreError::new(ErrorCode::Io, format!("Invalid TOML: {}", e.message())).at(path)
     })
 }
 
