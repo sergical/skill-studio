@@ -72,14 +72,55 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
         "SKILL_STUDIO_PROJECT".to_string(),
         project.to_str().unwrap().to_string(),
     )];
-    let mcp = headless::mcp_with_env(home.path(), "extras", &json!({}), &env);
+    let mcp = headless::mcp_with_env(home.path(), "extras", &json!({"detail": "full"}), &env);
     let mcp_text = serde_json::to_string(&mcp).unwrap();
     let mcp = &mcp["result"]["structuredContent"];
-    for field in ["schema_version", "operation", "status", "errors"] {
-        assert_eq!(cli[field], mcp[field]);
-    }
     assert_eq!(cli["operation"], "extras");
-    assert_eq!(cli["data"], mcp["data"]);
+    assert_eq!(cli["status"], "ok");
+    assert!(
+        mcp.get("error").is_none() && mcp.get("page").is_none(),
+        "{mcp}"
+    );
+    // The MCP tool answers in schema 2; both list the same declarations.
+    let mut from_cli: Vec<(String, String, Value, Value)> = cli["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let kind = if row["status"] == "unreadable" {
+                "unreadable".to_owned()
+            } else {
+                row["kind"].as_str().unwrap().to_owned()
+            };
+            let handlers = if kind == "hook" && row["count"].as_u64() > Some(1) {
+                row["count"].clone()
+            } else {
+                Value::Null
+            };
+            (
+                row["harness"].as_str().unwrap().to_owned(),
+                kind,
+                row["name"].clone(),
+                handlers,
+            )
+        })
+        .collect();
+    let mut from_mcp: Vec<(String, String, Value, Value)> = mcp["extras"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["agent"].as_str().unwrap().to_owned(),
+                row["kind"].as_str().unwrap().to_owned(),
+                row.get("name").cloned().unwrap_or(Value::Null),
+                row.get("handlers").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect();
+    from_cli.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    from_mcp.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    assert_eq!(from_cli, from_mcp);
     let text = serde_json::to_string(&cli).unwrap();
     for secret in [
         "SECRET_MATCHER",

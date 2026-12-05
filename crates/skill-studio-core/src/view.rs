@@ -38,6 +38,11 @@ impl<'a> ViewList<'a> {
     pub const fn pointer(&self) -> &'a str {
         self.pointer
     }
+
+    /// The JSON pointers, within a row, of the fields that identify it.
+    pub const fn key_fields(&self) -> &'static [&'static str] {
+        self.key_fields
+    }
 }
 
 /// What part of a result's lists to return.

@@ -9,9 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - MCP agents can call `overview` for cleanup candidates, `skills` to filter the inventory, and `skill` to inspect a copy by its eight-character ref. These reads distinguish unused skills from skills without readable history and identify copies an agent sees twice. The default answer fits in 4 KB. [Agent surface specification](docs/spec-agent-surface.md)
+- MCP agents can call `skill_lists` to see which skills each agent's skill list shortens or leaves out, `usage` for uses by skill, agent or project, `history` for recent changes with their undo handles, `packs` for installed packs and `check_updates` to ask each skill's and pack's source for a newer version. `overview` now counts the skills each agent's list cuts. `history` pages by position, so a change made between two pages no longer stales the cursor. MCP `extras` answers in the same lean form; CLI `extras` is unchanged.
+- A read over MCP that meets a running change waits 2 s, then answers what it read with a note, instead of failing with `scope_busy`.
 
 ### Fixed
 
+- Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
 
 ## v0.4.2

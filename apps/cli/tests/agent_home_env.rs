@@ -12,6 +12,25 @@ fn write(home: &Path, path: &str, body: &str) {
     std::fs::write(path, body).unwrap();
 }
 
+/// Agent, kind and name of each extra a CLI entry list or MCP row list
+/// holds, sorted.
+fn found_extras(rows: &serde_json::Value, agent: &str) -> Vec<(String, String, String)> {
+    let mut found: Vec<_> = rows
+        .as_array()
+        .expect("extras rows")
+        .iter()
+        .map(|row| {
+            (
+                row[agent].as_str().unwrap_or_default().to_owned(),
+                row["kind"].as_str().unwrap_or_default().to_owned(),
+                row["name"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 fn moved_home(variable: &str, harness: &str, default: &str, config: &str, body: &str) {
     let sandbox = tempfile::tempdir().unwrap();
     let home = sandbox.path().join("home");
@@ -75,11 +94,26 @@ fn moved_home(variable: &str, harness: &str, default: &str, config: &str, body: 
     }
     for op in ["scan", "extras"] {
         let cli = headless::cli_request(home.as_path(), &[op], &env, false);
-        let mcp = headless::mcp_request(home.as_path(), op, &json!({}), &env, false);
-        assert_eq!(
-            cli["data"], mcp["result"]["structuredContent"]["data"],
-            "CLI/MCP differ"
-        );
+        // MCP `extras` answers in schema 2 (rows, with files on `detail:
+        // "full"`); compare what both found.
+        let args = if op == "extras" {
+            json!({"detail": "full"})
+        } else {
+            json!({})
+        };
+        let mcp = headless::mcp_request(home.as_path(), op, &args, &env, false);
+        if op == "extras" {
+            assert_eq!(
+                found_extras(&cli["data"]["entries"], "harness"),
+                found_extras(&mcp["result"]["structuredContent"]["extras"], "agent"),
+                "CLI/MCP differ"
+            );
+        } else {
+            assert_eq!(
+                cli["data"], mcp["result"]["structuredContent"]["data"],
+                "CLI/MCP differ"
+            );
+        }
         let data = cli["data"].to_string();
         if op == "scan" {
             assert!(
@@ -110,9 +144,9 @@ fn moved_home(variable: &str, harness: &str, default: &str, config: &str, body: 
             )],
         ]
         .concat();
-        let fixture = headless::mcp_request(home.as_path(), op, &json!({}), &fixture_env, false);
+        let fixture = headless::mcp_request(home.as_path(), op, &args, &fixture_env, false);
         assert!(
-            !fixture["result"]["structuredContent"]["data"]
+            !fixture["result"]["structuredContent"]
                 .to_string()
                 .contains("moved/"),
             "fixture escaped"

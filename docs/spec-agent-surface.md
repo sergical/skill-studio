@@ -1,10 +1,11 @@
 # Agent surface (MCP and CLI `--json`, schema 2)
 
-> **Status: planned design, mostly not built.** This is the design from
-> [#833](https://github.com/sergical/skill-studio/issues/833). Only slice 1 has
-> shipped ([#869](https://github.com/sergical/skill-studio/pull/869)); see
-> [Built today](#built-today). Every rule and tool marked "planned (slice N)"
-> does not exist yet; the slice numbers follow #833's slice list.
+> **Status: planned design, partly built.** This is the design from
+> [#833](https://github.com/sergical/skill-studio/issues/833). Slices 1 and 2,
+> the reads, have shipped ([#869](https://github.com/sergical/skill-studio/pull/869)
+> and slice 2's PR); see [Built today](#built-today). Every rule and tool marked
+> "planned (slice N)" does not exist yet; the slice numbers follow #833's
+> slice list.
 
 What an agent gets from Skill Studio: the MCP tools and the JSON the CLI
 prints. Design note and measurements:
@@ -17,16 +18,19 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
 
 ## Built today
 
-- **MCP tools with the schema 2 answer:** `overview`, `skills` and `skill`
-  (`apps/mcp/src/agent_tools.rs`). Each has a `title`, read-only annotations
-  and an `outputSchema`; `overview` sets `_meta["anthropic/alwaysLoad"]`.
-  They follow the answer shape, refs, `where`, per-answer `untrusted` paths
-  and the 4 KB default below.
+- **MCP tools with the schema 2 answer:** the nine reads `overview`,
+  `skills`, `skill`, `skill_lists`, `extras`, `usage`, `history`, `packs`
+  and `check_updates` (`apps/mcp/src/agent_tools.rs`). Each has a `title`,
+  read-only annotations and an `outputSchema`; `overview` sets
+  `_meta["anthropic/alwaysLoad"]`. They follow the answer shape, refs,
+  `where`, per-answer `untrusted` paths and the 4 KB default below. A read
+  that meets a running change answers `partial: true` (rule 7), and no read
+  changes a file in the home (rule 9).
 - **Everything else is the schema 1 surface.** The server still publishes its
-  44 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
-  below (`extras`, `park`, `unpark`, `split`, `fix`, `remove`, `update`), but
-  they answer with the schema 1 envelope and take the schema 1 inputs, not
-  the ones in this document.
+  43 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
+  below (`park`, `unpark`, `split`, `fix`, `remove`, `update`), but they
+  answer with the schema 1 envelope and take the schema 1 inputs, not the
+  ones in this document. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
   planned (slice 6).
 
@@ -83,14 +87,24 @@ change more than the person asked for.
    `message` and, when one exists, a `fix`: a call that would work. A `fix`
    is offered only for problems Skill Studio can repair. A `scope_busy` error
    includes `busy.pid` and `busy.age` when the lease identifies its holder.
+   A read never answers `scope_busy`: when a change is running it waits the
+   scope's read wait (2 s), then reads anyway and answers `partial: true`
+   with a note that the answer may show the change half done.
 8. **Untrusted text is marked per answer.** `untrusted` lists the JSON paths
    in this answer that hold text from disk or from other tools, including
    inside `error`, `notes` and `fix.args`. A path is listed only when the
    answer has a value there. `[]` is each item of a list, `*` each value of
    a map.
-9. **The product's words.** agent (never harness or client), use and used,
-   Global and Project, Broken, Warnings and Updates, park, turn off, fix,
-   remove, pack, skill list. See [DESIGN.md](../apps/desktop/DESIGN.md#words).
+9. **Reads change nothing.** A tool with `readOnlyHint: true` leaves every
+   file in the home as it was, history included; a test calls each one and
+   compares the home byte for byte. Two exceptions: a history read records
+   its read position in SQLite's shared-memory file (`-shm`, which holds no
+   data) when a `-wal` is there; and on a home Skill Studio never wrote to,
+   the schema 1 reads still create Skill Studio's own lease lock file once,
+   so a scan cannot race the first write; they are hidden in slice 5.
+10. **The product's words.** agent (never harness or client), use and used,
+    Global and Project, Broken, Warnings and Updates, park, turn off, fix,
+    remove, pack, skill list. See [DESIGN.md](../apps/desktop/DESIGN.md#words).
 
 ## Answer shape
 
@@ -109,7 +123,7 @@ each job is `{total, skills: [...], call}`: `call` acts on the listed
 candidates that nothing blocks, so the agent can show it and make it. Today
 only the unused group has a `call`. `page` appears
 only when a list was cut. `partial: true` and `notes` appear only when some
-of the disk or history could not be read.
+of the disk or history could not be read, or a change was running.
 
 Error (`isError: true`):
 
@@ -132,7 +146,10 @@ their own (below), so the model never needs `_meta`.
 
 **Size.** The default limit is 4 KB of `structuredContent` as compact UTF-8
 JSON. `detail: "full"` raises it to 32 KB and adds every field. `limit`,
-`cursor` and `fields` page lists as before; a cursor always advances. A
+`cursor` and `fields` page lists as before; a cursor always advances.
+`history` pages by position instead: `next` is the last change shown, and
+the next page holds the older changes, so a change made between two pages
+neither stales the cursor nor repeats a row. A
 write's answer is never cut below its outcome, `undo` and `changed` counts.
 A row that alone is over the limit is shortened to its name and status, with
 `detail: "full"` named in `notes`.
@@ -162,17 +179,17 @@ run `npx`, `git` or `gh`. `overview` sets `_meta["anthropic/alwaysLoad"]`.
 
 **Reads** (`readOnlyHint: true`):
 
-| Tool            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Replaces                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `overview`      | Counts (skills, used and unused in 30 days, parked, per agent); Needs attention (Broken, Warnings, and Updates: today the skills with an agent copy that missed the last library update; the dated update-check result is planned (slice 2)); skill lists that cut skills, per agent, planned (slice 2); and up to 10 candidates per job (unused, duplicate, broken), each with uses, `where`, dependents and blockers. Today only the unused group carries a call (`park`) that acts on them. | start of `library`, `diagnose`, `listing`                                  |
-| `skills`        | Filtered list. Filters: `query`, `unused` (days), `agent`, `source`, `status` (`broken`, `warning`, `update`, `duplicate`, `parked`, `turned_off`, `old_copy`, `changed_copy`, `mode_mismatch`, `review_due`, `missing`), `mode`. Sort by `uses` or `name`. Row: name, uses, agents, source, status, copies.                                                                                                                                                                                   | `library`, `diagnose`, `scan`, `invocation_mismatches`, `review_due`       |
-| `skill`         | One skill: description, source, uses by agent, each copy (`ref`, `where`, link or real copy, which agents read it and in which mode, status), problems (with a `fix` call when Skill Studio can repair them), skills it mentions and skills that mention it, review date, last 3 changes.                                                                                                                                                                                                      | `skill_links`, `diagnose_conflict`, `invocation` (check), `turn_off_check` |
-| `skill_lists`   | Planned (slice 2). What each agent's skill list holds: the budget, and which skills are listed in full, shortened, by name only or left out.                                                                                                                                                                                                                                                                                                                                                   | `listing`, `doctor` (listing cost)                                         |
-| `extras`        | Planned (slice 2). Hooks, MCP servers and instruction files each agent loads besides skills.                                                                                                                                                                                                                                                                                                                                                                                                   | `extras`                                                                   |
-| `usage`         | Planned (slice 2). Uses by skill, agent or project in a window; `sessions: true` adds the sessions.                                                                                                                                                                                                                                                                                                                                                                                            | `skill_usage`, `skill_sessions`                                            |
-| `history`       | Planned (slice 2). Changes between `since` and `until` (default: the last 7 days), with what changed and their undo handles, plus any interrupted change that needs attention.                                                                                                                                                                                                                                                                                                                 | `list_events`, `recovery_list`                                             |
-| `packs`         | Planned (slice 2). Installed packs and their skills. Local only.                                                                                                                                                                                                                                                                                                                                                                                                                               | `pack_list`, `pack_show`                                                   |
-| `check_updates` | Planned (slice 2). Skills and packs with a newer version at their source, and locked skills missing from disk. `openWorldHint: true`.                                                                                                                                                                                                                                                                                                                                                          | `outdated`, `pack_list remote`                                             |
+| Tool            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Replaces                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `overview`      | Counts (skills, used and unused in 30 days, parked, per agent); Needs attention (Broken, Warnings, and Updates: today the skills with an agent copy that missed the last library update; the dated result of the last source check is planned); skill lists that cut skills, per agent; and up to 10 candidates per job (unused, duplicate, broken), each with uses, `where`, dependents and blockers. Today only the unused group carries a call (`park`) that acts on them. | start of `library`, `diagnose`, `listing`                                  |
+| `skills`        | Filtered list. Filters: `query`, `unused` (days), `agent`, `source`, `status` (`broken`, `warning`, `update`, `duplicate`, `parked`, `turned_off`, `old_copy`, `changed_copy`, `mode_mismatch`, `review_due`, `missing`), `mode`. Sort by `uses` or `name`. Row: name, uses, agents, source, status, copies.                                                                                                                                                                  | `library`, `diagnose`, `scan`, `invocation_mismatches`, `review_due`       |
+| `skill`         | One skill: description, source, uses by agent, each copy (`ref`, `where`, link or real copy, which agents read it and in which mode, status), problems (with a `fix` call when Skill Studio can repair them), skills it mentions and skills that mention it, review date, last 3 changes.                                                                                                                                                                                     | `skill_links`, `diagnose_conflict`, `invocation` (check), `turn_off_check` |
+| `skill_lists`   | What each agent's home skill list holds: the budget, how many skills it lists in full, shortened, by name only or leaves out, and which skills it cuts (`detail: "full"` lists every skill). Filter: `agent`.                                                                                                                                                                                                                                                                 | `listing`, `doctor` (listing cost)                                         |
+| `extras`        | Hook events, MCP servers and instruction files each agent loads besides skills: counts per agent, and one row per declaration with its `where`. Names only. Filter: `agent`.                                                                                                                                                                                                                                                                                                  | `extras`                                                                   |
+| `usage`         | Uses in a window (default the last 30 days) by `skill`, `agent` or `project`, most used first; filters `agent`, `project`, `skill`. Skills with no use are a count. `sessions: true` adds the sessions in the window with the skills each used and may have missed.                                                                                                                                                                                                           | `skill_usage`, `skill_sessions`                                            |
+| `history`       | Changes between `since` and `until` (default: the last 7 days), newest first: skill, agent, `where`, status when unfinished, and the undo handle (today the `restore_event` id; park is undone with `unpark`). Plus interrupted changes that block writes. Filter: `skill`.                                                                                                                                                                                                   | `list_events`, `recovery_list`                                             |
+| `packs`         | Installed packs: source, kind, pin, places, skills, and the skills edited or forked locally. Local only. Filter: `source`.                                                                                                                                                                                                                                                                                                                                                    | `pack_list`, `pack_show`                                                   |
+| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`.                                                                                                                                                                                                                                         | `outdated`, `pack_list remote`                                             |
 
 **Writes** (`readOnlyHint: false`):
 

@@ -256,3 +256,52 @@ fn git_that_cannot_start_is_reported_as_missing_git_or_as_raw_os_text() {
         .unwrap_err();
     assert_eq!(err, RemoteError::GitMissing);
 }
+
+/// Flow: `check_updates` on a home with two of a git pack's three skills,
+/// before and after the source changes one of them and adds a fourth.
+/// Expectation: no pack update while the installed skills are current,
+/// although the source has a skill the person left out; then the pack
+/// with one skill behind. Skills the home lacks are no update.
+#[test]
+fn check_updates_lists_a_pack_only_when_an_installed_skill_is_behind() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    let pack = GitPack::new(&temp.path().join("git"));
+    install(&home, &pack, &["a", "b"]);
+
+    let mut scope = RuntimeScope::live(home.clone(), home.join("history"));
+    scope.projects = ProjectSelection::Explicit { paths: vec![] };
+    let mut ports =
+        skill_studio_host::default_ports(home.join("leases"), Arc::new(HarnessCatalog::builtin()));
+    let spawner =
+        Arc::new(RealProcessSpawner::for_home(&home, Vec::new()).with_isolated_home(home.clone()));
+    ports.spawner = Some(spawner.clone());
+    let rt = Runtime::new(&scope, ports).unwrap();
+    let git = GitPackRemote::new(spawner);
+    let check = || {
+        skill_studio_host::agent_report_reads::check_updates_answer(
+            &rt,
+            &OpContext::uncancellable(CorrelationId("check-updates".into())),
+            &skill_studio_core::agent::check_updates::CheckUpdatesRequest::default(),
+            Some(&git),
+        )
+        .unwrap()
+    };
+
+    let current = check();
+    assert!(current.packs.is_empty(), "{current:?}");
+    assert_eq!(current.packs_unknown, 0, "{current:?}");
+
+    pack.skill("b", "v2");
+    pack.skill("d", "v2");
+    pack.publish("v2");
+    let answer = check();
+    assert_eq!(
+        answer.packs,
+        [skill_studio_core::agent::check_updates::PackUpdateRow {
+            source: "owner/pack".into(),
+            behind: 1,
+        }],
+        "{answer:?}"
+    );
+}

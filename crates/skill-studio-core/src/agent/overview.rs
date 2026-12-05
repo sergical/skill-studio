@@ -6,10 +6,11 @@
 //! `apps/desktop/src/components/Home/home-asks.ts`): own skills only,
 //! parked skills left out, a skill counted once.
 //!
-//! Not yet here (later slices of docs/spec-agent-surface.md): the skill
-//! lists that cut skills per agent, and Updates from the last source
-//! check. Updates count only agent copies that missed the library's last
-//! update, a local signal.
+//! `skill_lists` counts, per agent, the skills its home skill list cuts;
+//! the host adds it from the listing estimate. Not yet here (a later slice
+//! of docs/spec-agent-surface.md): Updates from the last source check.
+//! Updates count only agent copies that missed the library's last update,
+//! a local signal; `check_updates` asks the sources.
 
 use std::collections::BTreeMap;
 
@@ -67,6 +68,11 @@ pub struct OverviewAnswer {
     pub duplicate: CandidateGroup,
     /// Skills an agent cannot load.
     pub broken: CandidateGroup,
+    /// Per agent, the skills its skill list shortens, lists by name only
+    /// or leaves out because of its budget; agents that cut none are left
+    /// out. `skill_lists` names them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_lists: BTreeMap<String, crate::agent::skill_lists::SkillListCut>,
     /// Some of the disk or history could not be read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
@@ -107,6 +113,14 @@ impl AnswerPayload for OverviewAnswer {
         } else {
             group["call"]["args"]["skills"] = visible.into();
         }
+    }
+
+    /// A call needs complete evidence: an answer read past a running change
+    /// may miss a dependent being written, so it offers none.
+    fn mark_partial(&mut self, note: String) {
+        self.partial = true;
+        self.notes.push(note);
+        self.unused.call = None;
     }
 }
 
@@ -314,6 +328,7 @@ pub fn build_overview(
         unused,
         duplicate,
         broken,
+        skill_lists: BTreeMap::new(),
         partial,
         notes,
     }

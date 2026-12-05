@@ -412,8 +412,8 @@ fn paren_delta(line: &str) -> i32 {
     })
 }
 
-/// Every `#[tool]`-attributed method name inside `apps/mcp/src/lib.rs`'s
-/// `#[tool_router] impl` - the tools the server actually publishes.
+/// Every `#[tool]`-attributed method name inside a `#[tool_router]` impl of
+/// the MCP sources - the tools the server actually publishes.
 fn mcp_tool_names(mcp_lib: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_router = false;
@@ -427,7 +427,7 @@ fn mcp_tool_names(mcp_lib: &str) -> Vec<String> {
     for raw_line in mcp_lib.lines() {
         let line = strip_comments(raw_line, &mut in_block_comment);
         let line = line.trim();
-        if line == "#[tool_router]" {
+        if line == "#[tool_router]" || line.starts_with("#[tool_router(") {
             in_router = true;
             continue;
         }
@@ -456,6 +456,18 @@ fn mcp_tool_names(mcp_lib: &str) -> Vec<String> {
     names
 }
 
+/// The MCP server's tool sources: `lib.rs` and the schema 2 reads in
+/// `agent_tools.rs`, which publish through their own router.
+fn mcp_sources(root: &std::path::Path) -> String {
+    ["apps/mcp/src/lib.rs", "apps/mcp/src/agent_tools.rs"]
+        .iter()
+        .map(|file| {
+            std::fs::read_to_string(root.join(file)).unwrap_or_else(|_| panic!("{file} must exist"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The name a surface spells `op` with: its alias when the two differ, the
 /// op's own name otherwise.
 fn surface_name(op: &str, aliases: &[SurfaceName]) -> String {
@@ -473,8 +485,7 @@ fn ops_functions_have_a_cli_subcommand_and_an_mcp_tool_or_names_the_gap() {
         .expect("ops.rs must exist");
     let cli_main = std::fs::read_to_string(root.join("apps/cli/src/main.rs"))
         .expect("apps/cli/src/main.rs must exist");
-    let mcp_lib = std::fs::read_to_string(root.join("apps/mcp/src/lib.rs"))
-        .expect("apps/mcp/src/lib.rs must exist");
+    let mcp_lib = mcp_sources(&root);
 
     let subcommands = cli_subcommand_names(&cli_main);
     let tools = mcp_tool_names(&mcp_lib);
@@ -580,8 +591,7 @@ fn schema_and_watch_stay_cli_only_and_are_named_as_utilities_in_the_parity_test(
     let root = workspace_root();
     let cli_main = std::fs::read_to_string(root.join("apps/cli/src/main.rs"))
         .expect("apps/cli/src/main.rs must exist");
-    let mcp_lib = std::fs::read_to_string(root.join("apps/mcp/src/lib.rs"))
-        .expect("apps/mcp/src/lib.rs must exist");
+    let mcp_lib = mcp_sources(&root);
 
     for utility in ["schema", "watch"] {
         assert!(

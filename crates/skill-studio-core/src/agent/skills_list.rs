@@ -116,6 +116,11 @@ pub struct SkillsAnswer {
 
 impl AnswerPayload for SkillsAnswer {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/name"])];
+
+    fn mark_partial(&mut self, note: String) {
+        self.partial = true;
+        self.notes.push(note);
+    }
 }
 
 /// One skill.

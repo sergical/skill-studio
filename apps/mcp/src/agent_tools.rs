@@ -1,9 +1,14 @@
-//! The schema 2 read tools: `overview`, `skills` and `skill`
+//! The schema 2 read tools: `overview`, `skills`, `skill`, `skill_lists`,
+//! `extras`, `usage`, `history`, `packs` and `check_updates`
 //! (docs/spec-agent-surface.md). They answer with the lean schema 2 answer
 //! that `skill_studio_core::agent` builds: `untrusted` first, the result's
 //! fields, `page` only when a list was cut, errors as
 //! `{error: {code, message, fix?}}`, and scope and correlation id in
 //! `_meta`. This adapter only wires: the host gathers, the core builds.
+//!
+//! A read that meets a running change waits the scope's read wait (2 s),
+//! then reads anyway and answers `partial: true` with a note, instead of
+//! `scope_busy` (`skill_studio_host::read_through_lease`).
 
 use std::sync::Arc;
 
@@ -15,17 +20,25 @@ use skill_studio_core::agent::agent_answer::{
     agent_answer, agent_error_payload, agent_output_schema, fold_error_path, AnswerMeta,
     AnswerScope,
 };
+use skill_studio_core::agent::check_updates::{CheckUpdatesAnswer, CheckUpdatesRequest};
+use skill_studio_core::agent::extras_list::{ExtrasAnswer, ExtrasListRequest};
+use skill_studio_core::agent::history::{HistoryAnswer, HistoryRequest};
 use skill_studio_core::agent::overview::{OverviewAnswer, OverviewRequest};
+use skill_studio_core::agent::packs::{PacksAnswer, PacksRequest};
 use skill_studio_core::agent::skill_detail::{SkillAnswer, SkillRequest};
+use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
+use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::Operation;
-use skill_studio_core::ports::{OpContext, Runtime};
+use skill_studio_core::ports::{CancelToken, NeverCancel, OpContext, Runtime};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_core::CoreError;
 
-use crate::{build_runtime, scope, with_tool_progress, SkillStudioServer};
+use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+
+use crate::{build_runtime, scope, with_tool_progress, LookupCancellation, SkillStudioServer};
 
 /// `_meta` of the `overview` tool: Claude Code loads its definition at
 /// start instead of on a tool search, since every job starts there.
@@ -39,9 +52,22 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
-/// Runs one schema 2 read: builds a fresh `Runtime`, calls `read`, and
-/// turns its result or error into the answer, with the same compact JSON
-/// as the text block for clients that show only text.
+/// The cancel token of a call that may wait on a source, else none.
+fn call_cancel(context: &RequestContext<RoleServer>) -> Arc<dyn CancelToken> {
+    context
+        .extensions
+        .get::<Arc<LookupCancellation>>()
+        .map_or_else(
+            || Arc::new(NeverCancel) as Arc<dyn CancelToken>,
+            |cancel| cancel.clone() as Arc<dyn CancelToken>,
+        )
+}
+
+/// Runs one schema 2 read: builds a fresh `Runtime` whose shared leases
+/// read through a running change, calls `read`, and turns its result or
+/// error into the answer, with the same compact JSON as the text block for
+/// clients that show only text.
+#[allow(clippy::too_many_arguments)]
 fn run_agent_read<T: AnswerPayload>(
     tool: &'static str,
     operation: Operation,
@@ -49,18 +75,28 @@ fn run_agent_read<T: AnswerPayload>(
     view: &ViewRequest,
     detail: AnswerDetail,
     query_seed: &impl serde::Serialize,
+    cancel: Arc<dyn CancelToken>,
     read: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
     let (runtime_scope, lease_root) = scope::resolve();
-    let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
-        Ok(rt) => {
+    let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root.clone()) {
+        Ok(mut rt) => {
+            let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
+            rt.ports.leases = leases.clone();
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0.clone(),
                 scope: AnswerScope::of(&rt.scope.effective()),
             };
-            let ctx = OpContext::uncancellable(correlation_id);
-            let result = read(&rt, &ctx).map_err(|error| fold_error_path(error, &rt.scope));
+            let ctx = OpContext::with_cancel(correlation_id, cancel);
+            let result = read(&rt, &ctx)
+                .map(|mut payload| {
+                    if leases.met_busy() {
+                        payload.mark_partial(BUSY_READ_NOTE.to_owned());
+                    }
+                    payload
+                })
+                .map_err(|error| fold_error_path(error, &rt.scope));
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {
@@ -121,6 +157,7 @@ impl SkillStudioServer {
                 &req.view(),
                 req.detail,
                 &req.detail,
+                Arc::new(NeverCancel),
                 |rt, ctx| {
                     skill_studio_host::agent_reads::overview_answer(rt, ctx, cache.as_deref())
                 },
@@ -149,6 +186,7 @@ impl SkillStudioServer {
                 &req.view(),
                 req.detail,
                 &req.cursor_seed(),
+                Arc::new(NeverCancel),
                 |rt, ctx| {
                     skill_studio_host::agent_reads::skills_answer(rt, ctx, &req, cache.as_deref())
                 },
@@ -179,6 +217,7 @@ impl SkillStudioServer {
                 &req.view(),
                 req.detail,
                 &(&req.name, req.detail),
+                Arc::new(NeverCancel),
                 |rt, ctx| {
                     skill_studio_host::agent_reads::skill_answer(
                         rt,
@@ -186,6 +225,181 @@ impl SkillStudioServer {
                         &req.name,
                         req.detail,
                         cache.as_deref(),
+                    )
+                },
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Agent skill lists",
+        description = "What each agent's skill list holds: the budget, how many skills it lists in full, shortened, by name only or leaves out, and which skills it cuts. Estimated from skill folders on this computer and recorded sessions. Writes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = output_schema::<SkillListsAnswer>()
+    )]
+    async fn skill_lists(
+        &self,
+        Parameters(req): Parameters<SkillListsRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "skill_lists",
+                Operation::Listing,
+                false,
+                &req.view(),
+                req.detail,
+                &req.cursor_seed(),
+                Arc::new(NeverCancel),
+                |rt, ctx| skill_studio_host::agent_report_reads::skill_lists_answer(rt, ctx, &req),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Agent extras",
+        description = "What each agent loads besides skills: hook events, MCP server names and instruction files (CLAUDE.md, AGENTS.md), per agent and place. Names only: no config values or file contents. Writes nothing; a declaration may be turned off or untrusted in the agent.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = output_schema::<ExtrasAnswer>()
+    )]
+    async fn extras(
+        &self,
+        Parameters(req): Parameters<ExtrasListRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "extras",
+                Operation::Extras,
+                false,
+                &req.view(),
+                req.detail,
+                &req.cursor_seed(),
+                Arc::new(NeverCancel),
+                |rt, ctx| skill_studio_host::agent_report_reads::extras_answer(rt, ctx, &req),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Skill usage",
+        description = "Uses of skills in a window (default the last 30 days), by skill, agent or project, most used first, with filters for agent, project and skill. sessions: true adds recent sessions with the skills each used and may have missed. A use is one load in one session. Unused skills are a count; skills {unused} lists them. Writes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = output_schema::<UsageAnswer>()
+    )]
+    async fn usage(
+        &self,
+        Parameters(req): Parameters<UsageRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let cache = scope::desktop_usage_cache();
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "usage",
+                Operation::SkillUsage,
+                false,
+                &req.view(),
+                req.detail,
+                &req.cursor_seed(),
+                Arc::new(NeverCancel),
+                |rt, ctx| {
+                    skill_studio_host::agent_report_reads::usage_answer(
+                        rt,
+                        ctx,
+                        &req,
+                        cache.as_deref(),
+                    )
+                },
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Change history",
+        description = "Changes Skill Studio made between since and until (default the last 7 days), newest first: when, what, which skill, agent and place, and the undo handle to reverse each. Also lists interrupted changes that block writes. Pages with cursor: each page holds the changes older than the last one shown. Writes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = output_schema::<HistoryAnswer>()
+    )]
+    async fn history(
+        &self,
+        Parameters(req): Parameters<HistoryRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "history",
+                // Opens the history; a fixture scope allows that read, as it
+                // does for `list_events`.
+                Operation::ListEvents,
+                true,
+                &ViewRequest::default(),
+                req.detail,
+                &req,
+                Arc::new(NeverCancel),
+                |rt, ctx| skill_studio_host::agent_report_reads::history_answer(rt, ctx, &req),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Installed packs",
+        description = "Installed packs (one source that ships skills: a git repo, npm package or plugin) with their pin, places and skills, and the skills changed or forked locally. Reads local files only; check_updates asks the sources. Writes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = output_schema::<PacksAnswer>()
+    )]
+    async fn packs(
+        &self,
+        Parameters(req): Parameters<PacksRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "packs",
+                Operation::PackList,
+                false,
+                &req.view(),
+                req.detail,
+                &req.cursor_seed(),
+                Arc::new(NeverCancel),
+                |rt, ctx| skill_studio_host::agent_report_reads::packs_answer(rt, ctx, &req),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Check for updates",
+        description = "Ask each skill's source for a newer version, and each git pack's source for installed skills it changed: the skills and packs with an update, locked skills missing from disk, and how many could not be checked. GitHub skill sources need gh; packs need git; local Claude plugin releases work offline. Writes nothing.",
+        annotations(read_only_hint = true, open_world_hint = true),
+        output_schema = output_schema::<CheckUpdatesAnswer>()
+    )]
+    async fn check_updates(
+        &self,
+        Parameters(req): Parameters<CheckUpdatesRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let cancel = call_cancel(&context);
+        with_tool_progress(&context, || {
+            run_agent_read(
+                "check_updates",
+                Operation::Outdated,
+                true,
+                &req.view(),
+                req.detail,
+                &req.cursor_seed(),
+                cancel,
+                |rt, ctx| {
+                    let packs = crate::pack_remote(rt, true);
+                    skill_studio_host::agent_report_reads::check_updates_answer(
+                        rt,
+                        ctx,
+                        &req,
+                        packs.as_ref().map(|remote| remote as _),
                     )
                 },
             )
