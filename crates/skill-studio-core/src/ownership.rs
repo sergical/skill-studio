@@ -170,6 +170,9 @@ pub(crate) struct CopyRecord {
     pub split_source: Option<String>,
     #[serde(default)]
     pub disabled: bool,
+    /// The skills.sh source a per-agent copy was split from, if it was.
+    #[serde(default)]
+    pub split_source: Option<String>,
 }
 
 /// One skill detached from its ledger via "Fork", read back from

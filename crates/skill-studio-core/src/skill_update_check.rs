@@ -227,6 +227,52 @@ pub(crate) fn outdated_with_cancel(
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> BTreeMap<String, OutdatedRecord> {
+    let mut records: Vec<(usize, OutdatedRecord)> = currency_per_target(
+        cancel,
+        fs,
+        home,
+        targets,
+        tree_lookup,
+        commit_lookup,
+        plugin_lookup,
+    )
+    .into_iter()
+    .enumerate()
+    .filter_map(|(index, checked)| checked.map(|checked| (index, checked.record)))
+    .collect();
+    records.sort_unstable_by_key(|(index, record)| {
+        (
+            record.currency.action_priority(),
+            source_precedence(targets[*index].source_kind),
+            *index,
+        )
+    });
+    let mut result = BTreeMap::new();
+    for (index, record) in records {
+        result.entry(targets[index].name.clone()).or_insert(record);
+    }
+    result
+}
+
+/// One target's result from [`currency_per_target`].
+pub(crate) struct TargetCurrency {
+    pub(crate) record: OutdatedRecord,
+    /// A remote lookup failed, so `record` cannot say what the newest revision is.
+    pub(crate) lookup_failed: bool,
+}
+
+/// One result per target, in `targets` order: the currency of each installed
+/// copy before [`outdated`] folds copies with the same name into one row.
+/// `None` for a target a cancelled check never reached.
+pub(crate) fn currency_per_target(
+    cancel: &dyn crate::ports::CancelToken,
+    fs: &dyn ScopeFs,
+    home: &Path,
+    targets: &[OutdatedTarget],
+    tree_lookup: &dyn SourceTreeLookup,
+    commit_lookup: &dyn CommitLookup,
+    plugin_lookup: &dyn PluginManifestLookup,
+) -> Vec<Option<TargetCurrency>> {
     let mut locks = HashMap::new();
     for target in targets
         .iter()
@@ -279,7 +325,7 @@ pub(crate) fn outdated_with_cancel(
             });
     }
     let pending = Mutex::new(targets.iter().enumerate());
-    let mut records = std::thread::scope(|scope| {
+    let records = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..LOOKUP_POOL_SIZE.min(targets.len()))
             .map(|_| {
                 scope.spawn(|| {
@@ -290,6 +336,22 @@ pub(crate) fn outdated_with_cancel(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .next();
                         let Some((index, target)) = next else { break };
+                        let lookup_failed = std::cell::Cell::new(false);
+                        let note = |result: Result<OutdatedRecord, String>| {
+                            lookup_failed.set(lookup_failed.get() || result.is_err());
+                            result
+                        };
+                        let trees = |repo: &str, path: &str, installed: &str| {
+                            note(trees(repo, path, installed))
+                        };
+                        let commits = |repo: &str, path: &str, installed: &str| {
+                            note(commits(repo, path, installed))
+                        };
+                        let plugins = |marketplace: &str, plugin: &str| {
+                            let result = plugins(marketplace, plugin);
+                            lookup_failed.set(lookup_failed.get() || result.is_err());
+                            result
+                        };
                         let record = match target.source_kind {
                             SourceKind::SkillsSh => skills_sh_currency(
                                 fs,
@@ -311,7 +373,13 @@ pub(crate) fn outdated_with_cancel(
                                 OutdatedRecord::bare(Currency::NotTracked)
                             }
                         };
-                        records.push((index, target.name.clone(), record));
+                        records.push((
+                            index,
+                            TargetCurrency {
+                                record,
+                                lookup_failed: lookup_failed.get(),
+                            },
+                        ));
                     }
                     records
                 })
@@ -326,16 +394,9 @@ pub(crate) fn outdated_with_cancel(
             })
             .collect::<Vec<_>>()
     });
-    records.sort_unstable_by_key(|(index, _, record)| {
-        (
-            record.currency.action_priority(),
-            source_precedence(targets[*index].source_kind),
-            *index,
-        )
-    });
-    let mut result = BTreeMap::new();
-    for (_, name, record) in records {
-        result.entry(name).or_insert(record);
+    let mut result: Vec<Option<TargetCurrency>> = targets.iter().map(|_| None).collect();
+    for (index, record) in records {
+        result[index] = Some(record);
     }
     result
 }

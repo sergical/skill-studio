@@ -4237,14 +4237,16 @@ fn outdated_body(
     let start = clock.monotonic();
     let inventory = scan(rt, ctx, req)?;
     let installs = std::cell::OnceCell::new();
+    let split = SplitFromLock::read(rt);
     let targets: Vec<crate::skill_update_check::OutdatedTarget> = inventory
         .skills
         .iter()
         .flat_map(|skill| {
-            outdated_targets(skill, |deployment| {
+            outdated_targets(skill, &split, |deployment| {
                 crate::plugin_release::installed_targets(rt, deployment, &installs)
             })
         })
+        .map(|(target, _)| target)
         .collect();
     let mut result = crate::skill_update_check::outdated_with_cancel(
         ctx.cancel.as_ref(),
@@ -4271,12 +4273,128 @@ fn outdated_body(
     Ok(result)
 }
 
+/// One lifecycle owner's currency: the copy of a skill one skills.sh lock,
+/// dotagents ledger or fork record installed in one scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerCurrency {
+    /// The install method whose rule produced `record`.
+    pub source_kind: SourceKind,
+    /// The same record [`outdated`] reports for this copy.
+    pub record: crate::skill_update_check::OutdatedRecord,
+    /// GitHub could not be asked, so `record` says nothing about the newest
+    /// revision. A caller that keeps earlier results may keep its last answer
+    /// for the same installed revision.
+    pub lookup_failed: bool,
+}
+
+/// [`outdated`] per installed copy instead of per name, keyed by lifecycle
+/// owner. Same scan, targets and rules; [`outdated`] reports the most urgent
+/// of these per name. Plugin copies have no lifecycle owner and are left out.
+pub fn outdated_by_owner(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ScanRequest,
+    tree_lookup: &dyn crate::skill_update_check::SourceTreeLookup,
+    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
+) -> Result<BTreeMap<OwnerId, OwnerCurrency>, CoreError> {
+    rt.run(Operation::Outdated, ctx, || {
+        let inventory = scan(rt, ctx, req)?;
+        let split = SplitFromLock::read(rt);
+        let (targets, owners): (Vec<_>, Vec<_>) = inventory
+            .skills
+            .iter()
+            .flat_map(|skill| outdated_targets(skill, &split, |_| Vec::new()))
+            .filter_map(|(target, owner)| {
+                let tracked = matches!(
+                    target.source_kind,
+                    SourceKind::SkillsSh | SourceKind::Dotagents | SourceKind::Fork
+                );
+                Some((target, owner.filter(|_| tracked)?))
+            })
+            .unzip();
+        let records = crate::skill_update_check::currency_per_target(
+            ctx.cancel.as_ref(),
+            rt.ports.fs.as_ref(),
+            &rt.scope.home.lexical,
+            &targets,
+            tree_lookup,
+            commit_lookup,
+            &OwnersHaveNoPlugins,
+        );
+        ctx.checkpoint()?;
+        Ok(targets
+            .into_iter()
+            .zip(owners)
+            .zip(records)
+            .filter_map(|((target, owner), checked)| {
+                let checked = checked?;
+                Some((
+                    owner,
+                    OwnerCurrency {
+                        source_kind: target.source_kind,
+                        record: checked.record,
+                        lookup_failed: checked.lookup_failed,
+                    },
+                ))
+            })
+            .collect())
+    })
+}
+
+/// [`outdated_by_owner`] keeps only lifecycle owners, so no plugin is looked up.
+struct OwnersHaveNoPlugins;
+
+impl crate::skill_update_check::PluginManifestLookup for OwnersHaveNoPlugins {
+    fn marketplace_version(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+}
+
+/// The global skills.sh lock and the registry's copy rows: a per-agent copy
+/// split from the lock row's own source is still that row's install, the
+/// same rule `update_split_copies` applies before it updates one.
+struct SplitFromLock {
+    lock: Option<crate::lock_file::SkillLockFile>,
+    copies: BTreeMap<String, ownership::CopyRecord>,
+}
+
+impl SplitFromLock {
+    fn read(rt: &Runtime) -> Self {
+        let fs = rt.ports.fs.as_ref();
+        let home = &rt.scope.home.lexical;
+        let copies = ownership::read_home_registry(fs, home).copies;
+        let lock = (!copies.is_empty())
+            .then(|| lock_file::read_lock_file(fs, &lock_file::lock_file_path(home)).ok())
+            .flatten();
+        Self { lock, copies }
+    }
+
+    /// The skills.sh owner of `deployment` when it is a global per-agent copy
+    /// split from the lock row for `skill`.
+    fn owner(&self, skill: &str, deployment: &DeploymentDto) -> Option<OwnerId> {
+        let entry = self.lock.as_ref()?.skills.get(skill)?;
+        let split_from_lock = deployment.owner_id.is_none()
+            && deployment.root.scope == RootScope::Global
+            && deployment.destination == SkillDestination::PerHarness
+            && entry.source_type == "github"
+            && entry.skill_path.is_some()
+            && self
+                .copies
+                .get(deployment.id.as_str())
+                .and_then(|copy| copy.split_source.as_deref())
+                == Some(entry.source.as_str());
+        split_from_lock.then(|| owner_id("global", None, skill))
+    }
+}
+
 /// Ownership precedence applies within a scope. A fork supersedes its old ledger
 /// or links there, while a different project's copy still needs its own check.
+/// Each target comes with the lifecycle owner of the copy it checks, if any.
 fn outdated_targets(
     skill: &InstalledSkillDto,
+    split: &SplitFromLock,
     plugin_targets: impl Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>,
-) -> Vec<crate::skill_update_check::OutdatedTarget> {
+) -> Vec<(crate::skill_update_check::OutdatedTarget, Option<OwnerId>)> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
     for deployment in &skill.deployments {
         scopes
@@ -4284,16 +4402,21 @@ fn outdated_targets(
             .or_default()
             .push(deployment);
     }
+    let owned = |deployment: &DeploymentDto| match split.owner(&skill.name.0, deployment) {
+        Some(owner) => (SourceKind::SkillsSh, Some(owner)),
+        None => (deployment.source_kind, deployment.owner_id.clone()),
+    };
     scopes
         .into_iter()
         .filter_map(|(scope, deployments)| {
             let kind = deployments
                 .iter()
-                .map(|deployment| deployment.source_kind)
+                .map(|deployment| owned(deployment).0)
                 .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
             let plugins = if kind == SourceKind::Plugin {
                 deployments
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
                     .flat_map(&plugin_targets)
                     .collect::<std::collections::BTreeSet<_>>()
@@ -4308,12 +4431,20 @@ fn outdated_targets(
                 }
                 _ => None,
             };
-            Some(crate::skill_update_check::OutdatedTarget {
-                name: skill.name.0.clone(),
-                source_kind: kind,
-                plugins,
-                project_path,
-            })
+            let owner = deployments
+                .iter()
+                .map(|deployment| owned(deployment))
+                .filter(|(owned_kind, _)| *owned_kind == kind)
+                .find_map(|(_, owner)| owner);
+            Some((
+                crate::skill_update_check::OutdatedTarget {
+                    name: skill.name.0.clone(),
+                    source_kind: kind,
+                    plugins,
+                    project_path,
+                },
+                owner,
+            ))
         })
         .collect()
 }
@@ -9054,8 +9185,12 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let targets = outdated_targets(&skill, |_| Vec::new());
-        let [target] = targets.as_slice() else {
+        let split = SplitFromLock {
+            lock: None,
+            copies: BTreeMap::new(),
+        };
+        let targets = outdated_targets(&skill, &split, |_| Vec::new());
+        let [(target, _)] = targets.as_slice() else {
             panic!("expected one global owner")
         };
         assert_eq!(target.source_kind, SourceKind::Dotagents);
