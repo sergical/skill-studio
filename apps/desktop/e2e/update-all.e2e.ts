@@ -245,3 +245,134 @@ test("Update on a selection leaves alone the skill edited again while the edits 
   await expect(updateOn(other)).toHaveCount(0);
   await expect(updateOn(name)).toBeVisible();
 });
+
+for (const action of ["Update selected", "Update all"]) {
+  test(`${action} reports each copy and the reason when one of two owners fails`, async ({
+    page,
+  }) => {
+    await page.goto("/?persona=everything-wrong");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(home(page)).toBeVisible();
+    const { skills } = await page.evaluate(() => window.__harness!.snapshot());
+    const managed = skills.find(
+      (skill) =>
+        skill.source_kind === "dotagents" &&
+        skill.update_owner_ids.length > 0 &&
+        skill.deployments.length === 1 &&
+        skill.deployments[0].scope === "global",
+    )!;
+    const global = managed.deployments[0];
+    const relative = "long-folder/".repeat(16) + "project";
+    const project = "/Users/demo/" + relative;
+    const projectCopy = withScannerIdentity({
+      ...global,
+      scope: "project",
+      project_path: project,
+      path: project + "/.agents/skills/" + managed.name,
+      owner_id: scannerOwnerId("project", project, managed.name),
+    });
+    const owners = [global.owner_id!, projectCopy.owner_id!];
+    const plugin = skills.find((skill) => skill.deployments.some((copy) => copy.plugin))!;
+    const pluginCopy = plugin.deployments.find((copy) => copy.plugin)!;
+    const pluginOwner = "plugin:" + pluginCopy.plugin!.id;
+    const rows = [
+      {
+        ...managed,
+        has_update: true,
+        deployments: [global, projectCopy],
+        update_owner_ids: owners,
+        update_owners: owners.map((owner_id) => ({
+          owner_id,
+          latest_commit: "next",
+          latest_commit_at: null,
+        })),
+      },
+      ...["one-plugin-skill", "two-plugin-skill"].map((name) => ({
+        ...plugin,
+        name,
+        has_update: true,
+        deployments: [{ ...pluginCopy, path: pluginCopy.path + "/" + name }],
+        update_owner_ids: [pluginOwner],
+        update_owners: [
+          {
+            owner_id: pluginOwner,
+            latest_commit: null,
+            latest_commit_at: null,
+            plugin_scope: "user",
+            plugin_project_path: null,
+          },
+        ],
+      })),
+    ];
+    const manifest = "~/" + relative + "/.agents/agents.toml";
+    const reason = "Invalid TOML: missing comma between array elements, expected `,`";
+    await page.evaluate(
+      async ({ rows, name, globalPath, target, manifest, reason }) => {
+        const bridge: {
+          invoke(
+            ...args: Parameters<typeof window.__TAURI_INTERNALS__.invoke>
+          ): ReturnType<typeof window.__TAURI_INTERNALS__.invoke>;
+        } = window.__TAURI_INTERNALS__;
+        const invoke = bridge.invoke.bind(bridge);
+        bridge.invoke = async (command, ...args) => {
+          if (command === "update_all_skills")
+            return {
+              items: [
+                {
+                  skill: name,
+                  outcome: {
+                    event_id: "updated",
+                    skill: name,
+                    deployment_path: globalPath,
+                    tree_hash_before: "a",
+                    tree_hash_after: "b",
+                  },
+                },
+                {
+                  skill: name,
+                  outcome: null,
+                  target_path: target,
+                  error: { code: "invalid_request", path: manifest, message: reason },
+                },
+              ],
+              errors: { [name]: reason },
+              not_run: [],
+            };
+          if (command === "update_plugin") return { outcome: "updated", message: null };
+          return invoke(command, ...args);
+        };
+        const harness = window.__harness!;
+        const snapshot = harness.snapshot();
+        await harness.publish({
+          ...snapshot,
+          skills: rows,
+          update_check: { ...snapshot.update_check, updates_available: rows.length },
+        });
+      },
+      {
+        rows,
+        name: managed.name,
+        globalPath: global.path,
+        target: projectCopy.path,
+        manifest,
+        reason,
+      },
+    );
+    await home(page).getByRole("button", { name: "3 updates", exact: true }).click();
+    if (action === "Update all") {
+      await grid(page).getByRole("button", { name: action }).click();
+    } else {
+      for (const { name } of rows) {
+        const checkbox = grid(page).getByRole("checkbox", { name: "Select " + name, exact: true });
+        await checkbox.hover();
+        await checkbox.click();
+      }
+      await page.getByRole("button", { name: "Update 3", exact: true }).click();
+    }
+    const notice = page.getByRole("region", { name: /Notifications/ });
+    await expect(notice).toContainText("2 of 3 copies");
+    await expect(notice).toContainText(projectCopy.path);
+    await expect(notice).toContainText(manifest);
+    await expect(notice).toContainText("missing comma between array elements");
+  });
+}
