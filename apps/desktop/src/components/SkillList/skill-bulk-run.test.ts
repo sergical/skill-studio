@@ -51,6 +51,7 @@ function fixtureSkill(name: string, fields: Partial<Deployment> = {}): Installed
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owners: [],
     update_owner_ids: [],
     description: null,

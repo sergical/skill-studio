@@ -2,19 +2,10 @@
 //! derived from one scan, so the three answers agree with each other and
 //! with the desktop's Home and Skills pages.
 //!
-//! The rules follow the desktop's, which own the words:
-//!
-//! - Own skills only: a skill whose only copies are in a plugin cache is
-//!   the plugin's (`ownSkillsView`).
-//! - Broken: an agent cannot load the skill: a copy is a broken link, or
-//!   its header has no description or YAML no agent can read
-//!   (`specViolationSeverity` in `packages/lib/src/skill-health.ts`).
-//! - Warnings: copies whose content differs from the library copy, header
-//!   problems agents disagree about, or a lock entry with no folder.
-//! - Unused: an agent that reads a copy has readable history and the skill
-//!   has no use in the window; with no such agent the answer is
-//!   `no_history`, never unused (`skillUsageIn30Days` in
-//!   `packages/lib/src/home-summary.ts`).
+//! Broken, Warnings, which agents read a skill and the one rule for
+//! "unused" come from [`crate::skill_health`], the rule set the desktop
+//! reads too. This module adds what only the agent reads need: copy refs,
+//! repair calls, duplicates, modes and the other statuses.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,8 +20,13 @@ use crate::identity::{AgentId, DeploymentId, RootKind, RootScope};
 use crate::library::{LibraryReport, LibraryRow};
 use crate::ops_invocation::{InvocationDeployment, InvocationMode};
 use crate::ops_skill_links::{agent_loads_copy, NamedSkillLink};
-use crate::skill_health::header_problem_level;
-pub use crate::skill_health::{ProblemCode, ProblemLevel};
+use crate::skill_health::{
+    counted_copies, drifting_copies, is_own_copy, linked_root_problems, live_copies, skill_health,
+    HealthProblem,
+};
+pub use crate::skill_health::{
+    readers_of_copies, skill_usage_state, ProblemCode, ProblemLevel, UsageState,
+};
 use crate::skill_links::LinkStrength;
 
 /// Everything the agent reads are built from: one scan and what the host
@@ -107,48 +103,6 @@ pub struct SkillProblem {
     pub fix: Option<FixCall>,
 }
 
-/// What the history says about one skill's uses in the window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageState {
-    /// At least one use.
-    Used,
-    /// No use, and an agent that reads it has readable history.
-    Unused,
-    /// No use, and no agent that reads it has readable history.
-    NoHistory,
-}
-
-/// The one rule for "unused": used when it has a use in the window; else
-/// unused only when an agent that reads a copy of it has readable history;
-/// else `no_history`.
-pub fn skill_usage_state(
-    uses: u32,
-    readers: &BTreeSet<AgentId>,
-    agents_with_history: &BTreeSet<String>,
-) -> UsageState {
-    if uses > 0 {
-        UsageState::Used
-    } else if readers
-        .iter()
-        .any(|agent| agents_with_history.contains(agent.as_str()))
-    {
-        UsageState::Unused
-    } else {
-        UsageState::NoHistory
-    }
-}
-
-/// Agents that currently load at least one of these deployments.
-pub fn readers_of_copies(copies: &[&DeploymentDto], catalog: &HarnessCatalog) -> BTreeSet<AgentId> {
-    catalog
-        .facts
-        .iter()
-        .filter(|facts| copies.iter().any(|copy| agent_loads_copy(copy, facts)))
-        .map(|facts| facts.id.clone())
-        .collect()
-}
-
 /// The facts about one own skill.
 #[derive(Debug, Clone)]
 pub struct SkillFacts<'a> {
@@ -198,26 +152,6 @@ impl SkillFacts<'_> {
                 .iter()
                 .any(|read| read.mode == InvocationMode::Auto)
     }
-}
-
-/// A copy that is the skill's own, not a plugin's.
-fn is_own_copy(copy: &DeploymentDto) -> bool {
-    !matches!(copy.root.kind, RootKind::PluginCache(_))
-}
-
-/// The copy every other copy is measured against: the library copy (a
-/// real folder in `.agents/skills`, global first), else the first live real
-/// copy with content. The desktop's `driftReference`.
-fn drift_reference<'a>(real: &[&'a DeploymentDto]) -> Option<&'a DeploymentDto> {
-    let universal = |scope_global: bool| {
-        real.iter().copied().find(|copy| {
-            copy.root.kind == RootKind::Universal
-                && (copy.root.scope == RootScope::Global) == scope_global
-        })
-    };
-    universal(true)
-        .or_else(|| universal(false))
-        .or_else(|| real.iter().copied().find(|c| !c.content_hash.is_empty()))
 }
 
 /// Return the extra locations in each agent's view. A global copy and a
@@ -270,12 +204,21 @@ pub fn own_skill_facts<'a>(inputs: &AgentReadInputs<'a>) -> Vec<SkillFacts<'a>> 
         .iter()
         .map(|row| (row.name.as_str(), row))
         .collect();
+    let mut linked = linked_root_problems(&inputs.inventory.skills);
     inputs
         .inventory
         .skills
         .iter()
         .filter(|skill| skill.deployments.iter().any(is_own_copy))
-        .map(|skill| skill_facts(inputs, skill, rows.get(skill.name.0.as_str()).copied()))
+        .map(|skill| {
+            let extra = linked.remove(skill.name.0.as_str()).unwrap_or_default();
+            skill_facts(
+                inputs,
+                skill,
+                rows.get(skill.name.0.as_str()).copied(),
+                extra,
+            )
+        })
         .collect()
 }
 
@@ -289,95 +232,73 @@ pub fn one_skill_facts<'a>(
         .rows
         .iter()
         .find(|row| row.name == skill.name.0);
-    skill_facts(inputs, skill, row)
+    let extra = linked_root_problems(&inputs.inventory.skills)
+        .remove(skill.name.0.as_str())
+        .unwrap_or_default();
+    skill_facts(inputs, skill, row, extra)
+}
+
+/// What a problem is, for an agent: the header violation as scanned, or a
+/// sentence for the other codes.
+fn problem_message(problem: &HealthProblem) -> String {
+    match problem.code {
+        ProblemCode::BrokenLink => "A link whose target is missing.".to_owned(),
+        ProblemCode::CopiesDiffer => "This copy's content differs from the library copy.".to_owned(),
+        ProblemCode::ParkedCopyLeftBehind => {
+            "A parked copy and a live copy of the same folder both exist.".to_owned()
+        }
+        ProblemCode::LinkedRoot => format!(
+            "The agent reads the Universal folder through a root link at {}, so its skills cannot be turned off one at a time.",
+            problem.message
+        ),
+        ProblemCode::NoFolder => "A lock file lists it, but its folder is missing.".to_owned(),
+        ProblemCode::NoDescription | ProblemCode::UnreadableHeader | ProblemCode::HeaderWarning => {
+            problem.message.clone()
+        }
+    }
 }
 
 fn skill_facts<'a>(
     inputs: &AgentReadInputs<'a>,
     skill: &'a InstalledSkillDto,
     row: Option<&'a LibraryRow>,
+    linked_root: Vec<HealthProblem>,
 ) -> SkillFacts<'a> {
-    let mut own: Vec<&DeploymentDto> = skill
-        .deployments
-        .iter()
-        .filter(|c| is_own_copy(c))
-        .collect();
-    if own.is_empty() {
-        // A plugin's skill: its plugin copies are the ones agents read.
-        own = skill.deployments.iter().collect();
-    }
-    let live: Vec<&DeploymentDto> = own
-        .iter()
-        .copied()
-        .filter(|c| c.root.kind != RootKind::Parked)
-        .collect();
+    let own = counted_copies(skill);
+    let live = live_copies(skill);
     let parked = !own.is_empty() && live.is_empty();
-    let readers = readers_of_copies(&live, inputs.catalog);
+    let mut health = skill_health(skill, inputs.catalog);
+    health.problems.extend(linked_root);
+    let readers = health.readers;
 
-    let mut problems = Vec::new();
     let mut statuses = BTreeSet::new();
-    for copy in &live {
-        if copy.symlink_is_broken {
-            problems.push(SkillProblem {
-                level: ProblemLevel::Broken,
-                code: ProblemCode::BrokenLink,
-                message: "A link whose target is missing.".to_owned(),
-                copy: Some(copy_ref(&copy.id)),
-                fix: None,
-            });
-            continue;
-        }
-        for violation in &copy.spec_violations {
-            if let Some((level, code)) = header_problem_level(violation) {
-                let repairable = inputs.live_scope
-                    && violation.ends_with(crate::frontmatter_repair::UNQUOTED_COLON_NOTE)
-                    && crate::ops::desktop_repair_apply_modes(copy)
-                        .contains(&crate::dto::RepairApplyMode::ApplyFix);
-                if !problems
-                    .iter()
-                    .any(|p: &SkillProblem| p.code == code && p.message == *violation)
-                {
-                    problems.push(SkillProblem {
-                        level,
-                        code,
-                        message: violation.clone(),
-                        copy: Some(copy_ref(&copy.id)),
-                        fix: repairable.then(|| {
-                            FixCall::new("fix", serde_json::json!({ "skill": skill.name.0 }))
-                        }),
-                    });
-                }
-            }
-        }
-    }
-    let real: Vec<&DeploymentDto> = live
+    let problems: Vec<SkillProblem> = health
+        .problems
         .iter()
-        .copied()
-        .filter(|c| !c.is_symlink && !c.symlink_is_broken)
-        .collect();
-    let drifting: Vec<&DeploymentDto> = drift_reference(&real)
-        .filter(|reference| !reference.content_hash.is_empty())
-        .map(|reference| {
-            real.iter()
-                .copied()
-                .filter(|c| {
-                    c.id != reference.id
-                        && !c.content_hash.is_empty()
-                        && c.content_hash != reference.content_hash
-                })
-                .collect()
+        .map(|problem| {
+            let copy = problem
+                .copy
+                .as_ref()
+                .and_then(|id| live.iter().chain(&own).find(|c| c.id == *id));
+            let repairable = inputs.live_scope
+                && problem
+                    .message
+                    .ends_with(crate::frontmatter_repair::UNQUOTED_COLON_NOTE)
+                && copy.is_some_and(|copy| {
+                    crate::ops::desktop_repair_apply_modes(copy)
+                        .contains(&crate::dto::RepairApplyMode::ApplyFix)
+                });
+            SkillProblem {
+                level: problem.level,
+                code: problem.code,
+                message: problem_message(problem),
+                copy: problem.copy.as_ref().map(copy_ref),
+                fix: repairable
+                    .then(|| FixCall::new("fix", serde_json::json!({ "skill": skill.name.0 }))),
+            }
         })
-        .unwrap_or_default();
-    for copy in &drifting {
-        problems.push(SkillProblem {
-            level: ProblemLevel::Warning,
-            code: ProblemCode::CopiesDiffer,
-            message: "This copy's content differs from the library copy.".to_owned(),
-            copy: Some(copy_ref(&copy.id)),
-            fix: None,
-        });
-    }
-    problems.sort_by_key(|p| p.level == ProblemLevel::Warning);
+        .collect();
+    let (drifting, _) = drifting_copies(&live);
 
     if problems.iter().any(|p| p.level == ProblemLevel::Broken) {
         statuses.insert(SkillStatus::Broken);

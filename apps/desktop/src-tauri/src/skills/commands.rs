@@ -406,6 +406,7 @@ mod tests {
                 parked: false,
                 parked_at: None,
                 invocation: super::super::frontmatter::InvocationPolicy::Both,
+                health: Default::default(),
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
@@ -472,6 +473,7 @@ mod tests {
             fork: None,
             parked: false,
             parked_at: None,
+            health: Default::default(),
             invocation: super::super::frontmatter::InvocationPolicy::Both,
         }
     }

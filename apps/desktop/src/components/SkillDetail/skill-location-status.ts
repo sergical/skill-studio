@@ -15,7 +15,7 @@ import {
   deploymentLinkKind,
   driftReference,
   driftingCopies,
-  findLeftBehindPairs,
+  leftBehindPairs,
   homeRelativePath,
   isBlockingSpecViolation,
   specViolationSeverity,
@@ -596,7 +596,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
 
   const summary = locationSummary(skill);
   const driftSet = new Set(driftingCopies(summary));
-  const leftBehind = findLeftBehindPairs(skill);
+  const leftBehind = leftBehindPairs(skill);
   const liveInPair = (d: Deployment) =>
     leftBehind.some((p) => p.live === d) ? { leftBehindLive: true as const } : {};
   const keys = [...byKey.keys()].sort((a, b) =>

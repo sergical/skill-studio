@@ -9,6 +9,7 @@
 import { collectDashboardIssues } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { scannerOwnerId, withScannerIdentity } from "./scanned-deployment";
+import { scannedSkillHealth } from "./scanned-health";
 import { buildHarnessSnapshot } from "./skill-fixture";
 
 export interface Persona {
@@ -32,7 +33,7 @@ function estate(count: number, edit: (skill: InstalledSkill, index: number) => I
       (skill) =>
         !skill.parked &&
         !skill.update_owner_ids.length &&
-        collectDashboardIssues([skill]).length === 0,
+        collectDashboardIssues([{ ...skill, health: scannedSkillHealth(skill) }]).length === 0,
     )
     .slice(0, count)
     .map(edit);

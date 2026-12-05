@@ -1,21 +1,18 @@
 // ============================================================================
 // Skill Studio - skill-health
-// Pure functions over InstalledSkill[] that flag things worth the user's
-// attention. No Tauri/DOM access here so these stay unit-testable in
-// isolation (Vitest, once a runner is wired up).
+// Home's and the Skills page's issue rows, built from `skill.health`: the
+// problems the core rules (`crates/skill-studio-core/src/skill_health.rs`)
+// found while scanning. The MCP and CLI reads use the same rules, so every
+// surface names the same skills under Broken and Warnings. Nothing here
+// decides whether something is wrong; it only words and groups it.
 // ============================================================================
 
-import {
-  agentIdFromDeploymentLabel,
-  driftReference,
-  driftingCopies,
-  isUnresolvedDeployment,
-  locationSummary,
-} from "./skill-coverage";
+import { agentIdFromDeploymentLabel, isUnresolvedDeployment } from "./skill-coverage";
 import { editableDeployments, ownDeployments } from "./skill-plugin-partition";
-import { homeRelativePath, parentDirectory } from "./skill-path-format";
+import { homeRelativePath } from "./skill-path-format";
 import { describeSpecViolations, isUnquotedColonYaml } from "./skill-violation-text";
 import type { Deployment, InstalledSkill } from "./skill-types";
+import type { HealthProblem } from "./skill-types.generated";
 
 /**
  * Kind of health issue a `HealthIssue` reports. `update-available` is not an
@@ -35,8 +32,12 @@ export type HealthIssueKind =
 /** One flagged condition for one skill, with a short human-readable reason. */
 export interface HealthIssue {
   kind: HealthIssueKind;
+  /** Broken: an agent cannot load the skill. From the core rule, never from `kind`. */
+  level: HealthProblem["level"];
   skill: InstalledSkill;
   detail: string;
+  /** The core problems this row stands for. */
+  problems: HealthProblem[];
   /**
    * For `"linked-root"` only: the harness's agent id (e.g. `"claude-code"`,
    * what the backend commands key on, never the display label) and the
@@ -71,10 +72,8 @@ export const HEALTH_ISSUE_KIND_ORDER: HealthIssueKind[] = [
 ];
 
 /**
- * Severity dot color for one issue kind, shared by the dashboard's grouped
- * summary. Everything that means "this skill is broken or inconsistent" is
- * an error; `lock-only` (known only from the lock file, nothing to load) is
- * a warning.
+ * The level each kind always has under the core rules, for the Learn page's
+ * lists. A row's own level is `HealthIssue.level`.
  */
 export const HEALTH_ISSUE_SEVERITY = {
   // The live copy still loads; the parked one is drift to resolve, not breakage.
@@ -148,43 +147,29 @@ export function deploymentLabel(deployment: Deployment): string {
   return `${scope} · ${agent}`;
 }
 
-/**
- * Skills with a live copy whose content differs from the copy it is measured against - the
- * Universal folder, or the first copy when there is none (see `driftingCopies`), so Home, the
- * Skills list and the skill page count the same copies. A plugin-managed copy, which the user
- * doesn't edit, never counts. `detail` leads with the count the Skills row shows, then names the
- * differing copies and the reference, e.g. "1 copy differs: sentry · Cursor, from Global · Universal folder".
- */
-export function findDuplicateSkills(skills: InstalledSkill[]): HealthIssue[] {
-  const issues: HealthIssue[] = [];
-  for (const skill of skills) {
-    const summary = locationSummary(skill);
-    const drifting = driftingCopies(summary);
-    const reference = driftReference(summary);
-    if (drifting.length === 0 || !reference) continue;
-    const count = drifting.length === 1 ? "1 copy differs" : `${drifting.length} copies differ`;
-    const detail = `${count}: ${drifting.map(deploymentLabel).join("; ")}, from ${deploymentLabel(reference)}`;
-    issues.push({ kind: "duplicate", skill, detail });
-  }
-  return issues;
+/** What reading a skill's health needs: its copies and the scan's health. */
+type HealthView = Pick<InstalledSkill, "deployments"> & Partial<Pick<InstalledSkill, "health">>;
+
+/** The copy with id `id`, if the skill still has it. */
+function copyById(skill: HealthView, id: string | null | undefined): Deployment | undefined {
+  return id ? skill.deployments.find((deployment) => deployment.id === id) : undefined;
 }
 
-/**
- * Skills with at least one deployment whose symlink target doesn't resolve.
- */
-export function findBrokenSymlinks(skills: InstalledSkill[]): HealthIssue[] {
-  const issues: HealthIssue[] = [];
-  for (const skill of skills) {
-    const broken = skill.deployments.filter((d) => d.symlink_is_broken);
-    for (const deployment of broken) {
-      issues.push({
-        kind: "broken-symlink",
-        skill,
-        detail: `Broken link: ${deploymentLabel(deployment)} → ${deployment.symlink_target ?? deployment.path}`,
-      });
-    }
-  }
-  return issues;
+/** Problems of the skill with one of `codes`. */
+function problemsWith(skill: HealthView, codes: readonly HealthProblem["code"][]) {
+  return (skill.health?.problems ?? []).filter((problem) => codes.includes(problem.code));
+}
+
+const HEADER_CODES = ["no_description", "unreadable_header", "header_warning"] as const;
+
+/** Header lines of `skill` the core rule counts at `level`. */
+export function headerProblemMessages(
+  skill: InstalledSkill,
+  level: HealthProblem["level"],
+): string[] {
+  return problemsWith(skill, HEADER_CODES)
+    .filter((problem) => problem.level === level)
+    .map((problem) => problem.message);
 }
 
 export type SpecViolationSeverity = "error" | "warning" | "note";
@@ -198,6 +183,10 @@ export type SpecViolationSeverity = "error" | "warning" | "note";
  * description: an unquoted `: ` in a value (only pi skips it), a missing name (only OpenCode skips
  * it), another name, or conflicting settings. A note loads everywhere unchanged. An unrecognised
  * string is a warning, so a new Rust message is never silently ignored.
+ *
+ * For pages that grade each header line, notes included: the skill page and a catalog preview,
+ * which has no scan. Broken and Warnings counts read `skill.health` instead; a parity test pins
+ * this grading to the core rule (`header_problem_level`).
  */
 export function specViolationSeverity(violation: string): SpecViolationSeverity {
   if (
@@ -258,154 +247,101 @@ export function deploymentWithSpecViolations(
   );
 }
 
-/**
- * Skills whose SKILL.md violates a spec rule that stops an agent from loading it - see
- * `specViolationSeverity`. Skills with only warnings or notes aren't flagged here.
- */
-export function findSpecViolations(skills: InstalledSkill[]): HealthIssue[] {
-  return findSpecIssues(skills, "spec-violation", isBlockingSpecViolation);
-}
-
-/**
- * Skills with a warning-severity violation: agents load them, but under different names or with
- * conflicting settings.
- */
-export function findSpecWarnings(skills: InstalledSkill[]): HealthIssue[] {
-  return findSpecIssues(skills, "spec-warning", isSpecWarning);
-}
-
-function findSpecIssues(
-  skills: InstalledSkill[],
-  kind: "spec-violation" | "spec-warning",
-  matches: (violation: string) => boolean,
-): HealthIssue[] {
-  return skills
-    .map((skill) => ({ skill, matched: skill.spec_violations.filter(matches) }))
-    .filter(({ matched }) => matched.length > 0)
-    .map(({ skill, matched }) => ({ kind, skill, detail: describeSpecViolations(matched) }));
-}
-
-/**
- * Skills known only from the lock file, with no deployment found on disk.
- */
-export function findLockOnlySkills(skills: InstalledSkill[]): HealthIssue[] {
-  return skills
-    .filter((skill) => skill.deployments.length === 0)
-    .map((skill) => ({
-      kind: "lock-only" as const,
-      skill,
-      detail: "In the lock file but not deployed anywhere",
-    }));
-}
-
-/**
- * One issue per (harness, root) whose global deployment reads the shared
- * folder through a whole-dir link (`shared_via_whole_dir_link`) rather than
- * per-skill links - see `skill_materialize::explode_shared_dir`. Every skill
- * under that root shares the same issue, so this dedupes across them and
- * ignores project scope (a project's own skills root can't be the shared
- * whole-dir link).
- */
-export function findLinkedRootIssues(skills: InstalledSkill[]): HealthIssue[] {
-  const seen = new Map<string, HealthIssue>();
-  for (const skill of skills) {
-    for (const deployment of skill.deployments) {
-      if (deployment.scope !== "global" || !deployment.shared_via_whole_dir_link) continue;
-      const harnessId = agentIdFromDeploymentLabel(deployment.agent);
-      if (!harnessId || harnessId === "shared") continue;
-      const root = parentDirectory(deployment.path);
-      const key = `${harnessId}::${root}`;
-      if (seen.has(key)) continue;
-      const rootLabel = homeRelativePath(root);
-      seen.set(key, {
-        kind: "linked-root",
-        skill,
-        harness: harnessId,
-        harnessLabel: deployment.agent,
-        root,
-        detail: `${deployment.agent} reads the Universal folder through a root link at ${rootLabel}. Skills cannot be switched off for ${deployment.agent} one at a time until it is converted to per-skill links.`,
-      });
-    }
-  }
-  return [...seen.values()];
-}
-
 /** A live copy and a parked copy of one skill at the same origin. */
 export interface LeftBehindPair {
   live: Deployment;
   parked: Deployment;
 }
 
-/** `kind|scope|project` - where a copy lives, in the shape `ParkedOrigin` records. */
-function originKey(kind: string | null, scope: string, projectPath: string | null | undefined) {
-  return `${kind}|${scope}|${projectPath ?? ""}`;
-}
-
-/** A real, enabled folder (not a link, plugin or parked copy), keyed by where it lives. */
-function liveCopyKey(deployment: Deployment): string | null {
-  if (deployment.scope !== "global" && deployment.scope !== "project") return null;
-  if (deployment.plugin || deployment.is_symlink || deployment.symlink_is_broken) return null;
-  if (deployment.shared_via_whole_dir_link || deployment.disabled) return null;
-  const id = agentIdFromDeploymentLabel(deployment.agent);
-  const kind = id === "shared" ? "universal" : id;
-  return originKey(kind, deployment.scope, deployment.project_path);
-}
-
 /**
- * Parked copies whose origin has a live copy again - an install or sync, or a
- * hand `mv`, put a folder back where the parked one came from. Each pair needs
- * one decision: keep the live copy or keep the parked one.
+ * Parked copies whose origin has a live copy again, by the core rule: an install or sync, or a
+ * hand `mv`, put a folder back where the parked one came from. Each pair needs one decision:
+ * keep the live copy or keep the parked one.
  */
-export function findLeftBehindPairs(skill: Pick<InstalledSkill, "deployments">): LeftBehindPair[] {
-  const live = new Map<string, Deployment>();
-  for (const deployment of skill.deployments) {
-    const key = liveCopyKey(deployment);
-    if (key && !live.has(key)) live.set(key, deployment);
-  }
-  return skill.deployments.flatMap((parked) => {
-    const origin = parked.scope === "parked" ? parked.parked_origin : null;
-    if (!origin) return [];
-    const match = live.get(originKey(origin.kind, origin.scope, origin.project_path));
-    return match ? [{ live: match, parked }] : [];
+export function leftBehindPairs(skill: HealthView): LeftBehindPair[] {
+  return problemsWith(skill, ["parked_copy_left_behind"]).flatMap((problem) => {
+    const parked = copyById(skill, problem.copy);
+    const live = copyById(skill, problem.other_copy);
+    return parked && live ? [{ live, parked }] : [];
   });
 }
 
-/** One "parked-but-reinstalled" issue per skill that has a left-behind pair; the fixes act on its first pair. */
-export function findParkedButReinstalled(skills: InstalledSkill[]): HealthIssue[] {
-  return skills.flatMap((skill) => {
-    const [pair] = findLeftBehindPairs(skill);
-    return pair
-      ? [
-          {
-            kind: "parked-but-reinstalled" as const,
-            skill,
-            detail: "A live copy and a parked copy of the same folder both exist",
-            ...pair,
-          },
-        ]
-      : [];
-  });
+/** The issue rows of one skill, one per kind (one per copy for broken links). */
+function skillIssues(skill: InstalledSkill): HealthIssue[] {
+  const issues: HealthIssue[] = [];
+  const add = (
+    kind: HealthIssueKind,
+    rows: HealthProblem[],
+    detail: string,
+    extra: Partial<HealthIssue> = {},
+  ) => {
+    if (rows.length === 0) return;
+    const level = rows.some((row) => row.level === "broken") ? "broken" : "warning";
+    issues.push({ kind, level, skill, detail, problems: rows, ...extra });
+  };
+
+  const [pair] = leftBehindPairs(skill);
+  add(
+    "parked-but-reinstalled",
+    problemsWith(skill, ["parked_copy_left_behind"]),
+    "A live copy and a parked copy of the same folder both exist",
+    pair ? { ...pair } : {},
+  );
+
+  for (const problem of problemsWith(skill, ["linked_root"])) {
+    const copy = copyById(skill, problem.copy);
+    const harness = copy ? agentIdFromDeploymentLabel(copy.agent) : undefined;
+    const agent = copy?.agent ?? "An agent";
+    add(
+      "linked-root",
+      [problem],
+      `${agent} reads the Universal folder through a root link at ${homeRelativePath(problem.message)}. Skills cannot be switched off for ${agent} one at a time until it is converted to per-skill links.`,
+      { harness: harness ?? undefined, harnessLabel: copy?.agent, root: problem.message },
+    );
+  }
+
+  const drifting = problemsWith(skill, ["copies_differ"]);
+  const differing = drifting.flatMap((problem) => copyById(skill, problem.copy) ?? []);
+  const reference = copyById(skill, drifting[0]?.other_copy);
+  const count = differing.length === 1 ? "1 copy differs" : `${differing.length} copies differ`;
+  add(
+    "duplicate",
+    drifting,
+    reference
+      ? `${count}: ${differing.map(deploymentLabel).join("; ")}, from ${deploymentLabel(reference)}`
+      : count,
+  );
+
+  for (const problem of problemsWith(skill, ["broken_link"])) {
+    const copy = copyById(skill, problem.copy);
+    add(
+      "broken-symlink",
+      [problem],
+      copy
+        ? `Broken link: ${deploymentLabel(copy)} → ${copy.symlink_target ?? copy.path}`
+        : "Broken link",
+    );
+  }
+
+  const blocking = problemsWith(skill, ["no_description", "unreadable_header"]);
+  add("spec-violation", blocking, describeSpecViolations(blocking.map((p) => p.message)));
+  const warnings = problemsWith(skill, ["header_warning"]);
+  add("spec-warning", warnings, describeSpecViolations(warnings.map((p) => p.message)));
+  add(
+    "lock-only",
+    problemsWith(skill, ["no_folder"]),
+    "In the lock file but not deployed anywhere",
+  );
+  return issues;
 }
 
 /**
- * Every dashboard-worthy issue across `skills`: parked-but-reinstalled,
- * duplicate, broken-symlink, spec-violation, spec-warning, and lock-only. Excludes
- * update-available (see `skill-updates.ts`) and coverage gaps - neither is
- * a problem, just something to act on. Sorted by `HEALTH_ISSUE_KIND_ORDER` then skill
- * name, so both the dashboard and the Skills view show a stable order.
+ * Every issue the core rules found across `skills`, one row per kind and skill (one per copy for
+ * broken links). Updates and coverage gaps are not issues. Sorted by `HEALTH_ISSUE_KIND_ORDER`
+ * then skill name, so both the dashboard and the Skills view show a stable order.
  */
 export function collectDashboardIssues(skills: InstalledSkill[]): HealthIssue[] {
-  const issues = [
-    ...findParkedButReinstalled(skills),
-    ...findDuplicateSkills(skills),
-    ...findBrokenSymlinks(skills),
-    ...findLinkedRootIssues(skills),
-    ...findSpecViolations(skills),
-    ...findSpecWarnings(skills),
-    ...findLockOnlySkills(skills),
-  ];
-
-  return issues.sort((a, b) => {
+  return skills.flatMap(skillIssues).sort((a, b) => {
     const orderDiff =
       HEALTH_ISSUE_KIND_ORDER.indexOf(a.kind) - HEALTH_ISSUE_KIND_ORDER.indexOf(b.kind);
     return orderDiff !== 0 ? orderDiff : a.skill.name.localeCompare(b.skill.name);

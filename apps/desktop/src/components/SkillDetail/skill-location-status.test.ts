@@ -6,7 +6,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "@skill-studio/ui";
-import { findLeftBehindPairs } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 import { SkillLocationScope } from "./SkillLocationScope";
 import {
@@ -23,6 +22,7 @@ import {
 } from "./skill-location-status";
 import type { ScopeGroup } from "./skill-location-status";
 import { rowSwitchView } from "./skill-location-switch-view";
+import { scannedSkillHealth } from "../../dev/harness/scanned-health";
 import {
   perSkillLinkDeployment,
   realCopyDeployment,
@@ -52,7 +52,7 @@ function fixtureDeployment(overrides: Partial<Deployment> = {}): Deployment {
 }
 
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
-  return {
+  const built: InstalledSkill = {
     name: "find-bugs",
     source: "getsentry/find-bugs",
     source_type: "github",
@@ -72,6 +72,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owners: [],
     description: null,
     fork: null,
@@ -85,6 +86,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     update_owner_ids:
       overrides.update_owner_ids ?? (overrides.has_update ? ["owner:v1/global/find-bugs"] : []),
   };
+  return overrides.health ? built : { ...built, health: scannedSkillHealth(built) };
 }
 
 /** A parked copy of the Universal folder, overridable per test. */
@@ -397,30 +399,6 @@ describe("buildScopeGroups", () => {
 
     expect(global.shared?.leftBehindLive).toBe(true);
     expect(parkActionFor(global.shared!, global.label, null)).toBeNull();
-  });
-
-  // Failure caught: a parked project copy pairs with a live copy in another project or in
-  // Global, so Keep live would delete the wrong folder.
-  it("pairs a parked project copy only with a live copy in the same project", () => {
-    const otherProject = fixtureDeployment({
-      scope: "project",
-      project_path: "/other",
-      path: "/other/.agents/skills/find-bugs",
-    });
-    const parked = parkedCopy({
-      path: "/home/.agents/skills-parked/project/find-bugs",
-      parked_origin: { kind: "universal", scope: "project", project_path: "/repo" },
-    });
-    const apart = fixtureSkill({ deployments: [fixtureDeployment(), otherProject, parked] });
-    expect(findLeftBehindPairs(apart)).toEqual([]);
-
-    const sameProject = fixtureDeployment({
-      scope: "project",
-      project_path: "/repo",
-      path: "/repo/.agents/skills/find-bugs",
-    });
-    const together = fixtureSkill({ deployments: [fixtureDeployment(), sameProject, parked] });
-    expect(findLeftBehindPairs(together)).toEqual([{ live: sameProject, parked }]);
   });
 
   // Failure caught: Park shows on a plugin copy or a link, which core refuses; or a project row

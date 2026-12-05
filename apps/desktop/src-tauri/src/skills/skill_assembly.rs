@@ -14,11 +14,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use skill_studio_core::dto::{DeploymentDto, InstalledSkillDto};
+use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
     AgentId as CoreAgentId, BackingRelationship as CoreBackingRelationship,
     DeploymentMutability as CoreDeploymentMutability, LifecycleOwnerKind as CoreLifecycleOwnerKind,
     RootKind, RootRef, RootScope, SkillDestination as CoreSkillDestination, SourceKind,
 };
+use skill_studio_core::skill_health::{inventory_health, SkillHealth};
 
 use super::frontmatter::invocation_policy_from;
 use super::skill_deployment::{
@@ -260,6 +262,7 @@ fn new_installed_skill(
         parked: false,
         parked_at: None,
         invocation: crate::skills::frontmatter::InvocationPolicy::Both,
+        health: SkillHealth::no_folder(),
     }
 }
 
@@ -277,6 +280,20 @@ pub fn assemble_installed_skills(
     lock: &SkillLockFile,
 ) -> Vec<InstalledSkill> {
     let mut by_name: HashMap<String, InstalledSkill> = HashMap::new();
+    let health = inventory_health(core_skills, &HarnessCatalog::builtin());
+    let mut health_by_name: HashMap<&str, SkillHealth> = HashMap::new();
+    for (core_skill, health) in core_skills.iter().zip(health) {
+        match health_by_name.entry(core_skill.name.0.as_str()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(health);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let merged = slot.get_mut();
+                merged.problems.extend(health.problems);
+                merged.readers.extend(health.readers);
+            }
+        }
+    }
 
     for core_skill in core_skills {
         let name = &core_skill.name.0;
@@ -337,6 +354,11 @@ pub fn assemble_installed_skills(
     }
 
     let mut skills: Vec<InstalledSkill> = by_name.into_values().collect();
+    for skill in &mut skills {
+        if let Some(health) = health_by_name.remove(skill.name.as_str()) {
+            skill.health = health;
+        }
+    }
     resolve_linked_backing_ids(&mut skills);
     // HashMap order is random per process; a stable name order keeps every
     // list (Home updates, Skills) from reshuffling between rescans.

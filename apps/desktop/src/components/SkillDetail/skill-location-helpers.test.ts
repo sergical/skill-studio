@@ -40,6 +40,7 @@ function skillWithDeployments(deployments: Deployment[]): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owner_ids: [],
     update_owners: [],
     description: null,

@@ -636,4 +636,137 @@ mod tests {
         let error = skill_answer(&rt, &ctx(), "0badc0de", AnswerDetail::Default, None).unwrap_err();
         assert_eq!(error.fix.unwrap().tool, "skills");
     }
+
+    /// Flow: Home and an agent's `skills` read look at the same home. It
+    /// has a skill with both a broken copy and a warning, a header no agent
+    /// can use, a copy that differs from the library, a parked copy an
+    /// installer put back, and Claude Code reading the library through one
+    /// root link. Expectation: both name the same skills under Broken and
+    /// Warnings. A failure means the two surfaces disagree again; the
+    /// desktop side of this check reads the golden this test writes
+    /// (`apps/desktop/src/components/Home/home-asks.test.ts`).
+    #[test]
+    fn home_and_the_skills_read_name_the_same_broken_and_warning_skills() {
+        use skill_studio_core::agent::skills_list::SkillsRequest;
+        use skill_studio_core::identity::RootKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let library = home.join(".agents/skills");
+        let codex = home.join(".codex/skills");
+        for name in ["aaa", "drift", "left-behind"] {
+            write_skill(&library, name, "Body.");
+        }
+        fs::create_dir_all(library.join("both")).unwrap();
+        fs::write(
+            library.join("both/SKILL.md"),
+            "---\nname: both\ndescription: Use this: when needed\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::create_dir_all(library.join("no-desc")).unwrap();
+        fs::write(
+            library.join("no-desc/SKILL.md"),
+            "---\nname: no-desc\n---\nBody.\n",
+        )
+        .unwrap();
+        link(&home.join("vanished/both"), &codex.join("both"));
+        write_skill(&codex, "drift", "Changed in Codex.");
+        link(&library, &home.join(".claude/skills"));
+        let test_home = TestHome {
+            _dir: dir,
+            home: home.clone(),
+            projects: Vec::new(),
+        };
+        // Parked from the library, then put back by an installer.
+        write_skill(
+            &home.join(".agents/skills-parked/universal"),
+            "left-behind",
+            "Body.",
+        );
+        let rt = runtime(&test_home);
+
+        let named = |status| {
+            let request = SkillsRequest {
+                status: Some(status),
+                sort: Some(skill_studio_core::agent::skills_list::SkillsSort::Name),
+                limit: Some(50),
+                ..SkillsRequest::default()
+            };
+            let answer = skills_answer(&rt, &ctx(), &request, None).unwrap();
+            let rows = serde_json::to_value(&answer).unwrap()["skills"].clone();
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let agent_broken = named(SkillStatus::Broken);
+        let agent_warnings = named(SkillStatus::Warning);
+
+        let inventory = skill_studio_core::ops::scan_for_usage(&rt, &ctx()).unwrap();
+        let health =
+            skill_studio_core::skill_health::inventory_health(&inventory.skills, &rt.ports.catalog);
+        let home_names = |broken: bool| {
+            let mut names: Vec<String> = inventory
+                .skills
+                .iter()
+                .zip(&health)
+                .filter(|(_, h)| {
+                    if broken {
+                        h.is_broken()
+                    } else {
+                        h.has_warning()
+                    }
+                })
+                .map(|(s, _)| s.name.0.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(agent_broken, ["both", "no-desc"]);
+        assert_eq!(agent_warnings, ["aaa", "both", "drift", "left-behind"]);
+        assert_eq!(home_names(true), agent_broken);
+        assert_eq!(home_names(false), agent_warnings);
+
+        let skills: Vec<serde_json::Value> = inventory
+            .skills
+            .iter()
+            .zip(&health)
+            .map(|(skill, health)| {
+                let copies: Vec<serde_json::Value> = skill
+                    .deployments
+                    .iter()
+                    .map(|d| {
+                        serde_json::json!({
+                            "id": d.id,
+                            "scope": if d.root.kind == RootKind::Parked { "parked" } else { "global" },
+                        })
+                    })
+                    .collect();
+                serde_json::json!({ "name": skill.name.0, "deployments": copies, "health": health })
+            })
+            .collect();
+        let golden = skill_studio_core::testing::golden::normalize(
+            &home,
+            serde_json::json!({
+                "broken": agent_broken,
+                "warnings": agent_warnings,
+                "skills": skills,
+            }),
+        );
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/skill_health_parity.json");
+        let text = serde_json::to_string_pretty(&golden).unwrap() + "\n";
+        if std::env::var("UPDATE_GOLDENS").is_ok() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+        } else {
+            let saved =
+                fs::read_to_string(&path).expect("golden exists; run with UPDATE_GOLDENS=1");
+            assert_eq!(
+                saved, text,
+                "the golden Home reads is stale; run with UPDATE_GOLDENS=1"
+            );
+        }
+    }
 }

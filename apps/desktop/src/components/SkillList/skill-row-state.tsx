@@ -11,7 +11,7 @@ import {
   attentionCategoryOf,
   describeSpecViolations,
   driftingCopies,
-  isBlockingSpecViolation,
+  headerProblemMessages,
   isUnquotedColonYaml,
   locationSummary,
 } from "@skill-studio/lib";
@@ -66,7 +66,7 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
  * then the folder rollup, then an update or parked.
  * `null` when the skill is unremarkable. */
 export function rowState(skill: InstalledSkill): RowState | null {
-  const blocking = skill.spec_violations.filter(isBlockingSpecViolation);
+  const blocking = headerProblemMessages(skill, "broken");
   if (blocking.length > 0) {
     return {
       kind: "violation",
@@ -76,7 +76,7 @@ export function rowState(skill: InstalledSkill): RowState | null {
       action: "Fix",
     };
   }
-  const colonYaml = skill.spec_violations.filter(isUnquotedColonYaml);
+  const colonYaml = headerProblemMessages(skill, "warning").filter(isUnquotedColonYaml);
   if (colonYaml.length > 0) {
     return {
       kind: "violation",

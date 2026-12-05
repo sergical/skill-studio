@@ -7,6 +7,7 @@ import { attentionBySkill, collectDashboardIssues } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 import { buildScopeGroups, skillRollup } from "../SkillDetail/skill-location-status";
 import { rowGroup, rowState } from "./skill-row-state";
+import { scannedSkillHealth } from "../../dev/harness/scanned-health";
 
 /** The group the Skills table puts `skill` in, from the same issues Home lists. */
 function groupOf(skill: InstalledSkill) {
@@ -38,7 +39,7 @@ function fixtureDeployment(overrides: Partial<Deployment> = {}): Deployment {
 }
 
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
-  return {
+  const built: InstalledSkill = {
     name: "find-bugs",
     source: "getsentry/find-bugs",
     source_type: "github",
@@ -58,6 +59,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owners: [],
     update_owner_ids: [],
     description: null,
@@ -70,14 +72,16 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     updated_at: null,
     ...overrides,
   };
+  return overrides.health ? built : { ...built, health: scannedSkillHealth(built) };
 }
 
 describe("rowState", () => {
   it("shows the Fix action as a warning for an unquoted colon in the YAML, which most agents still load", () => {
+    const colon =
+      "invalid YAML frontmatter at line 3, column 1: mapping values are not allowed in this context (unquoted colon in a value)";
     const skill = fixtureSkill({
-      spec_violations: [
-        "invalid YAML frontmatter at line 3, column 1: mapping values are not allowed in this context (unquoted colon in a value)",
-      ],
+      spec_violations: [colon],
+      deployments: [fixtureDeployment({ spec_violations: [colon] })],
     });
     const state = rowState(skill);
     expect(state?.kind).toBe("violation");

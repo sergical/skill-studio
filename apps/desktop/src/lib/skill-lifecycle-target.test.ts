@@ -26,6 +26,8 @@ import {
   skillUpdateToast,
   updateSkillOwners,
 } from "./skill-lifecycle-target";
+import { scannedSkillHealth } from "../dev/harness/scanned-health";
+import { skill as scannedSkill } from "../dev/harness/skill-fixture";
 import type { PluginUpdateFailure } from "./skill-lifecycle-target";
 import type {
   Deployment,
@@ -580,11 +582,12 @@ describe("skillRemovalChoices global target", () => {
 });
 
 describe("skill page header removal and park choices", () => {
-  const view = (deployments: Deployment[]) =>
-    ({ name: "x", source_kind: "skills-sh", deployments }) satisfies Pick<
-      InstalledSkill,
-      "name" | "deployments" | "source_kind"
-    >;
+  const view = (deployments: Deployment[]) => ({
+    name: "x",
+    source_kind: "skills-sh" as const,
+    deployments,
+    health: scannedSkillHealth(scannedSkill({ name: "x", deployments })),
+  });
   const global = deployment("global", "owner:v1/global/x");
   const project = deployment("project", "owner:v1/project/remix/x", "/code/remix");
   const inRepo = {

@@ -5,7 +5,7 @@
 // from here, so the two pages list the same skills in the same order.
 // ============================================================================
 
-import { HEALTH_ISSUE_KIND_ORDER, HEALTH_ISSUE_SEVERITY } from "./skill-health";
+import { HEALTH_ISSUE_KIND_ORDER } from "./skill-health";
 import type { HealthIssue } from "./skill-health";
 import type { InstalledSkill } from "./skill-types";
 import { hasUpdate } from "./skill-updates";
@@ -28,9 +28,9 @@ export type AttentionFilter = AttentionCategory | "any";
  * that order, so sorting by it puts a category's skills in Home's order. */
 export type SkillAttention = Partial<Record<AttentionCategory, number>>;
 
-/** The category an issue counts in: an error means an agent does not load the skill. */
+/** The category an issue counts in: the core rule's level (Broken: an agent does not load it). */
 export function issueAttentionCategory(issue: HealthIssue): "broken" | "warning" {
-  return HEALTH_ISSUE_SEVERITY[issue.kind] === "error" ? "broken" : "warning";
+  return issue.level;
 }
 
 /** Each skill's categories, keyed by skill name. `issues` is `collectDashboardIssues(skills)`, the

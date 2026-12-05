@@ -6,6 +6,7 @@ import {
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
+import healthParity from "../../../../../crates/skill-studio-host/tests/golden/skill_health_parity.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
 import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
 
@@ -68,6 +69,24 @@ describe("homeCounts", () => {
       ].sort();
     expect([...counts.broken].sort()).toEqual(namesAt("error"));
     expect([...counts.warnings].sort()).toEqual(namesAt("warning"));
+  });
+
+  it("names the same skills under Broken and Warnings as an agent's skills read of the same home", () => {
+    // The home and both agent answers come from the host test that writes this golden.
+    const skills = healthParity.skills.map(({ name, deployments, health }) =>
+      skill({
+        name,
+        // SAFETY: the golden holds core's serialized `SkillHealth`, the type this one is generated from.
+        health: health as InstalledSkill["health"],
+        deployments: deployments.map(({ id, scope }) => ({
+          ...deployment({ agent: scope === "parked" ? "parked" : "shared", scope, path: id }),
+          id,
+        })),
+      }),
+    );
+    const counts = homeCounts({ ...buildHarnessSnapshot(), skills, invocations: [] }, undefined);
+    expect([...counts.broken].sort()).toEqual(healthParity.broken);
+    expect([...counts.warnings].sort()).toEqual(healthParity.warnings);
   });
 
   it("offers no parked skill for parking, so the count names only skills an agent still reads", () => {

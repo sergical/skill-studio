@@ -86,6 +86,7 @@ function outdated(name: string, kind: "fork" | "skills-sh"): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owner_ids: [ownerId],
     update_owners: [{ owner_id: ownerId, latest_commit: "next", latest_commit_at: null }],
     description: null,
