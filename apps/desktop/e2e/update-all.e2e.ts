@@ -304,7 +304,7 @@ for (const action of ["Update selected", "Update all"]) {
         ],
       })),
     ];
-    const manifest = "~/" + relative + "/.agents/agents.toml";
+    const manifest = "~/" + relative + "/agents.toml";
     const reason = "Invalid TOML: missing comma between array elements, expected `,`";
     await page.evaluate(
       async ({ rows, name, globalPath, target, manifest, reason }) => {
