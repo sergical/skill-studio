@@ -2226,6 +2226,8 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
             "{answer}"
         );
         assert_eq!(answer["counts"]["skills"], 2, "{answer}");
+        // A park call needs complete evidence.
+        assert!(answer["unused"].get("call").is_none(), "{answer}");
     }
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
@@ -2473,17 +2475,34 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     let cut = codex["shortened"].as_u64().unwrap()
         + codex["name_only"].as_u64().unwrap()
         + codex["left_out"].as_u64().unwrap();
-    assert!(cut > 0, "{lists}");
+    // A one-token budget lists no skill in full: every Codex skill is cut,
+    // and each cut skill is a row.
+    assert_eq!(codex["full"], 0, "{lists}");
+    let rows = lists["skills"].as_array().unwrap();
+    assert_eq!(rows.len() as u64, cut, "{lists}");
     assert!(
-        lists["skills"]
-            .as_array()
-            .unwrap()
-            .iter()
+        rows.iter()
             .all(|row| row["agent"] == "codex" && row["listed_as"] != "full"),
         "{lists}"
     );
+    // `manual-only` is never in a skill list, so it is not cut.
+    let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        ["gamma", "lib-0", "lib-1", "lib-2", "lib-3", "lib-4", "lib-5"],
+        "{lists}"
+    );
+    // `overview` counts the same cuts.
     let overview = read("overview", serde_json::json!({})).await;
-    assert!(overview["skill_lists"]["codex"].is_object(), "{overview}");
+    for field in ["shortened", "name_only", "left_out"] {
+        assert_eq!(
+            overview["skill_lists"]["codex"][field]
+                .as_u64()
+                .unwrap_or(0),
+            codex[field].as_u64().unwrap(),
+            "{field}: {overview}"
+        );
+    }
 
     let extras = read("extras", serde_json::json!({"agent": "claude-code"})).await;
     assert_eq!(extras["agents"]["claude-code"]["hooks"], 1, "{extras}");
@@ -2553,6 +2572,15 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
         [serde_json::json!(["gamma"])],
         "{week}"
     );
+    // `/work` is a recorded folder outside the server's projects: its
+    // sessions still list.
+    let work = read(
+        "usage",
+        serde_json::json!({"project": "/work", "sessions": true}),
+    )
+    .await;
+    assert!(work.get("partial").is_none(), "{work}");
+    assert_eq!(work["sessions"].as_array().map(Vec::len), Some(2), "{work}");
 
     let packs = read("packs", serde_json::json!({})).await;
     let pack = packs["packs"]
@@ -2627,7 +2655,9 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         }
     };
     // The schema 2 reads on a home Skill Studio never wrote to: no lock
-    // files, no history yet.
+    // files, no history yet. The schema 1 reads take the lease that
+    // creates Skill Studio's lock file (`lease.rs`), so they run below,
+    // after a write made it.
     let fresh = complete_folder_tree(&home);
     for name in [
         "overview",

@@ -161,15 +161,31 @@ pub fn usage_answer(
             rt,
             ctx,
             &skill_studio_core::skill_sessions::SkillSessionsRequest {
-                project_path: request.project.clone(),
+                // A recorded project outside the scope has no skill list
+                // to read; its sessions are filtered below.
+                project_path: request
+                    .project
+                    .clone()
+                    .filter(|p| in_scope.contains(&p.as_path())),
                 sessions: None,
             },
         ) {
             Ok(report) => {
+                if read_sessions_cut(&report.sessions, window_since) {
+                    notes.push(format!(
+                        "Only the newest {} sessions per agent were read, so older sessions in the window are not listed.",
+                        skill_studio_core::skill_sessions::DEFAULT_SESSIONS
+                    ));
+                }
                 sessions = report
                     .sessions
                     .into_iter()
                     .filter(|s| in_window(s.at.as_deref()))
+                    .filter(|s| {
+                        request.project.as_ref().is_none_or(|project| {
+                            s.project_path.as_deref().map(Path::new) == Some(project.as_path())
+                        })
+                    })
                     .filter(|s| request.agent.as_ref().is_none_or(|a| *a == s.harness))
                     .filter(|s| {
                         request.skill.as_ref().is_none_or(|skill| {
@@ -203,6 +219,33 @@ pub fn usage_answer(
         !notes.is_empty(),
         notes,
     ))
+}
+
+/// True when an agent's session list stopped at the read limit before
+/// reaching `since`, so sessions in the window may be missing.
+fn read_sessions_cut(
+    sessions: &[skill_studio_core::skill_sessions::SessionSummary],
+    since: DateTime<Utc>,
+) -> bool {
+    let mut per_agent: std::collections::BTreeMap<_, (usize, Option<DateTime<Utc>>)> =
+        std::collections::BTreeMap::new();
+    for session in sessions {
+        let at = session
+            .at
+            .as_deref()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc));
+        let (count, oldest) = per_agent.entry(&session.harness).or_default();
+        *count += 1;
+        *oldest = match (*oldest, at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    per_agent.values().any(|(count, oldest)| {
+        *count >= skill_studio_core::skill_sessions::DEFAULT_SESSIONS
+            && oldest.is_some_and(|oldest| oldest > since)
+    })
 }
 
 /// The `history` answer: changes in the window older than `cursor`,

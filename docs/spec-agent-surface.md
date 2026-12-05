@@ -97,7 +97,9 @@ change more than the person asked for.
    a map.
 9. **Reads change nothing.** A tool with `readOnlyHint: true` leaves every
    file in the home as it was, history included; a test calls each one and
-   compares the home byte for byte.
+   compares the home byte for byte. On a home Skill Studio never wrote to,
+   the schema 1 reads still create Skill Studio's own lease lock file once,
+   so a scan cannot race the first write; they are hidden in slice 5.
 10. **The product's words.** agent (never harness or client), use and used,
     Global and Project, Broken, Warnings and Updates, park, turn off, fix,
     remove, pack, skill list. See [DESIGN.md](../apps/desktop/DESIGN.md#words).
@@ -185,7 +187,7 @@ run `npx`, `git` or `gh`. `overview` sets `_meta["anthropic/alwaysLoad"]`.
 | `usage`         | Uses in a window (default the last 30 days) by `skill`, `agent` or `project`, most used first; filters `agent`, `project`, `skill`. Skills with no use are a count. `sessions: true` adds the sessions in the window with the skills each used and may have missed.                                                                                                                                                                                                           | `skill_usage`, `skill_sessions`                                            |
 | `history`       | Changes between `since` and `until` (default: the last 7 days), newest first: skill, agent, `where`, status when unfinished, and the undo handle (today the `restore_event` id; park is undone with `unpark`). Plus interrupted changes that block writes. Filter: `skill`.                                                                                                                                                                                                   | `list_events`, `recovery_list`                                             |
 | `packs`         | Installed packs: source, kind, pin, places, skills, and the skills edited or forked locally. Local only. Filter: `source`.                                                                                                                                                                                                                                                                                                                                                    | `pack_list`, `pack_show`                                                   |
-| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind and the skills it added), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`.                                                                                                                                                                                                                 | `outdated`, `pack_list remote`                                             |
+| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`.                                                                                                                                                                                                                                         | `outdated`, `pack_list remote`                                             |
 
 **Writes** (`readOnlyHint: false`):
 

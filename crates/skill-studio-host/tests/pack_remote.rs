@@ -258,9 +258,10 @@ fn git_that_cannot_start_is_reported_as_missing_git_or_as_raw_os_text() {
 }
 
 /// Flow: `check_updates` on a home with two skills of a git pack whose
-/// source changed one of them and also has two the home lacks.
-/// Expectation: the answer lists the pack with one skill behind and the
-/// two skills it lacks, beside the per-skill check.
+/// source changed one of them, also has one the person left out when
+/// installing, and added one since.
+/// Expectation: the answer lists the pack with one skill behind; the
+/// skills the home lacks are no update.
 #[test]
 fn check_updates_lists_a_pack_whose_source_changed_or_added_a_skill() {
     let temp = tempfile::tempdir().unwrap();
@@ -293,7 +294,6 @@ fn check_updates_lists_a_pack_whose_source_changed_or_added_a_skill() {
         [skill_studio_core::agent::check_updates::PackUpdateRow {
             source: "owner/pack".into(),
             behind: 1,
-            new_skills: vec!["c".into(), "d".into()],
         }],
         "{answer:?}"
     );

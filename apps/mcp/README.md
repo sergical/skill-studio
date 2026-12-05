@@ -105,7 +105,7 @@ tools keep the schema 1 envelope until later slices replace them.
   stales the cursor.
 - `packs`: installed packs and their skills, from local files.
 - `check_updates`: skills with a newer version at their source, and git
-  packs whose source changed or added skills (`openWorldHint: true`;
+  packs whose source changed installed skills (`openWorldHint: true`;
   GitHub skill sources need `gh`, packs need `git`).
 
 Each answer is `structuredContent` with `untrusted` first (only the paths

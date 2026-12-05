@@ -566,12 +566,26 @@ impl SqliteHistoryStore {
         // and cannot remove them, so a read would change the data folder.
         // A read-write connection with `query_only` keeps SQLite's locking
         // against a writer and, as the last connection, removes both on
-        // close. Without write access, read read-only.
+        // close. A `-wal` that was already there holds changes of a writer
+        // that is still open or was killed: closing must not checkpoint it
+        // into the database. Without write access, read read-only.
+        let mut wal = db_path.as_os_str().to_os_string();
+        wal.push("-wal");
+        let keep_wal = fs::symlink_metadata(&wal).is_ok();
         let conn = Connection::open_with_flags(
             db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_URI,
         )
         .and_then(|conn| conn.pragma_update(None, "query_only", true).map(|()| conn))
+        .and_then(|conn| {
+            if keep_wal {
+                conn.set_db_config(
+                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                    true,
+                )?;
+            }
+            Ok(conn)
+        })
         .or_else(|_| {
             Connection::open_with_flags(
                 db_path,
@@ -2091,6 +2105,46 @@ mod tests {
         assert!(store.doctor_retention(0).unwrap().is_empty());
         drop(store);
         assert_eq!(folder_bytes(tmp.path()), before);
+    }
+
+    /// Flow: the desktop app is killed with changes still in `-wal`, then
+    /// an agent reads history. Expectation: the read finds the change and
+    /// leaves the database and `-wal` as they were, so reading history
+    /// never rewrites it.
+    #[test]
+    fn a_history_read_after_a_killed_writer_keeps_its_wal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let live = tmp.path().join("live");
+        let killed = tmp.path().join("killed");
+        fs::create_dir_all(&killed).unwrap();
+        let writer = SqliteHistoryStore::open(&live.join("events.sqlite3")).unwrap();
+        writer
+            .conn
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .unwrap();
+        writer.conn.execute("INSERT INTO events (id,ts,kind,skill,payload,status) VALUES ('in-wal','2026-01-01T00:00:00Z','park','alpha','{}','done')", []).unwrap();
+        // A copy taken while the writer is open is what a killed writer
+        // leaves behind.
+        for entry in fs::read_dir(&live).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                fs::copy(&path, killed.join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        drop(writer);
+        let path = killed.join("events.sqlite3");
+        let bytes = |name: &str| fs::read(killed.join(name)).unwrap();
+        let (db, wal) = (bytes("events.sqlite3"), bytes("events.sqlite3-wal"));
+        let guard = crate::guard_read_data_folder(&killed).unwrap();
+        let store = SqliteHistoryStore::open_read_only(&path, guard, &[]).unwrap();
+        let found: String = store
+            .conn
+            .query_row("SELECT id FROM events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, "in-wal");
+        drop(store);
+        assert_eq!(bytes("events.sqlite3"), db);
+        assert_eq!(bytes("events.sqlite3-wal"), wal);
     }
 
     #[test]

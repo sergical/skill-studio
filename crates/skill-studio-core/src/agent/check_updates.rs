@@ -1,7 +1,7 @@
 //! The `check_updates` read: asks each skill's source for a newer version
 //! (`gh` for GitHub sources, local Claude plugin releases offline), from
 //! [`crate::ops::outdated`]'s per-skill verdicts, and each git pack's source
-//! for skills it gained or changed, from `pack_list`'s remote check. Lists
+//! for installed skills it changed, from `pack_list`'s remote check. Lists
 //! the skills and packs with an update, locked skills missing from disk,
 //! and how many could not be checked and why.
 
@@ -65,8 +65,7 @@ pub struct CheckUpdatesAnswer {
     pub unknown: usize,
     /// Skills with a newer version at their source.
     pub updates: Vec<UpdateRow>,
-    /// Packs whose source has skills the install lacks, or newer
-    /// versions of installed ones.
+    /// Git packs whose source has newer versions of installed skills.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packs: Vec<PackUpdateRow>,
     /// Git packs whose source did not answer; `detail: "full"` lists why.
@@ -130,12 +129,7 @@ pub struct PackUpdateRow {
     #[schemars(extend("x-untrusted" = true))]
     pub source: String,
     /// Installed skills with a newer version at the source.
-    #[serde(skip_serializing_if = "is_zero")]
     pub behind: usize,
-    /// Skills the source has that the install lacks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(extend("x-untrusted" = true))]
-    pub new_skills: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -201,7 +195,10 @@ pub fn build_check_updates(
     answer
 }
 
-/// Adds the git packs whose source moved on, from a remote `pack_list`.
+/// Adds the git packs whose source changed installed skills, from a
+/// remote `pack_list`. Skills the source has that the install lacks are no
+/// update: `pack_list` cannot tell one added upstream from one the person
+/// left out when installing.
 pub fn add_pack_updates(
     answer: &mut CheckUpdatesAnswer,
     report: &PackReport,
@@ -210,11 +207,10 @@ pub fn add_pack_updates(
     for pack in &report.packs {
         match &pack.remote {
             RemoteState::Checked { .. } => {
-                if pack.behind_count > 0 || !pack.new_upstream.is_empty() {
+                if pack.behind_count > 0 {
                     answer.packs.push(PackUpdateRow {
                         source: pack.source.clone(),
                         behind: pack.behind_count,
-                        new_skills: pack.new_upstream.clone(),
                     });
                 }
             }

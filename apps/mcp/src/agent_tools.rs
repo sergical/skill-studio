@@ -374,7 +374,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Check for updates",
-        description = "Ask each skill's source for a newer version, and each git pack's source for skills it changed or added: the skills and packs with an update, locked skills missing from disk, and how many could not be checked. GitHub skill sources need gh; packs need git; local Claude plugin releases work offline. Writes nothing.",
+        description = "Ask each skill's source for a newer version, and each git pack's source for installed skills it changed: the skills and packs with an update, locked skills missing from disk, and how many could not be checked. GitHub skill sources need gh; packs need git; local Claude plugin releases work offline. Writes nothing.",
         annotations(read_only_hint = true, open_world_hint = true),
         output_schema = output_schema::<CheckUpdatesAnswer>()
     )]

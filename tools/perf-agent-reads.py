@@ -16,8 +16,10 @@ embeds inventory pages which the comparison does not request:
   1): "which skills do I not use?";
 - `skill_lists` against `listing`, `extras` against schema 1 `extras`,
   `usage` against `skill_usage`, `history` against `list_events`, `packs`
-  against `pack_list`, and `check_updates` against `outdated` (no `gh` on
-  PATH, so GitHub sources are not asked).
+  against `pack_list`, and `check_updates` against `outdated` plus
+  `pack_list {remote: true}` (no `gh` on PATH, so GitHub skill sources are
+  not asked; `git` asks each pack's source). Schema 1 `extras` needs
+  `--base-cli`: this build's MCP `extras` answers in schema 2.
 
 The home also holds a lock file with two packs and 20 changes in history
 (10 parks and 10 unparks, made with the CLI before the servers start).
@@ -215,7 +217,7 @@ FLOWS = {
     },
     "update check": {
         "schema 2": [("check_updates", {})],
-        "schema 1": [("outdated", {})],
+        "schema 1": [("outdated", {}), ("pack_list", {"remote": True})],
     },
 }
 

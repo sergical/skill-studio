@@ -115,9 +115,12 @@ impl AnswerPayload for OverviewAnswer {
         }
     }
 
+    /// A call needs complete evidence: an answer read past a running change
+    /// may miss a dependent being written, so it offers none.
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
         self.notes.push(note);
+        self.unused.call = None;
     }
 }
 
