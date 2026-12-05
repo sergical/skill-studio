@@ -288,17 +288,22 @@ fn stopping_mcp_reaps_the_running_update_check_with_stdin_still_open() {
     .unwrap();
     let mut output = server.reader.take().unwrap().join().unwrap();
     // An echoed ID larger than a stdio pipe keeps the response in flight
-    // until the client disconnects after its first byte.
-    let id = "r".repeat(2 * 1024 * 1024);
+    // until the client identifies the reply and disconnects.
+    let id = format!("shutdown-ping-{}", "r".repeat(2 * 1024 * 1024));
     writeln!(
         server.input,
         "{}",
         serde_json::json!({"jsonrpc":"2.0","id":id,"method":"ping"})
     )
     .unwrap();
-    let mut first = [0];
-    output.read_exact(&mut first).unwrap();
-    assert_eq!(first, [b'{']);
+    let mut prefix = [0; 128];
+    output.read_exact(&mut prefix).unwrap();
+    let prefix = std::str::from_utf8(&prefix).unwrap();
+    assert!(prefix.contains(r#""id":"shutdown-ping-rrrr"#), "{prefix}");
+    assert!(
+        signal("-0", &gh_pid),
+        "GitHub lookup ended before disconnect"
+    );
     drop(output);
     assert!(signal("-TERM", &server.child.id().to_string()));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
