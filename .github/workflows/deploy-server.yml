@@ -1,14 +1,23 @@
 name: Deploy Server
 
-# Manual only for now - no push trigger until the hosted URL has been
-# rehearsed. The skills.sh key itself is never in this workflow: it's set
-# once by hand with `wrangler secret put SKILLS_SH_API_KEY` (see
-# apps/server/README.md).
+# Deploys the skills.sh proxy Worker when a change to it lands on main, and on
+# demand. The skills.sh key itself is never in this workflow: it's set once by
+# hand with `wrangler secret put SKILLS_SH_API_KEY` (see apps/server/README.md).
 on:
+  push:
+    branches: [main]
+    paths:
+      - apps/server/**
+      - scripts/sentry/**
+      - .github/workflows/deploy-server.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -17,6 +26,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The release step names the deployed commit's parent on a redeploy.
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -24,33 +35,34 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @skill-studio/server run test
-      - name: Prepare the Worker bundle and upload its Sentry source map
+      - name: Build the Worker bundle with repository source paths and Sentry debug IDs
         working-directory: apps/server
         run: |
           set -euo pipefail
-          if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
-            echo "::warning::SENTRY_AUTH_TOKEN is missing. Skipping Worker source map upload."
-            exit 0
-          fi
-          sentry_auth_token="$SENTRY_AUTH_TOKEN"
-          unset SENTRY_AUTH_TOKEN
           worker_bundle="$RUNNER_TEMP/skill-studio-worker"
           pnpm exec wrangler deploy --dry-run --outdir "$worker_bundle"
-          pnpm exec sentry-cli sourcemaps inject "$worker_bundle"
-          SENTRY_AUTH_TOKEN="$sentry_auth_token" pnpm exec sentry-cli sourcemaps upload --org sergtech \
-            --project skill-studio-api "$worker_bundle"
-          echo "SENTRY_WORKER_ENTRY=$worker_bundle/worker.js" >> "$GITHUB_ENV"
+          scripts/sentry-worker.sh prepare "$worker_bundle"
+          echo "WORKER_BUNDLE=$worker_bundle" >> "$GITHUB_ENV"
+      - name: Upload the Worker source map and code mapping to Sentry
+        run: apps/server/scripts/sentry-worker.sh upload "$WORKER_BUNDLE"
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       - name: Deploy to Cloudflare Workers
         working-directory: apps/server
         run: |
           set -euo pipefail
-          if [[ -n "${SENTRY_WORKER_ENTRY:-}" ]]; then
-            pnpm exec wrangler deploy --config wrangler.jsonc --no-bundle "$SENTRY_WORKER_ENTRY"
-          else
-            pnpm exec wrangler deploy
+          pnpm exec wrangler deploy --config wrangler.jsonc --no-bundle "$WORKER_BUNDLE/worker.js"
+          version=$(jq -rs 'map(select(.type == "deploy"))[-1].version_id // empty' "$WRANGLER_OUTPUT_FILE_PATH")
+          if [[ -z "$version" ]]; then
+            echo "::error::Wrangler did not report the deployed version ID."
+            exit 1
           fi
+          echo "WORKER_VERSION=$version" >> "$GITHUB_ENV"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.json
+      - name: Record the Sentry release and check what Sentry shows
+        run: apps/server/scripts/sentry-worker.sh release "$WORKER_VERSION" "$GITHUB_SHA"
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
