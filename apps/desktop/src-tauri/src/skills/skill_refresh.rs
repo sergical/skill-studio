@@ -4432,7 +4432,12 @@ mod tests {
     /// and pi copies with the real core split, runs Home's update check
     /// against a source with a newer tree, and builds the snapshot. `edit_registry`
     /// can change the registry rows the split wrote before the build.
-    fn snapshot_of_split_foo(edit_registry: impl FnOnce(&mut serde_json::Value)) -> SkillSnapshot {
+    fn snapshot_of_split_foo(
+        edit_registry: impl FnOnce(&mut serde_json::Value),
+    ) -> (
+        SkillSnapshot,
+        skill_studio_core::skill_update_check::Currency,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("app-data");
@@ -4517,12 +4522,35 @@ mod tests {
                 panic!("a skills.sh copy needs no commit lookup")
             }
         }
+        struct NoPlugins;
+        impl skill_studio_core::skill_update_check::PluginManifestLookup for NoPlugins {
+            fn marketplace_version(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<Option<String>, skill_studio_core::CoreError> {
+                Ok(None)
+            }
+        }
+        // What `skill-studio outdated` and the MCP `outdated` tool report.
+        let cli = skill_studio_core::ops::outdated(
+            &rt,
+            &ctx,
+            &skill_studio_core::dto::ScanRequest::default(),
+            &NewerTree,
+            &NoCommits,
+            &NoPlugins,
+        )
+        .unwrap()
+        .remove("foo")
+        .unwrap()
+        .currency;
         skill_update_check::run_update_check(&home, &[], &app_data, &NewerTree, &NoCommits, None);
         let update_check_path = skill_update_check::update_check_path(&app_data);
 
         let mut invocation_index = SkillInvocationIndex::default();
         let cache_path = tmp.path().join("cache.json");
-        build_snapshot(
+        let snapshot = build_snapshot(
             &home,
             &mut invocation_index,
             BuildPaths {
@@ -4532,7 +4560,8 @@ mod tests {
             Utc::now(),
         )
         .unwrap()
-        .0
+        .0;
+        (snapshot, cli)
     }
 
     /// Flow: a skill was really split into per-agent copies and upstream has
@@ -4541,7 +4570,7 @@ mod tests {
     /// of update availability, which leaves the user no Update button.
     #[test]
     fn split_copies_of_a_tracked_skill_show_the_update() {
-        let snapshot = snapshot_of_split_foo(|_| {});
+        let (snapshot, cli) = snapshot_of_split_foo(|_| {});
 
         let foo = snapshot.skills.iter().find(|s| s.name == "foo").unwrap();
         assert_eq!(foo.deployments.len(), 2);
@@ -4550,6 +4579,10 @@ mod tests {
         }
         assert!(foo.has_update);
         assert_eq!(foo.update_owner_ids, vec!["owner:v1/global/foo"]);
+        assert_eq!(
+            cli,
+            skill_studio_core::skill_update_check::Currency::UpdateAvailable
+        );
     }
 
     /// Flow: a same-name copy whose registry row does not name the lock row's
@@ -4558,7 +4591,7 @@ mod tests {
     /// overwriting a copy that came from a different source.
     #[test]
     fn a_same_name_copy_from_another_source_gets_no_split_owner() {
-        let snapshot = snapshot_of_split_foo(|registry| {
+        let (snapshot, cli) = snapshot_of_split_foo(|registry| {
             for (_, row) in registry["copies"].as_object_mut().unwrap() {
                 row["split_source"] = serde_json::json!("other/repo");
             }
@@ -4567,6 +4600,10 @@ mod tests {
         let foo = snapshot.skills.iter().find(|s| s.name == "foo").unwrap();
         assert!(foo.deployments.iter().all(|d| d.owner_id.is_none()));
         assert!(!foo.has_update);
+        assert_eq!(
+            cli,
+            skill_studio_core::skill_update_check::Currency::NotTracked
+        );
     }
 
     #[test]
