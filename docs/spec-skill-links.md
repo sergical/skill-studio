@@ -1,6 +1,9 @@
 # Skill links
 
-Status: draft for review. Evidence:
+Status: slice 1 of section 9 is built
+([#798](https://github.com/sergical/skill-studio/pull/798)); slices 2 to 6
+are planned. Sections marked "Planned" describe the design, not the code.
+Evidence:
 [how skills in popular packs depend on each other](research/skill-links-evidence.md).
 
 ## 1. The need
@@ -171,17 +174,22 @@ the word skill.
 
 ## 4. Core contract
 
-One core module, `crates/skill-studio-core/src/skill_links.rs`, with no
-filesystem access of its own (like `skill_uses.rs`): a host adapter hands it
-the text of each skill folder through the scope port.
+`crates/skill-studio-core/src/skill_links.rs` finds the links in a skill's
+text and has no filesystem access of its own (like `skill_uses.rs`).
+`crates/skill-studio-core/src/ops_skill_links.rs` reads each installed
+skill's Markdown through the scope and resolves every link per agent.
 
-- **Operation** `skill_links(scope, filter)`. `filter` takes a skill name,
-  a pack source, an agent, or `missing_only`. The result lists links
-  (`from`, `to`, `strength`, `target_kind`, `evidence` with file, line and
-  text, and `states`: the global state and project-specific differences
-  for each agent, so one report can say OK globally and broken in one project) and a summary (`skills`, `links`, `missing`,
-  `not_known`).
-- **A preview before every change, on every surface.** Today remove and park
+- **Operation** `skill_links(rt, ctx, SkillLinksRequest)`. The request takes
+  `skill` (links from or to that skill), `agent`, `missing_only` and
+  `include_unverified`. The report (`SkillLinksReport`) has `scopes`,
+  `links`, `unverified`, `indexes`, `broken` (Needs and Hands off links that
+  do not work, counted once per agent) and `not_known` (skills whose folder
+  could not be read). Each link has `from`, `to`, `strength`, `path` (for a
+  path link), `evidence` (`file`, `line`, `text`) and `agents`: per agent
+  and scope, the state, so one report can say OK globally and broken in one
+  project. A pack filter is not built.
+- **A preview before every change, on every surface.** Planned (slice 2).
+  Today remove and park
   have no CLI dry run, and the MCP remove and park tools change files
   directly; only turn-off has a check (`turn_off_check`). A read-only
   preview is added for the exact action and targets: remove, park
@@ -209,7 +217,7 @@ the text of each skill folder through the scope port.
   a clean result: its lists hold only what could be checked, and the
   desktop shows "could not tell" instead of "nothing breaks".
 
-- **Doctor**. One new issue kind, `MissingLink`, for a Needs or Hands off
+- **Doctor**. Planned (slice 4). One new issue kind, `MissingLink`, for a Needs or Hands off
   link in state Missing or Renamed. It shows in `doctor`, on Home, and in
   `skill-studio doctor --json`.
 - **Cost**. The checked packs hold 15 MB of Markdown across 316 skills, 5.2
@@ -285,9 +293,17 @@ Section 6.
 ### 5.5 CLI
 
 ```
-skill-studio links [<skill>] [--pack <source> | --path <dir>] [--agent <id>]
-                   [--missing] [--project-path <path>] [--json]
+skill-studio links [<skill>] [--agent <id>] [--missing] [--unverified]
+                   [--project <dir>]... [--limit <n>] [--cursor <c>]
+                   [--fields <f>] [--count-by <field>] [--json]
 ```
+
+Today it prints one line per link: `<from> <needs|runs|mentions|lists> <to>
+[<agent> [in <project>] <state>, ...]  <file>:<line>  <text>`, then any
+unmatched text, the skills whose folder could not be read, and
+`<n> links, <n> broken for some agent`
+([`print_links_table`](../apps/cli/src/output.rs)). The grouped view below is
+planned (slices 2 and 4):
 
 ```
 $ skill-studio links grilling
@@ -300,16 +316,17 @@ Listed by: ask-matt
 Removing it breaks: grill-me (directly), 4 others (a step each)
 ```
 
-`remove`, `park`, `turn-off` and `pack remove` take `--check`, which prints
-the preview of section 4 and changes nothing.
+Planned (slice 2): `remove`, `park`, `turn-off` and `pack remove` take
+`--check`, which prints the preview of section 4 and changes nothing.
 
 ### 5.6 MCP
 
 One tool, `skill_links`, with the same input and output as the CLI's
 `--json`. Its description tells the agent to call it before it removes,
-parks or turns off a skill, and to show the user what would break. The
-remove, park, turn-off and pack tools take `check: true` and return the
-preview; their descriptions say to call with it first.
+parks or turns off a skill, and to show the user what would break.
+Planned (slice 2): the remove, park, turn-off and pack tools take
+`check: true` and return the preview; their descriptions say to call with
+it first.
 
 ### 5.7 Every starting point, every action
 

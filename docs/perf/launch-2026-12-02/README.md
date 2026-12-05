@@ -72,7 +72,7 @@ test "$(df -Pk / | awk 'NR==2 {print $4}')" -ge 31457280 || exit 1
 pnpm install --frozen-lockfile
 pnpm --filter skill-studio run build
 SKILL_STUDIO_PERF_BUILD="$(git rev-parse HEAD):final-reads" cargo build \
-  --workspace --all-features --release --bin skill-studio --bin skill-studio-mcp \
+  --workspace --all-features --release --bin skill-studio \
   --example perf_baseline --example perf_snapshot
 (while true; do date -u; uptime; sleep 5; done) > docs/perf/baseline-load.txt &
 load_monitor=$!
@@ -86,6 +86,6 @@ trap - EXIT
 )
 ```
 
-The runner creates and removes 20-, 378- and 5,000-skill homes using seed 1. The output contains core scans with fresh and warm runtimes, CLI scan/doctor/history, persistent MCP scan round trips, CLI peak memory and desktop IPC payloads. Read the per-sample skill counts and partial-scan flags before comparing times. Save both generated baseline files together.
+The runner serves MCP through `skill-studio mcp`, so it needs no `skill-studio-mcp` build; the recorded run built that binary too, which is why `provenance.json` lists it. The runner creates and removes 20-, 378- and 5,000-skill homes using seed 1. The output contains core scans with fresh and warm runtimes, CLI scan/doctor/history, persistent MCP scan round trips, CLI peak memory and desktop IPC payloads. Read the per-sample skill counts and partial-scan flags before comparing times. Save both generated baseline files together.
 
 **Homepage fields updated by the read baseline: none.** The historical read-time medians remain in this claims table. Homepage wall times come from `cells[].duration_s` in the paid agent report. Rerun its 72 paired trials after the MCP answer redesign.

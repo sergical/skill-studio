@@ -593,7 +593,7 @@
           "const": "mutable"
         },
         {
-          "description": "Plugin caches and managed ledgers: writes are refused.",
+          "description": "Plugin caches, wildcard dotagents, in-repo, manual and ambiguous\ndeployments, and links to a deployment another owner holds. Each\noperation decides what it allows on such a copy: park moves a real\nmanual or in-repo folder, and the desktop's frontmatter repair can fix\na manual copy in place. Other skills.sh, dotagents, Copy and fork\ndeployments are `Mutable`.",
           "type": "string",
           "const": "read_only"
         }

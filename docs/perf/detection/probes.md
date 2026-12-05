@@ -30,15 +30,17 @@ home at `.skill-studio/version-probes.json`. The file is bounded and mode 0600.
 Repeat with disposable directories:
 
 ```sh
-cargo build -p skill-studio-host --example perf_detection --release --all-features
-"$CARGO_TARGET_DIR/release/examples/perf_detection" /tmp/skill-probes-control uncached
-"$CARGO_TARGET_DIR/release/examples/perf_detection" /tmp/skill-probes-cached
+cargo build --workspace --all-features --release --example perf_detection
+target/release/examples/perf_detection /tmp/skill-probes-control uncached
+target/release/examples/perf_detection /tmp/skill-probes-cached
 ```
 
 ## Profile
 
-Generated recordings, symbol sidecars, and SVGs are not tracked. The folded
-stacks, summaries, and `profile-metadata.json` retain the recorded measurements.
+The recordings (`*.json.gz`), their symbol sidecars, the SVGs, the folded
+stacks, the summaries and `profile-metadata.json` are all committed here.
+This folder's `.gitignore` lists the recordings, sidecars and SVGs, so a new
+one needs `git add -f`.
 Counts include sleeping and are not CPU utilization percentages.
 The cache-enabled recording includes ten misses followed by ten hits.
 
@@ -53,8 +55,8 @@ Record new profiles and symbol sidecars with Samply 0.13.1 after the release
 build above. Use a new fixture directory for each recording:
 
 ```sh
-samply record --save-only --unstable-presymbolicate -o docs/perf/detection/uncached.json.gz -- "$CARGO_TARGET_DIR/release/examples/perf_detection" "$(mktemp -d)/fixture" uncached
-samply record --save-only --unstable-presymbolicate -o docs/perf/detection/cached.json.gz -- "$CARGO_TARGET_DIR/release/examples/perf_detection" "$(mktemp -d)/fixture"
+samply record --save-only --unstable-presymbolicate -o docs/perf/detection/uncached.json.gz -- target/release/examples/perf_detection "$(mktemp -d)/fixture" uncached
+samply record --save-only --unstable-presymbolicate -o docs/perf/detection/cached.json.gz -- target/release/examples/perf_detection "$(mktemp -d)/fixture"
 ```
 
 | Leaf frame                           | Uncached samples | Cache-enabled samples |

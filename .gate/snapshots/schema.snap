@@ -1077,7 +1077,7 @@
           },
           {
             "const": "read_only",
-            "description": "Plugin caches and managed ledgers: writes are refused.",
+            "description": "Plugin caches, wildcard dotagents, in-repo, manual and ambiguous\ndeployments, and links to a deployment another owner holds. Each\noperation decides what it allows on such a copy: park moves a real\nmanual or in-repo folder, and the desktop's frontmatter repair can fix\na manual copy in place. Other skills.sh, dotagents, Copy and fork\ndeployments are `Mutable`.",
             "type": "string"
           }
         ]
@@ -4020,7 +4020,7 @@
           },
           {
             "const": "read_only",
-            "description": "Plugin caches and managed ledgers: writes are refused.",
+            "description": "Plugin caches, wildcard dotagents, in-repo, manual and ambiguous\ndeployments, and links to a deployment another owner holds. Each\noperation decides what it allows on such a copy: park moves a real\nmanual or in-repo folder, and the desktop's frontmatter repair can fix\na manual copy in place. Other skills.sh, dotagents, Copy and fork\ndeployments are `Mutable`.",
             "type": "string"
           }
         ]
@@ -7935,7 +7935,7 @@
           },
           {
             "const": "renamed",
-            "description": "Not found by the name the link uses, but a copy installed under a\nprefixed name (`matt-grilling` for `grilling`) is.",
+            "description": "Not found by the name the link uses, but the installation record maps\nthe same upstream skill to a copy the agent loads under another name.\nA shared prefix or suffix alone is not a match.",
             "type": "string"
           },
           {

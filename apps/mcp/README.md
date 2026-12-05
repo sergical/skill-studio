@@ -6,20 +6,21 @@ a shared skill usage index in memory and loads it on the first usage call.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists every tool
-published by default and its input schema:
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 47 tools
+published by default and their input schemas:
 
 ```text
 add  apply_frontmatter_repair  diagnose  diagnose_conflict
-doctor  extras  fix  invocation
-invocation_mismatches  library  list_events  listing
-outdated  overview  pack_add  pack_export  pack_list
-pack_remove  pack_show  pack_switch_source  pack_update
-park  preview_frontmatter_repair  recovery_drop  recovery_list
-remove  report_problem  restore_event  review_clear  review_due
-review_set  scan  skill  skill_sessions  skill_usage
-skills  split  turn_off_check  turn_off_for_agent  unpark
-update  update_all
+doctor  extras  fix  fork  invocation  invocation_mismatches
+library  list_events  listing  outdated  overview  pack_add
+pack_export  pack_list  pack_remove  pack_restore  pack_show
+pack_switch_source  pack_update  park
+preview_frontmatter_repair  pull_upstream  recovery_drop
+recovery_list  remove  report_problem  restore_event
+review_clear  review_due  review_set  scan  skill
+skill_links  skill_sessions  skill_usage  skills  split
+turn_off_check  turn_off_for_agent  unfork  unpark  update
+update_all
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
