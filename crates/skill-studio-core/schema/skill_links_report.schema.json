@@ -230,7 +230,7 @@
           "const": "missing"
         },
         {
-          "description": "Not found by the name the link uses, but a copy installed under a\nprefixed name (`matt-grilling` for `grilling`) is.",
+          "description": "Not found by the name the link uses, but the installation record maps\nthe same upstream skill to a copy the agent loads under another name.\nA shared prefix or suffix alone is not a match.",
           "type": "string",
           "const": "renamed"
         },

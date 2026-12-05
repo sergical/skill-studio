@@ -35,6 +35,15 @@ cache, the rate limit or skills.sh sees the request:
   `page=7`.
 - `contents` other than `true` or `false`.
 
+Other refusals, also before the cache and the rate limit:
+
+- `400` `{ "error": "Invalid request path" }` for a path segment or query
+  with bad percent encoding, an empty segment, a segment that decodes to
+  `.`, `..`, a slash or a backslash, or an `/api/v1/` path that is not the
+  list, search or detail route.
+- `405` `{ "error": "Method not allowed" }` for any method other than `GET`
+  under `/api/v1/`.
+
 `contents=false` on the detail route answers with each file's `path` but no
 `contents`. Every other field is unchanged, and leaving the flag out keeps the
 full answer the desktop reads. Both share one cached copy.
@@ -57,11 +66,14 @@ and any callers of the endpoint.
 The shortest path, from `apps/server`:
 
 ```bash
-npx wrangler login
-npx wrangler secret put SKILLS_SH_API_KEY   # paste the real skills.sh key when prompted
-npx wrangler secret put SENTRY_DSN          # optional; without it error reporting is off
-npm run deploy -w @skill-studio/server
+pnpm exec wrangler login
+pnpm exec wrangler secret put SKILLS_SH_API_KEY   # paste the real skills.sh key when prompted
+pnpm exec wrangler secret put SENTRY_DSN          # optional; without it error reporting is off
+pnpm exec wrangler deploy
 ```
+
+`SENTRY_ENVIRONMENT` (a Worker variable or secret, unset by default) names the Sentry environment;
+it defaults to `production`. `staging` samples every trace instead of 10%.
 
 When `SENTRY_DSN` is set, a failed skills.sh request, an upstream 401, 429, 5xx or non-JSON answer,
 and an unhandled route error are sent to Sentry - never the user block, request headers,
@@ -69,7 +81,9 @@ cookies, query strings, request body, breadcrumbs or timezone. Production traces
 
 The optional second path is `.github/workflows/deploy-server.yml`, which
 redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key.
+`CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key. With
+the `SENTRY_AUTH_TOKEN` repo secret it also uploads the Worker's source maps to
+Sentry; without it, it warns and deploys without them.
 
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.

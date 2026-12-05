@@ -44,8 +44,9 @@ pub enum LinkState {
     Ok,
     /// No copy of the target anywhere in the scope.
     Missing,
-    /// Not found by the name the link uses, but a copy installed under a
-    /// prefixed name (`matt-grilling` for `grilling`) is.
+    /// Not found by the name the link uses, but the installation record maps
+    /// the same upstream skill to a copy the agent loads under another name.
+    /// A shared prefix or suffix alone is not a match.
     Renamed,
     /// The agent has a copy, but it is parked or turned off for it.
     Off,

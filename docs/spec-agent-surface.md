@@ -1,5 +1,11 @@
 # Agent surface (MCP and CLI `--json`, schema 2)
 
+> **Status: planned design, mostly not built.** This is the design from
+> [#833](https://github.com/sergical/skill-studio/issues/833). Only slice 1 has
+> shipped ([#869](https://github.com/sergical/skill-studio/pull/869)); see
+> [Built today](#built-today). Every rule and tool marked "planned (slice N)"
+> does not exist yet; the slice numbers follow #833's slice list.
+
 What an agent gets from Skill Studio: the MCP tools and the JSON the CLI
 prints. Design note and measurements:
 [#833](https://github.com/sergical/skill-studio/issues/833). The desktop app
@@ -7,7 +13,22 @@ calls the core directly and is not covered here.
 
 Two versions are separate: the answer **schema** (2, this document) and the
 MCP **protocol revision** the server speaks (2025-11-25 today; 2026-07-28
-once `server/discover` and list cache hints ship).
+once `server/discover` and list cache hints ship, planned (slice 5)).
+
+## Built today
+
+- **MCP tools with the schema 2 answer:** `overview`, `skills` and `skill`
+  (`apps/mcp/src/agent_tools.rs`). Each has a `title`, read-only annotations
+  and an `outputSchema`; `overview` sets `_meta["anthropic/alwaysLoad"]`.
+  They follow the answer shape, refs, `where`, per-answer `untrusted` paths
+  and the 4 KB default below.
+- **Everything else is the schema 1 surface.** The server still publishes its
+  44 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
+  below (`extras`, `park`, `unpark`, `split`, `fix`, `remove`, `update`), but
+  they answer with the schema 1 envelope and take the schema 1 inputs, not
+  the ones in this document.
+- **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
+  planned (slice 6).
 
 ## Who it is for
 
@@ -40,6 +61,7 @@ change more than the person asked for.
    with a required `agent`, and refuses when it cannot keep the other agents
    as they are.
 5. **Narrow writes apply at once; broad or destructive writes need a plan.**
+   Planned (slices 3 and 4).
    - A write that names its targets and can be undone applies in one call
      and returns its undo handle (`park`, `unpark`, `turn_off`, `turn_on`,
      `set_mode`, `fix`, `split`, `set_review`).
@@ -51,7 +73,7 @@ change more than the person asked for.
      refuses and returns a fresh plan.
    - MCP clients may auto-approve tools, and the CLI has no client, so
      Skill Studio never relies on a client prompt for safety.
-6. **Undo is exact.** Every write returns `undo`: one handle that reverses
+6. **Undo is exact.** Planned (slice 3). Every write returns `undo`: one handle that reverses
    everything the call changed, also when a batch finished only part of its
    items (the answer then lists what changed and what did not).
    `undo {handle}` takes it. A tool that cannot be undone says so in its
@@ -82,9 +104,10 @@ Success:
 }
 ```
 
-A write adds `undo` (a handle) and `changed` (what it did). In `overview`,
+A write adds `undo` (a handle) and `changed` (what it did), planned (slice 3). In `overview`,
 each job is `{total, skills: [...], call}`: `call` acts on the listed
-candidates that nothing blocks, so the agent can show it and make it. `page` appears
+candidates that nothing blocks, so the agent can show it and make it. Today
+only the unused group has a `call`. `page` appears
 only when a list was cut. `partial: true` and `notes` appear only when some
 of the disk or history could not be read.
 
@@ -133,45 +156,47 @@ A row that alone is over the limit is shortened to its name and status, with
 
 Annotations follow the MCP definitions: moving, replacing or clearing
 existing state is destructive even when it can be undone. Every tool has a
-`title` and an `outputSchema`. `openWorldHint` is true only for tools that
+`title` and an `outputSchema` (today only `overview`, `skills` and `skill`;
+the rest planned (slice 5)). `openWorldHint` is true only for tools that
 run `npx`, `git` or `gh`. `overview` sets `_meta["anthropic/alwaysLoad"]`.
 
 **Reads** (`readOnlyHint: true`):
 
-| Tool            | Does                                                                                                                                                                                                                                                                                                                                               | Replaces                                                                   |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `overview`      | Counts (skills, used and unused in 30 days, parked, per agent); Needs attention (Broken, Warnings, Updates found by the last update check, with its date); skill lists that cut skills, per agent; and up to 10 candidates per job (unused, duplicate, broken), each with uses, `where`, dependents and blockers, plus the call that acts on them. | start of `library`, `diagnose`, `listing`                                  |
-| `skills`        | Filtered list. Filters: `query`, `unused` (days), `agent`, `source`, `status` (`broken`, `warning`, `update`, `duplicate`, `parked`, `turned_off`, `old_copy`, `changed_copy`, `mode_mismatch`, `review_due`, `missing`), `mode`. Sort by `uses` or `name`. Row: name, uses, agents, source, status, copies.                                       | `library`, `diagnose`, `scan`, `invocation_mismatches`, `review_due`       |
-| `skill`         | One skill: description, source, uses by agent, each copy (`ref`, `where`, link or real copy, which agents read it and in which mode, status), problems (with a `fix` call when Skill Studio can repair them), skills it mentions and skills that mention it, review date, last 3 changes.                                                          | `skill_links`, `diagnose_conflict`, `invocation` (check), `turn_off_check` |
-| `skill_lists`   | What each agent's skill list holds: the budget, and which skills are listed in full, shortened, by name only or left out.                                                                                                                                                                                                                          | `listing`, `doctor` (listing cost)                                         |
-| `extras`        | Hooks, MCP servers and instruction files each agent loads besides skills.                                                                                                                                                                                                                                                                          | `extras`                                                                   |
-| `usage`         | Uses by skill, agent or project in a window; `sessions: true` adds the sessions.                                                                                                                                                                                                                                                                   | `skill_usage`, `skill_sessions`                                            |
-| `history`       | Changes between `since` and `until` (default: the last 7 days), with what changed and their undo handles, plus any interrupted change that needs attention.                                                                                                                                                                                        | `list_events`, `recovery_list`                                             |
-| `packs`         | Installed packs and their skills. Local only.                                                                                                                                                                                                                                                                                                      | `pack_list`, `pack_show`                                                   |
-| `check_updates` | Skills and packs with a newer version at their source, and locked skills missing from disk. `openWorldHint: true`.                                                                                                                                                                                                                                 | `outdated`, `pack_list remote`                                             |
+| Tool            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Replaces                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `overview`      | Counts (skills, used and unused in 30 days, parked, per agent); Needs attention (Broken, Warnings, and Updates: today the skills with an agent copy that missed the last library update; the dated update-check result is planned (slice 2)); skill lists that cut skills, per agent, planned (slice 2); and up to 10 candidates per job (unused, duplicate, broken), each with uses, `where`, dependents and blockers. Today only the unused group carries a call (`park`) that acts on them. | start of `library`, `diagnose`, `listing`                                  |
+| `skills`        | Filtered list. Filters: `query`, `unused` (days), `agent`, `source`, `status` (`broken`, `warning`, `update`, `duplicate`, `parked`, `turned_off`, `old_copy`, `changed_copy`, `mode_mismatch`, `review_due`, `missing`), `mode`. Sort by `uses` or `name`. Row: name, uses, agents, source, status, copies.                                                                                                                                                                                   | `library`, `diagnose`, `scan`, `invocation_mismatches`, `review_due`       |
+| `skill`         | One skill: description, source, uses by agent, each copy (`ref`, `where`, link or real copy, which agents read it and in which mode, status), problems (with a `fix` call when Skill Studio can repair them), skills it mentions and skills that mention it, review date, last 3 changes.                                                                                                                                                                                                      | `skill_links`, `diagnose_conflict`, `invocation` (check), `turn_off_check` |
+| `skill_lists`   | Planned (slice 2). What each agent's skill list holds: the budget, and which skills are listed in full, shortened, by name only or left out.                                                                                                                                                                                                                                                                                                                                                   | `listing`, `doctor` (listing cost)                                         |
+| `extras`        | Planned (slice 2). Hooks, MCP servers and instruction files each agent loads besides skills.                                                                                                                                                                                                                                                                                                                                                                                                   | `extras`                                                                   |
+| `usage`         | Planned (slice 2). Uses by skill, agent or project in a window; `sessions: true` adds the sessions.                                                                                                                                                                                                                                                                                                                                                                                            | `skill_usage`, `skill_sessions`                                            |
+| `history`       | Planned (slice 2). Changes between `since` and `until` (default: the last 7 days), with what changed and their undo handles, plus any interrupted change that needs attention.                                                                                                                                                                                                                                                                                                                 | `list_events`, `recovery_list`                                             |
+| `packs`         | Planned (slice 2). Installed packs and their skills. Local only.                                                                                                                                                                                                                                                                                                                                                                                                                               | `pack_list`, `pack_show`                                                   |
+| `check_updates` | Planned (slice 2). Skills and packs with a newer version at their source, and locked skills missing from disk. `openWorldHint: true`.                                                                                                                                                                                                                                                                                                                                                          | `outdated`, `pack_list remote`                                             |
 
 **Writes** (`readOnlyHint: false`):
 
-| Tool          | Does                                                                                                                                                                                                                    | Destructive                 | Open world | Replaces                                                        |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------- | --------------------------------------------------------------- |
-| `park`        | Park skills (up to 100) for every agent.                                                                                                                                                                                | yes                         | no         | `park`                                                          |
-| `unpark`      | Bring parked skills back for every agent.                                                                                                                                                                               | yes                         | no         | `unpark`                                                        |
-| `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                        | yes                         | no         | `turn_off_check`, `turn_off_for_agent`                          |
-| `turn_on`     | Turn skills back on for one `agent`.                                                                                                                                                                                    | yes                         | no         | `unpark` of an agent copy                                       |
-| `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                      | yes                         | no         | `invocation` (set)                                              |
-| `fix`         | Fix a skill or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                             | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
-| `split`       | Give named agents their own real copy of a shared skill.                                                                                                                                                                | yes                         | no         | `split`                                                         |
-| `remove`      | Remove copies (refs) or skills with `where`. Plan first. The copy goes to quarantine; `undo` brings it back.                                                                                                            | yes                         | no         | `remove`                                                        |
-| `undo`        | Reverse a change by its undo handle.                                                                                                                                                                                    | yes                         | no         | `restore_event`                                                 |
-| `install`     | Install skills or a pack from a source, for chosen agents. Plan first: source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the plan says so. | yes                         | yes        | `add`, `pack_add`                                               |
-| `update`      | Update skills or packs to their source's latest. Plan first.                                                                                                                                                            | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
-| `remove_pack` | Remove a pack and its skills. Plan first.                                                                                                                                                                               | yes                         | yes        | `pack_remove`                                                   |
-| `export_pack` | Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                                    | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
-| `set_review`  | Set or clear a skill's review date.                                                                                                                                                                                     | yes                         | no         | `review_set`, `review_clear`                                    |
+| Tool          | Does                                                                                                                                                                                                                                       | Destructive                 | Open world | Replaces                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | ---------- | --------------------------------------------------------------- |
+| `park`        | Planned (slice 3). Park skills (up to 100) for every agent.                                                                                                                                                                                | yes                         | no         | `park`                                                          |
+| `unpark`      | Planned (slice 3). Bring parked skills back for every agent.                                                                                                                                                                               | yes                         | no         | `unpark`                                                        |
+| `turn_off`    | Planned (slice 3). Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                        | yes                         | no         | `turn_off_check`, `turn_off_for_agent`                          |
+| `turn_on`     | Planned (slice 3). Turn skills back on for one `agent`.                                                                                                                                                                                    | yes                         | no         | `unpark` of an agent copy                                       |
+| `set_mode`    | Planned (slice 3). Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                      | yes                         | no         | `invocation` (set)                                              |
+| `fix`         | Planned (slice 3). Fix a skill or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                             | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
+| `split`       | Planned (slice 3). Give named agents their own real copy of a shared skill.                                                                                                                                                                | yes                         | no         | `split`                                                         |
+| `remove`      | Planned (slice 4). Remove copies (refs) or skills with `where`. Plan first. The copy goes to quarantine; `undo` brings it back.                                                                                                            | yes                         | no         | `remove`                                                        |
+| `undo`        | Planned (slice 3). Reverse a change by its undo handle.                                                                                                                                                                                    | yes                         | no         | `restore_event`                                                 |
+| `install`     | Planned (slice 4). Install skills or a pack from a source, for chosen agents. Plan first: source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the plan says so. | yes                         | yes        | `add`, `pack_add`                                               |
+| `update`      | Planned (slice 4). Update skills or packs to their source's latest. Plan first.                                                                                                                                                            | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
+| `remove_pack` | Planned (slice 4). Remove a pack and its skills. Plan first.                                                                                                                                                                               | yes                         | yes        | `pack_remove`                                                   |
+| `export_pack` | Planned (slice 4). Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                                    | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
+| `set_review`  | Planned (slice 3). Set or clear a skill's review date.                                                                                                                                                                                     | yes                         | no         | `review_set`, `review_clear`                                    |
 
-Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1`: `doctor`, `scan`,
-`recovery_drop`, `pack_switch_source`, `capabilities`, `harnesses`,
-`sweep_quarantine`, `install_preferences`.
+Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1` today (`DEV_TOOLS` in
+`apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine` and
+`install_preferences`. Planned (slice 5): also hide `doctor`, `scan`,
+`recovery_drop`, `pack_switch_source` and the other schema 1 tools.
 
 ## Jobs, in calls
 
@@ -184,9 +209,14 @@ Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1`: `doctor`, `scan`,
 | Install the acme pack for Claude Code only | `install` (plan) → `install {plan}`                                                                     |
 | What changed this week                     | `history`                                                                                               |
 
-agent-bench measures each of these on Claude Code and Codex.
+agent-bench (`tools/agent-bench/jobs.py`) measures the first four jobs on
+Claude Code and Codex with today's tools, plus a read-only cleanup job. The
+pack install and weekly history jobs are not measured yet. Most of the calls
+above use planned tools.
 
 ## Instructions and the usage skill
+
+Planned (slices 5 and 7).
 
 The server instructions are under 1 KB, and the first 512 characters stand
 alone: what Skill Studio is, to start with `overview`, that writes return an
@@ -197,6 +227,8 @@ to page, and how to read Needs attention. The same skill ships in the Claude
 Code and Codex plugins.
 
 ## CLI
+
+Planned (slice 6).
 
 `--json` prints the same answer object as the tool's `structuredContent`,
 with `_meta` under a `meta` key. `--json=full` prints the schema 1 envelope.

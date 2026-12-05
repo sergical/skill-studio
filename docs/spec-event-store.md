@@ -6,6 +6,12 @@ materialized-root reconciliation). Implements the "every destructive
 change is recorded and recoverable" decision plus per-harness disable for
 shared-folder skills.
 
+Revised 2026-12-04 to match the code: the core owns the store
+(`crates/skill-studio-host/src/history.rs`, `crates/skill-studio-core/src/events.rs`),
+and the desktop, CLI and MCP share it. The design text below keeps the
+original reasoning; where it and the code differ, the code and the notes
+marked "Now" win.
+
 ## Goals
 
 1. Every mutating operation Skill Studio performs is recorded in an
@@ -26,10 +32,13 @@ no multi-machine history.
 ## Storage
 
 - SQLite via `rusqlite` (feature `bundled`, WAL mode).
-- DB path: `<app_data_dir>/events.sqlite3` (Tauri `app_data_dir`).
-  NOT in `~/.agents` — the app's only owned file there stays
-  `skill-studio.json`.
-- Backups: `<app_data_dir>/backups/<event-id>/` containing the preserved
+- DB path: `<data_root>/history/events.sqlite3`, where `<data_root>` is
+  `$XDG_DATA_HOME/skill-studio` or `~/.local/share/skill-studio` for the
+  desktop, CLI and MCP alike. NOT in `~/.agents` — the app's only owned file
+  there stays `skill-studio.json`. The desktop's older
+  `<app_data_dir>/events.sqlite3` is copied in once and renamed
+  `events.sqlite3.migrated`.
+- Backups: `<data_root>/history/backups/<event-id>/` containing the preserved
   bytes plus `manifest.json` mapping original absolute paths to relative
   paths inside the backup dir. The manifest also records a content
   fingerprint (SHA-256 over a stable walk: relative path, symlink target
@@ -50,9 +59,25 @@ CREATE TABLE events (
   inverse     TEXT,                   -- JSON: how to undo; NULL = not restorable
   backup_dir  TEXT,                   -- relative backup dir when bytes were preserved
   status      TEXT NOT NULL,          -- 'pending' | 'done' | 'failed' | 'interrupted'
-  reverted_by TEXT REFERENCES events(id)
+  reverted_by TEXT REFERENCES events(id),
+  restorable  INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_events_skill ON events(skill, ts DESC);
+CREATE INDEX idx_events_ts ON events(ts);
+CREATE INDEX idx_events_reverted_by ON events(reverted_by)
+  WHERE reverted_by IS NOT NULL;
+
+-- Which path each backup protects, for retention.
+CREATE TABLE backup_targets (
+  event_id TEXT PRIMARY KEY,
+  target   TEXT NOT NULL
+);
+-- Backups retention deleted; their events can no longer be undone.
+CREATE TABLE expired_backups (
+  event_id   TEXT PRIMARY KEY,
+  backup_dir TEXT NOT NULL,
+  target     TEXT NOT NULL
+);
 
 -- Desired state for harness roots Skill Studio has converted to
 -- per-skill links (see Materialize). Source of truth for reconciliation;
@@ -70,21 +95,27 @@ CREATE TABLE materialized_disabled (
 );
 ```
 
-### Event kinds (v1)
+### Event kinds
 
-`install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
+26 kinds: `install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
 `harness_enable`, `move_aside_disable`, `move_aside_restore`,
-`invocation_change`, `review_date_change`, `fork`, `unlink_harness` (materialize-disable),
-`relink_harness`, `explode_shared_dir`, `materialize_then_disable`,
+`invocation_change`, `listing_setting_change`, `review_date_change`, `fork`,
+`unlink_harness` (materialize-disable), `relink_harness`,
+`explode_shared_dir`, `materialize_then_disable`,
 `reconcile_remove_stale_link`, `repair_remove_link`, `repair_relink_link`,
 `make_independent_copy`, `repair_skill_frontmatter`, `restore` (the undo
-of another event, `payload.target_event`). The typed view is
+of another event, `payload.target_event`), `quarantine_prune` (Remove's
+quarantine cleanup), `split` (one copy per chosen agent) and
+`recovery_plan_dropped` (a stuck recovery plan given up). The typed view is
 `skill_studio_core::events::EventKind`; an unknown literal loads as not
 restorable.
 
 ## Write path (Rust)
 
-New module `skills/event_store.rs`:
+Now: the `HistoryStore` port (`crates/skill-studio-core/src/ports.rs`) and its
+SQLite adapter (`crates/skill-studio-host/src/history.rs`). A
+`MutationSession` holds the write lease while it records, backs up and
+finishes. The original desktop module sketch was:
 
 ```rust
 pub fn allocate_id() -> EventId                              // ULID, no DB access
@@ -127,31 +158,59 @@ Every mutating command wraps its work in these durable phases, in order:
   `UPDATE events SET reverted_by = ?new WHERE id = ?target AND
   reverted_by IS NULL`; zero rows updated means another restore already
   claimed it, and the new restore aborts before touching the filesystem.
-  (The in-process `ForkMutationLock` already serializes commands; the
-  claim guards against crashed half-restores and future callers.)
+  (The shared write lease serializes writers across the desktop, CLI and
+  MCP; the claim guards against crashed half-restores.)
+- Now: below the event rows, some file steps run inside a journal plan
+  (`crates/skill-studio-core/src/journal.rs`): the folder swap of a native
+  Copy install or update, invocation settings, listing budget edits, and
+  Undo's folder swap. Steps that `npx skills` or dotagents run, the links an
+  install creates, and Undo removing a path or writing back one file run
+  under the write lease without a plan. A plan is fsynced before its first step; after a crash, recovery reverses the steps that landed. While
+  a plan cannot be recovered, writes refuse with `recovery_pending`;
+  `recovery list` and `recovery drop` show and give up the plan, and the
+  drop records a `recovery_plan_dropped` event.
 
 ### Restore
 
 `restore(id, force)` dispatches on `kind` and applies the `inverse` op
 (recreate symlink, move backup bytes back, rewrite frontmatter from
-backup). Ordering per restore:
+backup). Ordering per restore (`restore_event_body` in
+`crates/skill-studio-core/src/ops.rs`):
 
-1. Claim the target event (compare-and-set above).
-2. `allocate_id()` for the restore event and **back up whatever the
-   restore is about to displace** — a restore is itself a mutation and
-   follows the same five phases. This gives every restore a valid inverse,
-   so restore-of-restore is legal and `force` never destroys the only
-   copy of anything: the displaced (drifted) state lands in the restore
-   event's own backup and can be restored back from History.
-3. Drift guard: compare the current content fingerprint of the target
+1. Check the target can be undone: its backup has not expired, it
+   completed, and it is not already undone.
+2. Drift guard: compare the current content fingerprint of the target
    paths against the fingerprint recorded in the original event's
    `inverse`. On mismatch, refuse with a message naming the drifted path
-   — unless `force`, which proceeds because step 2 already preserved the
-   drifted bytes.
-4. Apply the inverse (create-before-delete, same staging rules), insert
-   the `restore` event, `finish(done)`.
+   — unless `force`.
+3. `allocate_id()` for the restore event and **back up whatever the
+   restore is about to displace**. This gives every restore a valid
+   inverse, so restore-of-restore is legal and `force` never destroys the
+   only copy of anything: the displaced (drifted) state lands in the
+   restore event's own backup and can be restored back from History.
+4. Record the `restore` event as `pending`.
+5. Claim the target event (compare-and-set above), last of the steps that
+   change nothing on disk, so a refusal before it leaves no claim.
+6. Apply the inverse (create-before-delete, same staging rules), then
+   `finish(done)`.
+
+The model checker in `.agents/skills/verify-undo` checks this order.
 
 A repeat of a completed Undo returns its original receipt while that Undo is still in effect. A pending claim goes through normal recovery before the next write.
+
+An event that did not complete (`failed`, `interrupted` or `pending`) and
+recorded nothing a restore can apply reports `NotCompleted` and cannot be
+undone.
+
+### Backup expiry
+
+Each changed path keeps the backups of its newest 20 finished changes
+(done or failed), and every backup younger than 30 days
+(`crates/skill-studio-core/src/backup_retention.rs`). Retention never removes
+a backup an Undo or a recovery still needs. An expired backup's folder waits
+in `expired_backups` until it is deleted, its event's payload gets
+`backup_expired`, and Undo refuses with `backup_expired` ("Backup expired.
+Undo is not available.").
 
 ## IPC
 
@@ -221,9 +280,9 @@ The deployment DTO gains `shared_via_whole_dir_link: bool` (backend
 detects a deployment whose skills root is itself a symlink resolving into
 the shared root). The Locations card uses it:
 
-- The Enabled switch on such a deployment no longer routes to
-  `set_deployment_enabled` (which deterministically refuses). It opens
-  the explode/materialize confirmation, then performs the unlink.
+- The Enabled switch on such a deployment opens the explode/materialize
+  confirmation, then performs the unlink. (The old `set_deployment_enabled`
+  command is gone.)
 - Until the user confirms conversion, the switch is shown in its enabled
   state with the explanation available; it never fires a doomed backend
   call.

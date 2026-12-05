@@ -95,6 +95,10 @@ cargo build --workspace --all-features --bins
 python3 tools/perf-writes.py --cli target/debug/skill-studio --label "$(git rev-parse --short HEAD)"
 ```
 
+It writes `docs/perf/writes.json` and `docs/perf/writes.md` unless `--out`
+names another file. The launch run is saved under
+[`launch-2026-12-02/`](launch-2026-12-02/writes.md).
+
 The pack is a local bare git repo served by `git http-backend` on loopback, so
 no number depends on GitHub or the network. Setup git runs with `GIT_*`
 cleared and no global config. Each run uses a new temporary home whose npm
