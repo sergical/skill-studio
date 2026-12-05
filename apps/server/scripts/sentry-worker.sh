@@ -56,18 +56,16 @@ release() {
   sentry release deploy "$org/$version" production --url https://api.useskillstudio.com
 
   # Sentry fetches the commits from GitHub after set-commits returns; in
-  # rehearsals that took 2 to 6 minutes, and the count and the list did not
-  # fill in at the same time.
-  local commits=0
+  # rehearsals that took 2 to 6 minutes.
+  local last=""
   for _ in $(seq 40); do
-    commits=$(sentry api "/organizations/$org/releases/$version/" | jq '.commitCount // 0')
-    ((commits > 0)) && break
-    commits=$(sentry api "/organizations/$org/releases/$version/commits/" | jq length)
-    ((commits > 0)) && break
+    last=$(sentry api "/organizations/$org/releases/$version/" | jq -r '.lastCommit.id // empty')
+    [[ -n $last ]] && break
     sleep 15
   done
-  ((commits > 0)) || fail "Sentry release $version has no commits after 10 minutes."
-  echo "Sentry release $version has $commits commits."
+  [[ $last == "$commit" ]] ||
+    fail "Sentry release $version ends at commit '${last:-none}', not $commit, after up to 10 minutes."
+  echo "Sentry release $version ends at commit $commit."
 
   # The link lookup needs project:read, which an organization token (org:ci) lacks.
   local response link

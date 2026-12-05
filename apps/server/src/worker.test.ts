@@ -22,6 +22,7 @@ const CALLER_TIMEZONE = "Pacific/Chatham";
 const API_KEY = "skills-sh-test-key";
 const CALLER_TRACE_ID = "c0ffee00c0ffee00c0ffee00c0ffee00";
 const CALLER_METHOD = "PRIVATE123";
+const WORKER_VERSION = "cf-version-0001";
 const CALLER_DETAILS = [SEARCH_TEXT, CALLER_IP, CALLER_AGENT, CALLER_COOKIE, CALLER_TIMEZONE];
 
 const sentToSentry: string[] = [];
@@ -79,6 +80,7 @@ async function callWorker({
     RATE_LIMITER: { limit: async () => ({ success: true }) },
     DETAIL_RATE_LIMITER: { limit: async () => ({ success: true }) },
     SENTRY_DSN: "https://examplePublicKey@o0.ingest.sentry.io/0",
+    CF_VERSION_METADATA: { id: WORKER_VERSION },
     ...overrides,
   };
   const ctx = {
@@ -134,6 +136,7 @@ describe("Worker tracing", () => {
     expect(payload).toContain("skill_studio.proxy.request.duration");
     expect(payload).toContain('"type":"span"');
     expect(payload).toContain("GET /api/v1/skills/search");
+    expect(payload).toContain(`"sentry.release":{"value":"${WORKER_VERSION}"`);
     for (const detail of [...CALLER_DETAILS, API_KEY]) expect(payload).not.toContain(detail);
   });
 
@@ -163,6 +166,7 @@ describe("Worker tracing", () => {
 
     expect(payload).toContain("skills.sh answered 503");
     expect(payload).toContain('"environment":"staging"');
+    expect(payload).toContain(`"release":"${WORKER_VERSION}"`);
     expect(payload).toContain("Skills proxy request failed");
     expect(payload).toMatch(/"type":"log"/);
     for (const detail of [...CALLER_DETAILS, API_KEY]) {

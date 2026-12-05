@@ -63,13 +63,13 @@ hosted at `https://api.useskillstudio.com`. The Worker also has a
 stays enabled pending owner review of the [deploy configuration](wrangler.jsonc)
 and any callers of the endpoint.
 
-The shortest path, from `apps/server`:
+Set the secrets once, from `apps/server`, then deploy with the workflow:
 
 ```bash
 pnpm exec wrangler login
 pnpm exec wrangler secret put SKILLS_SH_API_KEY   # paste the real skills.sh key when prompted
 pnpm exec wrangler secret put SENTRY_DSN          # optional; without it error reporting is off
-pnpm exec wrangler deploy
+gh workflow run deploy-server.yml                 # deploy, with Sentry source maps, commits and checks
 ```
 
 `SENTRY_ENVIRONMENT` (a Worker variable or secret, unset by default) names the Sentry environment;
@@ -79,7 +79,7 @@ When `SENTRY_DSN` is set, a failed skills.sh request, an upstream 401, 429, 5xx 
 and an unhandled route error are sent to Sentry - never the user block, request headers,
 cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
-The usual path is `.github/workflows/deploy-server.yml`. It deploys when a
+`.github/workflows/deploy-server.yml` deploys when a
 change under `apps/server/` lands on `main`, and on demand
 (`workflow_dispatch`), using the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key. It

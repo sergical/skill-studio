@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - apps/server/**
+      - "!apps/server/**/*.md"
+      - pnpm-lock.yaml
       - scripts/sentry/**
       - .github/workflows/deploy-server.yml
   workflow_dispatch:

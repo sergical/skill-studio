@@ -88,8 +88,6 @@ function devPrerender(): Plugin {
  * Uploads the client build's source maps to Sentry and deletes them from dist, so the
  * Worker assets never serve them. Workers Builds holds SENTRY_AUTH_TOKEN; a branch
  * build without it makes no source maps, and a production build without it fails.
- * A production build also sets the release's commits, records a deploy and
- * declares the project's code mapping.
  */
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 const SENTRY_ORG = "sergtech";
