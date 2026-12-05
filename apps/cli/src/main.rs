@@ -14,6 +14,30 @@
 //! policy of its own; every rule (issue derivation, capability facts, exit
 //! statuses) lives in the core.
 
+// std's print macros panic when the write fails. Rust ignores SIGPIPE, so
+// `skill-studio scan | head` panicked, and sent a crash report, once `head`
+// closed the pipe. These four replace std's for the whole crate and write
+// through `output::print_to`, which exits like other Unix tools on a closed
+// pipe. They come before the `mod` lines so every module uses them.
+macro_rules! print {
+    ($($arg:tt)*) => {
+        $crate::output::print_to($crate::output::Stream::Stdout, format_args!($($arg)*))
+    };
+}
+macro_rules! println {
+    () => { print!("\n") };
+    ($($arg:tt)*) => { print!("{}\n", format_args!($($arg)*)) };
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => {
+        $crate::output::print_to($crate::output::Stream::Stderr, format_args!($($arg)*))
+    };
+}
+macro_rules! eprintln {
+    () => { eprint!("\n") };
+    ($($arg:tt)*) => { eprint!("{}\n", format_args!($($arg)*)) };
+}
+
 mod output;
 mod scope;
 
@@ -2888,8 +2912,6 @@ fn run_watch(
     });
     let interrupted = interrupt_flag();
     let snapshots: SnapshotCell<Inventory> = SnapshotCell::new();
-    let mut stdout = std::io::stdout();
-
     loop {
         if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
             return ExitCode::from(130);
@@ -2924,7 +2946,7 @@ fn run_watch(
                             revision: revision.0,
                             inventory: &published.value,
                         };
-                        print_watch_line(&mut stdout, &line, json);
+                        print_watch_line(&line, json);
                     }
                 }
             }
@@ -2953,26 +2975,23 @@ fn run_watch(
     }
 }
 
-/// Prints one `watch` line and flushes immediately, so a piped reader sees
-/// it without waiting for a full buffer.
-fn print_watch_line(stdout: &mut std::io::Stdout, line: &WatchLine, json: bool) {
-    use std::io::Write;
+/// Prints one `watch` line. Stdout flushes at each newline, so a piped
+/// reader sees the line at once, and a closed pipe ends the watch.
+fn print_watch_line(line: &WatchLine, json: bool) {
     if json {
         // `WatchLine` borrows only our own DTOs; nothing in it can produce a
         // non-string map key or a non-finite float, the only ways this errs.
         let text = serde_json::to_string(line).unwrap_or_else(|e| {
             format!(r#"{{"error":"failed to serialize the watch line: {e}"}}"#)
         });
-        let _ = writeln!(stdout, "{text}");
+        println!("{text}");
     } else {
-        let _ = writeln!(
-            stdout,
+        println!(
             "revision {}: {} skill(s)",
             line.revision,
             line.inventory.skills.len()
         );
     }
-    let _ = stdout.flush();
 }
 
 /// Shared tail for every `run_*`: prints JSON or the human table, then

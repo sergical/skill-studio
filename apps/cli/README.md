@@ -162,8 +162,9 @@ human-readable output prints that ID on stderr. Pass it to
 | 5    | An external tool could not complete the operation (`execution_failed`).                                                                                        |
 | 69   | The npm launcher could not find, install or start the native package for this platform. It writes a diagnostic to stderr and produces no result.               |
 | 70   | An internal operation failed (`internal`), or the CLI could not serialize its result as JSON.                                                                  |
-| 74   | Skill Studio could not read or write a file or database (`io`).                                                                                                |
+| 74   | Skill Studio could not read or write a file or database (`io`), or could not write to stdout or stderr.                                                        |
 | 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                        |
+| 141  | The reader closed the output pipe first, as in `skill-studio scan \| head`. The command stops without an error message, like a Unix tool that SIGPIPE ends.    |
 
 A batch that updates some skills and fails on others exits 4. When every update fails, the first failure determines the exit status. Each failed item has its own `error`. The envelope’s `errors` list names each failed skill.
 
