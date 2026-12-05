@@ -696,7 +696,9 @@ impl RepairExchange {
     /// itself a skill, so the recovery file never lands inside another skill.
     pub(crate) fn root_beside(fs: &dyn ScopeFs, file: &Path) -> Option<PathBuf> {
         let folder = file.parent()?;
-        if fs.symlink_metadata(&folder.join("SKILL.md")).is_ok() {
+        if file.file_name() == Some("SKILL.md".as_ref())
+            || fs.symlink_metadata(&folder.join("SKILL.md")).is_ok()
+        {
             folder.parent().map(Path::to_path_buf)
         } else {
             Some(folder.to_path_buf())
