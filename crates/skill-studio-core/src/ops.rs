@@ -5165,7 +5165,12 @@ fn open_repair_root<'a>(
     root: &Path,
     file: &Path,
 ) -> Result<(fsops::Root<'a>, PathBuf), CoreError> {
-    crate::ports::confine(scope, fs, root)?;
+    // The folder may be the home or a project itself, so check the folder, not its parent.
+    if !scope.contains(root) {
+        return Err(
+            CoreError::new(ErrorCode::InvalidRequest, "path lies outside the scope").at(root),
+        );
+    }
     let name = file.strip_prefix(root).map_err(|_| {
         CoreError::new(
             ErrorCode::InvalidRequest,

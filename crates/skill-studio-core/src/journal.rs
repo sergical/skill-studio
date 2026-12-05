@@ -3101,7 +3101,7 @@ mod tests {
             "a write_file step whose rename landed must still be fully reversible, not {report:?}"
         );
 
-        let after = tree_snapshot(&fixture, &root_path);
+        let after = without_retained(tree_snapshot(&fixture, &root_path), b"new bytes");
         assert_eq!(
             after, before,
             "reconciliation must restore the previous bytes, or name the lost backup"
@@ -3203,7 +3203,7 @@ mod tests {
             "a write_file step whose backup exceeds MAX_JOURNAL_JSON_BYTES must still be reversible, not {report:?}"
         );
 
-        let after = tree_snapshot(&fixture, &root_path);
+        let after = without_retained(tree_snapshot(&fixture, &root_path), b"new bytes");
         assert_eq!(
             after, before,
             "reconciliation must restore the oversized backup byte-for-byte, or names the cap that blocked it"
@@ -3511,7 +3511,7 @@ mod tests {
         let report = reconcile(&journal, &g, &fixture).expect("reconciliation must run");
         assert!(report.reversed.contains(&id), "not reversed: {report:?}");
         assert_eq!(
-            tree_snapshot(&fixture, Path::new("/root")),
+            without_retained(tree_snapshot(&fixture, Path::new("/root")), b"new bytes"),
             before,
             "the retried reversal must restore the backup and remove its leaked temp"
         );
@@ -4059,6 +4059,25 @@ mod tests {
     /// Recursively reads every file's and symlink's content under `root`,
     /// keyed by path, so a test can compare a tree before and after some
     /// operation without typing literal paths into the assertion.
+    /// The tree without the file a rollback keeps for an editor that may hold
+    /// it open, after checking that it holds exactly the reversed write.
+    fn without_retained(
+        mut tree: std::collections::BTreeMap<PathBuf, Vec<u8>>,
+        written: &[u8],
+    ) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let kept: Vec<_> = tree
+            .keys()
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(".skill-studio-rollback-"))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(kept.len(), 1, "one displaced file is kept: {tree:?}");
+        assert_eq!(tree.remove(&kept[0]).unwrap(), written);
+        tree
+    }
+
     fn tree_snapshot(
         fs: &dyn ScopeFs,
         root: &Path,
@@ -4123,7 +4142,7 @@ mod tests {
         drop(plan);
         assert_eq!(reconcile(&journal, &guard, &fs).unwrap().reversed.len(), 1);
         assert_eq!(
-            tree_snapshot(&fs, Path::new("/root")),
+            without_retained(tree_snapshot(&fs, Path::new("/root")), b"after"),
             before,
             "only the recorded temp belongs to this plan"
         );

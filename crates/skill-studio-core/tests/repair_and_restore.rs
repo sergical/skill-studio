@@ -480,15 +480,20 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
         found.sort();
         found
     }
-    // A plain skill, and one whose SKILL.md links to a document inside it.
-    for linked in [false, true] {
+    // A plain skill, one whose SKILL.md links to a document inside it, and one
+    // linked to a document directly in the home.
+    for linked in [None, Some("skill"), Some("home")] {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap();
         let skill = home.join(MANUAL_SKILL_ROOT_RELATIVE).join("zeta-bad");
-        if linked {
-            repairable_home_with_linked_skill_md(&home, &skill.join("docs/source.md"));
-        } else {
-            repairable_home(&home);
+        match linked {
+            Some("skill") => {
+                repairable_home_with_linked_skill_md(&home, &skill.join("docs/source.md"));
+            }
+            Some(_) => {
+                repairable_home_with_linked_skill_md(&home, &home.join("shared-skill.md"));
+            }
+            None => repairable_home(&home),
         }
         let before = files_in(&skill);
         let rt = runtime_for(&home);
@@ -515,7 +520,7 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
         .unwrap();
 
         // A copy, a fork or an install update of this folder sees only the skill.
-        assert_eq!(files_in(&skill), before, "linked: {linked}");
+        assert_eq!(files_in(&skill), before, "linked: {linked:?}");
         let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
         assert_eq!(inventory.skills.len(), 1);
     }
