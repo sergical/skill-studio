@@ -1,6 +1,14 @@
 {
-  "broken": ["both", "no-desc"],
-  "warnings": ["aaa", "both", "drift", "left-behind"],
+  "broken": [
+    "both",
+    "no-desc"
+  ],
+  "warnings": [
+    "aaa",
+    "both",
+    "drift",
+    "left-behind"
+  ],
   "skills": [
     {
       "name": "aaa",
@@ -23,7 +31,14 @@
             "message": "$HOME/.claude/skills"
           }
         ],
-        "readers": ["claude-code", "codex", "cursor", "grok-build", "opencode", "pi"]
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
       }
     },
     {
@@ -57,7 +72,14 @@
             "message": "invalid YAML frontmatter at line 3, column 22: mapping values are not allowed in this context (unquoted colon in a value)"
           }
         ],
-        "readers": ["claude-code", "codex", "cursor", "grok-build", "opencode", "pi"]
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
       }
     },
     {
@@ -86,7 +108,14 @@
             "message": ""
           }
         ],
-        "readers": ["claude-code", "codex", "cursor", "grok-build", "opencode", "pi"]
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
       }
     },
     {
@@ -115,7 +144,14 @@
             "message": ""
           }
         ],
-        "readers": ["claude-code", "codex", "cursor", "grok-build", "opencode", "pi"]
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
       }
     },
     {
@@ -139,7 +175,14 @@
             "message": "missing required frontmatter field: description"
           }
         ],
-        "readers": ["claude-code", "codex", "cursor", "grok-build", "opencode", "pi"]
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
       }
     }
   ]

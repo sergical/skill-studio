@@ -16,11 +16,11 @@ use std::path::Path;
 use skill_studio_core::dto::{DeploymentDto, InstalledSkillDto};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
-    AgentId as CoreAgentId, BackingRelationship as CoreBackingRelationship,
+    AgentId as CoreAgentId, BackingRelationship as CoreBackingRelationship, DeploymentId,
     DeploymentMutability as CoreDeploymentMutability, LifecycleOwnerKind as CoreLifecycleOwnerKind,
     RootKind, RootRef, RootScope, SkillDestination as CoreSkillDestination, SourceKind,
 };
-use skill_studio_core::skill_health::{inventory_health, SkillHealth};
+use skill_studio_core::skill_health::{inventory_health, ProblemCode, SkillHealth};
 
 use super::frontmatter::invocation_policy_from;
 use super::skill_deployment::{
@@ -364,6 +364,39 @@ pub fn assemble_installed_skills(
     // list (Home updates, Skills) from reshuffling between rescans.
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
+}
+
+/// Keeps each skill's core health in step with its copies after the snapshot
+/// changes without a full scan (a surgical patch, a reconcile of a few
+/// names): a problem about a copy the skill no longer has goes, a broken-link
+/// problem goes once its copy is no longer broken, and a root link stays one
+/// problem, on the first skill by name that has it. The next full scan
+/// replaces all of it with fresh core health.
+pub fn settle_snapshot_health(skills: &mut [InstalledSkill]) {
+    let mut seen_roots: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut order: Vec<usize> = (0..skills.len()).collect();
+    order.sort_by(|&a, &b| skills[a].name.cmp(&skills[b].name));
+    for index in order {
+        let skill = &mut skills[index];
+        let deployments = &skill.deployments;
+        let find = |id: &DeploymentId| deployments.iter().find(|d| d.id == id.as_str());
+        skill.health.problems.retain(|problem| {
+            let copy = problem.copy.as_ref().map(&find);
+            if matches!(copy, Some(None))
+                || problem
+                    .other_copy
+                    .as_ref()
+                    .is_some_and(|id| find(id).is_none())
+            {
+                return false;
+            }
+            match problem.code {
+                ProblemCode::BrokenLink => copy.flatten().is_some_and(|d| d.symlink_is_broken),
+                ProblemCode::LinkedRoot => seen_roots.insert(problem.message.clone()),
+                _ => true,
+            }
+        });
+    }
 }
 
 /// Fills in the target id `backing_from_core` left blank for every `LinkedTo`

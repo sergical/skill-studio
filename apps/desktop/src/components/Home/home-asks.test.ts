@@ -6,7 +6,7 @@ import {
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
-import healthParity from "../../../../../crates/skill-studio-host/tests/golden/skill_health_parity.json";
+import healthParity from "../../../../../crates/skill-studio-core/tests/golden/skill_health_parity.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
 import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
 

@@ -754,8 +754,8 @@ mod tests {
                 "skills": skills,
             }),
         );
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/skill_health_parity.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../skill-studio-core/tests/golden/skill_health_parity.json");
         let text = serde_json::to_string_pretty(&golden).unwrap() + "\n";
         if std::env::var("UPDATE_GOLDENS").is_ok() {
             fs::create_dir_all(path.parent().unwrap()).unwrap();

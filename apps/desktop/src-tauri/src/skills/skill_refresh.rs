@@ -962,9 +962,29 @@ fn merge_partial_scan_skills(
         if let Some(fresh) = by_name.get_mut(&previous_skill.name) {
             let mut seen: BTreeSet<String> =
                 fresh.deployments.iter().map(|d| d.path.clone()).collect();
+            let kept: Vec<Deployment> = retained
+                .into_iter()
+                .filter(|d| seen.insert(d.path.clone()))
+                .collect();
+            // This run did not read those copies, so their problems are the
+            // last scan's; settle_snapshot_health drops any that no longer fit.
+            fresh.health.problems.extend(
+                previous_skill
+                    .health
+                    .problems
+                    .iter()
+                    .filter(|p| {
+                        p.copy
+                            .as_ref()
+                            .is_some_and(|id| kept.iter().any(|d| d.id == id.as_str()))
+                    })
+                    .cloned(),
+            );
             fresh
-                .deployments
-                .extend(retained.into_iter().filter(|d| seen.insert(d.path.clone())));
+                .health
+                .readers
+                .extend(previous_skill.health.readers.iter().cloned());
+            fresh.deployments.extend(kept);
         } else {
             let mut row = previous_skill.clone();
             row.deployments = retained;
@@ -990,6 +1010,7 @@ fn store_skill_snapshot(
             .ok_or("snapshot revision exhausted")?,
         None => 1,
     };
+    skill_assembly::settle_snapshot_health(&mut built.skills);
     *guard = Some(built.clone());
     Ok(built)
 }
@@ -5588,6 +5609,45 @@ resolved_commit = "old"
             paths.len(),
             2,
             "the readable root's fresh deployment must also still be present: {paths:?}"
+        );
+    }
+
+    /// Flow: on Home the user repairs a broken link; the command patches the
+    /// snapshot in memory and the full rescan comes later. Expectation: the
+    /// skill leaves Broken at once, as it did when Home read the link itself.
+    /// A failure means the core health in the snapshot outlived the copy it
+    /// described.
+    #[test]
+    fn repairing_a_broken_link_in_memory_clears_its_broken_problem() {
+        use skill_studio_core::identity::DeploymentId;
+        use skill_studio_core::skill_health::{HealthProblem, ProblemCode, ProblemLevel};
+
+        let state = fixture_state();
+        let mut initial = fixture_snapshot(Path::new("/home/.codex/skills/foo"));
+        let id = "dep:v1/global/codex/per-harness/foo/-/%24HOME%2F.codex%2Fskills%2Ffoo";
+        let skill = &mut initial.skills[0];
+        skill.deployments[0].id = id.to_string();
+        skill.deployments[0].is_symlink = true;
+        skill.deployments[0].symlink_is_broken = true;
+        skill.health.problems = vec![HealthProblem {
+            level: ProblemLevel::Broken,
+            code: ProblemCode::BrokenLink,
+            copy: Some(DeploymentId::parse(id).unwrap()),
+            other_copy: None,
+            message: String::new(),
+        }];
+        let published = store_skill_snapshot(&state, initial).unwrap();
+        assert!(published.skills[0].health.is_broken());
+
+        let repaired = patch_snapshot(&state, |snapshot| {
+            snapshot.skills[0].deployments[0].symlink_is_broken = false;
+        })
+        .unwrap()
+        .unwrap();
+        assert!(
+            !repaired.skills[0].health.is_broken(),
+            "a relinked copy is still Broken: {:?}",
+            repaired.skills[0].health.problems
         );
     }
 
