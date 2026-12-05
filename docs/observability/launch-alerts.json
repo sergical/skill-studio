@@ -50,7 +50,17 @@
       "config": {
         "frequency": 30
       },
-      "detectorIds": ["11130865", "11130866", "11130867", "11130868", "11130869"],
+      "detectorIds": [
+        "11130865",
+        "11130866",
+        "11130867",
+        "11130868",
+        "11130869",
+        "11167437",
+        "11167438",
+        "11167439",
+        "11167440"
+      ],
       "triggers": {
         "logicType": "any",
         "conditions": [],
@@ -265,6 +275,162 @@
               "timeWindow": 300,
               "environment": "production",
               "eventTypes": ["default", "error"]
+            }
+          }
+        }
+      ]
+    },
+    "11167437": {
+      "name": "skill-studio-api – data without a release or environment",
+      "projectId": "4512090768474112",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 0,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 0,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "!has:release OR !has:environment",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 3600,
+              "environment": null,
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11167438": {
+      "name": "skill-studio-desktop-react – data without a release or environment",
+      "projectId": "4512090766901248",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 0,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 0,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "!has:release OR !has:environment",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 3600,
+              "environment": null,
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11167439": {
+      "name": "skill-studio-desktop-rust – data without a release or environment",
+      "projectId": "4512090767622144",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 0,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 0,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "!has:release OR !has:environment",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 3600,
+              "environment": null,
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11167440": {
+      "name": "skill-studio-marketing – data without a release or environment",
+      "projectId": "4512090769391616",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 0,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 0,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "!has:release OR !has:environment",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 3600,
+              "environment": null,
+              "eventTypes": ["trace_item_span"]
             }
           }
         }
