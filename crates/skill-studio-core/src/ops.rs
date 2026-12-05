@@ -4203,7 +4203,8 @@ fn outdated_body(
             })
         })
         .collect();
-    let mut result = crate::skill_update_check::outdated(
+    let mut result = crate::skill_update_check::outdated_with_cancel(
+        ctx.cancel.as_ref(),
         rt.ports.fs.as_ref(),
         &rt.scope.home.lexical,
         &targets,
@@ -4211,6 +4212,7 @@ fn outdated_body(
         commit_lookup,
         plugin_lookup,
     );
+    ctx.checkpoint()?;
     for entry in inventory.lock_only {
         result.entry(entry.name.0).or_insert_with(|| {
             use crate::skill_update_check::{Currency, OutdatedRecord};
@@ -4230,7 +4232,7 @@ fn outdated_body(
 /// or links there, while a different project's copy still needs its own check.
 fn outdated_targets(
     skill: &InstalledSkillDto,
-    plugin_targets: impl Fn(&DeploymentDto) -> Vec<(String, String, Option<String>)>,
+    plugin_targets: impl Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>,
 ) -> Vec<crate::skill_update_check::OutdatedTarget> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
     for deployment in &skill.deployments {

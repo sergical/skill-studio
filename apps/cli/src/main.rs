@@ -2724,8 +2724,6 @@ fn run_usage(
     )
 }
 
-use skill_studio_host::NoGhLookup;
-
 /// Reports per-skill currency, via `ops::outdated`. Resolves `gh` off
 /// `rt.ports.tools` the same way other CLI surfaces resolve external
 /// binaries; a machine with no `gh` still returns a result, with every
@@ -2744,25 +2742,16 @@ fn run_outdated(
         Ok(rt) => rt,
         Err(code) => return code,
     };
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let ctx = OpContext::with_cancel(
+        CorrelationId(ulid::Ulid::generate().to_string()),
+        interrupt_flag(),
+    );
     let req = ScanRequest {
         skills: skills.into_iter().map(SkillName).collect(),
         timings: false,
         ..Default::default()
     };
-    let gh_bin = rt.ports.tools.as_ref().and_then(|t| t.find_binary("gh"));
-    let plugins = skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(&rt);
-    let result = match gh_bin {
-        Some(gh_bin) => ops::outdated(
-            &rt,
-            &ctx,
-            &req,
-            &skill_studio_host::GhSourceTreeLookup::new(gh_bin.clone()),
-            &skill_studio_host::GhCommitLookup::new(gh_bin),
-            &plugins,
-        ),
-        None => ops::outdated(&rt, &ctx, &req, &NoGhLookup, &NoGhLookup, &plugins),
-    };
+    let result = skill_studio_host::check_for_updates(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(
         &envelope,
@@ -2873,16 +2862,7 @@ struct WatchLine<'a> {
     inventory: &'a Inventory,
 }
 
-fn run_watch(
-    scope: &ScopeArgs,
-    since: Option<u64>,
-    max_seconds: Option<u64>,
-    json: bool,
-    time: bool,
-) -> ExitCode {
-    let deadline = max_seconds.and_then(|secs| {
-        std::time::Instant::now().checked_add(std::time::Duration::from_secs(secs))
-    });
+fn interrupt_flag() -> Arc<std::sync::atomic::AtomicBool> {
     let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let interrupted = interrupted.clone();
@@ -2893,6 +2873,20 @@ fn run_watch(
         });
     }
 
+    interrupted
+}
+
+fn run_watch(
+    scope: &ScopeArgs,
+    since: Option<u64>,
+    max_seconds: Option<u64>,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    let deadline = max_seconds.and_then(|secs| {
+        std::time::Instant::now().checked_add(std::time::Duration::from_secs(secs))
+    });
+    let interrupted = interrupt_flag();
     let snapshots: SnapshotCell<Inventory> = SnapshotCell::new();
     let mut stdout = std::io::stdout();
 

@@ -1419,6 +1419,12 @@ pub trait CancelToken: Send + Sync {
     fn is_cancelled(&self) -> bool;
 }
 
+impl CancelToken for std::sync::atomic::AtomicBool {
+    fn is_cancelled(&self) -> bool {
+        self.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// A token that never cancels; the default for synchronous CLI calls.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NeverCancel;
