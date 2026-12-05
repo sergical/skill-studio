@@ -4844,6 +4844,7 @@ version = "0.4.2"
 dependencies = [
  "chrono",
  "dirs",
+ "httpdate",
  "libc",
  "notify-debouncer-mini",
  "proptest",
@@ -4878,6 +4879,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dirs",
+ "rusqlite",
  "schemars 1.2.3",
  "serde",
  "serde_json",
