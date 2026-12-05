@@ -1051,6 +1051,15 @@ mod tests {
                     "lost SDK attribute {attribute}"
                 );
             }
+            // v0.4.2 sent these spans without either, so Sentry showed none.
+            assert_eq!(
+                actual["attributes"]["sentry.release"]["value"],
+                "skill-studio@9.9.9"
+            );
+            assert_eq!(
+                actual["attributes"]["sentry.environment"]["value"],
+                "development"
+            );
         }
         assert_eq!(payload["items"][1]["name"], "scan_skills");
         assert_eq!(
