@@ -176,7 +176,7 @@ describe("proxyGet", () => {
     const result = await proxyGet("sk-test", "/skills", "", fetchMock);
 
     expect(result.status).toBe(502);
-    expect(result.body).toEqual({ error: "getaddrinfo ENOTFOUND skills.sh" });
+    expect(result.body).toEqual({ error: "Failed to reach skills.sh" });
   });
 });
 

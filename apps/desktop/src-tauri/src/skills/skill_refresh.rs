@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::skill_uses::{InvocationHeatmap, SkillInvocationStats, SkillUseFilter};
 use skill_studio_core::tracked_projects::{self, TrackedProjects};
+use skill_studio_host::park_event_times;
 use skill_studio_host::telemetry::{CommandSpan, Trigger};
 use skill_studio_host::{SkillInvocationIndex, SkillUseRefreshReport};
 use tauri::{AppHandle, Emitter, Manager};
@@ -2105,31 +2106,6 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
     } else {
         skill_studio_host::opencode_config_dir(home)
     }
-}
-
-fn park_event_times(db_path: &Path, paths: &[&str]) -> Result<BTreeMap<String, String>, String> {
-    if paths.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-    let _guard = skill_studio_host::guard_read_data_folder(parent)?;
-    let read = || -> rusqlite::Result<BTreeMap<String, String>> {
-        let db = rusqlite::Connection::open_with_flags(
-            db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
-        db.busy_timeout(Duration::from_millis(50))?;
-        let mut query = db.prepare(
-            "SELECT json_extract(payload, '$.to'), MAX(ts) FROM events
-             WHERE kind = 'park' AND status = 'done'
-             AND json_extract(payload, '$.to') IN (SELECT value FROM json_each(?1))
-             GROUP BY json_extract(payload, '$.to')",
-        )?;
-        let paths = serde_json::json!(paths).to_string();
-        let rows = query.query_map([paths], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
-    };
-    Ok(read().unwrap_or_default())
 }
 
 /// Recompute registry, update, disable, and invocation fields on freshly

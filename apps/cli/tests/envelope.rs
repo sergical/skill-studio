@@ -1424,6 +1424,143 @@ fn cli_fixture_scan_refuses_newer_history_without_tree_changes_or_creates_read_l
 }
 
 #[test]
+fn cli_lists_original_desktop_activity_before_import_without_changing_either_database() {
+    let home = tempfile::tempdir().unwrap();
+    let xdg = home.path().join(".local/share");
+    let platform = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else {
+        xdg.clone()
+    };
+    let original = platform.join("com.skillstudio.app/events.sqlite3");
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    let legacy = rusqlite::Connection::open(&original).unwrap();
+    legacy
+        .execute_batch(
+            "CREATE TABLE events (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL,
+            skill TEXT NOT NULL, harness TEXT, scope TEXT, project_path TEXT, payload TEXT NOT NULL,
+            inverse TEXT, status TEXT NOT NULL, reverted_by TEXT REFERENCES events(id));
+         CREATE INDEX idx_events_skill ON events(skill, ts DESC);
+         INSERT INTO events (id, ts, kind, skill, payload, status)
+         VALUES ('legacy', '2026-01-01T00:00:00Z', 'install', 'old', '{}', 'done'),
+                ('common', '2025-12-31T00:00:00Z', 'install', 'existing', '{}', 'done');",
+        )
+        .unwrap();
+    legacy.execute("UPDATE events SET inverse=? WHERE id='legacy'",
+        [r#"{"op":"restore_backup","path":"/old/skill","pre_fingerprint":"absent","post_fingerprint":"absent"}"#]).unwrap();
+    drop(legacy);
+    let before = std::fs::read(&original).unwrap();
+    let environment = [
+        ("HOME", home.path().to_str().unwrap()),
+        ("XDG_DATA_HOME", xdg.to_str().unwrap()),
+        ("SKILL_STUDIO_TELEMETRY", "off"),
+    ];
+    let list = |page: &[&str]| {
+        let args = [&["events", "--json"][..], page].concat();
+        let result = run_with_env(&args, &environment);
+        assert_eq!(result.status, 0, "{:?}", result.json);
+        result.json["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}/{}",
+                    row["id"].as_str().unwrap(),
+                    row["skill"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(list(&[]), ["legacy/old", "common/existing"]);
+    let only = run_with_env(&["events", "--json"], &environment);
+    assert_eq!(only.json["data"][0]["restore"]["restorable"], "no_inverse");
+    let shared = xdg.join("skill-studio/history/events.sqlite3");
+    assert!(!shared.exists());
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::copy(&original, &shared).unwrap();
+    let recent = rusqlite::Connection::open(&shared).unwrap();
+    recent
+        .execute(
+            "UPDATE events SET id='recent', ts='2026-02-01T00:00:00Z' WHERE id='legacy'",
+            [],
+        )
+        .unwrap();
+    recent
+        .execute(
+            "UPDATE events SET skill='shared-copy' WHERE id='common'",
+            [],
+        )
+        .unwrap();
+    drop(recent);
+    let shared_before = std::fs::read(&shared).unwrap();
+    assert_eq!(
+        list(&[]),
+        ["recent/old", "legacy/old", "common/shared-copy"]
+    );
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+    assert_eq!(list(&["--after", "recent", "--limit", "1"]), ["legacy/old"]);
+    assert_eq!(list(&["--after", "legacy"]), ["common/shared-copy"]);
+    assert_eq!(std::fs::read(&shared).unwrap(), shared_before);
+    let decline = run_with_env(&["restore", "--event-id", "legacy", "--json"], &environment);
+    assert_eq!(
+        decline.json["errors"][0]["code"], "unsupported",
+        "{:?}",
+        decline.json
+    );
+    let skill = home.path().join(".agents/skills/mine");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: mine\ndescription: Example.\n---\n",
+    )
+    .unwrap();
+    let set = run_with_env(
+        &["review", "set", "mine", "2000-01-01", "--json"],
+        &environment,
+    );
+    assert_eq!(set.json["status"], "ok", "{}", set.json);
+    let id = set.json["event_id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(&shared).unwrap();
+    db.execute(
+        "UPDATE events SET ts='2025-01-01T00:00:00Z' WHERE id='recent'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE events SET ts='2025-12-31T23:00:00Z' WHERE id=?1",
+        [id],
+    )
+    .unwrap();
+    drop(db);
+    let undo = run_with_env(&["undo", "--json"], &environment);
+    assert_eq!(
+        undo.json["errors"][0]["code"], "unsupported",
+        "{:?}",
+        undo.json
+    );
+    assert!(undo.json["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("import"));
+    std::fs::write(&original, b"unreadable old database").unwrap();
+    assert_eq!(
+        list(&[]),
+        [
+            format!("{id}/mine"),
+            "common/shared-copy".into(),
+            "recent/old".into()
+        ]
+    );
+    let refused = run_with_env(&["undo", "--json"], &environment);
+    assert_eq!(refused.json["errors"][0]["code"], "io", "{}", refused.json);
+    let due = run_with_env(&["review", "due", "--json"], &environment);
+    assert_eq!(due.json["data"]["rows"][0]["review_date"], "2000-01-01");
+    let explicit = run_with_env(&["restore", "--event-id", id, "--json"], &environment);
+    assert_eq!(explicit.json["status"], "ok", "{}", explicit.json);
+}
+
+#[test]
 fn cli_events_refuse_newer_history_without_sqlite_or_return_empty_success() {
     let home = tempfile::tempdir().unwrap();
     let history = home.path().join(".skill-studio/history");
