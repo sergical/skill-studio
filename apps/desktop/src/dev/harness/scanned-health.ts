@@ -117,12 +117,21 @@ export function withScannedHealth(snapshot: SkillSnapshot): SkillSnapshot {
   return {
     ...snapshot,
     skills: snapshot.skills.map((skill) => {
+      const linked = [...firstByRoot.values()].filter(({ name }) => name === skill.name);
+      const linkedKey = linked.map(({ copy, root }) => `${copy.id}|${root}`).join("\n");
+      const cached = scanned.get(skill);
+      if (cached?.linkedKey === linkedKey) return cached.skill;
       const health = scannedSkillHealth(skill);
-      for (const { name, copy, root } of firstByRoot.values()) {
-        if (name === skill.name)
-          health.problems.push(problem("warning", "linked_root", copy, { message: root }));
-      }
-      return { ...skill, health };
+      for (const { copy, root } of linked)
+        health.problems.push(problem("warning", "linked_root", copy, { message: root }));
+      const withHealth = { ...skill, health };
+      scanned.set(skill, { linkedKey, skill: withHealth });
+      scanned.set(withHealth, { linkedKey, skill: withHealth });
+      return withHealth;
     }),
   };
 }
+
+/** Each skill object's filled-in copy, so a publish that leaves a skill unchanged hands React the
+ * same object it had, as the harness did before it filled health. */
+const scanned = new WeakMap<InstalledSkill, { linkedKey: string; skill: InstalledSkill }>();
