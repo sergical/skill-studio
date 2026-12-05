@@ -360,6 +360,55 @@ fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
     assert_eq!(std::fs::read(path).unwrap(), *later);
 }
 
+#[test]
+fn undo_of_a_repair_recorded_by_the_previous_version_restores_the_original() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let path = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let original = std::fs::read(&path).unwrap();
+    let rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    // The previous version recorded only the deployment and mode, and no
+    // physical-file marker in the inverse.
+    let mut session = MutationSession::begin(&rt, &ctx()).unwrap();
+    let guard = &session.guard;
+    session
+        .store
+        .patch_payload(
+            guard,
+            &event_id,
+            serde_json::json!({"repair_exchange": null, "repair_prepared": null, "repair_published": null}),
+        )
+        .unwrap();
+    session
+        .store
+        .patch_inverse(
+            guard,
+            &event_id,
+            serde_json::json!({"physical_repair_file": null}),
+        )
+        .unwrap();
+    drop(session);
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
 /// Reopens Activity as it was just before the repair recorded its publication:
 /// the row is pending again, as after a crash, on a fresh database.
 fn reopen_as_unpublished(
@@ -480,22 +529,28 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
         found.sort();
         found
     }
-    // A plain skill, one whose SKILL.md links to a document inside it, and one
-    // linked to a document directly in the home.
-    for linked in [None, Some("skill"), Some("home")] {
+    // A plain skill, one whose SKILL.md links to a document inside it, one
+    // linked to a document directly in the home, and one linked to another
+    // skill's SKILL.md.
+    for linked in [None, Some("skill"), Some("home"), Some("other skill")] {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap();
         let skill = home.join(MANUAL_SKILL_ROOT_RELATIVE).join("zeta-bad");
+        let other = home.join("shared-skills/zeta");
         match linked {
             Some("skill") => {
                 repairable_home_with_linked_skill_md(&home, &skill.join("docs/source.md"));
             }
-            Some(_) => {
+            Some("home") => {
                 repairable_home_with_linked_skill_md(&home, &home.join("shared-skill.md"));
+            }
+            Some(_) => {
+                repairable_home_with_linked_skill_md(&home, &other.join("SKILL.md"));
             }
             None => repairable_home(&home),
         }
         let before = files_in(&skill);
+        let other_before = other.exists().then(|| files_in(&other));
         let rt = runtime_for(&home);
         let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
             panic!("expected a repair");
@@ -521,6 +576,7 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
 
         // A copy, a fork or an install update of this folder sees only the skill.
         assert_eq!(files_in(&skill), before, "linked: {linked:?}");
+        assert_eq!(other.exists().then(|| files_in(&other)), other_before);
         let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
         assert_eq!(inventory.skills.len(), 1);
     }

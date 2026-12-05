@@ -1089,11 +1089,13 @@ fn reverse_steps(
                     ),
                 );
                 if let Some(temporary) = temporary {
+                    let mut holds_written = false;
                     if let (Some(expected), Some(entry)) = (written, backup) {
                         if let Some(staged) = crate::events::fingerprint_path(fs, temporary)
                             .map_err(std::io::Error::other)?
                         {
-                            if &staged != expected {
+                            holds_written = &staged == expected;
+                            if !holds_written {
                                 let previous = journal
                                     .read_backup(&plan.id, &entry.relative)
                                     .map_err(std::io::Error::other)?;
@@ -1106,7 +1108,21 @@ fn reverse_steps(
                             }
                         }
                     }
-                    remove_tree(fs, temporary)?;
+                    // An earlier rollback may have exchanged the written file out of
+                    // the live name, where an editor can still hold it open.
+                    let kept = holds_written
+                        && match fs.fsops_rename_new(temporary, &saved) {
+                            Ok(()) => true,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+                            Err(e) => return Err(e),
+                        };
+                    if kept {
+                        if let Some(dir) = saved.parent() {
+                            fs.fsops_fsync_dir(dir)?;
+                        }
+                    } else {
+                        remove_tree(fs, temporary)?;
+                    }
                 }
                 if let Some(expected) = written
                     .as_ref()

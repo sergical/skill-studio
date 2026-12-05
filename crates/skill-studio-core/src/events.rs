@@ -683,12 +683,23 @@ impl RepairExchange {
 
     /// The folder for a repair's recovery file: the one holding the skill
     /// folder when the file is inside it, so copies of the skill never include
-    /// it, otherwise the folder of the linked file itself.
-    pub(crate) fn root_for(file: &Path, skill_dir: &Path) -> Option<PathBuf> {
+    /// it, otherwise the folder beside the linked file.
+    pub(crate) fn root_for(fs: &dyn ScopeFs, file: &Path, skill_dir: &Path) -> Option<PathBuf> {
         if file.starts_with(skill_dir) {
             skill_dir.parent().map(Path::to_path_buf)
         } else {
-            file.parent().map(Path::to_path_buf)
+            Self::root_beside(fs, file)
+        }
+    }
+
+    /// The linked file's folder, or the folder above it when that folder is
+    /// itself a skill, so the recovery file never lands inside another skill.
+    pub(crate) fn root_beside(fs: &dyn ScopeFs, file: &Path) -> Option<PathBuf> {
+        let folder = file.parent()?;
+        if fs.symlink_metadata(&folder.join("SKILL.md")).is_ok() {
+            folder.parent().map(Path::to_path_buf)
+        } else {
+            Some(folder.to_path_buf())
         }
     }
 
@@ -834,9 +845,14 @@ pub fn settle_pending_repair(
             Err(_) => return Ok(PendingRepair::Unknown),
         },
     };
-    let Ok(evidence) =
-        exchange.inspect(fs, scope, id, payload["repair_published"] == true, prepared)
-    else {
+    let published = payload["repair_published"] == true;
+    // A replacement records its staged file before it can reach the live
+    // name, so without that record whatever the recovery path holds is a
+    // partial staged write, not a displaced save.
+    if prepared.is_none() && !published && exchange.after.is_some() {
+        return Ok(PendingRepair::NeverApplied);
+    }
+    let Ok(evidence) = exchange.inspect(fs, scope, id, published, prepared) else {
         return Ok(PendingRepair::Unknown);
     };
     if evidence.landed {
