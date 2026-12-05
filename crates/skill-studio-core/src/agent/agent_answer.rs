@@ -33,7 +33,7 @@ pub const FULL_ANSWER_BYTES: usize = 32 * 1024;
 
 /// The note an answer carries when a row alone was over the size limit.
 pub const SHORTENED_ROW_NOTE: &str =
-    "Some rows were over the size limit and show only their name and status. Call again with detail: \"full\" to see them.";
+    "Some rows were over the size limit and show only what identifies them. Call again with detail: \"full\" to see them.";
 
 /// How much an answer holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +65,9 @@ pub trait AnswerPayload: Serialize + JsonSchema + 'static {
 
     /// Keep suggested calls in step with the candidates visible on this page.
     fn finish_page(_body: &mut Value) {}
+
+    /// Sets `partial` and adds `note`: the read went past a running change.
+    fn mark_partial(&mut self, note: String);
 }
 
 /// The scope an answer was read from, for `_meta`: id, kind and home,
@@ -301,8 +304,8 @@ fn agent_page(page: &Value, count_only: bool) -> Value {
     Value::Object(out)
 }
 
-/// Shortens rows that could not fit with their enclosing answer to their identity and
-/// `status`. True when it shortened one.
+/// Shortens rows that could not fit with their enclosing answer to their identity (the
+/// list's key fields, or `name` and `ref`) and `status`. True when it shortened one.
 fn shorten_oversized_rows(body: &mut Value, lists: &[ViewList<'_>]) -> bool {
     let mut shortened = false;
     for list in lists {
@@ -311,7 +314,13 @@ fn shorten_oversized_rows(body: &mut Value, lists: &[ViewList<'_>]) -> bool {
         };
         for row in rows.iter_mut() {
             if let Value::Object(fields) = row {
-                fields.retain(|key, _| matches!(key.as_str(), "name" | "ref" | "status" | "code"));
+                fields.retain(|key, _| {
+                    matches!(key.as_str(), "name" | "ref" | "status" | "code")
+                        || list
+                            .key_fields()
+                            .iter()
+                            .any(|field| field.strip_prefix('/') == Some(key.as_str()))
+                });
                 shortened = true;
             }
         }
@@ -443,6 +452,10 @@ mod tests {
 
     impl AnswerPayload for Rows {
         const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/name"])];
+
+        fn mark_partial(&mut self, note: String) {
+            self.notes.push(note);
+        }
     }
 
     fn rows(count: usize, description_bytes: usize) -> Rows {

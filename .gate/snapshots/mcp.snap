@@ -409,6 +409,58 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "description": "Continue the rows with the `next` of their `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` adds the versions compared and why a skill could not be\nchecked, and raises the size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "Row fields to keep; empty keeps every field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "default": null,
+          "description": "Rows to return; `0` returns only the counts.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "check_updates"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "copy_status": {
           "anyOf": [
@@ -619,10 +671,11 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
-        "count_by": {
+        "agent": {
           "default": null,
-          "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
+          "description": "Only this agent (`claude-code`, `codex`, ...).",
           "type": [
             "string",
             "null"
@@ -630,15 +683,31 @@
         },
         "cursor": {
           "default": null,
-          "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
+          "description": "Continue the rows with the `next` of their `page`.",
           "type": [
             "string",
             "null"
           ]
         },
+        "detail": {
+          "default": "default",
+          "description": "`full` adds each row's file and raises the size limit from 4 KB to\n32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
         "fields": {
           "default": [],
-          "description": "Row fields to keep. Empty keeps every field.",
+          "description": "Row fields to keep; empty keeps every field.",
           "items": {
             "type": "string"
           },
@@ -646,7 +715,7 @@
         },
         "limit": {
           "default": null,
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Rows to return; `0` returns only the counts.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -705,6 +774,74 @@
       "type": "object"
     },
     "name": "fork"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "description": "Continue with the `next` of the last `page`: the changes older than\nthe last one shown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "Changes to return, at most 100. Without it, changes until the\nanswer is 4 KB (32 KB with `detail: \"full\"`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "since": {
+          "default": null,
+          "description": "Start, RFC 3339 or a date. Default 7 days ago.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skill": {
+          "default": null,
+          "description": "Only changes to this skill.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "default": null,
+          "description": "End, not included. Default now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "history"
   },
   {
     "inputSchema": {
@@ -1690,6 +1827,66 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "cursor": {
+          "default": null,
+          "description": "Continue the packs with the `next` of their `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` adds the install and update commands and raises the size\nlimit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "Pack fields to keep; empty keeps every field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "default": null,
+          "description": "Packs to return; `0` returns only the count.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "default": null,
+          "description": "Only the pack with this source, as `packs` lists it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "packs"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
         "deployment_id": {
           "anyOf": [
             {
@@ -2264,6 +2461,71 @@
       "type": "object"
     },
     "name": "skill_links"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this agent's list (`claude-code`, `codex`, ...)."
+        },
+        "cursor": {
+          "default": null,
+          "description": "Continue the skill rows with the `next` of their `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` also lists the skills shown in full and raises the size\nlimit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "Row fields to keep; empty keeps every field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "default": null,
+          "description": "Skill rows to return; `0` returns only the counts.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "skill_lists"
   },
   {
     "inputSchema": {
@@ -3090,5 +3352,138 @@
       "type": "object"
     },
     "name": "update_all"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only uses by this agent (`claude-code`, `codex`, ...)."
+        },
+        "by": {
+          "default": "skill",
+          "description": "`skill` (default), `agent` or `project`.",
+          "oneOf": [
+            {
+              "const": "skill",
+              "description": "One row per skill.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "One row per agent.",
+              "type": "string"
+            },
+            {
+              "const": "project",
+              "description": "One row per project the sessions ran in.",
+              "type": "string"
+            }
+          ]
+        },
+        "cursor": {
+          "default": null,
+          "description": "Continue the rows with the `next` of their `page`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "days": {
+          "default": null,
+          "description": "Days back from now, 1 to 30. Default 30.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "Row fields to keep; empty keeps every field.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "default": null,
+          "description": "Rows to return; `0` returns only the totals.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project": {
+          "default": null,
+          "description": "Only uses in this project folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessions": {
+          "default": false,
+          "description": "Also list the recent sessions with the skills each used and the\nskills it may have missed.",
+          "type": "boolean"
+        },
+        "since": {
+          "default": null,
+          "description": "Start of the window, RFC 3339 or a date. Replaces `days`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skill": {
+          "default": null,
+          "description": "Only this skill.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "default": null,
+          "description": "End of the window, not included. Default now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "usage"
   }
 ]

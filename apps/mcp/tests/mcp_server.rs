@@ -1163,7 +1163,12 @@ const READ_TOOLS: &[&str] = &[
     "overview",
     "skills",
     "skill",
+    "skill_lists",
     "extras",
+    "usage",
+    "history",
+    "packs",
+    "check_updates",
     "listing",
     "skill_links",
     "skill_sessions",
@@ -2207,14 +2212,20 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
                 std::time::Duration::ZERO,
             )
             .unwrap();
-        let blocked = call_tool_result(&client, "overview", serde_json::json!({})).await;
-        assert_eq!(blocked.is_error, Some(true));
-        let answer = schema_2_answer(&blocked);
+        // A read that meets a running change waits, then answers what it
+        // could read and says so, instead of failing (B44).
+        let started = std::time::Instant::now();
+        let during = call_tool_result(&client, "overview", serde_json::json!({})).await;
+        assert!(started.elapsed() >= std::time::Duration::from_secs(2));
+        assert_ne!(during.is_error, Some(true), "{during:?}");
+        let answer = schema_2_answer(&during);
+        assert_eq!(answer["partial"], true, "{answer}");
         assert_eq!(
-            answer["error"]["busy"]["pid"],
-            std::process::id(),
+            answer["notes"],
+            serde_json::json!([skill_studio_host::read_through_lease::BUSY_READ_NOTE]),
             "{answer}"
         );
+        assert_eq!(answer["counts"]["skills"], 2, "{answer}");
     }
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
@@ -2365,7 +2376,17 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
     let tools = client.list_all_tools().await.expect("list tools");
     client.cancel().await.ok();
-    for name in ["overview", "skills", "skill"] {
+    for name in [
+        "overview",
+        "skills",
+        "skill",
+        "skill_lists",
+        "extras",
+        "usage",
+        "history",
+        "packs",
+        "check_updates",
+    ] {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         assert!(
             tool.title.as_deref().is_some_and(|t| !t.is_empty()),
@@ -2373,7 +2394,11 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
         );
         let hints = tool.annotations.as_ref().unwrap();
         assert_eq!(hints.read_only_hint, Some(true), "{name}");
-        assert_eq!(hints.open_world_hint, Some(false), "{name}");
+        assert_eq!(
+            hints.open_world_hint,
+            Some(name == "check_updates"),
+            "{name}"
+        );
         let output = tool.output_schema.as_ref().unwrap();
         assert_eq!(output["type"], "object", "{name}");
         assert!(output["properties"]["untrusted"].is_object(), "{name}");
@@ -2389,4 +2414,288 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
         );
     }
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: an agent reads the rest of the person's setup through the schema 2
+/// reads: each agent's skill list (Codex's budget set low), what agents
+/// load besides skills, uses by skill, agent and project, installed packs,
+/// the update check, and the change history across pages while another
+/// change lands between two pages.
+/// Expectation: lean answers under 4 KB; Codex's cut skills are named and
+/// `overview` counts them; uses group three ways; history pages hold every
+/// change once, newest first, and the cursor still moves on after a new
+/// change.
+/// A failure means an agent pays for schema 1 answers, misses why a skill
+/// is never used, or pages history forever or with a stale cursor.
+#[tokio::test]
+async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
+    let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "gamma");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        "[skills]\nmax_context_tokens = 1\n",
+    )
+    .unwrap();
+    for i in 0..6 {
+        let dir = home.join(format!(".agents/skills/lib-{i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: lib-{i}\ndescription: Library skill number {i}, with a description long enough to cost tokens.\n---\nBody.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"command":"SECRET_COMMAND"},{"command":"SECRET_COMMAND"}]}]}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"mcpServers":{"notes":{"env":{"TOKEN":"SECRET_TOKEN"}}}}"#,
+    )
+    .unwrap();
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap()), ("PATH", "")]).await;
+    let read = |tool: &'static str, args: serde_json::Value| {
+        let client = &client;
+        async move {
+            let answer = schema_2_answer(&call_tool_result(client, tool, args).await);
+            assert!(answer.to_string().len() <= 4096, "{tool}: {answer}");
+            assert!(answer.get("error").is_none(), "{tool}: {answer}");
+            answer
+        }
+    };
+
+    let lists = read("skill_lists", serde_json::json!({"agent": "codex"})).await;
+    let codex = &lists["agents"][0];
+    assert_eq!(codex["agent"], "codex", "{lists}");
+    let cut = codex["shortened"].as_u64().unwrap()
+        + codex["name_only"].as_u64().unwrap()
+        + codex["left_out"].as_u64().unwrap();
+    assert!(cut > 0, "{lists}");
+    assert!(
+        lists["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["agent"] == "codex" && row["listed_as"] != "full"),
+        "{lists}"
+    );
+    let overview = read("overview", serde_json::json!({})).await;
+    assert!(overview["skill_lists"]["codex"].is_object(), "{overview}");
+
+    let extras = read("extras", serde_json::json!({"agent": "claude-code"})).await;
+    assert_eq!(extras["agents"]["claude-code"]["hooks"], 1, "{extras}");
+    assert_eq!(
+        extras["agents"]["claude-code"]["mcp_servers"], 1,
+        "{extras}"
+    );
+    let rows = extras["extras"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "hook" && r["name"] == "Stop" && r["handlers"] == 2),
+        "{extras}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "mcp_server" && r["name"] == "notes" && r["where"] == "global"),
+        "{extras}"
+    );
+    assert!(!extras.to_string().contains("SECRET"), "{extras}");
+
+    let by_skill = read("usage", serde_json::json!({})).await;
+    assert_eq!(by_skill["uses"], 1, "{by_skill}");
+    assert_eq!(by_skill["rows"][0]["skill"], "gamma", "{by_skill}");
+    assert_eq!(
+        by_skill["rows"][0]["agents"]["claude-code"], 1,
+        "{by_skill}"
+    );
+    assert!(by_skill["not_used"].as_u64().unwrap() >= 7, "{by_skill}");
+    let by_agent = read("usage", serde_json::json!({"by": "agent"})).await;
+    assert_eq!(
+        by_agent["rows"],
+        serde_json::json!([{"agent": "claude-code", "uses": 1, "skills": 1}])
+    );
+    let by_project = read("usage", serde_json::json!({"by": "project"})).await;
+    assert_eq!(
+        by_project["rows"],
+        serde_json::json!([{"project": "/work", "uses": 1, "skills": 1}])
+    );
+    // A session 20 days ago counts in the 30-day default and not in the
+    // last 7 days, for the totals and the sessions alike.
+    let twenty_days_ago = (chrono::Utc::now() - chrono::Duration::days(20)).to_rfc3339();
+    std::fs::write(
+        home.join(".claude/projects/-work/older.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"assistant","sessionId":"s0","timestamp":twenty_days_ago,"cwd":"/work",
+                "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"lib-1"}}]}})
+        ),
+    )
+    .unwrap();
+    let month = read("usage", serde_json::json!({"sessions": true})).await;
+    assert_eq!(month["uses"], 2, "{month}");
+    assert_eq!(
+        month["sessions"].as_array().map(Vec::len),
+        Some(2),
+        "{month}"
+    );
+    let week = read("usage", serde_json::json!({"days": 7, "sessions": true})).await;
+    assert_eq!(week["uses"], 1, "{week}");
+    assert_eq!(
+        week["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["used"].clone())
+            .collect::<Vec<_>>(),
+        [serde_json::json!(["gamma"])],
+        "{week}"
+    );
+
+    let packs = read("packs", serde_json::json!({})).await;
+    let pack = packs["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["source"] == "owner/gamma")
+        .unwrap_or_else(|| panic!("{packs}"));
+    assert_eq!(pack["skills"], serde_json::json!(["gamma"]), "{packs}");
+
+    let updates = read("check_updates", serde_json::json!({})).await;
+    assert_eq!(updates["unknown"], 1, "gh is not on PATH: {updates}");
+    assert!(updates["not_tracked"].as_u64().unwrap() >= 1, "{updates}");
+
+    for (tool, args) in [
+        ("park", serde_json::json!({"skills": ["gamma"]})),
+        ("unpark", serde_json::json!({"skills": ["gamma"]})),
+        ("park", serde_json::json!({"skills": ["lib-0"]})),
+    ] {
+        let done = call_tool(&client, tool, args).await;
+        assert_eq!(done["status"], "ok", "{done}");
+    }
+    let first = read("history", serde_json::json!({"limit": 2})).await;
+    let first_rows = first["changes"].as_array().unwrap().clone();
+    assert_eq!(first_rows.len(), 2, "{first}");
+    assert_eq!(first_rows[0]["skill"], "lib-0", "{first}");
+    let next = first["page"]["next"].as_str().unwrap().to_owned();
+    // A change lands between two pages: the cursor still continues.
+    let done = call_tool(&client, "unpark", serde_json::json!({"skills": ["lib-0"]})).await;
+    assert_eq!(done["status"], "ok", "{done}");
+    let second = read("history", serde_json::json!({"limit": 2, "cursor": next})).await;
+    let second_rows = second["changes"].as_array().unwrap();
+    assert!(!second_rows.is_empty(), "{second}");
+    assert!(
+        second_rows.iter().all(|row| !first_rows.contains(row)),
+        "{first}\n{second}"
+    );
+    assert_eq!(second_rows.last().unwrap()["kind"], "park", "{second}");
+    assert_eq!(second_rows.last().unwrap()["skill"], "gamma", "{second}");
+    assert!(second.get("page").is_none(), "{second}");
+    let newest = read("history", serde_json::json!({"limit": 1})).await;
+    assert_eq!(newest["changes"][0]["skill"], "lib-0", "{newest}");
+    assert_eq!(newest["changes"][0]["kind"], "unpark", "{newest}");
+    client.cancel().await.ok();
+}
+
+/// Flow: an agent calls every read-only tool on a home with skills, uses,
+/// packs and history.
+/// Expectation: the home is byte for byte the same afterwards (B46).
+/// A failure means a tool marked read-only writes, so a client that
+/// auto-approves reads lets it change the person's files.
+#[tokio::test]
+async fn every_read_only_tool_leaves_the_home_unchanged() {
+    let (_home_dir, home) = live_home();
+    record_claude_skill_use(&home, "gamma");
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap()), ("PATH", "")]).await;
+    let read = |name: String, args: serde_json::Value| {
+        let client = &client;
+        async move {
+            let params = CallToolRequestParams::new(name.clone())
+                .with_arguments(args.as_object().unwrap().clone());
+            let result = client
+                .call_tool(params)
+                .await
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_ne!(
+                result.is_error,
+                Some(true),
+                "{name}: {:?}",
+                result.structured_content
+            );
+        }
+    };
+    // The schema 2 reads on a home Skill Studio never wrote to: no lock
+    // files, no history yet.
+    let fresh = complete_folder_tree(&home);
+    for name in [
+        "overview",
+        "skills",
+        "skill",
+        "skill_lists",
+        "extras",
+        "usage",
+        "history",
+        "packs",
+        "check_updates",
+    ] {
+        let args = if name == "skill" {
+            serde_json::json!({"name": "gamma"})
+        } else {
+            serde_json::json!({})
+        };
+        read(name.to_owned(), args).await;
+        assert_eq!(
+            fresh,
+            complete_folder_tree(&home),
+            "{name} changed a fresh home"
+        );
+    }
+    let done = call_tool(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["manual-only"]}),
+    )
+    .await;
+    assert_eq!(done["status"], "ok", "{done}");
+    let tools = client.list_all_tools().await.expect("list tools");
+    let read_only: Vec<String> = tools
+        .iter()
+        .filter(|tool| {
+            tool.annotations
+                .as_ref()
+                .is_some_and(|hints| hints.read_only_hint == Some(true))
+        })
+        .map(|tool| tool.name.to_string())
+        .collect();
+    assert!(read_only.len() >= READ_TOOLS.len(), "{read_only:?}");
+    let gamma = deployment_id_in_root(&home, "gamma", "universal");
+    // A hand-made skill whose header the repair preview can fix.
+    let broken = home.join(".agents/skills/broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(
+        broken.join("SKILL.md"),
+        "---\nname: broken\ndescription: Use this: when broken\n---\nBody\n",
+    )
+    .unwrap();
+    let broken = deployment_id_in_root(&home, "broken", "universal");
+    let before = complete_folder_tree(&home);
+    for name in &read_only {
+        let args = match name.as_str() {
+            "skill" => serde_json::json!({"name": "gamma"}),
+            "skill_links" => serde_json::json!({"skill": "gamma"}),
+            "turn_off_check" => serde_json::json!({"deployment_id": gamma, "agent": "codex"}),
+            "preview_frontmatter_repair" => serde_json::json!({"deployment_id": broken}),
+            "pack_show" => serde_json::json!({"source": "owner/gamma"}),
+            _ => serde_json::json!({}),
+        };
+        read(name.clone(), args).await;
+        assert_eq!(
+            before,
+            complete_folder_tree(&home),
+            "{name} changed the home"
+        );
+    }
+    client.cancel().await.ok();
 }

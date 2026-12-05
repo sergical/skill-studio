@@ -89,7 +89,6 @@ use skill_studio_core::dto::{
     RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, SweepQuarantineRequest,
     UnparkRequest, UpdateAllRequest, UpdateRequest,
 };
-use skill_studio_core::extras::ExtrasRequest;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::listing_visibility::ListingRequest;
@@ -339,7 +338,7 @@ fn build_runtime(
     Runtime::new(runtime_scope, ports).map(skill_studio_host::with_fork_remote)
 }
 
-fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
+pub(crate) fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
     rt.ports
         .spawner
         .clone()
@@ -1181,27 +1180,6 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "List hook event names and counts, MCP server names, and instruction paths. No config values or file contents. Writes nothing; declarations may be disabled or untrusted.",
-        annotations(read_only_hint = true)
-    )]
-    async fn extras(
-        &self,
-        Parameters(Viewed { request: req, view }): Parameters<Viewed<ExtrasRequest>>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op_viewed(
-            Operation::Extras,
-            false,
-            None,
-            &view,
-            &req,
-            &context,
-            |rt, ctx| ops::extras(rt, ctx, &req),
-        )
-        .await
-    }
-
-    #[tool(
         description = "Show which skills each harness lists for the model with a description, with a name only, truncated, omitted, or hidden. For Codex, `thresholds` gives the tier (all described, descriptions shortened, names only), the full and names-only costs, and how far the budget is from the next tier; `invocation_mismatch` flags skills Claude Code keeps manual-only that Codex still lists. Optional inputs predict a different Claude Code skillListingBudgetFraction, context window, or Codex skills.max_context_tokens, or compare with one Claude Code transcript or Codex rollout. This writes nothing. Estimated from skill folders on this computer and recorded sessions; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
@@ -1647,7 +1625,7 @@ impl ServerHandler for SkillStudioServer {
                 None,
             ));
         }
-        if request.name == "outdated" {
+        if matches!(request.name.as_ref(), "outdated" | "check_updates") {
             let cancel = Arc::new(LookupCancellation {
                 request: context.clone(),
                 stopping: self.stopping.clone(),

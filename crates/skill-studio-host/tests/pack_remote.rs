@@ -256,3 +256,45 @@ fn git_that_cannot_start_is_reported_as_missing_git_or_as_raw_os_text() {
         .unwrap_err();
     assert_eq!(err, RemoteError::GitMissing);
 }
+
+/// Flow: `check_updates` on a home with two skills of a git pack whose
+/// source changed one of them and also has two the home lacks.
+/// Expectation: the answer lists the pack with one skill behind and the
+/// two skills it lacks, beside the per-skill check.
+#[test]
+fn check_updates_lists_a_pack_whose_source_changed_or_added_a_skill() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    let pack = GitPack::new(&temp.path().join("git"));
+    install(&home, &pack, &["a", "b"]);
+    pack.skill("b", "v2");
+    pack.skill("d", "v2");
+    pack.publish("v2");
+
+    let mut scope = RuntimeScope::live(home.clone(), home.join("history"));
+    scope.projects = ProjectSelection::Explicit { paths: vec![] };
+    let mut ports =
+        skill_studio_host::default_ports(home.join("leases"), Arc::new(HarnessCatalog::builtin()));
+    let spawner =
+        Arc::new(RealProcessSpawner::for_home(&home, Vec::new()).with_isolated_home(home.clone()));
+    ports.spawner = Some(spawner.clone());
+    let rt = Runtime::new(&scope, ports).unwrap();
+    let git = GitPackRemote::new(spawner);
+    let answer = skill_studio_host::agent_report_reads::check_updates_answer(
+        &rt,
+        &OpContext::uncancellable(CorrelationId("check-updates".into())),
+        &skill_studio_core::agent::check_updates::CheckUpdatesRequest::default(),
+        Some(&git),
+    )
+    .unwrap();
+
+    assert_eq!(
+        answer.packs,
+        [skill_studio_core::agent::check_updates::PackUpdateRow {
+            source: "owner/pack".into(),
+            behind: 1,
+            new_skills: vec!["c".into(), "d".into()],
+        }],
+        "{answer:?}"
+    );
+}

@@ -1,5 +1,6 @@
-"""Agent read costs: the schema 2 `overview`, `skills` and `skill` tools against the
-schema 1 calls an agent made for the same answer, through `skill-studio mcp`
+"""Agent read costs: the schema 2 read tools (`overview`, `skills`, `skill`,
+`skill_lists`, `extras`, `usage`, `history`, `packs`, `check_updates`) against
+the schema 1 calls an agent made for the same answer, through `skill-studio mcp`
 on a home shaped like a real one: 90 projects, 190 skills, warning noise,
 a few duplicates and broken links, and Claude Code history.
 
@@ -12,7 +13,14 @@ embeds inventory pages which the comparison does not request:
 - `overview` (schema 2) against `library` + `diagnose` (schema 1): "what
   should I tidy up?";
 - `skills {unused: 30}` (schema 2) against `library {all: true}` (schema
-  1): "which skills do I not use?".
+  1): "which skills do I not use?";
+- `skill_lists` against `listing`, `extras` against schema 1 `extras`,
+  `usage` against `skill_usage`, `history` against `list_events`, `packs`
+  against `pack_list`, and `check_updates` against `outdated` (no `gh` on
+  PATH, so GitHub sources are not asked).
+
+The home also holds a lock file with two packs and 20 changes in history
+(10 parks and 10 unparks, made with the CLI before the servers start).
 
 For each flow it records calls, `structuredContent` bytes (compact UTF-8
 JSON, what Claude Code, VS Code and Codex direct calls show the model), the
@@ -28,6 +36,7 @@ import json
 import os
 from pathlib import Path
 import statistics
+import subprocess
 import sys
 import tempfile
 import time
@@ -53,6 +62,11 @@ def skill_md(name, with_name=True):
         "checks the result and names what to do next."
     )
     return f"---\n{header}description: {description}\n---\n\n# {name}\n\nBody.\n"
+
+
+PACK_SKILLS = 20  # library skills a lock file attributes to two packs
+HISTORY_SKILLS = 10  # skills parked and unparked once each before the reads
+EXTRA_SERVERS = 6
 
 
 def make_home(home):
@@ -99,7 +113,35 @@ def make_home(home):
             "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": name}}]},
         }, separators=(",", ":")))  # compact, as Claude Code writes it
     (transcripts / "session.jsonl").write_text("\n".join(lines) + "\n")
+    lock = {"version": 3, "skills": {}}
+    for i, name in enumerate(library_names[:PACK_SKILLS]):
+        source = f"owner/pack-{'a' if i % 2 else 'b'}"
+        lock["skills"][name] = {
+            "source": source, "sourceType": "github", "sourceUrl": f"https://github.com/{source}",
+            "skillFolderHash": f"{i:040x}", "installedAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+        }
+    (home / ".agents/.skill-lock.json").write_text(json.dumps(lock))
+    # Extras: hook events, MCP servers and instruction files, at home and in
+    # each project.
+    events = ["PreToolUse", "PostToolUse", "Stop", "SessionStart"]
+    hooks = {"hooks": {e: [{"hooks": [{"type": "command", "command": f"echo {e}"}]}] for e in events}}
+    (home / ".claude/settings.json").write_text(json.dumps(hooks))
+    servers = {f"server-{i}": {"command": "true"} for i in range(EXTRA_SERVERS)}
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
+    (home / ".claude/CLAUDE.md").write_text("Home instructions.\n")
+    for project in projects[:PROJECT_SKILLS]:
+        (project / "AGENTS.md").write_text("Project instructions.\n")
+        (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"project-db": {"command": "true"}}}))
     return projects
+
+
+def seed_history(cli, home, env):
+    """Parks and unparks the last library skills once each with the CLI."""
+    names = [f"library-skill-{i:03d}" for i in range(LIBRARY_SKILLS - HISTORY_SKILLS, LIBRARY_SKILLS)]
+    for command in ("park", "unpark"):
+        subprocess.run([str(cli), command, *names, "--home", str(home), "--json"], env=env,
+                       check=True, stdout=subprocess.DEVNULL)
 
 
 def follow(server, home, calls):
@@ -151,6 +193,30 @@ FLOWS = {
         "schema 2": [("skills", {"unused": 30})],
         "schema 1": [("library", {"all": True})],
     },
+    "skill lists": {
+        "schema 2": [("skill_lists", {})],
+        "schema 1": [("listing", {})],
+    },
+    "extras": {
+        "schema 2": [("extras", {})],
+        "schema 1": [("extras", {})],
+    },
+    "usage": {
+        "schema 2": [("usage", {})],
+        "schema 1": [("skill_usage", {})],
+    },
+    "history": {
+        "schema 2": [("history", {})],
+        "schema 1": [("list_events", {})],
+    },
+    "packs": {
+        "schema 2": [("packs", {})],
+        "schema 1": [("pack_list", {})],
+    },
+    "update check": {
+        "schema 2": [("check_updates", {})],
+        "schema 1": [("outdated", {})],
+    },
 }
 
 
@@ -168,6 +234,7 @@ def run_once(cli, base_cli):
             "SKILL_STUDIO_PROJECT": os.pathsep.join(str(p) for p in projects),
             "SKILL_STUDIO_TELEMETRY": "0", "PATH": f"{bin_dir}:/usr/bin:/bin",
         }
+        seed_history(cli, home, env)
         results = {}
         examples = {}
         for label, build in (("schema 2", cli), ("schema 1", base_cli or cli)):
@@ -188,6 +255,10 @@ def run_once(cli, base_cli):
                             sys.exit("unused count does not match the benchmark home")
                         if "skill" in answers and answers["skill"]["name"] != "library-skill-000":
                             sys.exit("detail result did not identify the installed skill")
+                        if "history" in answers and answers["history"]["changes"][0]["kind"] != "unpark":
+                            sys.exit("history did not start with the newest change")
+                        if "packs" in answers and answers["packs"]["count"] != 2:
+                            sys.exit("packs did not find the two locked packs")
                     results[f"{flow} ({label})"] = numbers
                     examples.update(answers)
             finally:

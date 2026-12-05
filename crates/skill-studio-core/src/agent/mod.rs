@@ -21,14 +21,24 @@
 //! - [`overview`], [`skills_list`], [`skill_detail`]: the pure builders
 //!   behind the `overview`, `skills` and `skill` tools. The host crate
 //!   gathers usage, links and history and calls them.
+//! - [`skill_lists`], [`extras_list`], [`usage`], [`history`], [`packs`],
+//!   [`check_updates`]: the builders behind the other reads, over the
+//!   listing estimate, extras, the use index, the event store, local packs
+//!   and the update check.
 
 pub mod agent_answer;
+pub mod check_updates;
 pub mod copy_ref;
+pub mod extras_list;
+pub mod history;
 pub mod overview;
+pub mod packs;
 pub mod skill_detail;
 pub mod skill_facts;
+pub mod skill_lists;
 pub mod skills_list;
 pub mod untrusted_paths;
+pub mod usage;
 pub mod where_label;
 
 pub use agent_answer::{AgentAnswer, AnswerDetail, AnswerMeta, AnswerPayload};

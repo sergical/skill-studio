@@ -562,10 +562,22 @@ impl SqliteHistoryStore {
         legacy_roots: &[PathBuf],
     ) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+        // A read-only reader of a WAL database creates `-wal` and `-shm`
+        // and cannot remove them, so a read would change the data folder.
+        // A read-write connection with `query_only` keeps SQLite's locking
+        // against a writer and, as the last connection, removes both on
+        // close. Without write access, read read-only.
         let conn = Connection::open_with_flags(
             db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_URI,
         )
+        .and_then(|conn| conn.pragma_update(None, "query_only", true).map(|()| conn))
+        .or_else(|_| {
+            Connection::open_with_flags(
+                db_path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            )
+        })
         .map_err(sql_err)?;
         Ok(Self {
             conn,

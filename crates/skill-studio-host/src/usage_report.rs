@@ -67,6 +67,11 @@ pub struct SkillUsageRow {
     pub last_used: Option<String>,
     /// Uses in the last `days` days, by agent id.
     pub agents: BTreeMap<String, u32>,
+    /// Uses in the window, by the recorded project folder, for the schema 2
+    /// `usage` read.
+    #[serde(skip_serializing)]
+    #[schemars(skip)]
+    pub projects: BTreeMap<String, u32>,
 }
 
 /// Uses for every installed, not parked skill over one window.
@@ -450,6 +455,9 @@ impl SkillUsage {
             };
             tally.recent += 1;
             *tally.agents.entry(use_.harness.clone()).or_insert(0) += 1;
+            if let Some(project) = &use_.project_path {
+                *tally.projects.entry(project.clone()).or_insert(0) += 1;
+            }
             if let Some(session) = use_.use_session.as_ref().or(use_.session.as_ref()) {
                 tally
                     .sessions
@@ -480,6 +488,7 @@ impl SkillUsage {
                 recent_uses: tally.recent,
                 last_used: tally.last_used.map(|at| at.to_rfc3339()),
                 agents: tally.agents,
+                projects: tally.projects,
             })
             .collect();
         // Stable sort over name-ordered rows: unused skills keep name order.
@@ -537,6 +546,7 @@ struct Tally {
     recent: u32,
     last_used: Option<DateTime<Utc>>,
     agents: BTreeMap<String, u32>,
+    projects: BTreeMap<String, u32>,
 }
 
 /// One-shot report for a caller that exits right after (the CLI): loads the
