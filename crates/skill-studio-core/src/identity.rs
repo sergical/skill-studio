@@ -345,9 +345,9 @@ pub enum DeploymentMutability {
     /// Writes are allowed.
     Mutable,
     /// Plugin caches, wildcard dotagents, in-repo, manual and ambiguous
-    /// deployments, and links to a deployment another owner holds: writes
-    /// are refused. skills.sh and dotagents deployments stay `Mutable`;
-    /// their changes run through the owning tool.
+    /// deployments, and links to a deployment another owner holds. Lifecycle
+    /// writes refuse them; the desktop's frontmatter repair can still fix a
+    /// manual copy in place. skills.sh and dotagents deployments are `Mutable`.
     ReadOnly,
 }
 

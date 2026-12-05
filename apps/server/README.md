@@ -38,12 +38,14 @@ cache, the rate limit or skills.sh sees the request:
 Other refusals, also before the cache and the rate limit:
 
 - `400` `{ "error": "Invalid request path" }` for a path segment or query
-  with bad percent encoding, an empty segment, or a segment that decodes to
-  `.`, `..`, a slash or a backslash.
-- `400` `{ "error": "Invalid skill detail path" }` for any other
-  `/api/v1/...` path, or a detail path whose parts are not safe.
+  with bad percent encoding, an empty segment, a segment that decodes to
+  `.`, `..`, a slash or a backslash, or an `/api/v1/` path that is not the
+  list, search or detail route.
 - `405` `{ "error": "Method not allowed" }` for any method other than `GET`
   under `/api/v1/`.
+
+The detail route itself answers `400` `{ "error": "Invalid skill detail path" }`
+when its parts are not safe once decoded.
 
 `contents=false` on the detail route answers with each file's `path` but no
 `contents`. Every other field is unchanged, and leaving the flag out keeps the

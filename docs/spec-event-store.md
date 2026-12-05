@@ -160,9 +160,11 @@ Every mutating command wraps its work in these durable phases, in order:
   claimed it, and the new restore aborts before touching the filesystem.
   (The shared write lease serializes writers across the desktop, CLI and
   MCP; the claim guards against crashed half-restores.)
-- Now: below the event rows, every file step runs inside a journal plan
-  (`crates/skill-studio-core/src/journal.rs`). A plan is fsynced before its
-  first step; after a crash, recovery reverses the steps that landed. While
+- Now: below the event rows, install, update, invocation settings, listing
+  budget edits and Undo's folder swap run their file steps
+  inside a journal plan (`crates/skill-studio-core/src/journal.rs`). Other
+  steps, such as Undo removing a path or writing back one file, run under
+  the write lease without a plan. A plan is fsynced before its first step; after a crash, recovery reverses the steps that landed. While
   a plan cannot be recovered, writes refuse with `recovery_pending`;
   `recovery list` and `recovery drop` show and give up the plan, and the
   drop records a `recovery_plan_dropped` event.
@@ -201,12 +203,13 @@ undone.
 
 ### Backup expiry
 
-Each changed path keeps the backups of its newest 20 completed changes,
-and every backup younger than 30 days
+Each changed path keeps the backups of its newest 20 finished changes
+(done or failed), and every backup younger than 30 days
 (`crates/skill-studio-core/src/backup_retention.rs`). Retention never removes
-a backup an Undo or a recovery still needs. An expired backup is listed in
-`expired_backups`, its event's payload gets `backup_expired`, and Undo
-refuses with `backup_expired` ("Backup expired. Undo is not available.").
+a backup an Undo or a recovery still needs. An expired backup's folder waits
+in `expired_backups` until it is deleted, its event's payload gets
+`backup_expired`, and Undo refuses with `backup_expired` ("Backup expired.
+Undo is not available.").
 
 ## IPC
 

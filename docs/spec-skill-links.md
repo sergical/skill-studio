@@ -298,6 +298,12 @@ skill-studio links [<skill>] [--agent <id>] [--missing] [--unverified]
                    [--fields <f>] [--count-by <field>] [--json]
 ```
 
+Today it prints one line per link: `<from> <needs|runs|mentions|lists> <to>
+[<agent> <state>, ...]  <file>:<line>  <text>`, then any unmatched text and
+the skills whose folder could not be read
+([`print_links_table`](../apps/cli/src/output.rs)). The grouped view below is
+planned (slices 2 and 4):
+
 ```
 $ skill-studio links grilling
 grilling  (mattpocock/skills)
