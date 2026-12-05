@@ -146,6 +146,58 @@ pub fn confine(
     })
 }
 
+/// Binds a recorded physical file location. Undo can finish a removal after
+/// the user has already removed its parent directory as well.
+pub(crate) fn confine_recorded_file(
+    scope: &NormalizedScope,
+    fs: &dyn ScopeFs,
+    path: &Path,
+) -> Result<ScopedPath, CoreError> {
+    let moved = || {
+        CoreError::new(
+            ErrorCode::DriftConflict,
+            "The invocation file moved. Restore its original location before undoing this change.",
+        )
+        .at(path)
+    };
+    let root = scope.root_holding(path).ok_or_else(moved)?;
+    let relative = path.strip_prefix(root).map_err(|_| moved())?;
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(moved());
+    }
+    for ancestor in path.ancestors() {
+        match fs.symlink_metadata(ancestor) {
+            Ok(facts) => {
+                let expected = if ancestor == path {
+                    FileKind::File
+                } else {
+                    FileKind::Dir
+                };
+                if facts.kind != expected
+                    || fs
+                        .canonicalize(ancestor)
+                        .map_err(|e| CoreError::io(ancestor, e))?
+                        != ancestor
+                {
+                    return Err(moved());
+                }
+                return Ok(ScopedPath {
+                    path: path.into(),
+                    root: root.into(),
+                    in_root: relative.into(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && ancestor != root => {}
+            Err(e) => return Err(CoreError::io(ancestor, e)),
+        }
+    }
+    Err(moved())
+}
+
 /// [`confine`] for a file about to be rewritten in place: when `path` is a
 /// link (a dotfiles repo linking `~/.claude/settings.json`), the link's
 /// resolved file is confined and returned instead, so the write goes

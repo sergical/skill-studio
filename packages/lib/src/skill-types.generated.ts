@@ -150,6 +150,10 @@ export type FrontmatterRepairKind =
 export type InvocationConflictChoice = "user-only" | "model-only";
 export type FrontmatterRepairApplyMode = "apply-fix" | "fix-installed-copy" | "fork-and-fix";
 /**
+ * Whether the files an event touched still hold the bytes it recorded.
+ */
+export type DriftState = "unchecked" | "clean" | "drifted";
+/**
  * Where a root lives.
  */
 export type RootScope =
@@ -1882,6 +1886,10 @@ export interface FrontmatterRepairPreview {
  * section - see `event_store::EventRow` and `event_commands::list_skill_events`.
  */
 export interface SkillEventDto {
+  /**
+   * Whether files covered by an invocation Undo have changed since the action.
+   */
+  drift?: DriftState | null;
   /**
    * The install method when it changes the action shown in Activity.
    */

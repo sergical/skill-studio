@@ -119,6 +119,9 @@ pub struct SkillsShAccessInfo {
 /// section - see `event_store::EventRow` and `event_commands::list_skill_events`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SkillEventDto {
+    /// Whether files covered by an invocation Undo have changed since the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<skill_studio_core::dto::DriftState>,
     /// The install method when it changes the action shown in Activity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,

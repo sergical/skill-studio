@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSkillPage, openSkillsPage, skillRow } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, openSkillsPage, skillRow } from "./app-harness";
 
 const SKILL = "pdf-processing";
 
@@ -32,4 +32,35 @@ test("choosing User only marks the skill You run it on the Skills list and stick
     "aria-pressed",
     "false",
   );
+});
+
+test("Activity shows a changed invocation file when the user returns from the editor", async ({
+  page,
+}) => {
+  await openApp(page);
+  const row = {
+    id: "policy-edit",
+    ts: new Date().toISOString(),
+    kind: "edit_skill",
+    skill: SKILL,
+    harness: null,
+    scope: "global",
+    project_path: null,
+    status: "done",
+    restorable: true,
+    force_restorable: true,
+    reverted_by: null,
+    drift: "clean",
+  } as const;
+  await page.evaluate((event) => window.__harness!.setHistory([event]), row);
+  await openSidebarPage(page, "Activity");
+  const history = page.getByRole("region", { name: "History" });
+  await expect(history.getByText(SKILL, { exact: true })).toBeVisible();
+  const warning = history.getByText("Files changed since this action");
+  await expect(warning).toHaveCount(0);
+  await page.evaluate((event) => {
+    window.__harness!.setHistory([{ ...event, drift: "drifted" }]);
+    window.dispatchEvent(new Event("focus"));
+  }, row);
+  await expect(warning).toBeVisible();
 });
