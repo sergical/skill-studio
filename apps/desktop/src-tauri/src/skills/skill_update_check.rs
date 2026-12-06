@@ -1892,7 +1892,6 @@ mod tests {
         write_agents_lock(&home, "alpha", "org/alpha", "skills/alpha", "a");
         seed_owners(&app_data, &[(owner, seeded_owner("a", "b"))]);
 
-        /// Answers `b` after Update installs it and clears the badge.
         struct UpdateWhileWaiting<'a> {
             home: &'a Path,
             app_data: &'a Path,
@@ -1907,17 +1906,18 @@ mod tests {
                 }))
             }
         }
-        let store = run_update_check(
+        let lookup = UpdateWhileWaiting {
+            home: &home,
+            app_data: &app_data,
+        };
+        let store = run_update_check_with_forks(
             &home,
             &[],
             &app_data,
-            &Trees::default(),
-            &UpdateWhileWaiting {
-                home: &home,
-                app_data: &app_data,
-            },
-            None,
-        );
+            || core_check(&home, &[], &app_data, &Trees::default(), &lookup),
+            &FakeForkLookup::new(),
+        )
+        .store;
         assert!(!has_update(&store.owners[owner]), "{:?}", store.owners);
         assert!(!has_update(
             &read_update_check_store(&app_data).owners[owner]
