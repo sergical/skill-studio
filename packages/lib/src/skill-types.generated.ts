@@ -1282,7 +1282,7 @@ export interface Deployment {
    * into the shared `.agents/skills` folder (e.g. `~/.claude/skills ->
    * ../.agents/skills`) - a whole-dir link, not a per-skill one. Per-skill
    * disable is impossible here without first converting the root to
-   * per-skill links - see `skill_materialize::explode_shared_dir`.
+   * per-skill links - see `skill_studio_core::ops_materialize`.
    */
   shared_via_whole_dir_link: boolean;
   /**

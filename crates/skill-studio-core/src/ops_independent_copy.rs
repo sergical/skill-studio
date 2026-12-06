@@ -374,18 +374,6 @@ impl Steps<'_> {
         }
         let literal = read_link_entry(fs, link)?;
         let source_print = fingerprint(fs, &source)?;
-        store.patch_payload(
-            guard,
-            self.id,
-            json!({
-                "source": source,
-                "expected_real_root": real_parent,
-                "root_device": device,
-                "root_inode": inode,
-                "original_link_target": literal,
-            }),
-        )?;
-
         let (root, staging) = bind(fs, &rt.scope, self.staging)?;
         let writer = root.writer();
         copy_tree(fs, writer, &source, &staging)?;
@@ -406,10 +394,21 @@ impl Steps<'_> {
             "disabled": false,
         });
         let pre = fingerprint(fs, link)?;
+        // One write records everything recovery needs before the swap. A
+        // crash before it leaves only a staging folder, which recovery
+        // removes.
         store.patch_payload(
             guard,
             self.id,
-            json!({ "staged_fingerprint": staged, "copy_record": record }),
+            json!({
+                "source": source,
+                "expected_real_root": real_parent,
+                "root_device": device,
+                "root_inode": inode,
+                "original_link_target": literal,
+                "staged_fingerprint": staged,
+                "copy_record": record,
+            }),
         )?;
         store.patch_inverse(
             guard,
@@ -929,6 +928,9 @@ fn copies_mut(registry: &mut Map<String, Value>) -> Result<&mut Map<String, Valu
 }
 
 /// Copies the folder `from` to the new folder `to`, keeping links as links.
+/// Files are not synced to disk one by one, as in the desktop code this
+/// replaces: that cost about 12 ms for a small skill, and a power cut can
+/// only damage the new copy, never the shared skill it came from.
 fn copy_tree(
     fs: &dyn ScopeFs,
     writer: &dyn ScopeFs,
@@ -966,7 +968,6 @@ fn copy_tree(
                     }
                     None => writer.fsops_write_new_file(&dest, &bytes),
                 }
-                .and_then(|()| writer.fsops_fsync_file(&dest))
                 .map_err(|e| CoreError::io(&dest, e))?;
             }
             FileKind::Other => {
@@ -978,7 +979,7 @@ fn copy_tree(
             }
         }
     }
-    writer.fsops_fsync_dir(to).map_err(|e| CoreError::io(to, e))
+    Ok(())
 }
 
 /// Removes the folder `path` and everything in it, without following links.
