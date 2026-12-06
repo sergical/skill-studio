@@ -530,9 +530,15 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
         found
     }
     // A plain skill, one whose SKILL.md links to a document inside it, one
-    // linked to a document directly in the home, and one linked to another
-    // skill's SKILL.md.
-    for linked in [None, Some("skill"), Some("home"), Some("other skill")] {
+    // linked to a document directly in the home, one linked to another
+    // skill's SKILL.md, and one linked to a document inside another skill.
+    for linked in [
+        None,
+        Some("skill"),
+        Some("home"),
+        Some("other skill"),
+        Some("inside other skill"),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap();
         let skill = home.join(MANUAL_SKILL_ROOT_RELATIVE).join("zeta-bad");
@@ -544,8 +550,13 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
             Some("home") => {
                 repairable_home_with_linked_skill_md(&home, &home.join("shared-skill.md"));
             }
-            Some(_) => {
+            Some("other skill") => {
                 repairable_home_with_linked_skill_md(&home, &other.join("SKILL.md"));
+            }
+            Some(_) => {
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(other.join("SKILL.md"), b"---\nname: zeta\n---\n").unwrap();
+                repairable_home_with_linked_skill_md(&home, &other.join("references/source.md"));
             }
             None => repairable_home(&home),
         }

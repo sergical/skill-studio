@@ -684,24 +684,38 @@ impl RepairExchange {
     /// The folder for a repair's recovery file: the one holding the skill
     /// folder when the file is inside it, so copies of the skill never include
     /// it, otherwise the folder beside the linked file.
-    pub(crate) fn root_for(fs: &dyn ScopeFs, file: &Path, skill_dir: &Path) -> Option<PathBuf> {
+    pub(crate) fn root_for(
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        file: &Path,
+        skill_dir: &Path,
+    ) -> Option<PathBuf> {
         if file.starts_with(skill_dir) {
             skill_dir.parent().map(Path::to_path_buf)
         } else {
-            Self::root_beside(fs, file)
+            Self::root_beside(fs, scope, file)
         }
     }
 
-    /// The linked file's folder, or the folder above it when that folder is
-    /// itself a skill, so the recovery file never lands inside another skill.
-    pub(crate) fn root_beside(fs: &dyn ScopeFs, file: &Path) -> Option<PathBuf> {
+    /// The linked file's folder, or the folder above the skill that holds it,
+    /// so the recovery file never lands inside another skill.
+    pub(crate) fn root_beside(
+        fs: &dyn ScopeFs,
+        scope: &crate::scope::NormalizedScope,
+        file: &Path,
+    ) -> Option<PathBuf> {
         let folder = file.parent()?;
-        if file.file_name() == Some("SKILL.md".as_ref())
-            || fs.symlink_metadata(&folder.join("SKILL.md")).is_ok()
-        {
-            folder.parent().map(Path::to_path_buf)
+        let reads = crate::ports::ScopedReads::new(fs, scope);
+        let skill = if file.file_name() == Some("SKILL.md".as_ref()) {
+            Some(folder)
         } else {
-            Some(folder.to_path_buf())
+            folder
+                .ancestors()
+                .find(|dir| reads.symlink_metadata(&dir.join("SKILL.md")).is_ok())
+        };
+        match skill {
+            Some(skill) => skill.parent().map(Path::to_path_buf),
+            None => Some(folder.to_path_buf()),
         }
     }
 

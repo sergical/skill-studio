@@ -323,8 +323,8 @@ it, confirm the symlink is back.
 Repair, Undo and Redo keep the file they replace next to the skill folder, not
 inside it, as `.skill-studio-recovery-<skill folder>-<event hash>`. When
 `SKILL.md` links to a file outside the skill folder, the recovery file sits
-beside that linked file, or beside its folder when that folder is another
-skill. Activity records the folder, which must be inside the
+beside that linked file, or beside the other skill's folder when the linked
+file is inside another skill. Activity records the folder, which must be inside the
 home or a project. Root readers skip dot-prefixed entries, and copies, forks,
 hashes and installs of the skill never include it. Undo of a CLI or MCP repair
 recorded before this change uses the same exchange when its path is still the

@@ -5210,7 +5210,7 @@ fn write_frontmatter_repair(
     let skill_dir = fs
         .canonicalize(&deployment.path)
         .map_err(|e| CoreError::io(&deployment.path, e))?;
-    let recovery_root = crate::events::RepairExchange::root_for(fs, &bound, &skill_dir)
+    let recovery_root = crate::events::RepairExchange::root_for(fs, &rt.scope, &bound, &skill_dir)
         .ok_or_else(|| {
             CoreError::new(ErrorCode::InvalidRequest, "Skill folder has no parent").at(&path)
         })?;
@@ -5919,7 +5919,7 @@ fn restore_event_body(
         .map(|file| {
             let bound = file.root().join(file.in_root());
             let root = crate::events::RepairExchange::recorded_root(&target.payload)
-                .or_else(|| crate::events::RepairExchange::root_beside(fs, &bound))
+                .or_else(|| crate::events::RepairExchange::root_beside(fs, &rt.scope, &bound))
                 .ok_or_else(|| {
                     CoreError::new(ErrorCode::InvalidRequest, "skill file needs a parent")
                         .at(&bound)

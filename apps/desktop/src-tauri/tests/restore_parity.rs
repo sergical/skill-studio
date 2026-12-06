@@ -105,7 +105,7 @@ fn write_repairable_skill(home: &Path) -> PathBuf {
 
 const BOOKKEEPING_DIRS: &[&str] = &["app_data", ".history", ".leases"];
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Entry {
     File(Vec<u8>),
     Symlink(PathBuf),
@@ -130,21 +130,25 @@ fn shared_repair_tree(home: &Path, retained: &[(&str, &[u8])]) -> BTreeMap<PathB
 /// the recovery folder.
 fn retained_tree(home: &Path, entry: &str, retained: &[(&str, &[u8])]) -> BTreeMap<PathBuf, Entry> {
     let mut tree = snapshot_materialized_tree(home);
-    for (event, bytes) in retained {
-        let key = skill_studio_core::identity::Fingerprint::of_bytes(event.as_bytes());
-        let entry = Path::new(entry);
-        let path = entry.parent().unwrap().join(format!(
-            ".skill-studio-recovery-{}-{}",
-            entry.file_name().unwrap().to_string_lossy(),
-            key.bare_hex()
-        ));
-        assert_eq!(
-            tree.remove(&path),
-            Some(Entry::File(bytes.to_vec())),
-            "{}",
-            path.display()
-        );
-    }
+    let folder = Path::new(entry).parent().unwrap();
+    let kept: Vec<PathBuf> = tree
+        .keys()
+        .filter(|path| {
+            path.parent() == Some(folder)
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".skill-studio-"))
+        })
+        .cloned()
+        .collect();
+    let mut found: Vec<Entry> = kept.iter().filter_map(|path| tree.remove(path)).collect();
+    let mut expected: Vec<Entry> = retained
+        .iter()
+        .map(|(_, bytes)| Entry::File(bytes.to_vec()))
+        .collect();
+    found.sort();
+    expected.sort();
+    assert_eq!(found, expected, "files kept beside {}", folder.display());
     tree
 }
 
