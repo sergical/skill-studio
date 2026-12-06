@@ -5,7 +5,6 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
-import { homeRelativePath } from "@skill-studio/lib";
 import { TooltipProvider } from "@skill-studio/ui";
 import { Toaster } from "sonner";
 import { AddSkillSheet } from "./components/AddSkill/AddSkillSheet";
@@ -23,9 +22,10 @@ import { PacksView } from "./components/Packs/PacksView";
 import { PluginSkillsView } from "./components/SkillList/PluginSkillsView";
 import { SkillPage } from "./components/SkillDetail/SkillPage";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
+import { useKeptEditorSavesNotice } from "./hooks/useKeptEditorSavesNotice";
 import { useNativeShell } from "./hooks/useNativeShell";
 import { useSkillSnapshot } from "./hooks/useSkillSnapshot";
-import { dataFolderStatus, keptEditorSaves } from "./lib/skill-api";
+import { dataFolderStatus } from "./lib/skill-api";
 import { invokeErrorMessage } from "./lib/skill-command-error";
 import { loadStartupTrackedProjects } from "./lib/legacy-project-paths";
 import type { ActiveView } from "./store/appStore";
@@ -110,28 +110,7 @@ function App() {
     })();
   }, [setTrackedProjects, addToast]);
 
-  // A save a program made through a file Skill Studio had moved aside is not in the live
-  // SKILL.md. Named once per start, and on every start until the file is moved.
-  useEffect(() => {
-    let mounted = true;
-    keptEditorSaves()
-      .then((files) => {
-        if (!mounted || files.length === 0) return;
-        addToast({
-          type: "warning",
-          title:
-            files.length === 1 ? "A save was kept aside" : `${files.length} saves were kept aside`,
-          message: `A program saved into a file Skill Studio had moved aside during a change, so the save is not in SKILL.md. Copy what you need from ${files
-            .map((file) => homeRelativePath(file))
-            .join(", ")} into SKILL.md, then delete ${files.length === 1 ? "it" : "them"}.`,
-          duration: Infinity,
-        });
-      })
-      .catch(() => undefined);
-    return () => {
-      mounted = false;
-    };
-  }, [addToast]);
+  useKeptEditorSavesNotice();
 
   useEffect(() => {
     if (!snapshot) {
