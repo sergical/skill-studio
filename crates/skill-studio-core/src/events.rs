@@ -794,21 +794,60 @@ impl RepairExchange {
             record_publication()?;
         }
         if evidence.preserved_edit {
-            return Err(self.preserved_edit_error());
+            return Err(preserved_edit_error(&self.recovery_file));
         }
         Ok(evidence.landed)
     }
+}
 
-    fn preserved_edit_error(&self) -> CoreError {
-        CoreError::new(
-            ErrorCode::RecoveryPending,
-            format!(
-                "An editor save was preserved at {}. Move it to a safe location before retrying.",
-                self.recovery_file.display()
-            ),
-        )
-        .at(&self.recovery_file)
+fn preserved_edit_error(recovery_file: &Path) -> CoreError {
+    CoreError::new(
+        ErrorCode::RecoveryPending,
+        format!(
+            "An editor save was preserved at {}. Move it to a safe location before retrying.",
+            recovery_file.display()
+        ),
+    )
+    .at(recovery_file)
+}
+
+/// The recovery file of the change recorded as `id` with `payload` (a
+/// repair, or its Undo or Redo), when it holds an editor save that is
+/// neither side of the replacement. Unreadable evidence names nothing.
+pub(crate) fn preserved_repair_edit(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    payload: &serde_json::Value,
+) -> Option<PathBuf> {
+    let exchange = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())?;
+    match exchange.inspect(fs, scope, id, false, None) {
+        Ok(evidence) if evidence.preserved_edit => Some(exchange.recovery_file),
+        _ => None,
     }
+}
+
+/// The recovery file of the change recorded as `id` with `payload` that
+/// holds an editor save, with the file the save belongs in. A replacement
+/// with no record that it was prepared or published never reached the live
+/// file, so its recovery file holds a partial staged write, not a save.
+pub(crate) fn kept_repair_save(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    payload: &serde_json::Value,
+) -> Option<(PathBuf, PathBuf)> {
+    let exchange = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())?;
+    let published = payload["repair_published"] == true;
+    if payload.get("repair_prepared").is_none() && !published && exchange.after.is_some() {
+        return None;
+    }
+    let recovery_file = preserved_repair_edit(fs, scope, id, payload)?;
+    Some((recovery_file, exchange.file))
 }
 
 /// Refuses to act on a change whose recovery file holds an editor save that is
@@ -820,15 +859,9 @@ pub(crate) fn check_preserved_repair_edit(
     id: &str,
     payload: &serde_json::Value,
 ) -> Result<(), CoreError> {
-    let Some(exchange) = payload
-        .get("repair_exchange")
-        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())
-    else {
-        return Ok(());
-    };
-    match exchange.inspect(fs, scope, id, false, None) {
-        Ok(evidence) if evidence.preserved_edit => Err(exchange.preserved_edit_error()),
-        _ => Ok(()),
+    match preserved_repair_edit(fs, scope, id, payload) {
+        Some(file) => Err(preserved_edit_error(&file)),
+        None => Ok(()),
     }
 }
 

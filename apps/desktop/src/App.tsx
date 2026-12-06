@@ -22,6 +22,7 @@ import { PacksView } from "./components/Packs/PacksView";
 import { PluginSkillsView } from "./components/SkillList/PluginSkillsView";
 import { SkillPage } from "./components/SkillDetail/SkillPage";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
+import { useKeptEditorSavesNotice } from "./hooks/useKeptEditorSavesNotice";
 import { useNativeShell } from "./hooks/useNativeShell";
 import { useSkillSnapshot } from "./hooks/useSkillSnapshot";
 import { dataFolderStatus } from "./lib/skill-api";
@@ -108,6 +109,8 @@ function App() {
       }
     })();
   }, [setTrackedProjects, addToast]);
+
+  useKeptEditorSavesNotice();
 
   useEffect(() => {
     if (!snapshot) {

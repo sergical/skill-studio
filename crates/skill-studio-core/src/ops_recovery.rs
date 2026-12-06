@@ -93,6 +93,48 @@ impl Outcome for RecoveryDropOutcome {
     }
 }
 
+/// A save a program made into a file Skill Studio had moved aside, so the
+/// save is not in the live file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct KeptSave {
+    /// The kept file that holds the save.
+    pub kept: PathBuf,
+    /// The live file the save was meant for.
+    pub original: PathBuf,
+}
+
+/// Kept files that hold a save made after Skill Studio moved the file
+/// aside: the recovery file of a frontmatter repair, its Undo or its Redo
+/// (`.skill-studio-recovery-...`), and the kept file of a journal rollback
+/// (`.skill-studio-rollback-...`). A program that saves through a file
+/// handle it opened before the change writes there. Reads only; the
+/// desktop names these files when it starts.
+pub fn kept_editor_saves(rt: &Runtime) -> Result<Vec<KeptSave>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let mut pairs = crate::journal::rollback_files_with_later_saves(&scope_journal(rt), fs)?;
+    if let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    {
+        let rows = store.list(&crate::events::EventFilter {
+            skill: None,
+            limit: u32::MAX,
+            after: None,
+        })?;
+        pairs.extend(rows.iter().filter_map(|row| {
+            crate::events::kept_repair_save(fs, &rt.scope, &row.id.0, &row.payload)
+        }));
+    }
+    let mut kept: Vec<KeptSave> = pairs
+        .into_iter()
+        .map(|(kept, original)| KeptSave { kept, original })
+        .collect();
+    kept.sort();
+    kept.dedup();
+    Ok(kept)
+}
+
 fn scope_journal(rt: &Runtime) -> FsJournal {
     FsJournal::new(
         crate::ops_install::journal_root(&rt.scope.home.lexical),
