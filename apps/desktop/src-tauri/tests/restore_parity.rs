@@ -647,3 +647,76 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
     fs::remove_dir_all(&home_cross).ok();
     fs::remove_dir_all(&home_desktop).ok();
 }
+
+/// Desktop 0.4.2 undid a repair with its own code and kept that Undo's
+/// backup in its app-data folder. After an upgrade, Undo of that Undo (a
+/// Redo of the repair) runs through the core and puts the repair back.
+#[test]
+fn an_undo_of_a_repair_recorded_by_desktop_0_4_2_can_be_redone() {
+    let home = temp_home("redo_desktop_undo");
+    let app_data = home.join("app_data");
+    let skill_md = write_repairable_skill(&home);
+    let store = desktop_store(&home);
+    let repair_id = desktop_apply_repair(&store, &skill_md, "zeta-bad");
+    let repaired = fs::read(&skill_md).unwrap();
+
+    // 0.4.2's `apply_restore`: back up the live file under the restore
+    // row's id, record the row, claim the repair, put the original back.
+    let restore_id = allocate_id();
+    let pre_fingerprint = fingerprint_path(&skill_md);
+    store
+        .backup_paths(&restore_id, std::slice::from_ref(&skill_md))
+        .unwrap();
+    fs::write(&skill_md, MALFORMED_FRONTMATTER).unwrap();
+    store
+        .record(
+            &restore_id,
+            &DesktopEventDraft {
+                kind: "restore".to_string(),
+                skill: "zeta-bad".to_string(),
+                harness: Some("claude-code".to_string()),
+                scope: Some("global".to_string()),
+                project_path: None,
+                payload: serde_json::json!({ "target_event": repair_id }),
+                inverse: Some(
+                    serde_json::to_value(InverseOp::RestoreBackup {
+                        path: skill_md.clone(),
+                        pre_fingerprint,
+                        post_fingerprint: Some(fingerprint_path(&skill_md)),
+                    })
+                    .unwrap(),
+                ),
+                backup_dir: Some(format!("backups/{restore_id}")),
+                restorable: true,
+            },
+        )
+        .unwrap();
+    rusqlite::Connection::open(history_db_path(&app_data))
+        .unwrap()
+        .execute(
+            "UPDATE events SET reverted_by = ?1 WHERE id = ?2",
+            [&restore_id, &repair_id],
+        )
+        .unwrap();
+    store.finish(&restore_id, EventStatus::Done).unwrap();
+
+    let rt = core_runtime_at(
+        &home,
+        SqliteHistoryOpener::new(history_db_path(&app_data)).with_desktop_app_data(
+            skill_studio_core::ops::Operation::RestoreEvent,
+            Some(app_data.clone()),
+        ),
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: skill_studio_core::identity::EventId(restore_id),
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(fs::read(&skill_md).unwrap(), repaired);
+    fs::remove_dir_all(&home).ok();
+}

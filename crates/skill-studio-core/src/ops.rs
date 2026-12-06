@@ -6131,10 +6131,24 @@ fn restore_event_body(
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
+    // Desktop 0.4.2 and older kept the backup of its Undo of a repair in its
+    // app-data folder too, so a Redo of that Undo binds it the same way.
+    let redo_of_repair = || -> Result<bool, CoreError> {
+        let Some(undone) = target.payload["target_event"].as_str() else {
+            return Ok(false);
+        };
+        Ok(target.kind() == Some(crate::events::EventKind::Restore)
+            && session
+                .store
+                .get(&EventId(undone.to_owned()))?
+                .is_some_and(|row| {
+                    row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
+                }))
+    };
     let (repair_file, physical_repair) = if inverse["physical_repair_file"] == true {
         let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path)?;
         (Some(bound), true)
-    } else if (repair_kind && session.store.bind_original_backup(&target)?)
+    } else if ((repair_kind || redo_of_repair()?) && session.store.bind_original_backup(&target)?)
         || inverse.get("repair_file_parent").is_some()
     {
         (Some(bind_repair_file(rt, &path, inverse)?), false)
