@@ -940,14 +940,12 @@ fn remove_staging(rt: &Runtime, row: &CopyRow) -> Result<(), CoreError> {
     {
         return Err(ambiguous("found unknown content where it staged the copy"));
     }
-    if row
-        .staged_print
-        .as_ref()
-        .is_some_and(|staged| fingerprint(fs, &row.staging).ok().as_ref() != Some(staged))
-    {
-        return Err(ambiguous(
-            "found the staged copy changed since it was built",
-        ));
+    if let Some(staged) = &row.staged_print {
+        if fingerprint(fs, &row.staging)? != *staged {
+            return Err(ambiguous(
+                "found the staged copy changed since it was built",
+            ));
+        }
     }
     let (root, staging) = bind(fs, &rt.scope, &row.staging)?;
     remove_tree(fs, root.writer(), &staging)
