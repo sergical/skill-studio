@@ -1089,40 +1089,9 @@ fn reverse_steps(
                     ),
                 );
                 if let Some(temporary) = temporary {
-                    let mut holds_written = false;
-                    if let (Some(expected), Some(entry)) = (written, backup) {
-                        if let Some(staged) = crate::events::fingerprint_path(fs, temporary)
-                            .map_err(std::io::Error::other)?
-                        {
-                            holds_written = &staged == expected;
-                            if !holds_written {
-                                let previous = journal
-                                    .read_backup(&plan.id, &entry.relative)
-                                    .map_err(std::io::Error::other)?;
-                                if staged != crate::events::regular_file_fingerprint(&previous) {
-                                    return Err(std::io::Error::other(format!(
-                                        "An editor save is preserved at {}. Move it before retrying recovery.",
-                                        temporary.display()
-                                    )));
-                                }
-                            }
-                        }
-                    }
-                    // An earlier rollback may have exchanged the written file out of
-                    // the live name, where an editor can still hold it open.
-                    let kept = holds_written
-                        && match fs.fsops_rename_new(temporary, &saved) {
-                            Ok(()) => true,
-                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
-                            Err(e) => return Err(e),
-                        };
-                    if kept {
-                        if let Some(dir) = saved.parent() {
-                            fs.fsops_fsync_dir(dir)?;
-                        }
-                    } else {
-                        remove_tree(fs, temporary)?;
-                    }
+                    // The forward write's staged file never held the live name:
+                    // rollback swaps through `saved`, outside the skill folder.
+                    remove_tree(fs, temporary)?;
                 }
                 if let Some(expected) = written
                     .as_ref()
@@ -1299,15 +1268,33 @@ fn restore_file_from_backup(
             }
         }
     }
-    let tmp_path = temporary.map_or_else(
-        || {
-            parent.join(format!(
-                "{temp_prefix}{}{FILE_RESTORE_TEMP_SUFFIX}",
-                fsops::unique_suffix()
-            ))
-        },
-        Path::to_path_buf,
-    );
+    // Swapping through `saved` keeps the displaced inode, which an editor may
+    // hold open, outside the skill folder at every step, crashes included.
+    let swap = written.filter(|_| temporary.is_some() && !missing);
+    let tmp_path = match (swap, temporary) {
+        (Some(_), _) => saved.to_path_buf(),
+        (None, Some(temporary)) => temporary.to_path_buf(),
+        (None, None) => parent.join(format!(
+            "{temp_prefix}{}{FILE_RESTORE_TEMP_SUFFIX}",
+            fsops::unique_suffix()
+        )),
+    };
+    if swap.is_some() {
+        // The live name still holds the write, so a staged copy left at `saved`
+        // by a stopped attempt holds all or part of the backup. Anything else
+        // there is someone's save.
+        match fs.read_prefix(saved, backup.len() as u64) {
+            Ok((staged, false)) if backup.starts_with(&staged) => fs.fsops_remove_file(saved)?,
+            Ok(_) => {
+                return Err(std::io::Error::other(format!(
+                    "An editor save is preserved at {}. Move it before retrying recovery.",
+                    saved.display()
+                )))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
     fs.fsops_write_new_file_with_mode(&tmp_path, backup, mode.unwrap_or(0o644))?;
     fs.fsops_fsync_file(&tmp_path)?;
     if missing {
@@ -1317,25 +1304,13 @@ fn restore_file_from_backup(
             }
             other => other?,
         }
-    } else if let Some(expected) = written.filter(|_| temporary.is_some()) {
+    } else if let Some(expected) = swap {
         fs.fsops_exchange(&tmp_path, path)?;
         let displaced =
             crate::events::fingerprint_path(fs, &tmp_path).map_err(std::io::Error::other)?;
-        if displaced.as_ref() == Some(expected) {
-            // Keep the displaced inode outside the folder: an editor that
-            // opened it can still save through its handle.
-            match fs.fsops_rename_new(&tmp_path, saved) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    fs.fsops_remove_file(&tmp_path)?;
-                }
-                other => other?,
-            }
-            if let Some(dir) = saved.parent() {
-                fs.fsops_fsync_dir(dir)?;
-            }
-        } else {
+        if displaced.as_ref() != Some(expected) {
             // Put the editor's save back. Another save during this second exchange
-            // remains at the recorded temp path for the next recovery to report.
+            // stays at `saved` for the next recovery to report.
             fs.fsops_exchange(&tmp_path, path)?;
             let staged =
                 crate::events::fingerprint_path(fs, &tmp_path).map_err(std::io::Error::other)?;
@@ -1346,6 +1321,9 @@ fn restore_file_from_backup(
                 )));
             }
             fs.fsops_remove_file(&tmp_path)?;
+        }
+        if let Some(dir) = saved.parent() {
+            fs.fsops_fsync_dir(dir)?;
         }
     } else {
         fs.fsops_rename(&tmp_path, path)?;
