@@ -1118,8 +1118,8 @@ mod tests {
             )
             .unwrap();
         }
-        // "wildcard" has an agents.lock row but no `[[skills]]` manifest row
-        // (has_manifest_row == false). "pinned" is declared with a `ref`
+        // "wildcard" has an agents.lock row but no `[[skills]]` row selects
+        // it, so `dotagents install` would not update it. "pinned" is declared with a `ref`
         // (needs a `latest_commit` from "Check for updates" before it can update).
         std::fs::write(
             agents_dir.join("agents.toml"),
@@ -1186,7 +1186,7 @@ mod tests {
             "{err}"
         );
 
-        // 2. Wildcard dotagents entry (has_manifest_row == false).
+        // 2. A locked name that no `agents.toml` entry selects.
         let wildcard = installed_skill_fixture("wildcard");
         let err = build_update_request(
             &app_data,
@@ -1196,7 +1196,10 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, skill_studio_core::ErrorCode::Unsupported);
-        assert!(err.message.contains("wildcard dotagents entry"), "{err}");
+        assert!(
+            err.message.contains("no agents.toml entry selects"),
+            "{err}"
+        );
 
         // 2b. A `path:` entry `dotagents sync` adopted: the folder is the
         // only copy, so there is nothing upstream to update from.
@@ -1238,6 +1241,106 @@ mod tests {
         let req = build_update_request(&app_data, &snapshot, &accepted_skill, &accepted_deployment)
             .unwrap_or_else(|e| panic!("SkillsSh owner must be accepted, got: {e}"));
         assert_eq!(req.skill.0, "accepted");
+    }
+
+    /// Flow: `agents.toml` installs every skill of a repo with `name = "*"`,
+    /// and "Check for updates" found a newer commit for one of them.
+    /// Expectation: Home lists the update, and Update builds the dotagents
+    /// install the CLI runs, with no ref pin. Once the wildcard is pinned to
+    /// a `ref`, Home lists no update and Update names the ref. A failure
+    /// means Home hides an update the CLI reports, or offers one Update
+    /// refuses.
+    #[test]
+    fn a_skill_from_a_wildcard_dotagents_entry_shows_its_update_and_updates() {
+        use skill_studio_core::dto::InstallMethod;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let app_data = tmp.path().join("app-data");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let _home_guard = super::super::test_support::HomeGuard::new(&home);
+        let agents_dir = home.join(".agents");
+        let skill_dir = agents_dir.join("skills/alpha");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: alpha\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        std::fs::write(
+            agents_dir.join("agents.lock"),
+            "[skills.alpha]\nsource = \"o/r\"\nresolved_path = \"skills/alpha\"\nresolved_commit = \"aaa\"\n",
+        )
+        .unwrap();
+        let update_target = |manifest: &str| {
+            std::fs::write(agents_dir.join("agents.toml"), manifest).unwrap();
+            let snapshot = discovered_dotagents_snapshot(&home, &[]);
+            let owner_id = snapshot
+                .skills
+                .iter()
+                .find(|skill| skill.name == "alpha")
+                .and_then(|skill| {
+                    skill.deployments.iter().find(|deployment| {
+                        deployment.owner_kind
+                            == super::super::skill_ownership::LifecycleOwnerKind::WildcardDotagents
+                    })
+                })
+                .and_then(|deployment| deployment.owner_id.clone())
+                .expect("the scan reads alpha as a wildcard dotagents copy");
+            let store: skill_update_check::UpdateCheckStore =
+                serde_json::from_value(serde_json::json!({
+                    "version": 2, "checked_at": chrono::Utc::now().to_rfc3339(),
+                    "gh_status": { "kind": "ok" },
+                    "owners": { (owner_id.clone()): {
+                        "repo": "o/r", "path": "skills/alpha",
+                        "installed_commit": "a".repeat(40),
+                        "latest_commit": "b".repeat(40),
+                        "latest_commit_at": "2026-02-01T00:00:00Z",
+                        "checked_at": chrono::Utc::now().to_rfc3339(), "error": null,
+                    } },
+                }))
+                .unwrap();
+            let mut skills = snapshot.skills.clone();
+            skill_refresh::apply_skill_snapshot_overlays(
+                &home,
+                &[],
+                &mut skills,
+                &super::super::skill_fork_registry::ForkRegistry::default(),
+                &store,
+                &super::super::skill_plugin_update::PluginVersionCache::default(),
+                &skill_refresh::snapshot_owner_ids(&snapshot.skills),
+            )
+            .unwrap();
+            let badge = skills
+                .into_iter()
+                .find(|skill| skill.name == "alpha")
+                .unwrap()
+                .update_owner_ids;
+            let target = LifecycleTarget {
+                owner_id: Some(owner_id),
+                deployment_id: None,
+            };
+            let request =
+                skill_lifecycle::resolve_lifecycle_target_checked(&snapshot, &target, "Update")
+                    .and_then(|(skill, deployment)| {
+                        build_update_request(&app_data, &snapshot, &skill, &deployment)
+                    });
+            (badge, target.owner_id.unwrap(), request)
+        };
+
+        let (badge, owner_id, request) =
+            update_target("[[skills]]\nname = \"*\"\nsource = \"o/r\"\n");
+        assert_eq!(badge, vec![owner_id]);
+        let request = request.unwrap_or_else(|e| panic!("Update must run, got: {e}"));
+        assert_eq!(request.method, InstallMethod::Dotagents);
+        assert_eq!(request.source.as_deref(), Some("o/r"));
+        assert_eq!(request.ref_pin, None);
+
+        let (badge, _, request) =
+            update_target("[[skills]]\nname = \"*\"\nsource = \"o/r\"\nref = \"v1\"\n");
+        assert!(badge.is_empty(), "{badge:?}");
+        let err = request.unwrap_err();
+        assert!(err.message.contains("pinned to a ref"), "{err}");
     }
 
     #[test]
@@ -2028,7 +2131,8 @@ pub(super) fn build_update_request(
     let skill_name = SkillName(skill.name.clone());
 
     match deployment.owner_kind {
-        super::skill_ownership::LifecycleOwnerKind::Dotagents => {
+        super::skill_ownership::LifecycleOwnerKind::Dotagents
+        | super::skill_ownership::LifecycleOwnerKind::WildcardDotagents => {
             let home = dirs::home_dir().ok_or_else(|| {
                 ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
             })?;
