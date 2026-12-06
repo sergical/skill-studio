@@ -746,15 +746,28 @@ mod tests {
         assert_eq!(home_names(true), agent_broken);
         assert_eq!(home_names(false), agent_warnings);
 
-        // `overview` publishes only these codes for a broken skill's `why`.
-        for problem in health.iter().flat_map(|h| &h.problems) {
-            if problem.level == skill_studio_core::skill_health::ProblemLevel::Broken {
-                assert!(
-                    skill_studio_core::skill_health::ProblemCode::BROKEN.contains(&problem.code),
-                    "{problem:?}"
-                );
-            }
-        }
+        // The `overview` answer fits the `why` schema that `tools/list`
+        // publishes: each broken skill's code is listed, and other
+        // candidates leave `why` out.
+        let overview = serde_json::to_value(overview_answer(&rt, &ctx(), None).unwrap()).unwrap();
+        let schema = serde_json::to_value(schemars::schema_for!(OverviewAnswer)).unwrap();
+        let candidate = &schema["$defs"]["Candidate"];
+        assert!(
+            !candidate["required"]
+                .as_array()
+                .unwrap()
+                .contains(&"why".into()),
+            "{candidate}"
+        );
+        let listed = candidate["properties"]["why"]["enum"].as_array().unwrap();
+        let why: Vec<&serde_json::Value> = overview["broken"]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|skill| &skill["why"])
+            .collect();
+        assert_eq!(why, ["broken_link", "no_description"], "{overview}");
+        assert!(why.iter().all(|code| listed.contains(code)), "{listed:?}");
 
         let skills: Vec<serde_json::Value> = inventory
             .skills
