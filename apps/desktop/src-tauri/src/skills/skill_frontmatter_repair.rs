@@ -672,6 +672,27 @@ mod tests {
     use super::*;
     use skill_studio_core::frontmatter::{parse_frontmatter, FrontmatterParseResult};
 
+    /// A desktop store on the history the core reads, with its data folder
+    /// under `home`.
+    fn shared_store(home: &Path) -> EventStore {
+        EventStore::open_with_db(
+            &home.join("app-data"),
+            &super::super::core_runtime::history_db_path(&home.join("data")),
+        )
+        .unwrap()
+    }
+
+    /// Activity > Undo on event `id`.
+    fn undo(store: &EventStore, home: &Path, id: &str) -> Result<(), String> {
+        super::super::event_commands::restore_event_with_runtime(
+            store,
+            home,
+            &home.join("data"),
+            id,
+            false,
+        )
+    }
+
     fn home_guard(home: &Path) -> WriteLeaseGuard {
         WriteLease::default().try_acquire(home).unwrap()
     }
@@ -1244,7 +1265,7 @@ mod tests {
             fs::create_dir_all(&skill).unwrap();
             fs::write(skill.join("SKILL.md"), original).unwrap();
             let deployment = deployment(&skill, LifecycleOwnerKind::Manual);
-            let store = EventStore::open(&temp.path().join("app-data")).unwrap();
+            let store = shared_store(temp.path());
             let intent = record_repair_intent_for(
                 &store,
                 "repair",
@@ -1266,9 +1287,7 @@ mod tests {
                 expected
             );
 
-            store
-                .restore(&home_guard(temp.path()), temp.path(), "repair", false)
-                .unwrap();
+            undo(&store, temp.path(), "repair").unwrap();
 
             assert_eq!(
                 fs::read(skill.join("SKILL.md")).unwrap(),
@@ -1436,7 +1455,7 @@ mod tests {
         fs::create_dir_all(&skill).unwrap();
         fs::write(skill.join("SKILL.md"), malformed()).unwrap();
         let deployment = deployment(&skill, LifecycleOwnerKind::Manual);
-        let store = EventStore::open(&temp.path().join("app-data")).unwrap();
+        let store = shared_store(temp.path());
         let intent = record_repair_intent(
             &store,
             "repair",
@@ -1473,15 +1492,14 @@ mod tests {
         )
         .unwrap();
         fs::write(skill.join("SKILL.md"), "external drift").unwrap();
-        let lease = home_guard(&skill);
-        assert!(store
-            .restore(&lease, temp.path(), "repair-2", false)
-            .unwrap_err()
-            .contains("has changed"));
+        assert!(undo(&store, temp.path(), "repair-2").is_err());
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            "external drift",
+            "a refused Undo keeps the edit"
+        );
         fs::write(skill.join("SKILL.md"), intent.proposed_content).unwrap();
-        store
-            .restore(&lease, temp.path(), "repair-2", false)
-            .unwrap();
+        undo(&store, temp.path(), "repair-2").unwrap();
         assert_eq!(
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             malformed()
@@ -1534,7 +1552,7 @@ mod tests {
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             intent.proposed_content
         );
-        assert_eq!(store.list(10, Some("sample")).unwrap()[0].status, "done");
+        assert_eq!(store.get("crashed").unwrap().unwrap().status, "done");
     }
 
     #[test]
@@ -1567,7 +1585,7 @@ mod tests {
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             malformed()
         );
-        assert_eq!(store.list(10, Some("sample")).unwrap()[0].status, "failed");
+        assert_eq!(store.get("crashed").unwrap().unwrap().status, "failed");
     }
 
     /// Regression for the second fix-round BLOCKER: `lib.rs`'s startup pass

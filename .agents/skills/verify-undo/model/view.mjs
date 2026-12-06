@@ -1,6 +1,6 @@
 export const title = "Undo of one change, when the app can die between two steps";
 
-const undoing = (v) => v.job === "undo" || v.pc.startsWith("core_") || v.pc.startsWith("desk_");
+const undoing = (v) => v.job === "undo" || v.pc.startsWith("core_");
 const marked = (v) => v.revertedBy !== 0;
 const finished = (v) => marked(v) && v.row[v.revertedBy] === "done";
 const stuck = (v) => marked(v) && !finished(v) && v.recovered && v.pc === "idle";
@@ -42,7 +42,6 @@ const who = (v) => (v.job === "start" ? "the desktop app starts again and" : "th
 
 const labels = {
   YouAskCoreToUndo: press,
-  YouAskDesktopToUndo: press,
   AnotherWriteStarts: () => "another write starts",
   DesktopAppStarts: () => "the desktop app starts again",
   RecoveryReleasesClaim: (from, to) =>
@@ -77,20 +76,6 @@ const labels = {
   CoreReleasesAfterFailure: () => "a file write failed: the mark is cleared",
   CoreFinishesFailed: () => "the undo is recorded as failed",
   CoreFinishesDone: () => "the undo is recorded as finished",
-  DesktopChecksClaim: (from, to) => (to.pc === "idle" ? checkResult(from) : "the checks pass"),
-  DesktopClaims: () => "the change is marked undone",
-  DesktopChecksDrift: (from, to) =>
-    to.pc === "desk_err_release" ? checkResult(from) : "the files are checked",
-  DesktopRecordsRestoreRow: () => "the undo is recorded",
-  DesktopWritesAtOnce: () => "the files are put back",
-  DesktopFindsFilesAlreadyBack: () => "the files are already back",
-  DesktopRemovesLiveFiles: () => "the live files are removed",
-  DesktopPutsOldFilesIn: () => "the old files are put in",
-  DesktopWriteFails: () => "a file write fails",
-  DesktopFinishesFailed: () => "the undo is recorded as failed",
-  DesktopReleasesAfterFailure: () => "a file write failed: the mark is cleared",
-  DesktopReleasesOnError: () => "the undo ends without undoing",
-  DesktopFinishesDone: () => "the undo is recorded as finished",
   WriterDies: () => "the app dies",
 };
 

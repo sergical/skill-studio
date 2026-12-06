@@ -36,14 +36,11 @@ TLC_VERSION = "1.7.4"
 TLC_URL = f"https://github.com/tlaplus/tlaplus/releases/download/v{TLC_VERSION}/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
-# The rules every run checks, for each of the two pieces of code that undo a
-# change. The configs are built here, so a run cannot check fewer rules or
-# smaller bounds than these.
+# The rules every run checks. The config is built here, so a run cannot
+# check fewer rules or smaller bounds than these.
 RULES = ("NoStrandedUndo", "UndoneMeansFilesBack", "FinishedUndoKeepsClaim")
-OWNERS = ("core", "desktop")
 CONFIG = """SPECIFICATION Spec
 CONSTANTS
-    Owner = "{owner}"
     MaxAttempts = 3
     MaxCrashes = 2
     Break = {{{broken}}}
@@ -55,41 +52,26 @@ INVARIANTS
 CHECK_DEADLOCK FALSE
 """
 
-# Each mutation in the spec's `Mutations` set, or pair of them, the code it
-# runs against, and the rule it must break. Every rule has one for the core
-# and one for the desktop, so each rule is seen failing for each.
+# Each mutation in the spec's `Mutations` set, or pair of them, and the rule
+# it must break. Every rule has one, so each rule is seen failing.
 # Since issue 796, recovery releases a claim whose restore row is missing or
 # failed, so a writer that claims before it records, or records a failure
 # before it releases, strands nothing once recovery runs. Each of those
 # orders is therefore paired with the recovery query from before issue 796:
 # the pair must break the rule, which shows that the wider query is what
-# repairs it. The desktop pairs are the order the desktop had before issue 787
-# was fixed.
+# repairs it.
 MUST_FAIL = (
-    (("recovery_skips_release",), "core", "NoStrandedUndo"),
-    (("core_claim_before_record", "recovery_keeps_failed_or_missing"), "core", "NoStrandedUndo"),
-    (("core_fail_finish_before_release", "recovery_keeps_failed_or_missing"), "core",
-     "NoStrandedUndo"),
-    (("core_finish_before_mutation",), "core", "UndoneMeansFilesBack"),
-    (("recovery_releases_done_claims",), "core", "FinishedUndoKeepsClaim"),
-    (("recovery_skips_release",), "desktop", "NoStrandedUndo"),
-    (("desktop_claim_before_record", "recovery_keeps_failed_or_missing"), "desktop",
-     "NoStrandedUndo"),
-    (("desktop_fail_finish_before_release", "recovery_keeps_failed_or_missing"), "desktop",
-     "NoStrandedUndo"),
-    (("desktop_finish_before_mutation",), "desktop", "UndoneMeansFilesBack"),
-    (("recovery_releases_done_claims",), "desktop", "FinishedUndoKeepsClaim"),
+    (("recovery_skips_release",), "NoStrandedUndo"),
+    (("core_claim_before_record", "recovery_keeps_failed_or_missing"), "NoStrandedUndo"),
+    (("core_fail_finish_before_release", "recovery_keeps_failed_or_missing"), "NoStrandedUndo"),
+    (("core_finish_before_mutation",), "UndoneMeansFilesBack"),
+    (("recovery_releases_done_claims",), "FinishedUndoKeepsClaim"),
 )
 
 # Each wrong order alone must hold every rule: recovery repairs the claim it
 # leaves. If the model's recovery went back to the query from before issue
 # 796, these would break, while the pairs above would still be caught.
-MUST_HOLD = (
-    ("core_claim_before_record", "core"),
-    ("core_fail_finish_before_release", "core"),
-    ("desktop_claim_before_record", "desktop"),
-    ("desktop_fail_finish_before_release", "desktop"),
-)
+MUST_HOLD = ("core_claim_before_record", "core_fail_finish_before_release")
 
 # The one model action that stands for no code: the process dying.
 ACTIONS_WITHOUT_CODE = {"WriterDies"}
@@ -185,8 +167,8 @@ def run_tlc(java: str, jar: Path, config: str) -> Run:
     )
 
 
-def config(owner: str, mutations: tuple[str, ...] = ()) -> str:
-    return CONFIG.format(owner=owner, broken=", ".join(f'"{mutation}"' for mutation in mutations))
+def config(mutations: tuple[str, ...] = ()) -> str:
+    return CONFIG.format(broken=", ".join(f'"{mutation}"' for mutation in mutations))
 
 
 def spec_block(start: str, end: str) -> list[str]:
@@ -240,13 +222,13 @@ def print_path(run: Run, words: dict) -> None:
         print(f"      {number}. {words['steps'].get(action, action)}  [{action}]")
 
 
-def check_rules(java: str, jar: Path, owner: str, words: dict) -> bool:
-    """Checks every rule for one owner. True when every rule holds."""
-    run = run_tlc(java, jar, config(owner))
+def check_rules(java: str, jar: Path, words: dict) -> bool:
+    """Checks every rule. True when every rule holds."""
+    run = run_tlc(java, jar, config())
     if run.broken is None:
-        print(f"PASS   {owner}: every rule holds in {run.states} states.")
+        print(f"PASS   every rule holds in {run.states} states.")
         return True
-    print(f"FAIL   {owner}: {run.broken} breaks.")
+    print(f"FAIL   {run.broken} breaks.")
     print_path(run, words)
     return False
 
@@ -254,30 +236,25 @@ def check_rules(java: str, jar: Path, owner: str, words: dict) -> bool:
 def check_can_fail(java: str, jar: Path, words: dict) -> bool:
     """Each mutation must break its rule, or a pass of that rule proves nothing."""
     declared = set(re.findall(r'"(\w+)"', " ".join(spec_block("Mutations == {", "ASSUME Break"))))
-    never_run = sorted(declared - {mutation for mutations, _, _ in MUST_FAIL for mutation in mutations})
-    never_failed = [
-        f"{rule} for the {owner}"
-        for owner in OWNERS
-        for rule in RULES
-        if not any(o == owner and r == rule for _, o, r in MUST_FAIL)
-    ]
+    never_run = sorted(declared - {mutation for mutations, _ in MUST_FAIL for mutation in mutations})
+    never_failed = [rule for rule in RULES if not any(r == rule for _, r in MUST_FAIL)]
     for mutation in never_run:
         print(f"FAIL   mutation {mutation} is in the spec, but no run switches it on.")
     for missing in never_failed:
         print(f"FAIL   no mutation shows that {missing} can fail.")
     all_fail = not never_run and not never_failed
-    for mutations, owner, rule in MUST_FAIL:
-        run = run_tlc(java, jar, config(owner, mutations))
+    for mutations, rule in MUST_FAIL:
+        run = run_tlc(java, jar, config(mutations))
         caught = run.broken == rule
         all_fail = all_fail and caught
         got = f"{rule} breaks in {len(run.steps) - 1} steps" if caught else f"got {run.broken or 'a pass'}"
-        print(f"{'PASS  ' if caught else 'FAIL  '} mutation {' + '.join(mutations)} ({owner}): {got}.")
-    for mutation, owner in MUST_HOLD:
-        run = run_tlc(java, jar, config(owner, (mutation,)))
+        print(f"{'PASS  ' if caught else 'FAIL  '} mutation {' + '.join(mutations)}: {got}.")
+    for mutation in MUST_HOLD:
+        run = run_tlc(java, jar, config((mutation,)))
         repaired = run.broken is None
         all_fail = all_fail and repaired
         got = f"recovery repairs it in {run.states} states" if repaired else f"{run.broken} breaks"
-        print(f"{'PASS  ' if repaired else 'FAIL  '} mutation {mutation} alone ({owner}): {got}.")
+        print(f"{'PASS  ' if repaired else 'FAIL  '} mutation {mutation} alone: {got}.")
         if not repaired:
             print_path(run, words)
     return all_fail
@@ -342,7 +319,7 @@ def main() -> int:
     results = [
         check_covered(root, covered),
         check_mirrors(covered),
-        *(check_rules(java, jar, owner, words) for owner in OWNERS),
+        check_rules(java, jar, words),
         check_can_fail(java, jar, words),
     ]
     if all(results):

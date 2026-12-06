@@ -10,13 +10,10 @@
 (* Activity shows T as undone, and offers no Undo, whenever `reverted_by`  *)
 (* is set.                                                                 *)
 (*                                                                         *)
-(* Two pieces of code undo a change. Which one runs depends on who wrote   *)
-(* the change (`restore_desktop_event` in                                  *)
-(* apps/desktop/src-tauri/src/skills/event_commands.rs):                   *)
-(*   Owner = "core"     crates/skill-studio-core/src/ops.rs                *)
-(*                      `restore_event_body`                               *)
-(*   Owner = "desktop"  apps/desktop/src-tauri/src/skills/event_store.rs   *)
-(*                      `EventStore::restore` and `apply_restore`          *)
+(* One piece of code undoes a change, whoever wrote it: the core's         *)
+(* `restore_event_body` (crates/skill-studio-core/src/ops.rs). The desktop *)
+(* app, the CLI and MCP all call it. The desktop app also runs a recovery  *)
+(* pass when it starts (`DesktopAppStarts`).                               *)
 (*                                                                         *)
 (* Each action below is one durable step of that code: one SQL statement   *)
 (* or one file operation. The comment on each action names the code it     *)
@@ -25,12 +22,10 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    Owner,        \* "core" or "desktop": which code undoes this change
     MaxAttempts,  \* how many times someone asks for Undo
     MaxCrashes,   \* how many times a writer dies between two steps
     Break         \* code mutations switched on; {} is the code as written
 
-ASSUME Owner \in {"core", "desktop"}
 ASSUME MaxAttempts \in Nat /\ MaxCrashes \in Nat
 
 \* Each name mirrors one edit to the real code. `../check` turns them on,
@@ -44,31 +39,24 @@ Mutations == {
                                      \* pending or interrupted
     "core_claim_before_record",      \* ops.rs restore_event_body: claim_revert above record
     "core_fail_finish_before_release", \* ops.rs restore_event_body: finish(Failed) above release_revert
-    "core_finish_before_mutation",   \* ops.rs restore_event_body: finish(Done) above the file write
-    "desktop_claim_before_record",   \* event_store.rs: claim in `restore`, above `apply_restore`
-    "desktop_fail_finish_before_release", \* event_store.rs fail_claimed_restore: finish(Failed) first
-    "desktop_finish_before_mutation" \* event_store.rs apply_restore: finish(Done) above apply_inverse_op
+    "core_finish_before_mutation"    \* ops.rs restore_event_body: finish(Done) above the file write
 }
 ASSUME Break \subseteq Mutations
 Broken(m) == m \in Break
 
 \* How the undo writes the files. It depends on the change, so it is fixed
 \* for one run of the model.
-\*   plain:          no journal. Core: `write_atomic`, `remove_file`, or
+\*   plain:          no journal: `write_atomic`, `remove_file`, or
 \*                   `remove_tree_best_effort` deleting an installed folder
-\*                   entry by entry. Desktop: undo_files.rs `restore_from`
-\*                   removes the live path and then copies the backup, and
-\*                   `symlink` removes the old link and then renames the new
-\*                   one in.
-\*   journaled_swap: core only. `restore_write_dir` records a swap in a
+\*                   entry by entry.
+\*   journaled_swap: `restore_write_dir` records a swap in a
 \*                   journal plan, exchanges the folders, moves the old one
 \*                   to quarantine, and finishes the plan. Recovery reverses
 \*                   a plan that was never finished.
 \* Every write may land at once or be caught half way ("partial"). For a
 \* write the code does in one atomic operation the half-way state cannot
 \* happen, so the model allows more than the code does there, never less.
-WriteShapes ==
-    IF Owner = "core" THEN {"plain", "journaled_swap", "owner_then_swap"} ELSE {"plain"}
+WriteShapes == {"plain", "journaled_swap", "owner_then_swap"}
 
 Attempts == 1..MaxAttempts
 None == 0
@@ -79,7 +67,7 @@ VARIABLES
     files,       \* "changed": as T left them.  "restored": as they were before T.
                  \* "partial": neither, an undo stopped half way through its write
     shape,       \* how the undo writes the files: one of WriteShapes
-    plan,        \* core only: "none", or the files an unfinished folder swap replaces
+    plan,        \* "none", or the files an unfinished folder swap replaces
     pc,          \* the next step of the one writer that holds the home lease
     job,         \* what the session does: "undo", another "write", or the desktop "start"
     cur,         \* the restore id this writer allocated (process memory)
@@ -97,10 +85,7 @@ Steps == {
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_policy_ready", "core_write_rest",
     "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_prepared",
-    "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish",
-    "desk_read", "desk_check", "desk_record", "desk_claim", "desk_apply",
-    "desk_apply_rest", "desk_finish", "desk_release", "desk_fail_finish",
-    "desk_err_release"
+    "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish"
 }
 
 TypeOK ==
@@ -140,9 +125,9 @@ GoTo(next) ==
 
 (***************************************************************************)
 (* The home lease. Every writer takes the exclusive lease on the home      *)
-(* before it reads T: core in `WriteHold::take` (ports.rs), desktop in     *)
-(* `restore_event_with_state` (event_commands.rs). So one writer runs at a *)
-(* time, and the model has one `pc`. The lease is an OS file lock          *)
+(* before it reads T (`WriteHold::take`, ports.rs), and desktop startup    *)
+(* holds it across its recovery. So one writer runs at a time, and the     *)
+(* model has one `pc`. The lease is an OS file lock                        *)
 (* (crates/skill-studio-host/src/lease.rs); the model assumes it holds.    *)
 (***************************************************************************)
 
@@ -151,10 +136,9 @@ GoTo(next) ==
 (* recover_interrupted, then reconcile_scope_journal, then the write.      *)
 (***************************************************************************)
 
-\* Someone asks core to undo T: Activity > Undo on a core-written change,
-\* `skill-studio restore`, or the MCP tool `restore_event`.
+\* Someone asks to undo T: Activity > Undo, `skill-studio restore`, or the
+\* MCP tool `restore_event`.
 YouAskCoreToUndo ==
-    /\ Owner = "core"
     /\ Idle
     /\ asked < MaxAttempts
     /\ asked' = asked + 1
@@ -416,148 +400,6 @@ CoreFinishesDone ==
     /\ UNCHANGED <<revertedBy, files, shape, plan, cur, force, asked, crashes, recovered>>
 
 (***************************************************************************)
-(* Desktop undo.  event_store.rs `EventStore::restore` and `apply_restore`.*)
-(* It takes the home lease but runs no recovery pass of its own. It writes *)
-(* in the core's order: record the restore row, then claim; on a failed    *)
-(* write, release the claim, then record the failure.                      *)
-(***************************************************************************)
-
-\* Activity > Undo on a desktop-written change.
-YouAskDesktopToUndo ==
-    /\ Owner = "desktop"
-    /\ Idle
-    /\ asked < MaxAttempts
-    /\ asked' = asked + 1
-    /\ cur' = asked + 1
-    /\ force' \in BOOLEAN
-    /\ pc' = "desk_read"
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, crashes, recovered>>
-
-\* An existing claim returns the completed receipt or refuses an unfinished Undo.
-DesktopChecksClaim ==
-    /\ pc = "desk_read"
-    /\ pc' = IF revertedBy # None
-                 THEN "idle"
-                 ELSE IF Broken("desktop_claim_before_record")
-                          THEN "desk_claim" ELSE "desk_check"
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `apply_restore`: the drift check. A refusal returns Err, and `restore`
-\* then runs its release, which finds no claim to release.
-DesktopChecksDrift ==
-    /\ pc = "desk_check"
-    /\ pc' = IF files # "changed" /\ ~force THEN "desk_err_release" ELSE "desk_record"
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `apply_restore`: `backup_for_restore`, then `record_with_bound_paths`,
-\* which inserts the row as pending with `target_event` in its payload.
-DesktopRecordsRestoreRow ==
-    /\ pc = "desk_record"
-    /\ row' = [row EXCEPT ![cur] = "pending"]
-    /\ pc' = IF Broken("desktop_claim_before_record") THEN "desk_apply" ELSE "desk_claim"
-    /\ UNCHANGED <<revertedBy, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `claim_recorded_restore`: UPDATE events SET reverted_by = ?1 WHERE id = ?2
-\* AND reverted_by IS NULL (`claim_event_restore`). A lost claim finishes
-\* the row as failed.
-DesktopClaims ==
-    /\ pc = "desk_claim"
-    /\ IF revertedBy = None
-           THEN /\ revertedBy' = cur
-                /\ pc' = IF Broken("desktop_claim_before_record")
-                             THEN "desk_check"
-                             ELSE IF Broken("desktop_finish_before_mutation")
-                                      THEN "desk_finish" ELSE "desk_apply"
-                /\ UNCHANGED row
-           ELSE /\ row' = [row EXCEPT ![cur] = IF @ = "none" THEN @ ELSE "failed"]
-                /\ pc' = "desk_err_release"
-                /\ UNCHANGED revertedBy
-    /\ UNCHANGED <<files, shape, plan, job, cur, force, asked, crashes, recovered>>
-
-\* Where the desktop goes once the files are written.
-AfterDesktopWrite ==
-    IF Broken("desktop_finish_before_mutation") THEN "idle" ELSE "desk_finish"
-
-\* `apply_inverse_op`: the write lands at once, as when a link is removed.
-DesktopWritesAtOnce ==
-    /\ pc = "desk_apply"
-    /\ files' = "restored"
-    /\ pc' = AfterDesktopWrite
-    /\ UNCHANGED <<revertedBy, row, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* Nothing to write: undo_files.rs `remove` finds the path already gone
-\* (`NotFound => Ok(())`).
-DesktopFindsFilesAlreadyBack ==
-    /\ pc = "desk_apply"
-    /\ files = "restored"
-    /\ pc' = AfterDesktopWrite
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `apply_inverse_op`: undo_files.rs `restore_from` and `symlink` remove the
-\* live path first.
-DesktopRemovesLiveFiles ==
-    /\ pc = "desk_apply"
-    /\ files' = "partial"
-    /\ pc' = "desk_apply_rest"
-    /\ UNCHANGED <<revertedBy, row, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* Then they copy the backup, or rename the new link, into place.
-DesktopPutsOldFilesIn ==
-    /\ pc = "desk_apply_rest"
-    /\ files' = "restored"
-    /\ pc' = AfterDesktopWrite
-    /\ UNCHANGED <<revertedBy, row, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `apply_inverse_op` returns an error. The files stay as it left them.
-DesktopWriteFails ==
-    /\ pc \in {"desk_apply", "desk_apply_rest"}
-    /\ ~Broken("desktop_finish_before_mutation")
-    /\ pc' = IF Broken("desktop_fail_finish_before_release")
-                 THEN "desk_fail_finish" ELSE "desk_release"
-    /\ UNCHANGED <<revertedBy, row, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `fail_claimed_restore`: `unclaim_event_restore` first, UPDATE events SET
-\* reverted_by = NULL WHERE id = ?1 AND reverted_by = ?2.
-DesktopReleasesAfterFailure ==
-    /\ pc = "desk_release"
-    /\ revertedBy' = IF revertedBy = cur THEN None ELSE revertedBy
-    /\ pc' = "desk_fail_finish"
-    /\ UNCHANGED <<row, files, shape, plan, job, cur, force, asked, crashes, recovered>>
-
-\* `fail_claimed_restore`: then `finish(Failed)`.
-DesktopFinishesFailed ==
-    /\ pc = "desk_fail_finish"
-    /\ row' = [row EXCEPT ![cur] = "failed"]
-    /\ pc' = "desk_err_release"
-    /\ UNCHANGED <<revertedBy, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-\* `restore`, after `apply_restore` returned Err: one more
-\* `unclaim_event_restore`. It releases a claim only if one is still held.
-DesktopReleasesOnError ==
-    /\ pc = "desk_err_release"
-    /\ revertedBy' = IF revertedBy = cur THEN None ELSE revertedBy
-    /\ pc' = "idle"
-    /\ UNCHANGED <<row, files, shape, plan, job, cur, force, asked, crashes, recovered>>
-
-\* `apply_restore`: `patch_inverse_post_fingerprint`, then `finish(Done)`.
-\* The patch writes only the restore row's inverse, which no rule reads.
-DesktopFinishesDone ==
-    /\ pc = "desk_finish"
-    /\ row' = [row EXCEPT ![cur] = "done"]
-    /\ pc' = IF Broken("desktop_finish_before_mutation") THEN "desk_apply" ELSE "idle"
-    /\ UNCHANGED <<revertedBy, files, shape, plan, job, cur, force, asked, crashes,
-                   recovered>>
-
-(***************************************************************************)
 (* The desktop app starts.  The recovery closure in lib.rs `run` takes the *)
 (* lease, then calls `reconcile_event_store_at_startup` (event_store.rs    *)
 (* `reconcile_at_startup`: every pending row becomes interrupted) and      *)
@@ -618,20 +460,6 @@ Next ==
     \/ CoreReleasesAfterFailure
     \/ CoreFinishesFailed
     \/ CoreFinishesDone
-    \/ YouAskDesktopToUndo
-    \/ DesktopChecksClaim
-    \/ DesktopClaims
-    \/ DesktopChecksDrift
-    \/ DesktopRecordsRestoreRow
-    \/ DesktopWritesAtOnce
-    \/ DesktopFindsFilesAlreadyBack
-    \/ DesktopRemovesLiveFiles
-    \/ DesktopPutsOldFilesIn
-    \/ DesktopWriteFails
-    \/ DesktopFinishesFailed
-    \/ DesktopReleasesAfterFailure
-    \/ DesktopReleasesOnError
-    \/ DesktopFinishesDone
     \/ DesktopAppStarts
     \/ WriterDies
 
@@ -670,11 +498,10 @@ FinishedUndoKeepsClaim ==
 (***************************************************************************)
 ChartLeavesOutIdleRecovery == ~(job = "write" /\ recovered)
 
-\* For the chart configs only: one chart shows one way of writing the files.
-\* It also leaves out the half-way state of a write, and, to fit the core
-\* chart, the desktop app starting (its steps are the next write's, minus
-\* the release).
+\* For the chart config only: the chart shows one way of writing the files.
+\* It also leaves out the half-way state of a write, and, to fit the chart,
+\* the desktop app starting (its steps are the next write's, minus the
+\* release).
 ChartOfFolderSwap == shape = "journaled_swap" /\ files # "partial" /\ job # "start"
-ChartOfWriteAtOnce == files # "partial"
 
 =============================================================================

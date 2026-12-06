@@ -218,6 +218,26 @@ Undo is not available.").
 - `restore_skill_event(event_id, force: bool) -> Result<(), String>`
   Snapshot rebuild is triggered after restore like any mutation.
 
+Now: both commands run in the core
+(`apps/desktop/src-tauri/src/skills/event_commands.rs`). `list_skill_events`
+reads rows through the core history store and offers Undo only when the
+core's `restore_capability` is `Yes` and the row does not change an agent's
+own settings. `restore_skill_event` calls the core `restore_event` for every
+row, including rows the desktop wrote; the runtime it builds also reads
+backups from the desktop's `backups` folder, as the CLI and MCP do. The
+desktop has no restore code of its own.
+
+Rows that no released build undoes list without Undo:
+
+- `distribute_from_shared`, `move_aside_disable` and `move_aside_restore`
+  rows with a `move_back` or `undistribute_from_shared` inverse were written
+  only by desktop builds from before the first release (v0.1.0-rc.1). Their
+  writers were removed before it shipped, so no user's history has them.
+  The core does not parse `distribute_from_shared` (it shows as an unknown
+  kind) and gives the move-aside kinds no Undo. A folder a move-aside row
+  moved comes back through Restore (`ops_restore_moved`), which records its
+  own `move_aside_restore` row with no inverse.
+
 ## UI
 
 - Activity view gains a History section: one row per event (kind icon,

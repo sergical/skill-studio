@@ -1,6 +1,6 @@
 ---
 name: verify-undo
-description: Model-check Undo (Activity Undo, `skill-studio restore`, MCP `restore_event`) with TLA+, so that a crash between two steps never leaves a change shown as undone when no undo finished. Use when a change touches `restore_event_body`, `recover_interrupted`, `EventStore::restore`, the `reverted_by` claim, or the order of the writes around them, and before you report such a change as done.
+description: Model-check Undo (Activity Undo, `skill-studio restore`, MCP `restore_event`) with TLA+, so that a crash between two steps never leaves a change shown as undone when no undo finished. Use when a change touches `restore_event_body`, `recover_interrupted`, the desktop's Undo command, the `reverted_by` claim, or the order of the writes around them, and before you report such a change as done.
 ---
 
 # Verify Undo
@@ -31,9 +31,9 @@ covered". A finished undo keeps its claim, so a change cannot be undone twice
 Before publishing, `CorePreparesRepairPublication` stores the proposed file identity. Right after the file lands, before the folder sync, `CoreRecordsRepairPublication` records success. The displaced inode stays available to its editor, beside the skill folder. Recovery settles each pending row on its own: an unreadable or missing file, or a preserved editor save, leaves that row interrupted and never blocks other changes, and a repair that never reached the file is marked as having nothing to undo. Undo of a change whose recovery file holds a later editor save refuses and names that file.
 
 The model is [model/UndoClaim.tla](model/UndoClaim.tla). It follows one change
-through Undo by the two pieces of code that can undo it: the core
-(`Owner = "core"`) and the desktop's own event store (`Owner = "desktop"`).
-[CHART.md](CHART.md) shows both flows as state charts in the user's words.
+through the core's Undo, which the desktop app, the CLI and MCP all run, and
+through the recovery passes of the next write and of desktop startup.
+[CHART.md](CHART.md) shows the flow as a state chart in the user's words.
 
 ## Run it
 
@@ -66,10 +66,9 @@ Each line starts with one of these words.
 A `FAIL` prints the rule in plain words and the shortest path to the break,
 one step per line, with the model action in brackets. To see the path as a
 chart, or a whole flow, read the result with the `/pstack-statechart` skill:
-give it `model/UndoClaim.tla`, one of the two chart configs
-(`model/UndoClaim.core.chart.cfg`, `model/UndoClaim.desktop.chart.cfg`) and
-the view `model/view.mjs`, which holds the user's words for each state and
-step. The chart configs use smaller bounds than the check, which has more
+give it `model/UndoClaim.tla`, the chart config `model/UndoClaim.chart.cfg`
+and the view `model/view.mjs`, which holds the user's words for each state and
+step. The chart config uses smaller bounds than the check, which has more
 states than a chart can show.
 
 ### A real bug or a model error?
@@ -112,16 +111,8 @@ touched. The covered functions, and the model actions that mirror each:
 | `crates/skill-studio-core/src/journal.rs`              | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                 | the three `Recovery…` actions that put a swapped folder back and close the plan                                            |
 | `crates/skill-studio-host/src/history.rs`              | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
 | `crates/skill-studio-host/src/history.rs`              | `held_restore_claims`, `pending`, `finish`                              | which claims recovery releases, which rows it marks                                                                        |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `restore_with_skill_md_transaction_observer`                            | `DesktopChecksClaim`, `DesktopReleasesOnError`                                                                             |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `apply_restore`, `apply_restore_distribute`                             | drift check, record, claim, and what follows a failed or finished write                                                    |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `backup_for_restore`, `record_with_bound_paths`                         | `DesktopRecordsRestoreRow`                                                                                                 |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `claim_recorded_restore`, `claim_event_restore`                         | `DesktopClaims`                                                                                                            |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `fail_claimed_restore`, `unclaim_event_restore`                         | `DesktopReleasesAfterFailure`, `DesktopFinishesFailed`, `DesktopReleasesOnError`                                           |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `finish`, `patch_inverse_post_fingerprint`                              | `DesktopFinishesFailed`, `DesktopFinishesDone`                                                                             |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `apply_inverse_op`                                                      | `DesktopWritesAtOnce`, `DesktopWriteFails`                                                                                 |
-| `apps/desktop/src-tauri/src/skills/undo_files.rs`      | `restore_from`, `symlink`                                               | `DesktopRemovesLiveFiles`, `DesktopPutsOldFilesIn`                                                                         |
 | `apps/desktop/src-tauri/src/skills/event_store.rs`     | `reconcile_at_startup`                                                  | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                                                                     |
-| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `restore_desktop_event`, `restore_event_with_state`                     | which code undoes a change, and that it holds the lease                                                                    |
+| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `core_restore_event_at`                                                 | `YouAskCoreToUndo`: Activity Undo runs the core's `restore_event`                                                          |
 | `apps/desktop/src-tauri/src/lib.rs`                    | `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs                                                                          |
 
 One piece of covered code has no hash: the recovery closure in `run`
@@ -162,7 +153,7 @@ is that commit plus the branch's change, not the commit alone.
 
 ## The check can fail
 
-A check that was never seen failing proves nothing. The spec has nine
+A check that was never seen failing proves nothing. The spec has six
 switches (`Mutations`), each one edit to the real code:
 
 - recovery skips the release, releases a finished undo's claim, or uses the
@@ -171,19 +162,17 @@ switches (`Mutations`), each one edit to the real code:
   missed a claim whose restore row was never recorded or was recorded as
   failed;
 - the core claims before it records, records a failure before it releases,
-  or records success before it writes the files;
-- the desktop does each of those three. The first two are the order it had
-  until [issue 787](https://github.com/sergical/skill-studio/issues/787) was
-  fixed.
+  or records success before it writes the files. The first two are the order
+  the desktop's own Undo had until
+  [issue 787](https://github.com/sergical/skill-studio/issues/787) was fixed.
 
 Every run turns each on and requires the rule it guards to break. Most run
 alone. Recovery now repairs a claim left by either wrong order, so those
-four run paired with the query from before issue 796: the pair must break
+two run paired with the query from before issue 796: the pair must break
 `NoStrandedUndo`, which shows that the wider query is what repairs it, and
-each of the four alone must hold every rule, which shows that recovery
-repairs it. Each
-of the three rules has a switch that breaks it for the core and one for the
-desktop, and the check fails if that stops being true. A `FAIL mutation …`
+each of the two alone must hold every rule, which shows that recovery
+repairs it. Each of the three rules has a switch that breaks it, and the
+check fails if that stops being true. A `FAIL mutation …`
 line means a rule stopped being able to fail: the model lost the step that
 rule depends on.
 
@@ -194,8 +183,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 ## Bounds and assumptions
 
 - One change, 3 Undo requests, 2 crashes, and each way of writing the files
-  below. 21,875 states for the core and 6,833 for the desktop, and all of
-  them are checked. A pass covers these bounds, not every history.
+  below. 22,181 states, and all of them are checked. A pass covers these bounds, not every history.
 - Every run starts clean: the change is not marked undone, no undo of it was
   ever recorded, and its files are as it left them. A mark that an older
   build left behind is outside the model. The known one, from a desktop
@@ -264,23 +252,21 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 
 ## What it has found
 
-[Issue 787](https://github.com/sergical/skill-studio/issues/787): the desktop
-claimed a change before it recorded the restore row, and recorded a failed
-undo before it released the claim. An app that died in either gap left the
-change shown as undone for good. The desktop check broke `NoStrandedUndo` in
-8 steps. The fix made the desktop use the core's order, and the test
-`a_desktop_undo_cut_off_at_any_history_write_can_run_again_or_the_change_stays_marked_undone`
-in `apps/desktop/src-tauri/src/skills/event_commands.rs` kills the real Undo
-before each of its history writes. That test runs on the code; this check
-runs on the model. Keep both.
+[Issue 787](https://github.com/sergical/skill-studio/issues/787): the desktop's
+own Undo claimed a change before it recorded the restore row, and recorded a
+failed undo before it released the claim. An app that died in either gap left
+the change shown as undone for good. The desktop check broke `NoStrandedUndo`
+in 8 steps. The fix made the desktop use the core's order. Since
+[issue 572](https://github.com/sergical/skill-studio/issues/572) the desktop
+has no Undo of its own: Activity runs the core's, so the model has one
+writer.
 
 ## Files
 
 - `check`: the one command. Python 3, standard library only.
-- `model/UndoClaim.tla`: the model. `check` builds the two configs it runs,
-  one for the core and one for the desktop.
-- `model/*.chart.cfg`, `model/view.mjs`: smaller bounds and the user's words,
-  for charts.
+- `model/UndoClaim.tla`: the model. `check` builds the configs it runs.
+- `model/UndoClaim.chart.cfg`, `model/view.mjs`: smaller bounds and the
+  user's words, for the chart.
 - `covered.json`, `words.json`: the coverage record and the plain words the
   check prints.
 - `CHART.md`: the state charts.
