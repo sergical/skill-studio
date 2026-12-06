@@ -1159,7 +1159,8 @@ esac
         }
         "Split" => {
             let id = f.deployment("universal");
-            f.call(
+            // MCP's split gives every agent that reads the shared copy its own.
+            let split = f.write(
                 &[
                     "split",
                     "--deployment-id",
@@ -1171,11 +1172,22 @@ esac
                 ],
                 "split",
                 "split",
-                &json!({"deployment_id":id,"harnesses":["claude-code","codex"]}),
+                &json!({"skills":["gamma"]}),
             );
             assert!(!f.path("gamma").exists());
-            for root in [".claude/skills", ".codex/skills"] {
+            // The CLI copies to the named agents; MCP to the agents that read
+            // the shared folder, which here does not include Claude Code.
+            let roots: &[&str] = match f.surface {
+                Surface::Cli => &[".claude/skills", ".codex/skills"],
+                Surface::Mcp => &[".codex/skills"],
+            };
+            for root in roots {
                 assert!(f.home.path().join(root).join("gamma/SKILL.md").exists());
+            }
+            if matches!(f.surface, Surface::Mcp) {
+                f.write(&[], "undo", "undo", &json!({"handle":split["undo"]}));
+                assert!(f.path("gamma").exists());
+                assert!(!f.home.path().join(".codex/skills/gamma").exists());
             }
         }
         "Remove + undo" | "Undo from Activity" => {
@@ -1321,35 +1333,45 @@ esac
                 let copy = f.home.path().join(".codex/skills/gamma");
                 std::fs::create_dir_all(&copy).unwrap();
                 std::fs::write(copy.join("SKILL.md"), malformed).unwrap();
-                let fixed = f.call(
+                let fixed = f.write(
                     &["fix", "--skill", "gamma"],
                     "fix",
                     "fix_skill",
-                    &json!({"skill":"gamma"}),
+                    &json!({"skills":["gamma"]}),
                 );
-                let applied = fixed["data"]["applied"].as_array().unwrap();
-                assert_eq!(applied.len(), 2, "{fixed}");
-                let ids: Vec<_> = applied.iter().map(|repair| &repair["event_id"]).collect();
-                assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
-                assert_eq!(fixed["event_id"], fixed["event_ids"][1], "{fixed}");
-                assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
                 let paths = [f.path("gamma"), copy.join("SKILL.md")];
                 for path in &paths {
                     assert!(!std::fs::read_to_string(path)
                         .unwrap()
                         .contains("description: Use this:"));
                 }
-                for id in fixed["event_ids"].as_array().unwrap() {
-                    f.call(
-                        &["restore", "--event-id", id.as_str().unwrap()],
-                        "restore_event",
-                        "restore_event",
-                        &json!({"event_id":id}),
-                    );
+                if matches!(f.surface, Surface::Mcp) {
+                    assert_eq!(fixed["changed"].as_array().unwrap().len(), 2, "{fixed}");
+                    assert!(fixed.get("left").is_none(), "{fixed}");
+                    f.write(&[], "undo", "undo", &json!({"handle":fixed["undo"]}));
+                } else {
+                    let applied = fixed["data"]["applied"].as_array().unwrap();
+                    assert_eq!(applied.len(), 2, "{fixed}");
+                    let ids: Vec<_> = applied.iter().map(|repair| &repair["event_id"]).collect();
+                    assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
+                    assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
+                    for id in fixed["event_ids"].as_array().unwrap() {
+                        f.call(
+                            &["restore", "--event-id", id.as_str().unwrap()],
+                            "restore_event",
+                            "restore_event",
+                            &json!({"event_id":id}),
+                        );
+                    }
                 }
                 for path in &paths {
                     assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
                 }
+            } else if matches!(f.surface, Surface::Mcp) {
+                // MCP repairs headers through `fix`; the preview tools are gone.
+                f.write(&[], "fix", "fix", &json!({"skills":["gamma"]}));
+                let fixed = std::fs::read_to_string(f.path("gamma")).unwrap();
+                assert!(!fixed.contains("description: Use this:"));
             } else {
                 let id = f.deployment("universal");
                 let preview = f.call(

@@ -371,9 +371,10 @@ The CLI is synchronous. It builds a `RuntimeScope` from flags
 (`--home`, `--project`, `--fixture`), calls one operation, prints the
 envelope, and exits with `exit_status()`. It never prompts in JSON mode.
 
-When `fix` or `invocation` writes changes, the envelope includes every Undo
-event in `event_ids`, in write order. The final ID is also available as
-`event_id`. Pass an ID to `restore` or the MCP `restore_event` tool to undo that copy. An error after a write still returns the IDs of completed changes.
+When `fix` or `invocation` writes changes, the CLI envelope includes every
+Undo event in `event_ids`, in write order. The final ID is also available as
+`event_id`. Pass an ID to `restore` or the MCP `restore_event` tool to undo
+that copy. MCP `fix` answers one `undo` handle for all of them instead. An error after a write still returns the IDs of completed changes.
 
 Confirmed against real `apps/cli` output (PR 4): `skill-studio scan
 --fixture <dir> --json` prints exactly this shape and field order,
@@ -411,13 +412,14 @@ honor the 32 KB budget.
 Tools usually use the serde name of the core operation. These tools use
 different names or expose a separate action for one operation:
 
-| MCP tool                     | Core operation                 |
-| ---------------------------- | ------------------------------ |
-| `add`                        | `install`                      |
-| `fix`                        | `fix_skill`                    |
-| `invocation_mismatches`      | `invocation`                   |
-| `review_set`, `review_clear` | `review`                       |
-| `turn_off_check`             | `turn_off_for_agent` (preview) |
+| MCP tool                     | Core operation              |
+| ---------------------------- | --------------------------- |
+| `add`                        | `install`                   |
+| `fix`                        | `fix_skill`, once per skill |
+| `invocation_mismatches`      | `invocation`                |
+| `review_set`, `review_clear` | `review`                    |
+| `set_review`                 | `review`                    |
+| `turn_off`                   | `turn_off_for_agent`        |
 
 See the [MCP contract snapshot](../.gate/snapshots/mcp.snap) for the
 published tool names and input schemas. The adapter can add arguments such

@@ -293,7 +293,7 @@ fn skill_facts<'a>(
                 message: problem_message(problem),
                 copy: problem.copy.as_ref().map(copy_ref),
                 fix: repairable
-                    .then(|| FixCall::new("fix", serde_json::json!({ "skill": skill.name.0 }))),
+                    .then(|| FixCall::new("fix", serde_json::json!({ "skills": [skill.name.0] }))),
             }
         })
         .collect();

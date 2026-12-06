@@ -63,7 +63,8 @@ HOME_PATH_CHARS = 64
 # Steps that only move folders and write history: one `npx` call is a bug.
 NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo",
                 "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.turn_on", "mcp.set_mode",
-                "mcp.set_mode_undo"}
+                "mcp.set_mode_undo", "mcp.split", "mcp.split_restore", "mcp.fix", "mcp.fix_undo",
+                "mcp.set_review", "mcp.set_review_undo"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -132,9 +133,13 @@ def event_ids(envelope):
 def repaired(envelope):
     """Stops the run unless Fix repaired the header, so a Fix that finds
     nothing cannot pass the check with fewer events and bytes."""
-    data = envelope["data"]
-    if not data["applied"] or data["unrepaired"]:
+    data = envelope.get("data", envelope)
+    if "changed" in data:  # schema 2 `fix`
+        if data.get("left") or data.get("failed"):
+            sys.exit(f"fix did not repair the header: {json.dumps(data)[:800]}")
+    elif not data["applied"] or data["unrepaired"]:
         sys.exit(f"fix did not repair the header: {json.dumps(data)[:800]}")
+    return envelope
 
 
 class Mcp:
@@ -315,10 +320,20 @@ class Run:
             out = self.mcp(server, "turn_off_confirm", "turn_off_for_agent",
                            {"deployment_id": dep, "agent": "codex", "confirmed": True})
             self.mcp(server, "turn_off_restore", "restore_event", {"event_id": event_ids(out)[0]})
-        out = self.mcp(server, "split", "split", {"deployment_id": self.deployment(c),
-                                                  "harnesses": ["claude-code", "codex"]})
-        self.mcp(server, "split_restore", "restore_event", {"event_id": event_ids(out)[0]})
-        repaired(self.mcp(server, "fix", "fix", {"skill": "broken-yaml-mcp"}))
+        if "set_review" in self.tool_names:
+            # Schema 2 split gives every reader its own copy; fix and
+            # set_review answer with one undo handle.
+            out = self.mcp(server, "split", "split", {"skills": [c]})
+            self.mcp(server, "split_restore", "undo", {"handle": out["undo"]})
+            out = repaired(self.mcp(server, "fix", "fix", {"skills": ["broken-yaml-mcp"]}))
+            self.mcp(server, "fix_undo", "undo", {"handle": out["undo"]})
+            out = self.mcp(server, "set_review", "set_review", {"skills": [d], "date": "2027-01-01"})
+            self.mcp(server, "set_review_undo", "undo", {"handle": out["undo"]})
+        else:
+            out = self.mcp(server, "split", "split", {"deployment_id": self.deployment(c),
+                                                      "harnesses": ["claude-code", "codex"]})
+            self.mcp(server, "split_restore", "restore_event", {"event_id": event_ids(out)[0]})
+            repaired(self.mcp(server, "fix", "fix", {"skill": "broken-yaml-mcp"}))
         self.mcp(server, "invocation_check", "invocation", {"skill": d})
         out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
         self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})

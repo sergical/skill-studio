@@ -13,11 +13,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A read over MCP that meets a running change waits 2 s, then answers what it read with a note, instead of failing with `scope_busy`.
 - MCP `park` and `unpark` take up to 100 skill names or copy refs and answer what moved, from where to where, what was already parked, and one `undo` handle for the whole call. The new `undo` tool takes that handle, or a `history` handle, and reverses every change the call made, newest first.
 - MCP `turn_off` turns skills off for one agent in one call and answers which agents keep them; `turn_on` brings that agent's copy back, and `set_mode` sets skills to `manual` or `auto` for every agent or one. Each answers with one `undo` handle.
+- MCP `set_review` sets or clears review dates for up to 100 skills and answers one `undo` handle.
 
 ### Changed
 
 - MCP `park` and `unpark` no longer take `deployment_id`; pass the id or the copy's ref in `skills`. An argument a tool does not take is refused with a call that would work.
 - MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.
+- MCP `fix` takes `skills` (or `all: true`), applies at once, and answers what it fixed on each copy, what is left and why, and one `undo` handle. `preview_frontmatter_repair` and `apply_frontmatter_repair` are gone; `fix` does the same repair.
+- MCP `split` takes `skills` and gives every agent that reads the shared folder its own copy, with one `undo` handle. It no longer takes `deployment_id` and `harnesses`; to drop an agent, use `turn_off`.
 
 ### Fixed
 

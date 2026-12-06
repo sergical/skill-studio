@@ -249,6 +249,15 @@ const MCP_TOOLS: &[SurfaceName] = &[
         op: "fix_skill",
         surface: "fix",
     },
+    // MCP `fix` previews and applies a header repair in one call.
+    SurfaceName {
+        op: "preview_frontmatter_repair",
+        surface: "fix",
+    },
+    SurfaceName {
+        op: "apply_frontmatter_repair",
+        surface: "fix",
+    },
     SurfaceName {
         op: "install",
         surface: "add",

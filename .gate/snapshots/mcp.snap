@@ -184,231 +184,6 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "mode": {
-          "description": "Chosen mode; must be in `preview.allowed_apply_modes`.",
-          "oneOf": [
-            {
-              "const": "apply-fix",
-              "description": "Rewrite the file in place.",
-              "type": "string"
-            },
-            {
-              "const": "fix-installed-copy",
-              "description": "Rewrite the installed copy that a ledger owns.",
-              "type": "string"
-            },
-            {
-              "const": "fork-and-fix",
-              "description": "Fork first, then rewrite the fork.",
-              "type": "string"
-            }
-          ]
-        },
-        "preview": {
-          "description": "The preview to apply, unchanged.",
-          "properties": {
-            "allowed_apply_modes": {
-              "description": "Modes the caller may choose from.",
-              "items": {
-                "description": "Ways a frontmatter repair may be applied.",
-                "oneOf": [
-                  {
-                    "const": "apply-fix",
-                    "description": "Rewrite the file in place.",
-                    "type": "string"
-                  },
-                  {
-                    "const": "fix-installed-copy",
-                    "description": "Rewrite the installed copy that a ledger owns.",
-                    "type": "string"
-                  },
-                  {
-                    "const": "fork-and-fix",
-                    "description": "Fork first, then rewrite the fork.",
-                    "type": "string"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            "deployment_id": {
-              "description": "Target deployment.",
-              "type": "string"
-            },
-            "diff": {
-              "description": "Unified diff for a person.",
-              "type": "string",
-              "x-untrusted": true
-            },
-            "expected_fingerprint": {
-              "description": "Fingerprint of the current `SKILL.md` bytes.",
-              "type": "string"
-            },
-            "managed_update_warning": {
-              "description": "Warning shown for [`RepairApplyMode::FixInstalledCopy`]: the next\nmanaged update overwrites the fix.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "x-untrusted": true
-            },
-            "original_content": {
-              "description": "Current `SKILL.md` text, for a side-by-side view.",
-              "type": "string",
-              "x-untrusted": true
-            },
-            "owner_id": {
-              "anyOf": [
-                {
-                  "description": "Opaque lifecycle owner id.\n\nInvariant: the string starts with `owner:v1/`. It names the ledger entry\nthat installed the skill, not a path.",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Owner at preview time."
-            },
-            "owner_kind": {
-              "description": "Owner kind at preview time.",
-              "oneOf": [
-                {
-                  "const": "skills_sh",
-                  "description": "`~/.agents/.skill-lock.json`.",
-                  "type": "string"
-                },
-                {
-                  "const": "dotagents",
-                  "description": "A dotagents ledger.",
-                  "type": "string"
-                },
-                {
-                  "const": "copy",
-                  "description": "A copy install recorded by Skill Studio.",
-                  "type": "string"
-                },
-                {
-                  "const": "fork",
-                  "description": "A fork recorded by Skill Studio.",
-                  "type": "string"
-                },
-                {
-                  "const": "plugin",
-                  "description": "A harness plugin cache.",
-                  "type": "string"
-                },
-                {
-                  "const": "in_repo",
-                  "description": "Committed in the project repository.",
-                  "type": "string"
-                },
-                {
-                  "const": "manual",
-                  "description": "Placed by hand.",
-                  "type": "string"
-                },
-                {
-                  "const": "wildcard_dotagents",
-                  "description": "A dotagents wildcard entry.",
-                  "type": "string"
-                },
-                {
-                  "const": "ambiguous",
-                  "description": "More than one ledger claims the name.",
-                  "type": "string"
-                }
-              ]
-            },
-            "path": {
-              "description": "Absolute path of `SKILL.md`.",
-              "type": "string",
-              "x-untrusted": true
-            },
-            "proposal_id": {
-              "description": "Proposal id.",
-              "type": "string"
-            },
-            "proposed_content": {
-              "description": "Proposed `SKILL.md` text, for a side-by-side view.",
-              "type": "string",
-              "x-untrusted": true
-            },
-            "proposed_fingerprint": {
-              "description": "Fingerprint of the proposed bytes.",
-              "type": "string"
-            },
-            "reason": {
-              "description": "Why the repair is proposed, for a person (the spec rule that fails).",
-              "type": "string",
-              "x-untrusted": true
-            },
-            "scope": {
-              "description": "Scope of the deployment's root.",
-              "oneOf": [
-                {
-                  "description": "Under the scope home.",
-                  "properties": {
-                    "scope": {
-                      "const": "global",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "scope"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "description": "Under one tracked project.",
-                  "properties": {
-                    "project": {
-                      "description": "Absolute path of a tracked project directory.\n\nInvariant: the path is canonical inside a [`crate::scope::NormalizedScope`].\nWire values are the lexical path the caller gave.",
-                      "type": "string",
-                      "x-untrusted": true
-                    },
-                    "scope": {
-                      "const": "project",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "scope",
-                    "project"
-                  ],
-                  "type": "object"
-                }
-              ]
-            }
-          },
-          "required": [
-            "proposal_id",
-            "deployment_id",
-            "path",
-            "scope",
-            "reason",
-            "owner_kind",
-            "expected_fingerprint",
-            "proposed_fingerprint",
-            "original_content",
-            "proposed_content",
-            "diff",
-            "allowed_apply_modes"
-          ],
-          "type": "object"
-        }
-      },
-      "required": [
-        "preview",
-        "mode"
-      ],
-      "type": "object"
-    },
-    "name": "apply_frontmatter_repair"
-  },
-  {
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
@@ -731,16 +506,38 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
-        "skill": {
-          "description": "Skill to run the doctor checks and repairs for.",
-          "type": "string",
-          "x-untrusted": true
+        "all": {
+          "default": false,
+          "description": "Fix every Broken and Warning skill instead.",
+          "type": "boolean"
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "skills": {
+          "default": [],
+          "description": "Skill names, or copy refs from `skill`, up to 100. Omit with `all`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
-      "required": [
-        "skill"
-      ],
       "type": "object"
     },
     "name": "fix"
@@ -1923,22 +1720,6 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "deployment_id": {
-          "description": "Target deployment.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "deployment_id"
-      ],
-      "type": "object"
-    },
-    "name": "preview_frontmatter_repair"
-  },
-  {
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "deployment_id": {
           "anyOf": [
             {
               "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
@@ -2094,14 +1875,8 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
-        "date": {
-          "description": "Calendar date in YYYY-MM-DD form.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "skill": {
           "description": "Installed skill name.",
           "type": "string"
@@ -2117,84 +1892,8 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "copy_status": {
-          "anyOf": [
-            {
-              "description": "How an agent copy compares with the library copy in its scope.",
-              "oneOf": [
-                {
-                  "const": "link",
-                  "description": "A link that resolves to the library copy.",
-                  "type": "string"
-                },
-                {
-                  "const": "same",
-                  "description": "A real folder with the same files as the library copy.",
-                  "type": "string"
-                },
-                {
-                  "const": "differs",
-                  "description": "A real folder with other files, changed after the last install or\nupdate of the skill, or with no lock entry to compare with.",
-                  "type": "string"
-                },
-                {
-                  "const": "stale",
-                  "description": "A real folder with other files, all older than the last install or\nupdate in the lock file: the copy did not get that update.",
-                  "type": "string"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Keep only the agent copies with this copy status."
-        },
-        "root": {
-          "anyOf": [
-            {
-              "description": "A scan root filter.",
-              "oneOf": [
-                {
-                  "const": "library",
-                  "description": "Skills directly in ~/.agents/skills.",
-                  "type": "string"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Restrict to the global shared library folder."
-        },
-        "skills": {
-          "default": [],
-          "description": "Restrict to these skill names; empty means all.",
-          "items": {
-            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
-            "type": "string",
-            "x-untrusted": true
-          },
-          "type": "array"
-        },
-        "source": {
-          "default": null,
-          "description": "Restrict to this owner/repo, plugin@marketplace, or manual.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "timings": {
-          "default": false,
-          "description": "Include per-phase timings.",
-          "type": "boolean"
-        }
-      },
+      "additionalProperties": false,
+      "properties": {},
       "type": "object"
     },
     "name": "review_due"
@@ -2202,13 +1901,11 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "date": {
           "description": "Calendar date in YYYY-MM-DD form.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "skill": {
           "description": "Installed skill name.",
@@ -2216,7 +1913,8 @@
         }
       },
       "required": [
-        "skill"
+        "skill",
+        "date"
       ],
       "type": "object"
     },
@@ -2399,6 +2097,47 @@
       "type": "object"
     },
     "name": "set_mode"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "The review date, `YYYY-MM-DD`, or `none` to clear it.",
+          "type": "string"
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "skills": {
+          "description": "Skill names, or copy refs from `skill`, up to 100.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills",
+        "date"
+      ],
+      "type": "object"
+    },
+    "name": "set_review"
   },
   {
     "inputSchema": {
@@ -2954,23 +2693,34 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
-        "deployment_id": {
-          "description": "The Universal deployment to split.",
-          "type": "string"
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
         },
-        "harnesses": {
-          "description": "The harnesses that keep the skill. Must not be empty.",
+        "skills": {
+          "description": "Skill names, or refs of shared copies from `skill`, up to 100.",
           "items": {
-            "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
             "type": "string"
           },
           "type": "array"
         }
       },
       "required": [
-        "deployment_id",
-        "harnesses"
+        "skills"
       ],
       "type": "object"
     },

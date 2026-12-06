@@ -69,7 +69,7 @@ pub enum IssueKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "action")]
 pub enum NextAction {
-    /// Run `preview_frontmatter_repair` on the deployment.
+    /// Repair the SKILL.md header: MCP `fix`, CLI `preview-repair`.
     PreviewRepair {
         /// Target.
         deployment_id: DeploymentId,

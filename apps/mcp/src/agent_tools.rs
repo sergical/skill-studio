@@ -33,6 +33,7 @@ use skill_studio_core::agent::overview::{OverviewAnswer, OverviewRequest};
 use skill_studio_core::agent::packs::{PacksAnswer, PacksRequest};
 use skill_studio_core::agent::skill_detail::{SkillAnswer, SkillRequest};
 use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest};
+use skill_studio_core::agent::skill_writes::{FixRequest, SetReviewRequest, SplitSkillsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{SkillsWriteRequest, UndoRequest, WriteAnswer};
@@ -237,18 +238,20 @@ fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::
             .filter(|(key, _)| known.contains(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        // A schema 1 call named its copy in `deployment_id`; the fix moves
-        // it into `skills`, so the suggested call runs.
-        if let (Some(id), true) = (
-            args.get("deployment_id").filter(|id| id.is_string()),
-            known.iter().any(|key| *key == "skills"),
-        ) {
-            let skills = kept
-                .entry("skills")
-                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-            if let Some(list) = skills.as_array_mut() {
-                if !list.contains(id) {
-                    list.push(id.clone());
+        // A schema 1 call named its target in `deployment_id` or `skill`;
+        // the fix moves it into `skills`, so the suggested call runs.
+        for old in ["deployment_id", "skill"] {
+            if let (Some(id), true) = (
+                args.get(old).filter(|id| id.is_string()),
+                known.iter().any(|key| *key == "skills") && !known.iter().any(|key| *key == old),
+            ) {
+                let skills = kept
+                    .entry("skills")
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let Some(list) = skills.as_array_mut() {
+                    if !list.contains(id) {
+                        list.push(id.clone());
+                    }
                 }
             }
         }
@@ -644,6 +647,78 @@ impl SkillStudioServer {
                 &args,
                 |req: &SetModeRequest| req.detail,
                 skill_studio_core::agent::agent_writes::set_mode,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Fix skills",
+        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Takes up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<FixRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn fix(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "fix",
+                Operation::FixSkill,
+                &args,
+                |req: &FixRequest| req.detail,
+                skill_studio_core::agent::skill_writes::fix,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Split shared skills",
+        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SplitSkillsRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn split(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "split",
+                Operation::Split,
+                &args,
+                |req: &SplitSkillsRequest| req.detail,
+                skill_studio_core::agent::skill_writes::split,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Set review date",
+        description = "Set each skill's review date (YYYY-MM-DD), or clear it with date: none. review_due and skills list skills past their date. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SetReviewRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn set_review(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "set_review",
+                Operation::Review,
+                &args,
+                |req: &SetReviewRequest| req.detail,
+                skill_studio_core::agent::skill_writes::set_review,
             )
         })
         .await

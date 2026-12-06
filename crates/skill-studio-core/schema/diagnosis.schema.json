@@ -1064,7 +1064,7 @@
       "description": "What the user can do about an issue.",
       "oneOf": [
         {
-          "description": "Run `preview_frontmatter_repair` on the deployment.",
+          "description": "Repair the SKILL.md header: MCP `fix`, CLI `preview-repair`.",
           "type": "object",
           "properties": {
             "action": {

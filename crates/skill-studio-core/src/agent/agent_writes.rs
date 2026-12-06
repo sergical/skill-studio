@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
-use crate::agent::writes::{parked_label, Change, Failed, Unchanged, WriteAnswer};
+use crate::agent::writes::{parked_label, Change, Failed, Left, Unchanged, WriteAnswer};
 use crate::dto::{
     AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ParkRequest, ScanRequest,
     UnparkRequest,
@@ -88,7 +88,7 @@ pub struct SetModeRequest {
 }
 
 /// One change a call will make, checked before any is made.
-enum Step {
+pub(crate) enum Step {
     /// Split the shared copy and park `agent`'s new copy.
     TurnOff { copy: DeploymentId, agent: AgentId },
     /// Park a copy only `agent` reads.
@@ -101,22 +101,34 @@ enum Step {
         mode: SkillMode,
         only: Option<DeploymentId>,
     },
+    /// Repair what `fix_skill` can repair in a skill.
+    Fix { skill: SkillName },
+    /// Give each agent in `agents` its own copy of the shared `copy`.
+    Split {
+        copy: DeploymentId,
+        agents: Vec<AgentId>,
+    },
+    /// Set a skill's review date, or clear it with `None`.
+    Review {
+        skill: SkillName,
+        date: Option<String>,
+    },
 }
 
 /// What a call does to one target.
-enum Plan {
+pub(crate) enum Plan {
     Steps(Vec<(Step, Change)>),
     Unchanged(String),
 }
 
 /// The scan and each target's skill, and the copy when the target was a
 /// ref or full id.
-struct Targets {
-    inventory: Inventory,
-    items: Vec<(SkillName, Option<DeploymentId>)>,
+pub(crate) struct Targets {
+    pub(crate) inventory: Inventory,
+    pub(crate) items: Vec<(SkillName, Option<DeploymentId>)>,
 }
 
-fn resolve_targets(
+pub(crate) fn resolve_targets(
     rt: &Runtime,
     ctx: &OpContext,
     targets: &[String],
@@ -180,14 +192,14 @@ fn agent_facts<'a>(rt: &'a Runtime, agent: &str) -> Result<(AgentId, &'a Harness
     Ok((id, facts))
 }
 
-fn label(rt: &Runtime, agent: &AgentId) -> String {
+pub(crate) fn label(rt: &Runtime, agent: &AgentId) -> String {
     rt.ports
         .catalog
         .get(agent)
         .map_or_else(|| agent.to_string(), |facts| facts.display_name.clone())
 }
 
-fn skill_in<'a>(
+pub(crate) fn skill_in<'a>(
     inventory: &'a Inventory,
     name: &SkillName,
 ) -> Result<&'a InstalledSkillDto, CoreError> {
@@ -275,7 +287,7 @@ fn shared_with(rt: &Runtime, others: &[AgentId], copy: &str, agent: &AgentId) ->
     )
 }
 
-fn is_shared_folder_copy(copy: &DeploymentDto) -> bool {
+pub(crate) fn is_shared_folder_copy(copy: &DeploymentDto) -> bool {
     copy.root.kind == RootKind::Universal
         && copy.backing == BackingRelationship::Canonical
         && !copy.is_symlink
@@ -556,37 +568,61 @@ fn plan_set_mode(
     Ok(Plan::Steps(steps))
 }
 
-/// Runs one step and returns the history ids it wrote (none when it
-/// found nothing to change) and what to tell the person.
-fn run(
-    rt: &Runtime,
-    ctx: &OpContext,
-    step: &Step,
-) -> Result<(Vec<EventId>, Option<String>), CoreError> {
-    if let Step::TurnOff { copy, agent } = step {
-        let outcome = crate::ops_agent_off::turn_off_for_agent(
-            rt,
-            ctx,
-            &AgentOffRequest {
-                deployment_id: copy.clone(),
-                agent: agent.clone(),
-            },
-        )?;
-        return Ok((vec![outcome.event_id], Some(outcome.update_note)));
+/// What one step did.
+#[derive(Default)]
+struct Ran {
+    /// The history ids it wrote; none when it found nothing to change.
+    ids: Vec<EventId>,
+    /// What to tell the person.
+    warning: Option<String>,
+    /// The rows to answer in place of the planned one.
+    changes: Option<Vec<Change>>,
+    /// What it could not change, and why.
+    left: Vec<Left>,
+    /// Why nothing was written, when nothing was.
+    already: String,
+}
+
+impl Ran {
+    fn wrote(ids: Vec<EventId>) -> Self {
+        Self {
+            ids,
+            already: "already as asked".to_owned(),
+            ..Self::default()
+        }
     }
-    let ids = match step {
-        Step::TurnOff { .. } => Vec::new(),
-        Step::Park { copy } => ops::park(
-            rt,
-            ctx,
-            &ParkRequest {
-                deployment_id: copy.clone(),
-            },
-        )?
-        .event_id
-        .into_iter()
-        .collect(),
-        Step::Unpark { copy } => vec![
+}
+
+/// Runs one step.
+fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<Ran, CoreError> {
+    Ok(match step {
+        Step::TurnOff { copy, agent } => {
+            let outcome = crate::ops_agent_off::turn_off_for_agent(
+                rt,
+                ctx,
+                &AgentOffRequest {
+                    deployment_id: copy.clone(),
+                    agent: agent.clone(),
+                },
+            )?;
+            Ran {
+                warning: Some(outcome.update_note),
+                ..Ran::wrote(vec![outcome.event_id])
+            }
+        }
+        Step::Park { copy } => Ran::wrote(
+            ops::park(
+                rt,
+                ctx,
+                &ParkRequest {
+                    deployment_id: copy.clone(),
+                },
+            )?
+            .event_id
+            .into_iter()
+            .collect(),
+        ),
+        Step::Unpark { copy } => Ran::wrote(vec![
             ops::unpark(
                 rt,
                 ctx,
@@ -595,30 +631,75 @@ fn run(
                 },
             )?
             .event_id,
-        ],
-        Step::Mode { skill, mode, only } => {
-            crate::ops_invocation::invocation(
+        ]),
+        Step::Mode { skill, mode, only } => Ran {
+            already: format!("already {}", mode.word()),
+            ..Ran::wrote(
+                crate::ops_invocation::invocation(
+                    rt,
+                    ctx,
+                    &InvocationRequest {
+                        skill: Some(skill.clone()),
+                        policy: Some(mode.policy()),
+                        deployment_id: only.clone(),
+                    },
+                )?
+                .event_ids,
+            )
+        },
+        Step::Fix { skill } => crate::agent::skill_writes::run_fix(rt, ctx, targets, skill)?.into(),
+        Step::Split { copy, agents } => {
+            crate::agent::skill_writes::run_split(rt, ctx, targets, copy, agents)?.into()
+        }
+        Step::Review { skill, date } => {
+            let outcome = crate::review::review(
                 rt,
                 ctx,
-                &InvocationRequest {
-                    skill: Some(skill.clone()),
-                    policy: Some(mode.policy()),
-                    deployment_id: only.clone(),
+                &crate::review::ReviewRequest {
+                    skill: skill.0.clone(),
+                    date: date.clone(),
                 },
-            )?
-            .event_ids
+            )?;
+            Ran {
+                already: date.as_ref().map_or_else(
+                    || "no review date".to_owned(),
+                    |date| format!("already due {date}"),
+                ),
+                ..Ran::wrote(outcome.event_id.into_iter().collect())
+            }
         }
-    };
-    Ok((ids, None))
+    })
+}
+
+/// A finished step's rows, as `run_fix` and `run_split` build them.
+pub(crate) struct StepRows {
+    pub(crate) ids: Vec<EventId>,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) left: Vec<Left>,
+    pub(crate) warning: Option<String>,
+    pub(crate) already: &'static str,
+}
+
+impl From<StepRows> for Ran {
+    fn from(rows: StepRows) -> Self {
+        Self {
+            ids: rows.ids,
+            warning: rows.warning,
+            changes: Some(rows.changes),
+            left: rows.left,
+            already: rows.already.to_owned(),
+        }
+    }
 }
 
 /// The most history rows `step` can write: one per folder, parked ones
-/// included, for a mode change across a skill, otherwise one.
+/// included, for a mode change or a fix across a skill, otherwise one.
 fn most_changes(inventory: &Inventory, step: &Step) -> usize {
     match step {
         Step::Mode {
             skill, only: None, ..
-        } => skill_in(inventory, skill).map_or(1, |skill| {
+        }
+        | Step::Fix { skill } => skill_in(inventory, skill).map_or(1, |skill| {
             skill
                 .deployments
                 .iter()
@@ -633,12 +714,11 @@ fn most_changes(inventory: &Inventory, step: &Step) -> usize {
 /// Plans every target, refusing before any change, then makes the changes
 /// in order. A failure stops the call; the answer names it and the targets
 /// not tried, and `undo` reverses what changed.
-fn apply(
+pub(crate) fn apply(
     rt: &Runtime,
     ctx: &OpContext,
     targets: &Targets,
     plans: Vec<Plan>,
-    unchanged_mode: Option<SkillMode>,
     detail: AnswerDetail,
 ) -> Result<WriteAnswer, CoreError> {
     let most = plans
@@ -673,18 +753,27 @@ fn apply(
             Plan::Steps(steps) => steps,
         };
         for (step, change) in steps {
-            match run(rt, ctx, &step) {
-                Ok((events, _)) if events.is_empty() => answer.unchanged.push(Unchanged {
-                    skill: name.0.clone(),
-                    why: unchanged_mode.map_or_else(
-                        || "already as asked".to_owned(),
-                        |mode| format!("already {}", mode.word()),
-                    ),
-                }),
-                Ok((events, warning)) => {
-                    ids.extend(events);
-                    answer.changed.push(change);
-                    if let Some(warning) = warning.filter(|w| !answer.warnings.contains(w)) {
+            match run(rt, ctx, targets, &step) {
+                Ok(ran) => {
+                    for left in ran.left {
+                        if !answer.left.iter().any(|seen| seen.why == left.why) {
+                            answer.left.push(left);
+                        }
+                    }
+                    if ran.ids.is_empty() {
+                        if !answer.left.iter().any(|left| left.skill == name.0) {
+                            answer.unchanged.push(Unchanged {
+                                skill: name.0.clone(),
+                                why: ran.already,
+                            });
+                        }
+                        continue;
+                    }
+                    ids.extend(ran.ids);
+                    answer
+                        .changed
+                        .extend(ran.changes.unwrap_or_else(|| vec![change]));
+                    if let Some(warning) = ran.warning.filter(|w| !answer.warnings.contains(w)) {
                         answer.warnings.push(warning);
                     }
                 }
@@ -723,7 +812,7 @@ pub fn turn_off(
         .iter()
         .map(|item| plan_turn_off(rt, &targets, &names, item, &agent, facts))
         .collect::<Result<Vec<_>, _>>()?;
-    apply(rt, ctx, &targets, plans, None, req.detail)
+    apply(rt, ctx, &targets, plans, req.detail)
 }
 
 /// Turns each skill back on for one agent, from the copy parked from that
@@ -741,7 +830,7 @@ pub fn turn_on(
         .iter()
         .map(|item| plan_turn_on(rt, &targets, &names, item, &agent, facts))
         .collect::<Result<Vec<_>, _>>()?;
-    apply(rt, ctx, &targets, plans, None, req.detail)
+    apply(rt, ctx, &targets, plans, req.detail)
 }
 
 /// Sets each skill to `manual` or `auto`, for every copy or for the copy
@@ -763,5 +852,5 @@ pub fn set_mode(
         .iter()
         .map(|item| plan_set_mode(rt, &targets, &names, item, req.mode, agent.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
-    apply(rt, ctx, &targets, plans, Some(req.mode), req.detail)
+    apply(rt, ctx, &targets, plans, req.detail)
 }
