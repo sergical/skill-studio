@@ -612,8 +612,8 @@ fn run(
     Ok((ids, None))
 }
 
-/// The most history rows `step` can write: one per copy for a mode change
-/// across a skill, otherwise one.
+/// The most history rows `step` can write: one per folder, parked ones
+/// included, for a mode change across a skill, otherwise one.
 fn most_changes(inventory: &Inventory, step: &Step) -> usize {
     match step {
         Step::Mode {
@@ -622,7 +622,6 @@ fn most_changes(inventory: &Inventory, step: &Step) -> usize {
             skill
                 .deployments
                 .iter()
-                .filter(|copy| copy.root.kind != RootKind::Parked)
                 .map(physical)
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
