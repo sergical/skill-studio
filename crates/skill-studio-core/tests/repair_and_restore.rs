@@ -1028,12 +1028,12 @@ fn a_crashed_pending_row_is_marked_interrupted_idempotently() {
 /// Flow: the app dies during a restore, after the restore claimed its
 /// target. Expect the next mutation session to release the claim, both for a
 /// restore row still `pending` and for one an older build already marked
-/// `interrupted`, so the user can restore the target again. A restore of an
-/// independent copy keeps its claim, because desktop startup resumes it.
+/// `interrupted`, so the user can restore the target again. An independent
+/// copy's Undo that cannot be resumed gives its claim back too.
 /// Failure: the target stays shown as reverted by a restore that never
-/// finished, or the copy restore loses the claim it resumes under.
+/// finished.
 #[test]
-fn a_restore_cut_off_by_a_crash_releases_its_target_claim_or_the_target_stays_reverted() {
+fn a_restore_cut_off_by_a_crash_releases_its_target_claim() {
     use skill_studio_core::events::{EventDraft, EventKind, EventStatus};
     use skill_studio_core::identity::SkillName;
     use skill_studio_core::ports::{acquire_exclusive, HistoryAccess};
@@ -1103,22 +1103,17 @@ fn a_restore_cut_off_by_a_crash_releases_its_target_claim_or_the_target_stays_re
         .open(&rt.scope, HistoryAccess::ReadWrite)
         .unwrap()
         .unwrap();
-    for (case, target) in [("pending", pending_case), ("interrupted", interrupted_case)] {
+    for (case, target) in [
+        ("pending", pending_case),
+        ("interrupted", interrupted_case),
+        ("independent copy", copy_case),
+    ] {
         assert_eq!(
             store.get(&target).unwrap().unwrap().reverted_by,
             None,
             "a {case} restore row still holds its target claim"
         );
     }
-    assert!(
-        store
-            .get(&copy_case)
-            .unwrap()
-            .unwrap()
-            .reverted_by
-            .is_some(),
-        "an independent-copy restore lost the claim desktop startup resumes under"
-    );
     assert!(store.pending().unwrap().is_empty());
 
     std::fs::remove_dir_all(&home).ok();

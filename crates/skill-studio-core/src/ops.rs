@@ -3750,13 +3750,13 @@ fn source_kind_from_owner(owner: LifecycleOwnerKind) -> SourceKind {
 }
 
 /// Recomputes the whole-folder `content_hash` for `skill_dir`, outside of a
-/// scan. Mutation guards (`skill_add_operation`, `skill_independent_copy`)
+/// scan. Mutation guards (`skill_add_operation`, `ops_independent_copy`)
 /// need the live hash before writing over an existing deployment, with no
 /// `Inventory` in hand.
 ///
 /// Takes the filesystem port directly, rather than a [`Runtime`], because it
 /// is not a scoped operation: `skill_dir` is NOT confined to a scope. That is
-/// deliberate and load-bearing: `skill_independent_copy` hashes a staging
+/// deliberate and load-bearing: `ops_independent_copy` hashes a staging
 /// directory that need not sit under the scope root, and a scope-confined
 /// read would report it as missing. The caller therefore owns the choice of
 /// path - pass a directory the user's own action named, never one taken
@@ -6040,6 +6040,12 @@ fn restore_event_body(
             ),
         )
     })?;
+    if target.kind() == Some(crate::events::EventKind::MakeIndependentCopy) {
+        let outcome =
+            crate::ops_independent_copy::restore_copy_event(rt, &mut session, &target, req.force)?;
+        session.finish(rt, ctx);
+        return Ok(outcome);
+    }
     if crate::ops_materialize::is_link_inverse(inverse) {
         let inverse = inverse.clone();
         let outcome = crate::ops_materialize::restore_link_event(

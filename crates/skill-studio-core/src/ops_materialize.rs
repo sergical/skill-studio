@@ -36,7 +36,7 @@ const ABSENT: &str = "absent";
 /// with no cleanup, the way a killed process would.
 pub const INJECTED_CRASH: &str = "injected crash";
 
-type Phase<'a> = &'a dyn Fn(&str) -> Result<(), CoreError>;
+pub(crate) type Phase<'a> = &'a dyn Fn(&str) -> Result<(), CoreError>;
 
 /// Convert one agent folder that links the whole shared skills folder.
 #[derive(Debug, Clone)]
@@ -370,9 +370,11 @@ pub(crate) fn restore_link_event(
     )
 }
 
-/// Finishes or rolls back conversions a crash left `interrupted`. Content
-/// the record cannot account for stays as it is, and its row stays
-/// interrupted. Returns whether anything changed, and each row it left.
+/// Finishes or rolls back conversions a crash left `interrupted`, then
+/// independent copies and their Undos (`ops_independent_copy`), which can
+/// depend on a conversion. Content the record cannot account for stays as
+/// it is, and its row stays interrupted. Returns whether anything changed,
+/// and each row it left.
 pub fn recover_interrupted_conversions(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -405,7 +407,11 @@ pub fn recover_interrupted_conversions(
             left.push((row.id.clone(), error));
         }
     }
-    (rows.len() > left.len(), left)
+    let converted = rows.len() > left.len();
+    let (copied, copies_left) =
+        crate::ops_independent_copy::recover_interrupted_copies(rt, guard, store);
+    left.extend(copies_left);
+    (converted || copied, left)
 }
 
 /// Where a relink stages the new link next to `link` before it renames it
@@ -484,7 +490,7 @@ pub fn recover_conversion_with_hook(
     recover_conversion(rt, guard, store, id, before_publish)
 }
 
-fn convert(
+pub(crate) fn convert(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
@@ -672,7 +678,7 @@ fn finish_link_event(
 }
 
 /// Undoes a just-finished conversion whose folder nothing has changed since.
-fn undo_unchanged_conversion(
+pub(crate) fn undo_unchanged_conversion(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
@@ -1163,7 +1169,7 @@ fn recreate_inverse(link: &Path, target: &Path, pre: &str) -> Value {
 }
 
 /// Binds `path` inside the scope root that holds it, for writes.
-fn bind<'a>(
+pub(crate) fn bind<'a>(
     fs: &'a dyn ScopeFs,
     scope: &NormalizedScope,
     path: &Path,
@@ -1177,7 +1183,7 @@ fn bind<'a>(
     Ok((root, entry))
 }
 
-fn read_link_entry(fs: &dyn ScopeFs, path: &Path) -> Result<PathBuf, CoreError> {
+pub(crate) fn read_link_entry(fs: &dyn ScopeFs, path: &Path) -> Result<PathBuf, CoreError> {
     let facts = fs
         .symlink_metadata(path)
         .map_err(|e| CoreError::io(path, e))?;
@@ -1187,34 +1193,34 @@ fn read_link_entry(fs: &dyn ScopeFs, path: &Path) -> Result<PathBuf, CoreError> 
     fs.read_link(path).map_err(|e| CoreError::io(path, e))
 }
 
-fn fingerprint(fs: &dyn ScopeFs, path: &Path) -> Result<String, CoreError> {
+pub(crate) fn fingerprint(fs: &dyn ScopeFs, path: &Path) -> Result<String, CoreError> {
     Ok(crate::events::fingerprint_path(fs, path)?
         .map_or_else(|| ABSENT.to_owned(), |f| f.bare_hex().to_owned()))
 }
 
-fn is_absent(fs: &dyn ScopeFs, path: &Path) -> bool {
+pub(crate) fn is_absent(fs: &dyn ScopeFs, path: &Path) -> bool {
     fs.symlink_metadata(path)
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-fn payload_path(event: &EventRecord, key: &str) -> Result<PathBuf, CoreError> {
+pub(crate) fn payload_path(event: &EventRecord, key: &str) -> Result<PathBuf, CoreError> {
     event.payload[key]
         .as_str()
         .map(PathBuf::from)
         .ok_or_else(|| ambiguous(&format!("has no {key}")))
 }
 
-fn invalid(message: impl Into<String>) -> CoreError {
+pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::InvalidRequest, message)
 }
 
-fn ambiguous(what: &str) -> CoreError {
+pub(crate) fn ambiguous(what: &str) -> CoreError {
     CoreError::new(
         ErrorCode::DriftConflict,
         format!("The interrupted change {what}; its files were left as they are"),
     )
 }
 
-fn is_crash(error: &CoreError) -> bool {
+pub(crate) fn is_crash(error: &CoreError) -> bool {
     error.message.starts_with(INJECTED_CRASH)
 }
