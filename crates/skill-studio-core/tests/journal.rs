@@ -261,17 +261,82 @@ fn recovery_stopped_at_any_step_keeps_a_handle_save_outside_the_skill_folder() {
             1,
             "cut {cut}: only SKILL.md stays in the skill folder"
         );
-        let holders = [path.clone()]
+        let holders: Vec<_> = [path.clone()]
             .into_iter()
             .chain(std::fs::read_dir(&home).unwrap().map(|e| e.unwrap().path()))
             .filter(|p| std::fs::read(p).is_ok_and(|b| b == b"saved through the handle"))
-            .count();
-        assert_eq!(holders, 1, "cut {cut}: the handle's save is kept once");
+            .collect();
+        assert_eq!(
+            holders.len(),
+            1,
+            "cut {cut}: the handle's save is kept once"
+        );
+        // A save kept outside the live file is named at the next start (#924).
+        let kept_aside: Vec<_> = holders
+            .into_iter()
+            .filter(|p| *p != path)
+            .map(|kept| (kept, path.clone()))
+            .collect();
+        assert_eq!(
+            skill_studio_core::journal::rollback_files_with_later_saves(&journal, fs.as_ref())
+                .unwrap(),
+            kept_aside,
+            "cut {cut}"
+        );
         if finished {
             assert_eq!(std::fs::read(&path).unwrap(), b"original");
             break;
         }
     }
+}
+
+/// Flow: Skill Studio stops mid-write, the next start rolls the write back,
+/// and an editor that held the file open saves a shorter version, such as
+/// the original with its last lines deleted. Expectation: the kept file is
+/// named, with the file it belongs in. A failure means the person's save
+/// stays aside with no notice.
+#[cfg(unix)]
+#[test]
+fn a_shorter_editor_save_after_a_finished_rollback_is_named() {
+    use std::io::Write as _;
+    let (directory, fs, journal, guard) = real_journal_fixture();
+    let home = directory.path().join("home");
+    let path = home.join("skill/SKILL.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"original text\nlast line\n").unwrap();
+    let root = Root::open(fs.as_ref(), home.clone()).unwrap();
+    let plan = PlanWriter::begin(
+        &journal,
+        &guard,
+        PlanId("shorter-save".into()),
+        Utc::now(),
+        "update",
+        home.clone(),
+        Vec::new(),
+    )
+    .unwrap();
+    fsops::write_file(
+        &root,
+        &plan,
+        Path::new("skill/SKILL.md"),
+        b"applied",
+        &read_stamp(fs.as_ref(), &path).unwrap(),
+    )
+    .unwrap();
+    drop(plan);
+    let mut editor = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    skill_studio_core::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
+    editor.set_len(0).unwrap();
+    editor.write_all(b"original text\n").unwrap();
+    drop(editor);
+    // The person keeps working in the restored file before the next start.
+    std::fs::write(&path, b"original text\nlast line\nnew line\n").unwrap();
+
+    let kept =
+        skill_studio_core::journal::rollback_files_with_later_saves(&journal, fs.as_ref()).unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0].0).unwrap(), b"original text\n");
+    assert_eq!(kept[0].1, path);
 }
 
 #[cfg(unix)]

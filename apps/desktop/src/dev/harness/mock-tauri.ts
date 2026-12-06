@@ -2120,6 +2120,16 @@ export function installMockTauri(
           // The harness never runs a real data folder migration, so it is
           // always clear - App.tsx's first-run gate must never block here.
           return null;
+        // `?kept-save` starts as if a crash had kept an editor save aside.
+        case "kept_editor_saves":
+          return new URLSearchParams(location.search).has("kept-save")
+            ? [
+                {
+                  kept: `${HARNESS_HOME}/.agents/skills/.skill-studio-recovery-find-bugs-01JFX3`,
+                  original: `${HARNESS_HOME}/.agents/skills/find-bugs/SKILL.md`,
+                },
+              ]
+            : [];
 
         default:
           // eslint-disable-next-line no-console

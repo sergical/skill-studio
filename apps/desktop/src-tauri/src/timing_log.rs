@@ -323,13 +323,43 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, String> {
+    time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, f).await
+}
+
+/// [`time_core_command_blocking`] for a read that must also run when startup
+/// recovery stopped, such as naming the files recovery could not settle.
+pub(crate) async fn time_command_after_recovery_attempt<T: Send + 'static>(
+    app: &AppHandle,
+    trace: IpcTrace,
+    command: &'static str,
+    f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, String> {
+    time_blocking_after_recovery(app, trace, command, RecoveryGate::Finished, f).await
+}
+
+/// What a command waits for from startup recovery before it runs.
+#[derive(Clone, Copy)]
+enum RecoveryGate {
+    /// Recovery finished and succeeded; a failure refuses the command.
+    Succeeded,
+    /// Recovery finished, whatever its outcome.
+    Finished,
+}
+
+async fn time_blocking_after_recovery<T: Send + 'static>(
+    app: &AppHandle,
+    trace: IpcTrace,
+    command: &'static str,
+    gate: RecoveryGate,
+    f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, String> {
     let span = trace.start_span();
     let start = std::time::Instant::now();
     let ready = app
         .try_state::<crate::skills::event_commands::EventStoreState>()
         .map(|state| state.recovery_ready());
     let joined = tauri::async_runtime::spawn_blocking(move || {
-        span.enter(|| run_after_startup_recovery(ready.as_deref(), f))
+        span.enter(|| run_after_startup_recovery(ready.as_deref(), gate, f))
     })
     .await;
     let result = join_result_to_err(command, joined);
@@ -351,15 +381,15 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
 
 fn run_after_startup_recovery<T, E: From<String>>(
     ready: Option<&std::sync::OnceLock<crate::skills::event_commands::StartupRecoveryOutcome>>,
+    gate: RecoveryGate,
     run: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
-    if let Some(ready) = ready {
-        match ready.wait() {
-            crate::skills::event_commands::StartupRecoveryOutcome::Completed => {}
-            crate::skills::event_commands::StartupRecoveryOutcome::Failed(error) => {
-                return Err(format!("Startup recovery failed: {error}").into());
-            }
+    if let (Some(ready), RecoveryGate::Succeeded) = (ready, gate) {
+        if let crate::skills::event_commands::StartupRecoveryOutcome::Failed(error) = ready.wait() {
+            return Err(format!("Startup recovery failed: {error}").into());
         }
+    } else if let Some(ready) = ready {
+        ready.wait();
     }
     run()
 }
@@ -739,12 +769,19 @@ mod tests {
             )
             .unwrap();
         let ran = std::cell::Cell::new(false);
-        let result: Result<(), String> = run_after_startup_recovery(Some(&ready), || {
-            ran.set(true);
-            Ok(())
-        });
+        let result: Result<(), String> =
+            run_after_startup_recovery(Some(&ready), RecoveryGate::Succeeded, || {
+                ran.set(true);
+                Ok(())
+            });
         assert!(!ran.get(), "a timed write ran after failed recovery");
         assert!(result.unwrap_err().contains("fixture recovery failed"));
+
+        // The kept-save read runs after a failed recovery: a kept save can be
+        // what stopped it.
+        let read: Result<&str, String> =
+            run_after_startup_recovery(Some(&ready), RecoveryGate::Finished, || Ok("kept"));
+        assert_eq!(read.unwrap(), "kept");
     }
 
     use super::*;

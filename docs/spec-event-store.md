@@ -413,6 +413,11 @@ backup for Undo. Interrupted rollback of a journaled file write likewise retains
 the displaced file at the top of the write's root folder as
 `.skill-studio-rollback-<plan hash>-<step>`, both for a new file and for one it
 replaced; invocation edits use the folder above the skill as that root.
+When the desktop starts it names every kept file that holds a save made through
+such a handle (`ops_recovery::kept_editor_saves`): a recovery file whose bytes
+are neither side of its change, and a rollback file that holds neither the
+rolled-back write nor part of its backup. The notice comes back on each start
+until the file is moved.
 
 Recovery settles each pending repair on its own. A missing folder, an
 unreadable file or a preserved editor save leaves that row interrupted and never

@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "e2d0b40fc99e46f5f6b72be2f50813424f943cc1",
+  "accepted_on_top_of": "f1fd5ea0ad8c54e8de032d974160e65a3cb646d8",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -159,7 +159,7 @@
       "file": "crates/skill-studio-core/src/journal.rs",
       "function": "reverse_steps",
       "mirrors": ["RecoveryStartsPuttingFolderBack", "RecoveryPutsSwappedFolderBack"],
-      "sha256": "606e487a2d580f85706e62c2826db26f9c4c0206904bf901a271b423d7e7f0ab"
+      "sha256": "2c8bfd74e6925195b10304553ac53285570fa429aa013c664c31b58df6f562ac"
     },
     {
       "file": "crates/skill-studio-host/src/history.rs",
