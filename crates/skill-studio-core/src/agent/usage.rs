@@ -111,8 +111,8 @@ pub struct UsageAnswer {
     pub by: UsageBy,
     /// Most uses first.
     pub rows: Vec<UsageRow>,
-    /// With `sessions: true`: the sessions that started in the window,
-    /// newest first, each with every skill it used.
+    /// With `sessions: true`: sessions in the window by `at`, newest
+    /// first, each with the skill loads it recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<UsageSession>,
     /// Some of the disk or history could not be read.
@@ -169,14 +169,14 @@ pub struct UsageRow {
 pub struct UsageSession {
     /// Agent id.
     pub agent: String,
-    /// When it started, RFC 3339.
+    /// Start (`OpenCode`: last update), RFC 3339.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
     /// The project it ran in.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub project: Option<String>,
-    /// Skills it used.
+    /// Skills it loaded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub used: Vec<String>,

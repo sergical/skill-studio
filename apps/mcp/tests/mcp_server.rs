@@ -2593,6 +2593,58 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     .await;
     assert!(work.get("partial").is_none(), "{work}");
     assert_eq!(work["sessions"].as_array().map(Vec::len), Some(2), "{work}");
+    // A pi session row lists no skill loads, so the answer says so when it
+    // shows pi: by a session with no counted use, and by a counted use with
+    // no session in the window.
+    let pi_sessions = home.join(".pi/agent/sessions/work");
+    std::fs::create_dir_all(&pi_sessions).unwrap();
+    let pi_session = |id: &str, started: chrono::DateTime<chrono::Utc>| serde_json::json!({"type":"session","version":3,"id":id,"cwd":"/work","timestamp":started.to_rfc3339()});
+    std::fs::write(
+        pi_sessions.join("quiet.jsonl"),
+        format!(
+            "{}\n",
+            pi_session("p1", chrono::Utc::now() - chrono::Duration::days(20))
+        ),
+    )
+    .unwrap();
+    let pi_note = |answer: &serde_json::Value| {
+        answer["notes"]
+            .as_array()
+            .is_some_and(|notes| notes.iter().any(|n| n.as_str().unwrap().starts_with("pi ")))
+    };
+    let quiet = read("usage", serde_json::json!({"sessions": true})).await;
+    assert!(
+        quiet["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["agent"] == "pi"),
+        "{quiet}"
+    );
+    assert!(quiet["rows"][0]["agents"].get("pi").is_none(), "{quiet}");
+    assert!(pi_note(&quiet), "{quiet}");
+    let gamma_md = home.join(".agents/skills/gamma/SKILL.md");
+    std::fs::write(
+        pi_sessions.join("loaded.jsonl"),
+        format!(
+            "{}\n{}\n",
+            pi_session("p2", chrono::Utc::now() - chrono::Duration::days(40)),
+            serde_json::json!({"type":"message","id":"m1","parentId":null,"timestamp":chrono::Utc::now().to_rfc3339(),
+                "message":{"role":"user","content":[{"type":"text","text":format!("<skill name=\"gamma\" location=\"{}\">", gamma_md.display())}]}})
+        ),
+    )
+    .unwrap();
+    let loaded = read("usage", serde_json::json!({"days": 7, "sessions": true})).await;
+    assert_eq!(loaded["rows"][0]["agents"]["pi"], 1, "{loaded}");
+    assert!(
+        loaded["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["agent"] != "pi"),
+        "{loaded}"
+    );
+    assert!(pi_note(&loaded), "{loaded}");
 
     let packs = read("packs", serde_json::json!({})).await;
     let pack = packs["packs"]

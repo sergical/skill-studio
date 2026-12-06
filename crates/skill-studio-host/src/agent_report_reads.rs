@@ -172,22 +172,6 @@ pub fn usage_answer(
             },
         ) {
             Ok(report) => {
-                use skill_studio_core::skill_sessions::SessionRecords;
-                for agent in &report.agents {
-                    let id = agent.harness.to_string();
-                    if !tallies.iter().any(|t| t.agents.contains_key(&id)) {
-                        continue;
-                    }
-                    match agent.records {
-                        SessionRecords::ListingAndUses => {}
-                        SessionRecords::UsesOnly => notes.push(format!(
-                            "{id} does not record sessions Skill Studio can read, so its uses count in the totals and no session lists them."
-                        )),
-                        SessionRecords::SavedGuidance => notes.push(format!(
-                            "{id} sessions save their skill list, not their skill loads, so its uses count only in the totals, and a session's time can be its last update."
-                        )),
-                    }
-                }
                 if read_sessions_cut(&report.sessions) {
                     notes.push(format!(
                         "Only the newest {} sessions per agent were read, so older sessions in the window may be missing.",
@@ -219,6 +203,31 @@ pub fn usage_answer(
                     })
                     .collect();
                 sessions.sort_by(|a, b| b.at.cmp(&a.at));
+                use skill_studio_core::skill_sessions::SessionRecords;
+                // An agent the answer shows, by a counted use or a returned
+                // session, gets the note on how its sessions read.
+                for agent in &report.agents {
+                    let id = agent.harness.to_string();
+                    if !tallies.iter().any(|t| t.agents.contains_key(&id))
+                        && !sessions.iter().any(|s| s.agent == id)
+                    {
+                        continue;
+                    }
+                    match agent.records {
+                        SessionRecords::ListingAndUses => {}
+                        SessionRecords::UsesOnly => notes.push(format!(
+                            "{id} does not record sessions Skill Studio can read, so its uses count in the totals and no session lists them."
+                        )),
+                        SessionRecords::SavedGuidance => notes.push(format!(
+                            "{id} session rows list no skill loads; its uses count only in the totals.{}",
+                            if agent.harness.as_str() == skill_studio_core::identity::AgentId::OPEN_CODE {
+                                " A session's time is its last update."
+                            } else {
+                                ""
+                            }
+                        )),
+                    }
+                }
             }
             Err(error) => notes.push(format!("Sessions could not be read: {}", error.text())),
         }
