@@ -177,13 +177,17 @@ pub fn activity_at(
         .map_err(|e| e.message)?;
     Ok(rows
         .into_iter()
-        .map(|row| project_event(&full, store.as_ref(), home, data_root, app_data, row))
+        .map(|row| {
+            let fs = rt.ports.fs.as_ref();
+            project_event(&full, store.as_ref(), fs, home, data_root, app_data, row)
+        })
         .collect())
 }
 
 fn project_event(
     full: &std::cell::OnceCell<Result<Runtime, String>>,
     store: &dyn HistoryStore,
+    fs: &dyn skill_studio_core::ports::ScopeFs,
     home: &Path,
     data_root: &Path,
     app_data: &Path,
@@ -211,7 +215,8 @@ fn project_event(
     let force_restorable = restorable
         && row.kind != "make_independent_copy"
         && (row.kind != "explode_shared_dir"
-            || core().is_some_and(|rt| conversion_undo_allowed(rt, &row.id.0)));
+            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, home, &row)
+                .is_ok_and(|refusal| refusal.is_none()));
     let drift = row
         .inverse
         .as_ref()
@@ -253,30 +258,6 @@ fn project_event(
         reverted_by: row.reverted_by.map(|id| id.0),
         backup_path,
     }
-}
-
-/// Whether the core lets Undo of this folder conversion run now.
-fn conversion_undo_allowed(rt: &Runtime, id: &str) -> bool {
-    let read = || -> Result<bool, skill_studio_core::CoreError> {
-        let Some(store) = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadIfExists)?
-        else {
-            return Ok(false);
-        };
-        let Some(event) = store.get(&EventId(id.to_owned()))? else {
-            return Ok(false);
-        };
-        Ok(skill_studio_core::ops_materialize::conversion_undo_refusal(
-            store.as_ref(),
-            rt.ports.fs.as_ref(),
-            &rt.scope.home.lexical,
-            &event,
-        )?
-        .is_none())
-    };
-    read().unwrap_or(false)
 }
 
 /// Lists events newest-first, for the Activity view's History section.
