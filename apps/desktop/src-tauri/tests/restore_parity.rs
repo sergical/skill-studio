@@ -648,26 +648,23 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
     fs::remove_dir_all(&home_desktop).ok();
 }
 
-/// Desktop 0.4.2 undid a repair with its own code and kept that Undo's
-/// backup in its app-data folder. After an upgrade, Undo of that Undo (a
-/// Redo of the repair) runs through the core and puts the repair back.
-#[test]
-fn an_undo_of_a_repair_recorded_by_desktop_0_4_2_can_be_redone() {
-    let home = temp_home("redo_desktop_undo");
-    let app_data = home.join("app_data");
-    let skill_md = write_repairable_skill(&home);
-    let store = desktop_store(&home);
-    let repair_id = desktop_apply_repair(&store, &skill_md, "zeta-bad");
-    let repaired = fs::read(&skill_md).unwrap();
-
-    // 0.4.2's `apply_restore`: back up the live file under the restore
-    // row's id, record the row, claim the repair, put the original back.
+/// What desktop 0.4.2's own Undo (`apply_restore`) left after undoing
+/// `target`: the live file backed up under the restore row's id in app
+/// data, `content` written back, the row recorded and the target claimed.
+/// Returns the restore row's id.
+fn desktop_0_4_2_undo(
+    store: &EventStore,
+    app_data: &Path,
+    skill_md: &Path,
+    target: &str,
+    content: &[u8],
+) -> String {
     let restore_id = allocate_id();
-    let pre_fingerprint = fingerprint_path(&skill_md);
+    let pre_fingerprint = fingerprint_path(skill_md);
     store
-        .backup_paths(&restore_id, std::slice::from_ref(&skill_md))
+        .backup_paths(&restore_id, &[skill_md.to_path_buf()])
         .unwrap();
-    fs::write(&skill_md, MALFORMED_FRONTMATTER).unwrap();
+    fs::write(skill_md, content).unwrap();
     store
         .record(
             &restore_id,
@@ -677,12 +674,12 @@ fn an_undo_of_a_repair_recorded_by_desktop_0_4_2_can_be_redone() {
                 harness: Some("claude-code".to_string()),
                 scope: Some("global".to_string()),
                 project_path: None,
-                payload: serde_json::json!({ "target_event": repair_id }),
+                payload: serde_json::json!({ "target_event": target }),
                 inverse: Some(
                     serde_json::to_value(InverseOp::RestoreBackup {
-                        path: skill_md.clone(),
+                        path: skill_md.to_path_buf(),
                         pre_fingerprint,
-                        post_fingerprint: Some(fingerprint_path(&skill_md)),
+                        post_fingerprint: Some(fingerprint_path(skill_md)),
                     })
                     .unwrap(),
                 ),
@@ -691,14 +688,37 @@ fn an_undo_of_a_repair_recorded_by_desktop_0_4_2_can_be_redone() {
             },
         )
         .unwrap();
-    rusqlite::Connection::open(history_db_path(&app_data))
+    rusqlite::Connection::open(history_db_path(app_data))
         .unwrap()
         .execute(
             "UPDATE events SET reverted_by = ?1 WHERE id = ?2",
-            [&restore_id, &repair_id],
+            [&restore_id, target],
         )
         .unwrap();
     store.finish(&restore_id, EventStatus::Done).unwrap();
+    restore_id
+}
+
+/// On desktop 0.4.2: repair a skill, Undo it, then Undo that Undo (Redo).
+/// Each Undo kept its backup in the desktop's app-data folder. After the
+/// upgrade, Undo of the latest row runs through the core and puts the
+/// unrepaired file back.
+#[test]
+fn an_undo_chain_of_a_repair_recorded_by_desktop_0_4_2_continues_after_upgrade() {
+    let home = temp_home("desktop_undo_chain");
+    let app_data = home.join("app_data");
+    let skill_md = write_repairable_skill(&home);
+    let store = desktop_store(&home);
+    let repair_id = desktop_apply_repair(&store, &skill_md, "zeta-bad");
+    let repaired = fs::read(&skill_md).unwrap();
+    let undo_id = desktop_0_4_2_undo(
+        &store,
+        &app_data,
+        &skill_md,
+        &repair_id,
+        MALFORMED_FRONTMATTER,
+    );
+    let redo_id = desktop_0_4_2_undo(&store, &app_data, &skill_md, &undo_id, &repaired);
 
     let rt = core_runtime_at(
         &home,
@@ -711,12 +731,12 @@ fn an_undo_of_a_repair_recorded_by_desktop_0_4_2_can_be_redone() {
         &rt,
         &ctx(),
         &RestoreRequest {
-            event_id: skill_studio_core::identity::EventId(restore_id),
+            event_id: skill_studio_core::identity::EventId(redo_id),
             force: false,
         },
     )
     .unwrap();
 
-    assert_eq!(fs::read(&skill_md).unwrap(), repaired);
+    assert_eq!(fs::read(&skill_md).unwrap(), MALFORMED_FRONTMATTER);
     fs::remove_dir_all(&home).ok();
 }
