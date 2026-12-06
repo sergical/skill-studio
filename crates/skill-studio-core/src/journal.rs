@@ -1336,19 +1336,23 @@ fn rollback_kept_file(plan: &PlanRecord, index: usize) -> PathBuf {
     )
 }
 
-/// Rollback kept files that hold a save: neither what the rolled-back write
-/// wrote nor all or part of the backup a stopped rollback staged there
-/// ([`restore_file_from_backup`] reads them the same way). A program saved
-/// into the displaced file through a handle it held open. A file or backup
-/// that cannot be read names nothing.
+/// Rollback kept files that hold a save, each with the file it was moved
+/// aside from. A program saved into the displaced file through a handle it
+/// held open, so the kept file holds neither what the rolled-back write
+/// wrote nor all or part of a backup copy a rollback staged there without
+/// swapping it in ([`restore_file_from_backup`] reads them the same way).
+/// Once the swap happened the live file holds the backup, and the kept file
+/// is the displaced one, even when its text is a shorter version of the
+/// backup. A file that cannot be read names nothing.
 pub fn rollback_files_with_later_saves(
     journal: &dyn Journal,
     fs: &dyn ScopeFs,
-) -> Result<Vec<PathBuf>, CoreError> {
+) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
     let mut found = Vec::new();
     for plan in journal.all()? {
         for (index, step) in plan.steps.iter().enumerate() {
             let PlanStep::WriteFile {
+                path,
                 written: Some(written),
                 backup,
                 ..
@@ -1366,10 +1370,13 @@ pub fn rollback_files_with_later_saves(
             let staged_backup = backup.as_ref().is_some_and(|entry| {
                 journal
                     .read_backup(&plan.id, &entry.relative)
-                    .map_or(true, |bytes| bytes.starts_with(&held))
+                    .map_or(true, |bytes| {
+                        bytes.starts_with(&held)
+                            && fs.read_capped(path, u64::MAX).ok().as_ref() != Some(&bytes)
+                    })
             });
             if !staged_backup {
-                found.push(kept);
+                found.push((kept, path.clone()));
             }
         }
     }

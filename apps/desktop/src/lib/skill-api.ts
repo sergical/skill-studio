@@ -1136,11 +1136,17 @@ export async function dataFolderStatus(): Promise<string | null> {
 }
 
 /**
- * Kept files that hold a save Skill Studio moved aside after it stopped mid-change, so the save
- * is not in the live `SKILL.md`. Read once at startup.
+ * Kept files that hold a save Skill Studio moved aside during a change, so the save is not in
+ * the live file. Read once at startup.
  */
-export async function keptEditorSaves(): Promise<string[]> {
+export async function keptEditorSaves(): Promise<KeptSave[]> {
   return callCommand("kept_editor_saves");
+}
+
+/** A kept file that holds a save, and the live file the save was meant for. */
+export interface KeptSave {
+  kept: string;
+  original: string;
 }
 
 /** Check installed skill sources now and publish a fresh snapshot. */

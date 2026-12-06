@@ -1002,25 +1002,22 @@ pub async fn repair_skill_link(
 
 /// Kept files that hold a save Skill Studio moved aside, so the person
 /// learns at startup that the save is not in the live file
-/// (`ops_recovery::kept_editor_saves`). `App.tsx` asks once; the call waits
-/// for startup recovery, which can be what kept the file.
+/// (`ops_recovery::kept_editor_saves`). The app asks once; the call waits
+/// for startup recovery to finish, and runs even when recovery stopped on
+/// such a file.
 #[tauri::command]
 pub async fn kept_editor_saves(
     trace: crate::timing_log::IpcTrace,
     app: tauri::AppHandle,
-) -> Result<Vec<String>, String> {
-    crate::timing_log::time_core_command_blocking(&app, trace, "kept_editor_saves", || {
+) -> Result<Vec<skill_studio_core::ops_recovery::KeptSave>, String> {
+    crate::timing_log::time_command_after_recovery_attempt(&app, trace, "kept_editor_saves", || {
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
         let rt = super::core_runtime::build_runtime_write_at_with_search_dirs(
             &home,
             &super::core_runtime::data_root(),
             Vec::new(),
         )?;
-        let files = skill_studio_core::ops_recovery::kept_editor_saves(&rt)?;
-        Ok(files
-            .iter()
-            .map(|file| file.display().to_string())
-            .collect())
+        Ok(skill_studio_core::ops_recovery::kept_editor_saves(&rt)?)
     })
     .await
 }

@@ -4,7 +4,7 @@ import { keptEditorSaves } from "../lib/skill-api";
 import { useAppStore } from "../store/appStore";
 
 /** A save a program made through a file Skill Studio had moved aside is not in the live
- * SKILL.md. Names those files once per start, and on every start until they are moved. */
+ * file. Names those files once per start, and on every start until they are moved. */
 export function useKeptEditorSavesNotice() {
   const addToast = useAppStore((state) => state.addToast);
   useEffect(() => {
@@ -16,9 +16,11 @@ export function useKeptEditorSavesNotice() {
           type: "warning",
           title:
             files.length === 1 ? "A save was kept aside" : `${files.length} saves were kept aside`,
-          message: `A program saved into a file Skill Studio had moved aside during a change, so the save is not in SKILL.md. Copy what you need from ${files
-            .map((file) => homeRelativePath(file))
-            .join(", ")} into SKILL.md, then delete ${files.length === 1 ? "it" : "them"}.`,
+          message: `A program saved into a file Skill Studio had moved aside during a change, so the save is not in the live file. Copy what you need from ${files
+            .map((file) => `${homeRelativePath(file.kept)} into ${homeRelativePath(file.original)}`)
+            .join(
+              ", and from ",
+            )}, then delete ${files.length === 1 ? "the kept file" : "the kept files"}.`,
           duration: Infinity,
         });
       })

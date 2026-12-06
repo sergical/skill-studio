@@ -822,6 +822,27 @@ pub(crate) fn preserved_repair_edit(
     }
 }
 
+/// The recovery file of the change recorded as `id` with `payload` that
+/// holds an editor save, with the file the save belongs in. A replacement
+/// with no record that it was prepared or published never reached the live
+/// file, so its recovery file holds a partial staged write, not a save.
+pub(crate) fn kept_repair_save(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    id: &str,
+    payload: &serde_json::Value,
+) -> Option<(PathBuf, PathBuf)> {
+    let exchange = payload
+        .get("repair_exchange")
+        .and_then(|saved| serde_json::from_value::<RepairExchange>(saved.clone()).ok())?;
+    let published = payload["repair_published"] == true;
+    if payload.get("repair_prepared").is_none() && !published && exchange.after.is_some() {
+        return None;
+    }
+    let recovery_file = preserved_repair_edit(fs, scope, id, payload)?;
+    Some((recovery_file, exchange.file))
+}
+
 /// Refuses to act on a change whose recovery file holds an editor save that is
 /// neither side of the replacement, and names that file. Unreadable evidence is
 /// left to the checks that follow.

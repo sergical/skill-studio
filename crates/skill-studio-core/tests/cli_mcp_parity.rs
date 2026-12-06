@@ -25,11 +25,6 @@ struct Exclusion {
 
 const EXCLUSIONS: &[Exclusion] = &[
     Exclusion {
-        name: "kept_editor_saves",
-        reason: "the desktop names kept editor saves when it starts; the CLI and MCP have no \
-                  start screen, and a repair retried from either refuses and names the same file",
-    },
-    Exclusion {
         name: "update_split_copies",
         reason: "takes the new version's files from its caller, and no CLI or MCP surface \
                   fetches a skill's files yet",
