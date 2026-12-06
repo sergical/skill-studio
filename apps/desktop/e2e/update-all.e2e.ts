@@ -56,6 +56,43 @@ test("Update all on Skills filtered to Updates updates every row, and Home then 
   await expect(home(page).getByRole("button", { name: UPDATES_COUNT })).toHaveCount(0);
 });
 
+// A wildcard dotagents entry (`name = "*"`) installs read-only copies; the backend lists their
+// update only when `dotagents install` would refresh them (apps/desktop/src-tauri/src/skills/commands.rs,
+// `a_skill_from_a_wildcard_dotagents_entry_shows_its_update_and_updates`).
+test("Update on a row updates a skill a wildcard dotagents entry installed, and Home counts one fewer", async ({
+  page,
+}) => {
+  const shown = await openUpdatesFromHome(page);
+  const name = await page.evaluate(async () => {
+    const harness = window.__harness!;
+    const skill = harness
+      .snapshot()
+      .skills.find(
+        (item) =>
+          item.source_kind === "dotagents" &&
+          item.deployments.length === 1 &&
+          item.update_owner_ids.includes(item.deployments[0].owner_id ?? ""),
+      )!;
+    await harness.updateSkill(skill.name, (item) => ({
+      ...item,
+      deployments: item.deployments.map((copy) => ({
+        ...copy,
+        owner_kind: "wildcard-dotagents" as const,
+        mutability: "read-only" as const,
+      })),
+    }));
+    return skill.name;
+  });
+
+  await skillRow(page, name).getByRole("button", { name: "Update", exact: true }).click();
+
+  await expect(
+    skillRow(page, name).getByRole("button", { name: "Update", exact: true }),
+  ).toHaveCount(0);
+  await backHome(page);
+  await expect.poll(() => updatesOnHome(page)).toBe(shown - 1);
+});
+
 // The real updater refreshes every dotagents skill of a scope with one `dotagents install`, and
 // Stop lets the running command finish (crates/skill-studio-core/tests/update.rs,
 // `update_all_finishes_the_running_call_...`). Here the Updates group holds the global dotagents

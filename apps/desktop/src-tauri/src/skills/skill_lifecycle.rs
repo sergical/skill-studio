@@ -241,9 +241,23 @@ pub fn require_direct_deployment_mutable(
     ))
 }
 
+/// Require a deployment that Update can run against. A wildcard dotagents
+/// folder is read-only for every other action, because the next
+/// `dotagents install` would bring back what they change, but that same
+/// install is how its update runs.
+pub fn require_update_target(deployment: &Deployment) -> Result<(), String> {
+    if deployment.owner_kind == LifecycleOwnerKind::WildcardDotagents
+        && matches!(deployment.backing, BackingRelationship::Canonical)
+    {
+        return Ok(());
+    }
+    require_direct_deployment_mutable(deployment, "Update")
+}
+
 /// The dotagents ledger entry an update of `deployment` would run against,
 /// or the reason there is none to update from: no matching ledger, no entry,
-/// a wildcard entry (no manifest row), or a local `path:` folder.
+/// a locked name no `agents.toml` entry selects, a wildcard pinned to a
+/// `ref`, or a local `path:` folder.
 pub fn dotagents_update_entry<'a>(
     ledgers: &'a [OwnershipLedgers],
     deployment: &Deployment,
@@ -268,10 +282,16 @@ pub fn dotagents_update_entry<'a>(
                 format!("Update is not available: {skill_name} is not in the matching agents.lock"),
             )
         })?;
-    if !entry.has_manifest_row {
+    if !entry.has_manifest_row && !entry.supplied_by_wildcard {
         return Err(ErrorEntry::new(
             ErrorCode::Unsupported,
-            format!("Update is not available: {skill_name} is a wildcard dotagents entry"),
+            format!("Update is not available: no agents.toml entry selects {skill_name}, so dotagents install would not update it"),
+        ));
+    }
+    if !entry.has_manifest_row && entry.declared_ref.is_some() {
+        return Err(ErrorEntry::new(
+            ErrorCode::Unsupported,
+            format!("Update is not available: {skill_name} comes from a wildcard entry pinned to a ref in agents.toml. Change that ref to update it"),
         ));
     }
     if entry.is_local_path() {
@@ -304,10 +324,13 @@ pub fn update_refusal(
     skill_name: &str,
     ledgers: &[OwnershipLedgers],
 ) -> Option<String> {
-    if let Err(reason) = require_direct_deployment_mutable(deployment, "Update") {
+    if let Err(reason) = require_update_target(deployment) {
         return Some(reason);
     }
-    if deployment.owner_kind == LifecycleOwnerKind::Dotagents {
+    if matches!(
+        deployment.owner_kind,
+        LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::WildcardDotagents
+    ) {
         return dotagents_update_entry(ledgers, deployment, skill_name)
             .err()
             .map(|error| error.message);
@@ -316,8 +339,12 @@ pub fn update_refusal(
 }
 
 fn require_mutable_target(deployment: &Deployment, action: &str) -> Result<(), ErrorEntry> {
+    if action != "Update" {
+        return require_direct_deployment_mutable(deployment, action)
+            .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message));
+    }
     // A refreshed scan also classifies a locked name as wildcard when its manifest cannot be read.
-    if action == "Update" && deployment.owner_kind == LifecycleOwnerKind::WildcardDotagents {
+    if deployment.owner_kind == LifecycleOwnerKind::WildcardDotagents {
         let home = dirs::home_dir().ok_or_else(|| {
             ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
         })?;
@@ -326,7 +353,7 @@ fn require_mutable_target(deployment: &Deployment, action: &str) -> Result<(), E
             deployment.project_path.as_deref().map(Path::new),
         )?;
     }
-    require_direct_deployment_mutable(deployment, action)
+    require_update_target(deployment)
         .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))
 }
 

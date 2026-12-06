@@ -590,7 +590,7 @@ fn registered_copy_record_owns_the_copy() {
 
     // First pass (no copy record yet) just to read back the real content
     // hash core's own scan computed for this skill, the same way
-    // `skill_add`/`skill_independent_copy` record it at install time -
+    // `skill_add`/`ops_independent_copy` record it at install time -
     // reusing that value here instead of reimplementing the hash algorithm.
     let before = run_core("copy-owner", &home);
     let fingerprint = before["copied-skill"]

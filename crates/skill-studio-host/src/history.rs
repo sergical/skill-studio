@@ -372,11 +372,24 @@ impl SqliteHistoryOpener {
     /// Lists old desktop Activity before import, or locates old backups for a live restore.
     #[must_use]
     pub fn with_desktop_backups_for(
-        mut self,
+        self,
         operation: skill_studio_core::ops::Operation,
         platform_data: Option<PathBuf>,
     ) -> Self {
-        let directory = platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root));
+        self.with_desktop_app_data(
+            operation,
+            platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root)),
+        )
+    }
+
+    /// [`Self::with_desktop_backups_for`] with the desktop's app-data folder
+    /// given directly, as the desktop app knows it.
+    #[must_use]
+    pub fn with_desktop_app_data(
+        mut self,
+        operation: skill_studio_core::ops::Operation,
+        directory: Option<PathBuf>,
+    ) -> Self {
         match operation {
             skill_studio_core::ops::Operation::ListEvents => self.original_desktop = directory,
             skill_studio_core::ops::Operation::RestoreEvent => {
@@ -1496,6 +1509,138 @@ impl HistoryStore for SqliteHistoryStore {
         patch: serde_json::Value,
     ) -> Result<(), CoreError> {
         self.patch_json_column(JsonColumn::Inverse, id, &patch)
+    }
+
+    fn interrupted_of_kinds(
+        &self,
+        kinds: &[skill_studio_core::events::EventKind],
+    ) -> Result<Vec<EventRecord>, CoreError> {
+        // One pass over the table for every kind; these rows are rare.
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM events WHERE status = 'interrupted' ORDER BY rowid ASC")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([], row_from)
+            .map_err(sql_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sql_err)?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| row.kind().is_some_and(|kind| kinds.contains(&kind)))
+            .collect())
+    }
+
+    fn active_of_kind(
+        &self,
+        kind: skill_studio_core::events::EventKind,
+    ) -> Result<Vec<EventRecord>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT * FROM events WHERE kind = ?1 AND reverted_by IS NULL
+                   AND status IN ('pending', 'done', 'interrupted') ORDER BY rowid DESC",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([kind.as_str()], row_from)
+            .map_err(sql_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sql_err)?;
+        Ok(rows)
+    }
+
+    fn converted_root(
+        &self,
+        root: &Path,
+    ) -> Result<Option<skill_studio_core::ports::ConvertedRoot>, CoreError> {
+        self.conn
+            .query_row(
+                "SELECT harness, shared_root, created_by FROM materialized_roots WHERE root_path = ?1",
+                params![root.to_string_lossy()],
+                |row| {
+                    Ok(skill_studio_core::ports::ConvertedRoot {
+                        root: root.to_path_buf(),
+                        harness: row.get(0)?,
+                        shared_root: PathBuf::from(row.get::<_, String>(1)?),
+                        created_by: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(sql_err)
+    }
+
+    fn register_converted_root(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        record: &skill_studio_core::ports::ConvertedRoot,
+    ) -> Result<(), CoreError> {
+        self.conn
+            .execute(
+                "INSERT INTO materialized_roots (root_path, harness, shared_root, created_by)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(root_path) DO UPDATE SET harness = excluded.harness,
+                    shared_root = excluded.shared_root, created_by = excluded.created_by",
+                params![
+                    record.root.to_string_lossy(),
+                    record.harness,
+                    record.shared_root.to_string_lossy(),
+                    record.created_by,
+                ],
+            )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    fn unregister_converted_root(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        root: &Path,
+    ) -> Result<(), CoreError> {
+        let tx = self.conn.transaction().map_err(sql_err)?;
+        tx.execute(
+            "DELETE FROM materialized_disabled WHERE root_path = ?1",
+            params![root.to_string_lossy()],
+        )
+        .map_err(sql_err)?;
+        tx.execute(
+            "DELETE FROM materialized_roots WHERE root_path = ?1",
+            params![root.to_string_lossy()],
+        )
+        .map_err(sql_err)?;
+        tx.commit().map_err(sql_err)
+    }
+
+    fn set_converted_skill_off(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        root: &Path,
+        skill: &str,
+        off: bool,
+    ) -> Result<(), CoreError> {
+        let sql = if off {
+            "INSERT OR IGNORE INTO materialized_disabled (root_path, skill) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM materialized_disabled WHERE root_path = ?1 AND skill = ?2"
+        };
+        self.conn
+            .execute(sql, params![root.to_string_lossy(), skill])
+            .map_err(sql_err)?;
+        Ok(())
+    }
+
+    fn converted_skills_off(&self, root: &Path) -> Result<Vec<String>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT skill FROM materialized_disabled WHERE root_path = ?1 ORDER BY skill")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map(params![root.to_string_lossy()], |row| row.get(0))
+            .map_err(sql_err)?
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(sql_err)?;
+        Ok(rows)
     }
 
     fn claim_revert(

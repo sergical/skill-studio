@@ -94,55 +94,10 @@ fn reconcile_event_store_at_startup(
                     row.id, row.kind, row.status
                 );
             }
-            let recovery_rows =
-                store
-                    .interrupted_independent_copy_events()
-                    .unwrap_or_else(|error| {
-                        eprintln!(
-                            "[event_store] failed to list independent-copy recovery rows: {error}"
-                        );
-                        Vec::new()
-                    });
-            for row in &recovery_rows {
-                let recovery = dirs::home_dir()
-                    .ok_or_else(|| "Could not find home directory".to_string())
-                    .and_then(|home| {
-                        if row.kind == "make_independent_copy" {
-                            skills::skill_independent_copy::reconcile_interrupted_independent_copy(
-                                store, &home, row, guard,
-                            )
-                        } else {
-                            skills::skill_independent_copy::reconcile_interrupted_independent_copy_restore(
-                                store, &home, row, guard,
-                            )
-                        }
-                    });
-                if let Err(error) = recovery {
-                    eprintln!(
-                        "[event_store] independent-copy recovery for {} preserved ambiguous filesystem state: {error}",
-                        row.id
-                    );
-                }
-            }
-            let convert_rows = store
-                .interrupted_convert_then_disable_events()
-                .unwrap_or_else(|error| {
-                    eprintln!(
-                        "[event_store] failed to list convert-and-disable recovery rows: {error}"
-                    );
-                    Vec::new()
-                });
-            for row in &convert_rows {
-                if let Err(error) =
-                    skills::skill_materialize::reconcile_interrupted_convert_then_disable(
-                        store, row, home, guard,
-                    )
-                {
-                    eprintln!(
-                        "[event_store] convert-and-disable recovery for {} preserved ambiguous filesystem state: {error}",
-                        row.id
-                    );
-                }
+            if let Err(error) = recover_interrupted_conversions(home, guard) {
+                eprintln!(
+                    "[event_store] folder conversion and independent copy recovery did not run: {error}"
+                );
             }
             let repair_rows = store
                 .interrupted_frontmatter_repair_events()
@@ -171,6 +126,39 @@ fn reconcile_event_store_at_startup(
         Err(e) => eprintln!("[event_store] startup reconcile failed: {e}"),
     }
     store.retain_backups(guard.as_exclusive_guard());
+}
+
+/// Finishes or rolls back folder conversions a crash interrupted, under the
+/// startup lease, through the same core recovery every core write runs.
+fn recover_interrupted_conversions(
+    home: &Path,
+    guard: &skills::write_lease::WriteLeaseGuard,
+) -> Result<(), String> {
+    let rt =
+        skills::core_runtime::build_runtime_write_at(home, &skills::core_runtime::data_root())?;
+    let Some(mut store) = rt
+        .ports
+        .history
+        .open(
+            &rt.scope,
+            skill_studio_core::ports::HistoryAccess::ReadWrite,
+        )
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(());
+    };
+    let (_, left) = skill_studio_core::ops_materialize::recover_interrupted_conversions(
+        &rt,
+        guard.as_exclusive_guard(),
+        store.as_mut(),
+    );
+    for (id, error) in left {
+        eprintln!(
+            "[event_store] recovery for {} preserved ambiguous filesystem state: {error}",
+            id.0
+        );
+    }
+    Ok(())
 }
 
 /// Recovers the desktop journal under the startup coordinator's lease.

@@ -218,6 +218,26 @@ Undo is not available.").
 - `restore_skill_event(event_id, force: bool) -> Result<(), String>`
   Snapshot rebuild is triggered after restore like any mutation.
 
+Now: both commands run in the core
+(`apps/desktop/src-tauri/src/skills/event_commands.rs`). `list_skill_events`
+reads rows through the core history store and offers Undo only when the
+core's `restore_capability` is `Yes` and the row does not change an agent's
+own settings. `restore_skill_event` calls the core `restore_event` for every
+row, including rows the desktop wrote; the runtime it builds also reads
+backups from the desktop's `backups` folder, as the CLI and MCP do. The
+desktop has no restore code of its own.
+
+Rows that no released build undoes list without Undo:
+
+- `distribute_from_shared`, `move_aside_disable` and `move_aside_restore`
+  rows with a `move_back` or `undistribute_from_shared` inverse were written
+  only by desktop builds from before the first release (v0.1.0-rc.1). Their
+  writers were removed before it shipped, so no user's history has them.
+  The core does not parse `distribute_from_shared` (it shows as an unknown
+  kind) and gives the move-aside kinds no Undo. A folder a move-aside row
+  moved comes back through Restore (`ops_restore_moved`), which records its
+  own `move_aside_restore` row with no inverse.
+
 ## UI
 
 - Activity view gains a History section: one row per event (kind icon,
@@ -231,6 +251,20 @@ Undo is not available.").
   restorable.
 
 ## Materialize: per-harness disable for shared skills
+
+Owner: the core (`crates/skill-studio-core/src/ops_materialize.rs`). The
+desktop's Convert, Convert and turn off, and Repair this location commands
+call `convert_root`, `convert_root_then_turn_off` and `repair_link`. Undo of
+the link rows (`recreate_symlink` and `remove_symlink` inverses, from any
+release) runs in the core `restore_event`, so the CLI and MCP undo them
+too. With `force`, Undo replaces only a link, never a real file or folder.
+Undo of a conversion has no Redo: run Convert again. The converted-folder
+records below are read and written through the `HistoryStore` port. Every
+core write first finishes or rolls back an interrupted conversion, and
+desktop startup runs the same recovery. An interrupted link row is settled
+by the disk: an unchanged link marks it failed, anything else marks it done
+and undoable. Relink stages the new link beside the broken one and renames
+it into place, so the skill is never missing.
 
 Case A — harness links to the shared root per skill (own symlink):
 
@@ -272,7 +306,51 @@ materialization visible to the materialized harness.
 
 Un-materializing (restore of `explode_shared_dir`) refuses while
 `materialized_disabled` has entries for the root, naming them — the
-whole-dir link cannot represent per-skill disables.
+whole-dir link cannot represent per-skill disables. It also refuses while an
+independent copy lives in the root, or while the root holds a link that the
+shared folder does not have (the whole-dir link would drop it). `force`
+does not bypass any of these. Undo of
+`unlink_harness` puts the link back and clears its `materialized_disabled`
+entry, so the conversion can then be undone.
+
+## Make independent copy
+
+Owner: the core (`crates/skill-studio-core/src/ops_independent_copy.rs`).
+The desktop's Make independent copy command calls `make_independent_copy`,
+which replaces one agent's link to a shared skill with a real copy at the
+same path. A whole-folder link is first converted (Case B above) under the
+conversion id the row reserves in `materialize_event_id`.
+
+- The `make_independent_copy` row is recorded before the first write. The
+  copy is built at `.skill-studio-independent-<id>` beside the link and
+  must fingerprint the same as its source. Then the link is renamed to
+  `.skill-studio-linked-<id>`, the copy renamed into place, the `copies`
+  entry written to `skill-studio.json`, and the saved link removed before
+  the row is done. A copy that fails puts the link back and marks its row
+  `rolled_back`, so Activity offers no Undo for it. The inverse is
+  `recreate_symlink` with the copy's fingerprint as `post_fingerprint`.
+- Undo runs in the core `restore_event` for the desktop, CLI and MCP. It
+  refuses while the copy differs from that fingerprint, and `force` never
+  bypasses it, so Undo never deletes local edits. It refuses while the
+  shared skill the link led to is gone, so Undo never replaces the only
+  copy with a broken link. It refuses unless the agent folder is still the
+  real folder the copy was made in (path, device and inode). The `restore`
+  row repeats the copy's paths and names
+  `.skill-studio-restore-<restore id>`, where the link is staged. The copy
+  is renamed aside to `.skill-studio-undone-<restore id>`, the link renamed
+  into place without replacing anything, and only then the copy deleted.
+  Undo has no Redo: make the copy again.
+- Every core write and desktop startup finish or roll back an interrupted
+  copy after interrupted conversions: a copy in place with the link saved
+  aside, or already recorded in `copies`, is kept and its ownership
+  recorded; otherwise the link comes back,
+  and a conversion made for the copy is undone unless its folder changed
+  since. An interrupted Undo is resumed: recovery releases its claim like
+  any other, then this pass claims again and finishes only after the link
+  is back and the copy moved aside is deleted, or gives the claim back. Rows older desktops wrote use the same
+  payload keys and recover and undo the same way.
+- The copy holds only the skill folder. A file #908's frontmatter repair
+  kept beside the skill folder is never inside it.
 
 ### Frontend model
 

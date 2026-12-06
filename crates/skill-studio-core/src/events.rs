@@ -309,14 +309,11 @@ pub struct EventRecord {
     /// Restore event that reverted this row.
     pub reverted_by: Option<EventId>,
     /// Whether this row may ever be restored, independent of whether it has
-    /// an inverse. The desktop sets this `false` for a handful of kinds
-    /// (`explode_shared_dir`'s intermediate row, an independent-copy record,
-    /// and one `event_commands` case) where recreating bytes cannot recreate
-    /// the ownership metadata that went with them - see
-    /// `apps/desktop/src-tauri/src/skills/skill_materialize.rs`,
-    /// `skill_independent_copy.rs`, and `event_commands.rs`. The core itself
-    /// never writes `false` (nothing it can produce needs the escape hatch
-    /// yet), but a desktop-authored row read by the core must still honor it.
+    /// an inverse. Older desktops set this `false` for a few kinds (an
+    /// independent copy's Undo row, and one `event_commands` case) where
+    /// recreating bytes cannot recreate the ownership metadata that went
+    /// with them. The core itself never writes `false`, but a
+    /// desktop-authored row read by the core must still honor it.
     pub restorable: bool,
 }
 
@@ -370,10 +367,22 @@ impl EventRecord {
             (Some(by), _, _, _) => RestoreCapability::Reverted { by: by.clone() },
             // Old builds wrote these to turn a skill off in an agent's own
             // config. Restoring one would put a whole config file back from
-            // a backup and drop every edit the user made since.
-            (None, _, _, Some(EventKind::HarnessDisable | EventKind::HarnessEnable)) => {
-                RestoreCapability::NoInverse
-            }
+            // a backup and drop every edit the user made since. Desktop
+            // builds from before the first release also wrote the move-aside
+            // kinds with a `move_back` inverse that no released build applies.
+            // A folder they moved aside comes back through `ops_restore_moved`,
+            // whose own `move_aside_restore` row has no inverse.
+            (
+                None,
+                _,
+                _,
+                Some(
+                    EventKind::HarnessDisable
+                    | EventKind::HarnessEnable
+                    | EventKind::MoveAsideDisable
+                    | EventKind::MoveAsideRestore,
+                ),
+            ) => RestoreCapability::NoInverse,
             // The op put everything back itself before it gave up, so the
             // inverse it kept has nothing left to undo.
             (None, _, _, _) if self.payload.get(ROLLED_BACK_PAYLOAD_KEY).is_some() => {
@@ -549,16 +558,14 @@ pub fn recover_interrupted(
 /// finished, failed, or was never recorded would otherwise leave its target
 /// shown as reverted, with no way to restore it again. The release clears
 /// only the claim this id holds, and a retry's drift check guards the files.
-/// The desktop resumes restores of `make_independent_copy` itself, so their
-/// claims stay.
+/// An Undo that can finish (an independent copy's) claims again when the
+/// same recovery pass resumes it (`ops_independent_copy`).
 fn release_restore_claim(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     claim: &HeldRestoreClaim,
 ) -> Result<(), CoreError> {
-    if EventKind::parse(&claim.target_kind) != Some(EventKind::MakeIndependentCopy) {
-        store.release_revert(guard, &claim.target, &claim.restore)?;
-    }
+    store.release_revert(guard, &claim.target, &claim.restore)?;
     Ok(())
 }
 
