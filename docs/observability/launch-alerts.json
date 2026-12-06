@@ -352,7 +352,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -391,7 +391,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -430,7 +430,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -469,7 +469,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
