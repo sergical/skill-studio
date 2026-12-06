@@ -108,6 +108,11 @@ impl AnswerPayload for SkillAnswer {
         ViewList::new("/mentioned_by", &[]),
         ViewList::new("/changes", &["/at", "/kind"]),
     ];
+
+    fn mark_partial(&mut self, note: String) {
+        self.partial = true;
+        self.notes.push(note);
+    }
 }
 
 /// Link, real copy, or a link whose target is missing.

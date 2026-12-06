@@ -6,21 +6,22 @@ a shared skill usage index in memory and loads it on the first usage call.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 47 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 52 tools
 published by default and their input schemas:
 
 ```text
-add  apply_frontmatter_repair  diagnose  diagnose_conflict
-doctor  extras  fix  fork  invocation  invocation_mismatches
-library  list_events  listing  outdated  overview  pack_add
-pack_export  pack_list  pack_remove  pack_restore  pack_show
-pack_switch_source  pack_update  park
+add  apply_frontmatter_repair  check_updates  diagnose
+diagnose_conflict  doctor  extras  fix  fork  history
+invocation  invocation_mismatches  library  list_events
+listing  outdated  overview  pack_add  pack_export
+pack_list  pack_remove  pack_restore  pack_show
+pack_switch_source  pack_update  packs  park
 preview_frontmatter_repair  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
 review_clear  review_due  review_set  scan  skill
-skill_links  skill_sessions  skill_usage  skills  split
-turn_off_check  turn_off_for_agent  unfork  unpark  update
-update_all
+skill_links  skill_lists  skill_sessions  skill_usage
+skills  split  turn_off_check  turn_off_for_agent  unfork
+unpark  update  update_all  usage
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
@@ -64,14 +65,17 @@ or branch on the client name. The Cost check measures both: `model_bytes`
 (`structured_content` only) and `answer_bytes` (the whole response), see
 [docs/perf/README.md](../../docs/perf/README.md#cleanup-flows).
 
-The server gives write calls, `list_events` and `outdated` access to
-SQLite history. The schema 2 `skill` read also opens existing history for its three latest changes. Core operations use the same lease rules as the CLI and
-desktop app. A call that cannot acquire its lease in time returns
-`scope_busy`.
+The server gives write calls, `list_events`, `outdated` and the schema 2
+`skill`, `history` and `check_updates` reads access to SQLite history; reads
+open it without creating any file. Core operations use the same lease rules as
+the CLI and desktop app. A write that cannot acquire its lease in time returns
+`scope_busy`. A schema 2 read waits the same 2 s, then reads anyway and answers
+`partial: true` with a note that a change was running.
 
-## Schema 2 reads: `overview`, `skills`, `skill`
+## Schema 2 reads
 
-These three tools answer in schema 2, the lean answer the
+`overview`, `skills`, `skill`, `skill_lists`, `extras`, `usage`, `history`,
+`packs` and `check_updates` answer in schema 2, the lean answer the
 [agent surface spec](../../docs/spec-agent-surface.md) describes. The other
 tools keep the schema 1 envelope until later slices replace them.
 
@@ -88,6 +92,21 @@ tools keep the schema 1 envelope until later slices replace them.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
 - `skill`: one skill by name or by a copy's `ref`.
+- `skill_lists`: each agent's home skill list: budget, counts in full,
+  shortened, by name only and left out, and the skills it cuts. `overview`
+  counts the cuts per agent under `skill_lists`.
+- `extras`: hook events, MCP server names and instruction files per agent
+  and place. Names only, never config values or file contents.
+- `usage`: uses in a window by `skill`, `agent` or `project`;
+  `sessions: true` adds recent sessions.
+- `history`: changes between `since` and `until` (default 7 days), newest
+  first, with undo handles and interrupted changes. `page.next` is the last
+  change shown; the next page holds the older ones, so a new change never
+  stales the cursor.
+- `packs`: installed packs and their skills, from local files.
+- `check_updates`: skills with a newer version at their source, and git
+  packs whose source changed installed skills (`openWorldHint: true`;
+  GitHub skill sources need `gh`, packs need `git`).
 
 Each answer is `structuredContent` with `untrusted` first (only the paths
 that hold a value in this answer), then the result's fields; `page` only
@@ -99,8 +118,8 @@ home, never the project list). Answers stay under 4 KB of compact JSON;
 `detail: "full"` allows 32 KB and adds every field. A copy's `ref` is the
 first 8 hex characters of the SHA-256 of its full id; `where` reads
 `global`, `global/codex`, `project:app` or `project:app/codex`. Each of the
-three tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` and
-an `outputSchema`.
+tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
+`check_updates`) and an `outputSchema`.
 
 ## Bounded answers
 
@@ -168,10 +187,12 @@ restore.
 
 ## Read examples
 
-The read-only `extras` tool takes `{}` and uses the server's existing home and
-project scope. It returns the same declaration list as `skill-studio extras
---json`: hook events and counts, MCP server names, and instruction file paths.
-It returns no config values or instruction contents.
+The read-only `extras` tool takes `{}` (or an `agent`) and uses the server's
+existing home and project scope. It lists the same declarations as
+`skill-studio extras --json` in schema 2: counts per agent, then one row per
+hook event (with its handler count), MCP server name or instruction file, with
+its `where`; `detail: "full"` adds each file. It returns no config values or
+instruction contents.
 
 The read-only `listing` tool returns, for each agent and scope, the state of
 each skill in the model's skill list: `described`, `truncated`, `name_only`,

@@ -48,6 +48,20 @@ impl ProjectNames {
         }
     }
 
+    /// Names for `paths`, for a read that has no scan.
+    pub fn for_paths(paths: &[PathBuf]) -> Self {
+        let mut paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let mut shared_folder_names = BTreeMap::new();
+        for path in paths {
+            *shared_folder_names.entry(folder_name(path)).or_insert(0) += 1;
+        }
+        Self {
+            shared_folder_names,
+        }
+    }
+
     /// The project's name in a label.
     pub fn project_label(&self, project: &Path) -> String {
         let name = folder_name(project);

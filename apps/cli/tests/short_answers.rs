@@ -621,8 +621,23 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
             );
             headless::cli(home.path(), &args)
         };
-        let cut = |envelope: &serde_json::Value| {
+        // MCP `extras` answers in schema 2: rows at the top, one `page`
+        // with `next`.
+        let schema_2 = |surface: &str| surface == "mcp" && command == "extras";
+        let rows_at = |surface: &str| {
+            if schema_2(surface) {
+                "/extras".to_owned()
+            } else {
+                format!("/data{list}")
+            }
+        };
+        let cut = |surface: &str, envelope: &serde_json::Value| {
             let page = &envelope["page"];
+            if schema_2(surface) {
+                let mut page = page.clone();
+                page["next_cursor"] = page["next"].clone();
+                return page;
+            }
             std::iter::once(page)
                 .chain(page["also"].as_array().into_iter().flatten())
                 .find(|page| page["list"] == list)
@@ -638,14 +653,14 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
                 bytes <= skill_studio_core::view::ANSWER_BYTES,
                 "{surface} {command}: {bytes} bytes"
             );
-            let first_rows = first.pointer(&format!("/data{list}")).unwrap().clone();
-            let first = cut(&first);
+            let first_rows = first.pointer(&rows_at(surface)).unwrap().clone();
+            let first = cut(surface, &first);
             assert!(
                 first["returned"].as_u64() < first["total"].as_u64(),
                 "{surface} {command}: {first}"
             );
             let next = call(surface, first["next_cursor"].as_str());
-            let next_rows = next.pointer(&format!("/data{list}")).unwrap();
+            let next_rows = next.pointer(&rows_at(surface)).unwrap();
             assert!(
                 next_rows
                     .as_array()
@@ -657,7 +672,7 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
             if command == "doctor" {
                 assert_eq!(next["data"]["violations"], json!([]), "{surface}: {next}");
             }
-            let next = cut(&next);
+            let next = cut(surface, &next);
             assert_eq!(next["total"], first["total"], "{surface} {command}: {next}");
             assert!(
                 next["returned"].as_u64() > Some(0),

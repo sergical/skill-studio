@@ -37,6 +37,7 @@ pub(crate) fn fork_test_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub mod agent_reads;
+pub mod agent_report_reads;
 mod builder;
 mod clock;
 mod data_folder_version;
@@ -55,6 +56,7 @@ mod pack_remote;
 mod pack_restore;
 pub use pack_restore::pack_restore;
 mod probe_cache;
+pub mod read_through_lease;
 #[cfg(feature = "served-skills")]
 pub mod served_skills;
 mod sink;

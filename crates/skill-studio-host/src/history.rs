@@ -562,10 +562,38 @@ impl SqliteHistoryStore {
         legacy_roots: &[PathBuf],
     ) -> Result<Self, CoreError> {
         let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
+        // A read-only reader of a WAL database creates `-wal` and `-shm`
+        // and cannot remove them, so a read would change the data folder.
+        // A read-write connection with `query_only` keeps SQLite's locking
+        // against a writer and, as the last connection, removes both on
+        // close. A `-wal` that was already there holds changes of a writer
+        // that is still open or was killed: closing must not checkpoint it
+        // into the database. An empty `-wal` holds no changes: another
+        // reader made it, and the last one to close removes it. Without
+        // write access, read read-only.
+        let mut wal = db_path.as_os_str().to_os_string();
+        wal.push("-wal");
+        let keep_wal = fs::symlink_metadata(&wal).is_ok_and(|meta| meta.len() > 0);
         let conn = Connection::open_with_flags(
             db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_URI,
         )
+        .and_then(|conn| conn.pragma_update(None, "query_only", true).map(|()| conn))
+        .and_then(|conn| {
+            if keep_wal {
+                conn.set_db_config(
+                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                    true,
+                )?;
+            }
+            Ok(conn)
+        })
+        .or_else(|_| {
+            Connection::open_with_flags(
+                db_path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            )
+        })
         .map_err(sql_err)?;
         Ok(Self {
             conn,
@@ -2079,6 +2107,72 @@ mod tests {
         assert!(store.doctor_pending(0).unwrap().is_empty());
         assert!(store.doctor_retention(0).unwrap().is_empty());
         drop(store);
+        assert_eq!(folder_bytes(tmp.path()), before);
+    }
+
+    /// Flow: the desktop app is killed with changes still in `-wal`, then
+    /// an agent reads history. Expectation: the read finds the change and
+    /// leaves the database and `-wal` as they were, so reading history
+    /// never rewrites it.
+    #[test]
+    fn a_history_read_after_a_killed_writer_keeps_its_wal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let live = tmp.path().join("live");
+        let killed = tmp.path().join("killed");
+        fs::create_dir_all(&killed).unwrap();
+        let writer = SqliteHistoryStore::open(&live.join("events.sqlite3")).unwrap();
+        writer
+            .conn
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .unwrap();
+        writer.conn.execute("INSERT INTO events (id,ts,kind,skill,payload,status) VALUES ('in-wal','2026-01-01T00:00:00Z','park','alpha','{}','done')", []).unwrap();
+        // A copy taken while the writer is open is what a killed writer
+        // leaves behind.
+        for entry in fs::read_dir(&live).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                fs::copy(&path, killed.join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        drop(writer);
+        let path = killed.join("events.sqlite3");
+        let bytes = |name: &str| fs::read(killed.join(name)).unwrap();
+        let (db, wal) = (bytes("events.sqlite3"), bytes("events.sqlite3-wal"));
+        let guard = crate::guard_read_data_folder(&killed).unwrap();
+        let store = SqliteHistoryStore::open_read_only(&path, guard, &[]).unwrap();
+        let found: String = store
+            .conn
+            .query_row("SELECT id FROM events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, "in-wal");
+        drop(store);
+        assert_eq!(bytes("events.sqlite3"), db);
+        assert_eq!(bytes("events.sqlite3-wal"), wal);
+    }
+
+    /// Flow: an agent calls `history` twice in parallel on an idle home.
+    /// Expectation: once both reads close, the data folder holds the same
+    /// files and bytes as before, with no `-wal` or `-shm` left behind.
+    #[test]
+    fn overlapping_history_reads_leave_the_folder_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("events.sqlite3");
+        drop(SqliteHistoryStore::open(&path).unwrap());
+        let before = folder_bytes(tmp.path());
+        let read = || {
+            let guard = crate::guard_read_data_folder(tmp.path()).unwrap();
+            let store = SqliteHistoryStore::open_read_only(&path, guard, &[]).unwrap();
+            let rows: i64 = store
+                .conn
+                .query_row("SELECT count(*) FROM events", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(rows, 0);
+            store
+        };
+        let first = read();
+        let second = read();
+        drop(first);
+        drop(second);
         assert_eq!(folder_bytes(tmp.path()), before);
     }
 

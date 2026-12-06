@@ -1,0 +1,428 @@
+//! The schema 2 reads over Skill Studio's existing reports: `skill_lists`
+//! (the listing estimate), `extras`, `usage` (the use index and, on
+//! request, recent sessions), `history` (the event store and interrupted
+//! changes), `packs` (local packs) and `check_updates` (each source).
+//! Gathered here, shaped by the builders in `skill_studio_core::agent`, so
+//! the MCP server and the CLI give the same answer.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use skill_studio_core::agent::check_updates::{
+    add_pack_updates, build_check_updates, CheckUpdatesAnswer, CheckUpdatesRequest,
+};
+use skill_studio_core::agent::extras_list::{build_extras, ExtrasAnswer, ExtrasListRequest};
+use skill_studio_core::agent::history::{
+    build_history, HistoryAnswer, HistoryChange, HistoryRequest, InterruptedChange,
+    HISTORY_DEFAULT_DAYS, HISTORY_PAGE_ROWS,
+};
+use skill_studio_core::agent::packs::{build_packs, PacksAnswer, PacksRequest};
+use skill_studio_core::agent::skill_lists::{
+    build_skill_lists, SkillListsAnswer, SkillListsRequest,
+};
+use skill_studio_core::agent::usage::{
+    build_usage, UsageAnswer, UsageRequest, UsageSession, UsageTally, UsageWindow,
+};
+use skill_studio_core::agent::{AnswerPayload, ProjectNames};
+use skill_studio_core::dto::{ListEventsRequest, ScanRequest};
+use skill_studio_core::identity::{EventId, SkillName};
+use skill_studio_core::listing_visibility::ListingRequest;
+use skill_studio_core::ports::{OpContext, Runtime};
+use skill_studio_core::{CoreError, ErrorCode};
+
+use crate::usage_report::{parse_usage_time, SkillUsage, UsageFilter, DEFAULT_USAGE_DAYS};
+
+/// Project names for the scope's projects and `more` paths.
+fn project_names<'a>(rt: &Runtime, more: impl IntoIterator<Item = &'a Path>) -> ProjectNames {
+    let mut paths: Vec<PathBuf> = rt
+        .scope
+        .projects
+        .iter()
+        .map(|p| p.lexical.clone())
+        .collect();
+    paths.extend(more.into_iter().map(Path::to_path_buf));
+    ProjectNames::for_paths(&paths)
+}
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::InvalidRequest, message.into())
+}
+
+fn parse_time(field: &str, text: Option<&str>) -> Result<Option<DateTime<Utc>>, CoreError> {
+    text.map(|text| parse_usage_time(text).map_err(|e| invalid(format!("{field}: {e}"))))
+        .transpose()
+}
+
+/// The `skill_lists` answer: each agent's home skill list.
+pub fn skill_lists_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &SkillListsRequest,
+) -> Result<SkillListsAnswer, CoreError> {
+    let report =
+        skill_studio_core::listing_visibility::listing(rt, ctx, &ListingRequest::default())?;
+    Ok(build_skill_lists(&report, request, false, Vec::new()))
+}
+
+/// The `extras` answer.
+pub fn extras_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &ExtrasListRequest,
+) -> Result<ExtrasAnswer, CoreError> {
+    let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
+    let report = skill_studio_core::ops::extras(
+        rt,
+        ctx,
+        &skill_studio_core::extras::ExtrasRequest::default(),
+    )?;
+    let names = project_names(
+        rt,
+        report.entries.iter().filter_map(|e| e.project.as_deref()),
+    );
+    Ok(build_extras(&report, request, &names, |path| {
+        rt.scope.display_path(path)
+    }))
+}
+
+/// The `usage` answer over the use index, plus recent sessions on request.
+pub fn usage_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &UsageRequest,
+    cache: Option<&Path>,
+) -> Result<UsageAnswer, CoreError> {
+    let days = request.days.unwrap_or(DEFAULT_USAGE_DAYS);
+    let now = rt.ports.clock.now();
+    let filter = UsageFilter {
+        harness: request.agent.as_ref().map(ToString::to_string),
+        projects: request.project.iter().cloned().collect(),
+        since: parse_time("since", request.since.as_deref())?,
+        until: parse_time("until", request.until.as_deref())?,
+        top: None,
+    }
+    .checked_window(days, now)
+    .map_err(invalid)?;
+    let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
+    let mut usage = SkillUsage::load_read_only(cache);
+    let report = usage.report_for_runtime(rt, &inventory, days, now, &filter);
+    let names = ProjectNames::for_inventory(&inventory);
+    let in_scope: Vec<&Path> = rt
+        .scope
+        .projects
+        .iter()
+        .map(|p| p.lexical.as_path())
+        .collect();
+    let project_label = |path: &str| {
+        let path = Path::new(path);
+        if in_scope.contains(&path) {
+            format!("project:{}", names.project_label(path))
+        } else {
+            rt.scope.display_path(path)
+        }
+    };
+    let tallies: Vec<UsageTally> = report
+        .rows
+        .iter()
+        .filter(|row| request.skill.as_ref().is_none_or(|s| *s == row.skill))
+        .map(|row| UsageTally {
+            skill: row.skill.clone(),
+            uses: row.recent_uses,
+            last_used: row.last_used.clone(),
+            agents: row.agents.clone(),
+            projects: row
+                .projects
+                .iter()
+                .map(|(path, uses)| (project_label(path), *uses))
+                .fold(
+                    std::collections::BTreeMap::new(),
+                    |mut all, (label, uses)| {
+                        *all.entry(label).or_insert(0) += uses;
+                        all
+                    },
+                ),
+        })
+        .collect();
+    let mut notes = Vec::new();
+    // Coverage notes explain the answer; only a read gap makes it partial.
+    let mut partial = report.partial;
+    if report.partial {
+        notes.push(
+            "Some session history could not be read, so some uses may be missing.".to_owned(),
+        );
+    }
+    let window_since = filter
+        .since
+        .unwrap_or_else(|| filter.until.unwrap_or(now) - chrono::Duration::days(days.into()));
+    let in_window = |at: Option<&str>| {
+        at.and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .is_some_and(|at| at >= window_since && filter.until.is_none_or(|until| at < until))
+    };
+    let mut sessions = Vec::new();
+    if request.sessions {
+        match skill_studio_core::skill_sessions::skill_sessions(
+            rt,
+            ctx,
+            &skill_studio_core::skill_sessions::SkillSessionsRequest {
+                // A recorded project outside the scope has no skill list
+                // to read; its sessions are filtered below.
+                project_path: request
+                    .project
+                    .clone()
+                    .filter(|p| in_scope.contains(&p.as_path())),
+                sessions: None,
+            },
+        ) {
+            Ok(report) => {
+                if read_sessions_cut(&report.sessions) {
+                    partial = true;
+                    notes.push(format!(
+                        "Only the newest {} sessions per agent were read, so older sessions in the window may be missing.",
+                        skill_studio_core::skill_sessions::DEFAULT_SESSIONS
+                    ));
+                }
+                sessions = report
+                    .sessions
+                    .into_iter()
+                    .filter(|s| in_window(s.at.as_deref()))
+                    .filter(|s| {
+                        request.project.as_ref().is_none_or(|project| {
+                            s.project_path.as_deref().map(Path::new) == Some(project.as_path())
+                        })
+                    })
+                    .filter(|s| request.agent.as_ref().is_none_or(|a| *a == s.harness))
+                    .filter(|s| {
+                        request.skill.as_ref().is_none_or(|skill| {
+                            s.used.iter().any(|u| u.skill == *skill)
+                                || s.missed.iter().any(|m| m.skill == *skill)
+                        })
+                    })
+                    .map(|s| UsageSession {
+                        agent: s.harness.to_string(),
+                        at: s.at,
+                        project: s.project_path.as_deref().map(project_label),
+                        used: s.used.into_iter().map(|u| u.skill).collect(),
+                        missed: s.missed.into_iter().map(|m| m.skill).collect(),
+                    })
+                    .collect();
+                sessions.sort_by(|a, b| b.at.cmp(&a.at));
+                use skill_studio_core::skill_sessions::SessionRecords;
+                for agent in &report.agents {
+                    let id = agent.harness.to_string();
+                    if !tallies.iter().any(|t| t.agents.contains_key(&id))
+                        && !sessions.iter().any(|s| s.agent == id)
+                    {
+                        continue;
+                    }
+                    match agent.records {
+                        SessionRecords::ListingAndUses => {}
+                        SessionRecords::UsesOnly => notes.push(format!(
+                            "{id} does not record sessions Skill Studio can read, so its uses count in the totals and no session lists them."
+                        )),
+                        SessionRecords::SavedGuidance => notes.push(format!(
+                            "{id} session rows list no skill loads; its uses count only in the totals.{}",
+                            if agent.harness.as_str() == skill_studio_core::identity::AgentId::OPEN_CODE {
+                                " A session's time is its last update."
+                            } else {
+                                ""
+                            }
+                        )),
+                    }
+                }
+            }
+            Err(error) => {
+                partial = true;
+                notes.push(format!("Sessions could not be read: {}", error.text()));
+            }
+        }
+    }
+    let window = UsageWindow {
+        days: (filter.since.is_none() && filter.until.is_none()).then_some(days),
+        since: window_since.to_rfc3339(),
+        until: filter.until.map(|at| at.to_rfc3339()),
+    };
+    let not_used = report
+        .unused
+        .iter()
+        .filter(|name| request.skill.as_ref().is_none_or(|s| *s == **name))
+        .count();
+    Ok(build_usage(
+        window, &tallies, not_used, request.by, sessions, partial, notes,
+    ))
+}
+
+/// True when an agent's session list reached the read limit, so older
+/// sessions in the window may be missing.
+fn read_sessions_cut(sessions: &[skill_studio_core::skill_sessions::SessionSummary]) -> bool {
+    let mut per_agent = std::collections::BTreeMap::new();
+    for session in sessions {
+        *per_agent.entry(&session.harness).or_insert(0_usize) += 1;
+    }
+    per_agent
+        .values()
+        .any(|count| *count >= skill_studio_core::skill_sessions::DEFAULT_SESSIONS)
+}
+
+/// The `history` answer: changes in the window older than `cursor`,
+/// newest first, and the interrupted changes. `rt` must open the real
+/// history.
+pub fn history_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &HistoryRequest,
+) -> Result<HistoryAnswer, CoreError> {
+    let now = rt.ports.clock.now();
+    let since = parse_time("since", request.since.as_deref())?
+        .unwrap_or_else(|| now - chrono::Duration::days(HISTORY_DEFAULT_DAYS));
+    let until = parse_time("until", request.until.as_deref())?;
+    if until.is_some_and(|until| until <= since) {
+        return Err(invalid("until must be after since."));
+    }
+    let cursor = request.cursor.as_deref().map(str::trim);
+    if let Some(cursor) = cursor.filter(|c| ulid::Ulid::from_string(c).is_err()) {
+        return Err(invalid(format!(
+            "Invalid cursor {cursor}. Pass the page's next, or call again without a cursor."
+        )));
+    }
+    let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
+    let mut after = cursor.map(|c| EventId(c.to_owned()));
+    let mut events = Vec::new();
+    let mut more = false;
+    let batch_rows = HISTORY_PAGE_ROWS + 1;
+    'read: loop {
+        let batch = skill_studio_core::ops::list_events(
+            rt,
+            ctx,
+            &ListEventsRequest {
+                skill: request.skill.clone().map(SkillName),
+                limit: u32::try_from(batch_rows).unwrap_or(u32::MAX),
+                after: after.clone(),
+                check_drift: false,
+            },
+        )?;
+        let full_batch = batch.len() == batch_rows;
+        for event in batch {
+            after = Some(event.id.clone());
+            if until.is_some_and(|until| event.ts >= until) {
+                continue;
+            }
+            if event.ts < since {
+                break 'read;
+            }
+            if events.len() == HISTORY_PAGE_ROWS {
+                more = true;
+                break 'read;
+            }
+            events.push(event);
+        }
+        if !full_batch {
+            break;
+        }
+    }
+    let names = project_names(rt, events.iter().filter_map(|e| e.project_path.as_deref()));
+    let changes = events
+        .into_iter()
+        .map(|event| HistoryChange {
+            at: event.ts,
+            kind: event.kind,
+            skill: event.skill.0,
+            agent: event.harness.as_ref().map(ToString::to_string),
+            r#where: match (event.scope.as_deref(), &event.project_path) {
+                (_, Some(project)) => Some(format!("project:{}", names.project_label(project))),
+                (Some("global"), None) => Some("global".to_owned()),
+                _ => None,
+            },
+            status: (event.status != "done").then_some(event.status),
+            undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
+                .then(|| event.id.0.clone()),
+            id: event.id.0,
+        })
+        .collect();
+    let mut notes = Vec::new();
+    let interrupted = match skill_studio_core::ops::recovery_list(rt, ctx) {
+        // A `Pending` plan belongs to a change still running, or to one
+        // the next write recovers; only `Interrupted` blocks writes.
+        Ok(report) => report
+            .plans
+            .into_iter()
+            .filter(|plan| plan.status == skill_studio_core::ports::PlanStatus::Interrupted)
+            .map(|plan| InterruptedChange {
+                id: plan.id.0,
+                change: plan.label,
+                at: plan.created_at,
+                paths: plan.touched_paths.len(),
+            })
+            .collect(),
+        Err(error) => {
+            notes.push(format!(
+                "Interrupted changes could not be read: {}",
+                error.text()
+            ));
+            Vec::new()
+        }
+    };
+    Ok(build_history(
+        since,
+        until,
+        changes,
+        more,
+        interrupted,
+        request,
+        notes,
+    ))
+}
+
+/// The `packs` answer from local files.
+pub fn packs_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &PacksRequest,
+) -> Result<PacksAnswer, CoreError> {
+    let report = skill_studio_core::pack::pack_list_with_commands(
+        rt,
+        ctx,
+        &skill_studio_core::pack::PackListRequest {
+            project_path: None,
+            remote: false,
+        },
+        None,
+        request.detail == skill_studio_core::agent::AnswerDetail::Full,
+    )?;
+    let projects: Vec<PathBuf> = report
+        .packs
+        .iter()
+        .flat_map(|pack| &pack.scopes)
+        .filter_map(|scope| match scope {
+            skill_studio_core::identity::RootScope::Project(project) => Some(project.0.clone()),
+            skill_studio_core::identity::RootScope::Global => None,
+        })
+        .collect();
+    let names = project_names(rt, projects.iter().map(PathBuf::as_path));
+    Ok(build_packs(&report, request, &names))
+}
+
+/// The `check_updates` answer: asks each skill's source, and with `packs`
+/// each git pack's source. A pack check that fails as a whole leaves the
+/// skill answer, marked partial.
+pub fn check_updates_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &CheckUpdatesRequest,
+    packs: Option<&dyn skill_studio_core::pack::PackRemote>,
+) -> Result<CheckUpdatesAnswer, CoreError> {
+    let records = crate::check_for_updates(rt, ctx, &ScanRequest::default())?;
+    let mut answer = build_check_updates(&records, request.detail);
+    if let Some(remote) = packs {
+        let list = skill_studio_core::pack::PackListRequest {
+            project_path: None,
+            remote: true,
+        };
+        match skill_studio_core::ops::pack_list(rt, ctx, &list, Some(remote)) {
+            Ok(report) => add_pack_updates(&mut answer, &report, request.detail),
+            Err(error) => {
+                answer.mark_partial(format!("Packs could not be checked: {}", error.text()));
+            }
+        }
+    }
+    Ok(answer)
+}

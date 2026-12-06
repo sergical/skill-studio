@@ -180,13 +180,30 @@ pub fn overview_answer(
     cache: Option<&Path>,
 ) -> Result<OverviewAnswer, CoreError> {
     let data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
-    Ok(build_overview(
+    let mut answer = build_overview(
         rt,
         &data.inputs(rt),
         data.park_evidence_complete,
         data.partial,
         data.notes.clone(),
-    ))
+    );
+    match skill_studio_core::listing_visibility::listing(
+        rt,
+        ctx,
+        &skill_studio_core::listing_visibility::ListingRequest::default(),
+    ) {
+        Ok(report) => {
+            answer.skill_lists = skill_studio_core::agent::skill_lists::skill_list_cuts(&report);
+        }
+        Err(error) => {
+            answer.partial = true;
+            answer.notes.push(format!(
+                "Skill lists could not be estimated: {}",
+                error.text()
+            ));
+        }
+    }
+    Ok(answer)
 }
 
 /// The `skills` answer. `unused` sets the window; else 30 days.

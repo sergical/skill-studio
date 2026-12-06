@@ -1,5 +1,5 @@
 {
-  "label": "4da27b17dd7fd6c6ff6249368a91db73168ad118",
+  "label": "416373e2",
   "skills_cli": "skills@1.8.1",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
@@ -46,8 +46,8 @@
     "cli.invocation_restore.npx_calls": 0,
     "cli.invocation_restore.journal_events": 1,
     "cli.invocation_restore.answer_bytes": 3586,
-    "mcp.connect.tools": 47,
-    "mcp.connect.tools_list_bytes": 97736,
+    "mcp.connect.tools": 52,
+    "mcp.connect.tools_list_bytes": 123223,
     "mcp.connect.instructions_bytes": 881,
     "mcp.library.npx_calls": 0,
     "mcp.library.journal_events": 0,
