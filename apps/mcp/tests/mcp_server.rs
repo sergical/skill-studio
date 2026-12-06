@@ -2535,7 +2535,14 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
         by_skill["rows"][0]["agents"]["claude-code"], 1,
         "{by_skill}"
     );
-    assert!(by_skill["not_used"].as_u64().unwrap() >= 7, "{by_skill}");
+    // The same skills `skills {unused}` lists: `manual-only`, which Claude
+    // Code reads and did not use.
+    let unused = read("skills", serde_json::json!({"unused": 30})).await;
+    assert_eq!(by_skill["not_used"], 1, "{by_skill}");
+    assert_eq!(unused["count"], 1, "{unused}");
+    // Codex has no history, so no skill counts as unused for it.
+    let codex = read("usage", serde_json::json!({"agent": "codex"})).await;
+    assert_eq!(codex["not_used"], 0, "{codex}");
     let by_agent = read("usage", serde_json::json!({"by": "agent"})).await;
     assert_eq!(
         by_agent["rows"],

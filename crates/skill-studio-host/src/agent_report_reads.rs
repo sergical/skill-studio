@@ -172,6 +172,16 @@ pub fn usage_answer(
             },
         ) {
             Ok(report) => {
+                for agent in &report.agents {
+                    let id = agent.harness.to_string();
+                    if agent.records == skill_studio_core::skill_sessions::SessionRecords::UsesOnly
+                        && tallies.iter().any(|t| t.agents.contains_key(&id))
+                    {
+                        notes.push(format!(
+                            "{id} does not record sessions Skill Studio can read, so its uses count in the totals and no session lists them."
+                        ));
+                    }
+                }
                 if read_sessions_cut(&report.sessions) {
                     notes.push(format!(
                         "Only the newest {} sessions per agent were read, so older sessions in the window may be missing.",
@@ -212,9 +222,15 @@ pub fn usage_answer(
         since: window_since.to_rfc3339(),
         until: filter.until.map(|at| at.to_rfc3339()),
     };
+    let not_used = report
+        .unused
+        .iter()
+        .filter(|name| request.skill.as_ref().is_none_or(|s| *s == **name))
+        .count();
     Ok(build_usage(
         window,
         &tallies,
+        not_used,
         request.by,
         sessions,
         !notes.is_empty(),

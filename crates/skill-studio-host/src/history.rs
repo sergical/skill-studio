@@ -568,10 +568,12 @@ impl SqliteHistoryStore {
         // against a writer and, as the last connection, removes both on
         // close. A `-wal` that was already there holds changes of a writer
         // that is still open or was killed: closing must not checkpoint it
-        // into the database. Without write access, read read-only.
+        // into the database. An empty `-wal` holds no changes: another
+        // reader made it, and the last one to close removes it. Without
+        // write access, read read-only.
         let mut wal = db_path.as_os_str().to_os_string();
         wal.push("-wal");
-        let keep_wal = fs::symlink_metadata(&wal).is_ok();
+        let keep_wal = fs::symlink_metadata(&wal).is_ok_and(|meta| meta.len() > 0);
         let conn = Connection::open_with_flags(
             db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_URI,
@@ -2145,6 +2147,32 @@ mod tests {
         drop(store);
         assert_eq!(bytes("events.sqlite3"), db);
         assert_eq!(bytes("events.sqlite3-wal"), wal);
+    }
+
+    /// Flow: an agent calls `history` twice in parallel on an idle home.
+    /// Expectation: once both reads close, the data folder holds the same
+    /// files and bytes as before, with no `-wal` or `-shm` left behind.
+    #[test]
+    fn overlapping_history_reads_leave_the_folder_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("events.sqlite3");
+        drop(SqliteHistoryStore::open(&path).unwrap());
+        let before = folder_bytes(tmp.path());
+        let read = || {
+            let guard = crate::guard_read_data_folder(tmp.path()).unwrap();
+            let store = SqliteHistoryStore::open_read_only(&path, guard, &[]).unwrap();
+            let rows: i64 = store
+                .conn
+                .query_row("SELECT count(*) FROM events", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(rows, 0);
+            store
+        };
+        let first = read();
+        let second = read();
+        drop(first);
+        drop(second);
+        assert_eq!(folder_bytes(tmp.path()), before);
     }
 
     #[test]

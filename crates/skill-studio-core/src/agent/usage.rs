@@ -111,7 +111,8 @@ pub struct UsageAnswer {
     pub by: UsageBy,
     /// Most uses first.
     pub rows: Vec<UsageRow>,
-    /// With `sessions: true`: the recent sessions, newest first.
+    /// With `sessions: true`: the sessions that started in the window,
+    /// newest first, each with every skill it used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<UsageSession>,
     /// Some of the disk or history could not be read.
@@ -200,10 +201,12 @@ pub struct UsageTally {
     pub projects: BTreeMap<String, u32>,
 }
 
-/// Builds the `usage` answer from per-skill tallies.
+/// Builds the `usage` answer from per-skill tallies. `not_used` counts the
+/// skills an agent with history in the window could have used and did not.
 pub fn build_usage(
     window: UsageWindow,
     tallies: &[UsageTally],
+    not_used: usize,
     by: UsageBy,
     sessions: Vec<UsageSession>,
     partial: bool,
@@ -235,7 +238,7 @@ pub fn build_usage(
         window,
         uses: used.iter().map(|t| t.uses).sum(),
         used: used.len(),
-        not_used: tallies.len() - used.len(),
+        not_used,
         by,
         rows,
         sessions,
