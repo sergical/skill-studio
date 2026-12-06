@@ -21,6 +21,6 @@ The preview returned `"refusal": null` for the fixture. Confirm printed a line s
 
 ## MCP
 
-Use `turn_off_check` with the shared `deployment_id` and `agent`. If the plan is right, pass the same values and `confirmed: true` to `turn_off_for_agent`. To change an independent copy, pass its `ref` (from `skill`) in `skills` to `park` or `unpark`. For the shared layout, call `restore_event` with the split event ID.
+Call `turn_off` with `skills` (names or copy refs from `skill`) and `agent`. It applies at once: the answer lists what moved and, in `kept_by`, the agents that still read the skill, or refuses with the reason. Pass its `undo` handle to `undo` to put the shared folder back, or call `turn_on` with the same skills and agent to bring that agent's copy back.
 
 The split refuses dotagents-managed skills, plugin skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.

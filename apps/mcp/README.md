@@ -6,7 +6,7 @@ a shared skill usage index in memory and loads it on the first usage call.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 53 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 54 tools
 published by default and their input schemas:
 
 ```text
@@ -18,9 +18,9 @@ pack_list  pack_remove  pack_restore  pack_show
 pack_switch_source  pack_update  packs  park
 preview_frontmatter_repair  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
-review_clear  review_due  review_set  scan  skill
-skill_links  skill_lists  skill_sessions  skill_usage
-skills  split  turn_off_check  turn_off_for_agent  undo
+review_clear  review_due  review_set  scan  set_mode
+skill  skill_links  skill_lists  skill_sessions
+skill_usage  skills  split  turn_off  turn_on  undo
 unfork  unpark  update  update_all  usage
 ```
 
@@ -123,12 +123,26 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 
 ## Schema 2 writes
 
-`park`, `unpark` and `undo` answer in schema 2 too. `park` and `unpark`
-take `skills`: up to 100 skill names, copy refs or full ids. An exact skill
-name wins over a ref. A skill with more than one copy that the call could
-change is refused with a `fix` that reads `skill`, so the agent can pass
-one copy's `ref`. An argument the tool does not take is refused with a
-`fix` that drops it.
+`park`, `unpark`, `turn_off`, `turn_on`, `set_mode` and `undo` answer in
+schema 2 too. Each of the first five takes `skills`: up to 100 skill
+names, copy refs or full ids.
+
+- `turn_off {skills, agent}` stops one agent loading each skill and keeps
+  it for the others. A shared folder copy is split into a copy for each
+  other agent that reads it, and the agent's own copy is parked; the
+  `changed` row names those agents in `kept_by`. A copy another agent also
+  reads that cannot be split, or a plugin's copy, is refused with the
+  reason. It applies at once: there is no separate check, and `undo`
+  reverses it.
+- `turn_on {skills, agent}` unparks the copies a `turn_off` (or a park
+  from that agent's folder) put away.
+- `set_mode {skills, mode, agent?}` sets `manual` (the user calls the
+  skill) or `auto` (the model may also load it) on every copy, or only on
+  the copies `agent` loads. An exact skill
+  name wins over a ref. A skill with more than one copy that the call could
+  change is refused with a `fix` that reads `skill`, so the agent can pass
+  one copy's `ref`. An argument the tool does not take is refused with a
+  `fix` that drops it.
 
 The answer lists `changed` rows (`skill`, `from` and `to` as `where`
 values, such as `global` to `parked`), `unchanged` rows with a `why`
@@ -137,9 +151,9 @@ items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
 its own `undo` handle, which redoes them. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
-and failed answers as an error. These three tools are destructive and
-open-world: they ask git whether it tracks a folder, and run dotagents
-for the skills it manages.
+and failed answers as an error. These tools are destructive; all but
+`set_mode` are open-world: they ask git whether it tracks a folder, and
+run dotagents for the skills it manages.
 
 ## Bounded answers
 

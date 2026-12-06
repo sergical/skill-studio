@@ -381,6 +381,10 @@ fn read_only_cli_and_mcp_preserve_absent_and_unversioned_history_or_name_the_wri
                 snapshot(),
                 "CLI {args:?}, unversioned={unversioned}"
             );
+            if *tool == "turn_off_check" {
+                // MCP has no read-only turn-off check: its turn_off applies at once.
+                continue;
+            }
             let response = headless::mcp_request(
                 home.path(),
                 tool,

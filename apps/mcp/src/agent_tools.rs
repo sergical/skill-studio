@@ -25,6 +25,7 @@ use skill_studio_core::agent::agent_answer::{
     agent_answer, agent_error_payload, agent_output_schema, fold_error_path, AnswerMeta,
     AnswerScope,
 };
+use skill_studio_core::agent::agent_writes::{AgentWriteRequest, SetModeRequest};
 use skill_studio_core::agent::check_updates::{CheckUpdatesAnswer, CheckUpdatesRequest};
 use skill_studio_core::agent::extras_list::{ExtrasAnswer, ExtrasListRequest};
 use skill_studio_core::agent::history::{HistoryAnswer, HistoryRequest};
@@ -571,6 +572,78 @@ impl SkillStudioServer {
                 &args,
                 |req: &SkillsWriteRequest| req.detail,
                 skill_studio_core::agent::writes::park,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Turn skills off for one agent",
+        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = input_schema::<AgentWriteRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn turn_off(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "turn_off",
+                Operation::TurnOffForAgent,
+                &args,
+                |req: &AgentWriteRequest| req.detail,
+                skill_studio_core::agent::agent_writes::turn_off,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Turn skills back on for one agent",
+        description = "Turn skills back on for one agent: brings back the copy parked from that agent's folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = input_schema::<AgentWriteRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn turn_on(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "turn_on",
+                Operation::Unpark,
+                &args,
+                |req: &AgentWriteRequest| req.detail,
+                skill_studio_core::agent::agent_writes::turn_on,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Set skill mode",
+        description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SetModeRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn set_mode(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "set_mode",
+                Operation::Invocation,
+                &args,
+                |req: &SetModeRequest| req.detail,
+                skill_studio_core::agent::agent_writes::set_mode,
             )
         })
         .await

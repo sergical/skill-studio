@@ -3,7 +3,8 @@
 > **Status: planned design, partly built.** This is the design from
 > [#833](https://github.com/sergical/skill-studio/issues/833). Slices 1 and 2,
 > the reads, have shipped ([#869](https://github.com/sergical/skill-studio/pull/869)
-> and slice 2's PR), and slice 3's first writes (`park`, `unpark`, `undo`);
+> and slice 2's PR), and slice 3's first writes (`park`, `unpark`, `turn_off`,
+> `turn_on`, `set_mode`, `undo`);
 > see [Built today](#built-today). Every rule and tool marked
 > "planned (slice N)" does not exist yet; the slice numbers follow #833's
 > slice list.
@@ -27,15 +28,17 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   `where`, per-answer `untrusted` paths and the 4 KB default below. A read
   that meets a running change answers `partial: true` (rule 7), and no read
   changes a file in the home (rule 9).
-- **Writes with the schema 2 answer:** `park`, `unpark` and `undo`
-  (`crates/skill-studio-core/src/agent/writes.rs`). They take `skills`
+- **Writes with the schema 2 answer:** `park`, `unpark`, `turn_off`,
+  `turn_on`, `set_mode` and `undo` (`crates/skill-studio-core/src/agent/writes.rs`
+  and `agent_writes.rs`). `turn_off` replaced `turn_off_check` and
+  `turn_off_for_agent`. They take `skills`
   (names, refs or full ids, up to 100) or an undo `handle`, refuse an
   argument they do not take with a `fix` that drops it, and answer
   `changed`, `unchanged`, `failed`, `not_tried` and one `undo` handle for
   the whole call (rules 5 and 6). `undo` also takes any `history` handle.
   A call that changed nothing and failed answers as an error.
 - **Everything else is the schema 1 surface.** The server still publishes its
-  41 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
+  39 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
   below (`split`, `fix`, `remove`, `update`), but they
   answer with the schema 1 envelope and take the schema 1 inputs, not the
   ones in this document. CLI `extras` keeps schema 1 until slice 6.
@@ -73,8 +76,8 @@ change more than the person asked for.
    with a required `agent`, and refuses when it cannot keep the other agents
    as they are.
 5. **Narrow writes apply at once; broad or destructive writes need a plan.**
-   Built for `park` and `unpark`; the other writes are planned (slices 3
-   and 4).
+   Built for `park`, `unpark`, `turn_off`, `turn_on` and `set_mode`; the
+   other writes are planned (slices 3 and 4).
    - A write that names its targets and can be undone applies in one call
      and returns its undo handle (`park`, `unpark`, `turn_off`, `turn_on`,
      `set_mode`, `fix`, `split`, `set_review`).
@@ -86,7 +89,7 @@ change more than the person asked for.
      refuses and returns a fresh plan.
    - MCP clients may auto-approve tools, and the CLI has no client, so
      Skill Studio never relies on a client prompt for safety.
-6. **Undo is exact.** Built for `park` and `unpark`. Every write returns `undo`: one handle that reverses
+6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on` and `set_mode`. Every write returns `undo`: one handle that reverses
    everything the call changed, also when a batch finished only part of its
    items (the answer then lists what changed and what did not).
    `undo {handle}` takes it. A tool that cannot be undone says so in its
@@ -187,7 +190,7 @@ Annotations follow the MCP definitions: moving, replacing or clearing
 existing state is destructive even when it can be undone. Every tool has a
 `title` and an `outputSchema` (today only `overview`, `skills` and `skill`;
 the rest planned (slice 5)). `openWorldHint` is true only for tools that
-run `npx`, `git` or `gh` (`park`, `unpark` and `undo` ask git whether it
+run `npx`, `git` or `gh` (`park`, `unpark`, `turn_off`, `turn_on` and `undo` ask git whether it
 tracks a folder, and run dotagents for the skills it manages). `overview` sets `_meta["anthropic/alwaysLoad"]`.
 
 **Reads** (`readOnlyHint: true`):
@@ -210,9 +213,9 @@ tracks a folder, and run dotagents for the skills it manages). `overview` sets `
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | ---------- | --------------------------------------------------------------- |
 | `park`        | Park skills (up to 100) for every agent.                                                                                                                                                                                                   | yes                         | yes        | `park`                                                          |
 | `unpark`      | Bring parked skills back for every agent.                                                                                                                                                                                                  | yes                         | yes        | `unpark`                                                        |
-| `turn_off`    | Planned (slice 3). Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                        | yes                         | no         | `turn_off_check`, `turn_off_for_agent`                          |
-| `turn_on`     | Planned (slice 3). Turn skills back on for one `agent`.                                                                                                                                                                                    | yes                         | no         | `unpark` of an agent copy                                       |
-| `set_mode`    | Planned (slice 3). Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                      | yes                         | no         | `invocation` (set)                                              |
+| `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                                           | yes                         | yes        | `turn_off_check`, `turn_off_for_agent`                          |
+| `turn_on`     | Turn skills back on for one `agent`.                                                                                                                                                                                                       | yes                         | yes        | `unpark` of an agent copy                                       |
+| `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                                         | yes                         | no         | `invocation` (set)                                              |
 | `fix`         | Planned (slice 3). Fix a skill or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                             | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
 | `split`       | Planned (slice 3). Give named agents their own real copy of a shared skill.                                                                                                                                                                | yes                         | no         | `split`                                                         |
 | `remove`      | Planned (slice 4). Remove copies (refs) or skills with `where`. Plan first. The copy goes to quarantine; `undo` brings it back.                                                                                                            | yes                         | no         | `remove`                                                        |

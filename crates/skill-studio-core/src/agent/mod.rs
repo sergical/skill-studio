@@ -27,8 +27,11 @@
 //!   and the update check.
 //! - [`writes`]: the writes that apply at once (`park`, `unpark`) and
 //!   `undo`, with the answer and the undo handle every write shares.
+//! - [`agent_writes`]: the writes for one agent (`turn_off`, `turn_on`)
+//!   and `set_mode`, over the same answer.
 
 pub mod agent_answer;
+pub mod agent_writes;
 pub mod check_updates;
 pub mod copy_ref;
 pub mod extras_list;

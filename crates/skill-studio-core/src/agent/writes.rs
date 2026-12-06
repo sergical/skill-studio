@@ -125,6 +125,12 @@ pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub undid: Option<String>,
+    /// For `set_mode`: the mode the skill has now, `manual` or `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// For `turn_off`: the agents that still read the skill.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_by: Vec<String>,
 }
 
 /// An item that was already as asked.
@@ -173,7 +179,7 @@ impl WriteAnswer {
     /// The answer, or the failure as the call's error when no item
     /// finished: a call that did nothing reads as a failed call, not as a
     /// success. The message keeps what the failed item says it did.
-    fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
+    pub(crate) fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
                 return Err(CoreError::new(
@@ -250,7 +256,10 @@ pub fn parse_undo_handle(handle: &str) -> Result<Vec<EventId>, CoreError> {
     Ok(ids)
 }
 
-fn find_copy<'a>(inventory: &'a Inventory, id: &DeploymentId) -> Option<&'a DeploymentDto> {
+pub(crate) fn find_copy<'a>(
+    inventory: &'a Inventory,
+    id: &DeploymentId,
+) -> Option<&'a DeploymentDto> {
     inventory
         .skills
         .iter()
@@ -259,7 +268,7 @@ fn find_copy<'a>(inventory: &'a Inventory, id: &DeploymentId) -> Option<&'a Depl
 }
 
 /// `parked`, or `parked/<agent>` for a copy parked from an agent's own folder.
-fn parked_label(from: &DeploymentDto) -> String {
+pub(crate) fn parked_label(from: &DeploymentDto) -> String {
     match &from.root.kind {
         RootKind::Harness(agent) | RootKind::Legacy(agent) => format!("parked/{agent}"),
         _ => "parked".to_owned(),
@@ -552,7 +561,12 @@ fn reverse_one(
                 Change {
                     skill: row.skill.0.clone(),
                     r#where,
-                    undid: Some(row.kind.clone()),
+                    // A turn-off is recorded as a split that parks the agent's copy.
+                    undid: Some(if row.payload.get("agent_off").is_some() {
+                        "turn_off".to_owned()
+                    } else {
+                        row.kind.clone()
+                    }),
                     ..Change::default()
                 },
                 outcome.restore_event_id,
