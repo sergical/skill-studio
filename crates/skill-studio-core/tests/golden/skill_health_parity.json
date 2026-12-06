@@ -1,0 +1,189 @@
+{
+  "broken": [
+    "both",
+    "no-desc"
+  ],
+  "warnings": [
+    "aaa",
+    "both",
+    "drift",
+    "left-behind"
+  ],
+  "skills": [
+    {
+      "name": "aaa",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/aaa/-/%24HOME%2F.claude%2Fskills%2Faaa",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/aaa/-/%24HOME%2F.agents%2Fskills%2Faaa",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "warning",
+            "code": "linked_root",
+            "copy": "dep:v1/global/claude-code/universal/aaa/-/%24HOME%2F.claude%2Fskills%2Faaa",
+            "message": "$HOME/.claude/skills"
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "both",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/both/-/%24HOME%2F.claude%2Fskills%2Fboth",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/both/-/%24HOME%2F.agents%2Fskills%2Fboth",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/codex/per-harness/both/-/%24HOME%2F.codex%2Fskills%2Fboth",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "broken",
+            "code": "broken_link",
+            "copy": "dep:v1/global/codex/per-harness/both/-/%24HOME%2F.codex%2Fskills%2Fboth",
+            "message": ""
+          },
+          {
+            "level": "warning",
+            "code": "header_warning",
+            "copy": "dep:v1/global/claude-code/universal/both/-/%24HOME%2F.claude%2Fskills%2Fboth",
+            "message": "invalid YAML frontmatter at line 3, column 22: mapping values are not allowed in this context (unquoted colon in a value)"
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "drift",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/drift/-/%24HOME%2F.claude%2Fskills%2Fdrift",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/drift/-/%24HOME%2F.agents%2Fskills%2Fdrift",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/codex/per-harness/drift/-/%24HOME%2F.codex%2Fskills%2Fdrift",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "warning",
+            "code": "copies_differ",
+            "copy": "dep:v1/global/codex/per-harness/drift/-/%24HOME%2F.codex%2Fskills%2Fdrift",
+            "other_copy": "dep:v1/global/universal/universal/drift/-/%24HOME%2F.agents%2Fskills%2Fdrift",
+            "message": ""
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "left-behind",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/left-behind/-/%24HOME%2F.claude%2Fskills%2Fleft-behind",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/left-behind/-/%24HOME%2F.agents%2Fskills%2Fleft-behind",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/left-behind/-/%24HOME%2F.agents%2Fskills-parked%2Funiversal%2Fleft-behind",
+          "scope": "parked"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "warning",
+            "code": "parked_copy_left_behind",
+            "copy": "dep:v1/global/universal/universal/left-behind/-/%24HOME%2F.agents%2Fskills-parked%2Funiversal%2Fleft-behind",
+            "other_copy": "dep:v1/global/universal/universal/left-behind/-/%24HOME%2F.agents%2Fskills%2Fleft-behind",
+            "message": ""
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "no-desc",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/no-desc/-/%24HOME%2F.claude%2Fskills%2Fno-desc",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/no-desc/-/%24HOME%2F.agents%2Fskills%2Fno-desc",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "broken",
+            "code": "no_description",
+            "copy": "dep:v1/global/claude-code/universal/no-desc/-/%24HOME%2F.claude%2Fskills%2Fno-desc",
+            "message": "missing required frontmatter field: description"
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    }
+  ]
+}

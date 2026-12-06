@@ -9,7 +9,9 @@ import {
   homePromptCost,
   recentlyUsedSkills,
   unusedSkills,
+  usageState,
 } from "./home-summary";
+import usageCases from "../../../crates/skill-studio-core/tests/golden/usage_state_cases.json";
 import type { HealthIssue } from "./skill-health";
 import type { Deployment, InstalledSkill, SkillInvocationStats } from "./skill-types";
 
@@ -47,6 +49,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: ["claude-code"] },
     ...overrides,
     update_owner_ids: overrides.update_owner_ids ?? [],
   };
@@ -180,52 +183,22 @@ describe("unusedSkills", () => {
     expect(unusedSkills([fixtureSkill({ name: "apple" })], { invocations: [] })).toEqual([]);
   });
 
-  it("calls a skill unused only when an agent that reads it has history", () => {
-    const cursorOnly = fixtureSkill({
-      name: "cursor-only",
-      deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
-    });
-    const shared = fixtureSkill({
-      name: "shared",
-      deployments: [fixtureDeployment({ agent: "shared", path: "/home/.agents/skills/x" })],
-    });
-    const claude = fixtureSkill({ name: "claude" });
-    const claudeHistory = [
-      fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { "claude-code": 2 } }),
-    ];
-    expect(
-      unusedSkills([cursorOnly, shared, claude], { invocations: claudeHistory }).map((s) => s.name),
-    ).toEqual(["claude"]);
-    const codexHistory = [
-      fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { codex: 2 } }),
-    ];
-    expect(
-      unusedSkills([cursorOnly, shared, claude], { invocations: codexHistory }).map((s) => s.name),
-    ).toEqual(["shared"]);
-  });
-
-  it("judges a skill by the history of an agent that reads it from another agent's folder", () => {
-    // Cursor also reads Codex's and Claude Code's folders, but not pi's.
-    const inCodexFolder = fixtureSkill({
-      name: "in-codex-folder",
-      deployments: [fixtureDeployment({ agent: "Codex", path: "/home/.codex/skills/x" })],
-    });
-    const inPiFolder = fixtureSkill({
-      name: "in-pi-folder",
-      deployments: [fixtureDeployment({ agent: "pi", path: "/home/.pi/agent/skills/x" })],
-    });
-    const cursorHistory = [
-      fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { cursor: 2 } }),
-    ];
-    expect(
-      unusedSkills([inCodexFolder, inPiFolder], { invocations: cursorHistory }).map((s) => s.name),
-    ).toEqual(["in-codex-folder"]);
+  it("gives core's answer for every shared case, so Home and an agent's read agree on unused", () => {
+    const core = new Map([
+      ["used", "used"],
+      ["unused", "unused"],
+      ["no_history", "no-readable-history"],
+    ]);
+    for (const { uses, readers, agents_with_history, expected } of usageCases) {
+      expect(usageState(uses, readers, new Set(agents_with_history))).toBe(core.get(expected));
+    }
   });
 
   it("counts only the kept agents' history, so a turned-off agent's records add no unused skill", () => {
     const cursorOnly = fixtureSkill({
       name: "cursor-only",
       deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
+      health: { problems: [], readers: ["cursor"] },
     });
     const claude = fixtureSkill({ name: "claude" });
     const history = [
@@ -245,11 +218,11 @@ describe("unusedSkills", () => {
 });
 
 describe("attentionGroups", () => {
-  it("splits issues into broken (error severity) and warnings", () => {
+  it("splits issues into broken and warnings by the core level", () => {
     const skill = fixtureSkill();
     const issues: HealthIssue[] = [
-      { kind: "broken-symlink", skill, detail: "target missing" },
-      { kind: "lock-only", skill, detail: "no deployment" },
+      { kind: "broken-symlink", level: "broken", skill, detail: "target missing", problems: [] },
+      { kind: "lock-only", level: "warning", skill, detail: "no deployment", problems: [] },
     ];
     const groups = attentionGroups(issues);
     expect(groups.broken.map((i) => i.kind)).toEqual(["broken-symlink"]);

@@ -36,7 +36,8 @@ export function pluginDeployments(skill: InstalledSkill): Deployment[] {
 }
 
 /**
- * Every skill with at least one non-plugin deployment, each cloned with
+ * Every skill with at least one non-plugin deployment, or none at all (a lock entry with no
+ * folder, which the core counts under Warnings), each cloned with
  * `deployments` narrowed to just the owned ones. A mixed-origin skill never
  * carries its plugin deployments along here, so they can't inflate scope
  * lists, agent chips, coverage, or stat counts derived from this view. The
@@ -45,7 +46,7 @@ export function pluginDeployments(skill: InstalledSkill): Deployment[] {
  */
 export function ownSkillsView(skills: InstalledSkill[]): InstalledSkill[] {
   return skills
-    .filter((skill) => ownDeployments(skill).length > 0)
+    .filter((skill) => skill.deployments.length === 0 || ownDeployments(skill).length > 0)
     .map((skill) => {
       const deployments = ownDeployments(skill);
       return {

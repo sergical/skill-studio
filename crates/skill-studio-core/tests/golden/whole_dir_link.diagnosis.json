@@ -126,5 +126,16 @@
     "unread_roots": [],
     "timings": []
   },
-  "issues": []
+  "issues": [
+    {
+      "kind": "linked_root",
+      "severity": "warning",
+      "skill": "omega",
+      "deployment_id": "dep:v1/global/claude-code/universal/omega/-/%24HOME%2F.claude%2Fskills%2Fomega",
+      "message": "$HOME/.claude/skills links the whole Universal folder, so its skills cannot be turned off one at a time",
+      "next_action": {
+        "action": "none"
+      }
+    }
+  ]
 }

@@ -1,0 +1,7 @@
+[
+  { "uses": 3, "readers": ["claude-code"], "agents_with_history": [], "expected": "used" },
+  { "uses": 0, "readers": ["claude-code"], "agents_with_history": ["claude-code"], "expected": "unused" },
+  { "uses": 0, "readers": ["cursor", "codex"], "agents_with_history": ["codex"], "expected": "unused" },
+  { "uses": 0, "readers": ["cursor"], "agents_with_history": ["claude-code"], "expected": "no_history" },
+  { "uses": 0, "readers": [], "agents_with_history": ["claude-code"], "expected": "no_history" }
+]

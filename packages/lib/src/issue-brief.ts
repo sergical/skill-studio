@@ -6,8 +6,6 @@
 // path. `more` is the one fact the line leaves out, for the row's tooltip.
 // ============================================================================
 
-import { driftReference, driftingCopies, locationSummary } from "./skill-coverage";
-import { isBlockingSpecViolation, isSpecWarning } from "./skill-health";
 import type { HealthIssue } from "./skill-health";
 import { homeRelativePath } from "./skill-path-format";
 import type { Deployment } from "./skill-types";
@@ -46,9 +44,13 @@ const sentence = (text: string): BriefLine[] => (text ? [{ text }] : []);
 /** The short form of one health issue. */
 export function issueBrief(issue: HealthIssue): IssueBrief {
   const { skill } = issue;
+  const copy = (id: string | null | undefined) =>
+    id ? skill.deployments.find((deployment) => deployment.id === id) : undefined;
   switch (issue.kind) {
     case "broken-symlink": {
-      const broken = skill.deployments.filter((d) => d.symlink_is_broken);
+      const broken = (skill.health?.problems ?? [])
+        .filter((problem) => problem.code === "broken_link")
+        .flatMap((problem) => copy(problem.copy) ?? []);
       const [first] = broken;
       if (!first) return { text: "Link points nowhere", more: [] };
       const target = homeRelativePath(first.symlink_target ?? first.path);
@@ -60,9 +62,8 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
           };
     }
     case "duplicate": {
-      const summary = locationSummary(skill);
-      const drifting = driftingCopies(summary);
-      const reference = driftReference(summary);
+      const drifting = issue.problems.flatMap((problem) => copy(problem.copy) ?? []);
+      const reference = copy(issue.problems[0]?.other_copy);
       return {
         text:
           drifting.length === 1
@@ -86,19 +87,19 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
     case "spec-violation":
       return {
         text: "No description an agent can read",
-        more: sentence(
-          describeSpecViolationImpact(skill.spec_violations.find(isBlockingSpecViolation) ?? ""),
-        ),
+        more: sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
       };
     case "spec-warning":
       return {
         text: "Loads differently per agent",
-        more: sentence(
-          describeSpecViolationImpact(skill.spec_violations.find(isSpecWarning) ?? ""),
-        ),
+        more: sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
       };
     case "lock-only":
-      return { text: "Only in the lock file", more: [] };
+      return {
+        text:
+          skill.deployments.length === 0 ? "Only in the lock file" : "Folder missing from a lock",
+        more: [],
+      };
   }
 }
 

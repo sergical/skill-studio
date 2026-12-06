@@ -100,6 +100,7 @@ pub(crate) fn fixture_snapshot_owning(dep_dir: &Path) -> SkillSnapshot {
             parked: false,
             parked_at: None,
             invocation: InvocationPolicy::Both,
+            health: Default::default(),
         }],
         projects: Vec::new(),
         invocations: Vec::new(),

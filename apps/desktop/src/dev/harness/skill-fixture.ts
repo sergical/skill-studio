@@ -10,6 +10,7 @@
 
 import type { HARNESS_CATALOG, Deployment, InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { withScannerIdentity } from "./scanned-deployment";
+import { scannedSkillHealth } from "./scanned-health";
 
 export const HARNESS_HOME = "/Users/demo";
 export const HARNESS_PROJECT = `${HARNESS_HOME}/src/agent-studio`;
@@ -46,10 +47,12 @@ export function deployment(
   });
 }
 
+/** A skill as the scan would send it; `health` is filled the way the core rules would unless
+ * `input` gives it. */
 export function skill(
   input: Partial<InstalledSkill> & Pick<InstalledSkill, "name" | "deployments">,
 ): InstalledSkill {
-  return {
+  const built: InstalledSkill = {
     source: "getsentry/skills",
     source_type: "github",
     source_url: "https://github.com/getsentry/skills",
@@ -78,8 +81,10 @@ export function skill(
     fork: null,
     skill_path: null,
     invocation: "both",
+    health: { problems: [], readers: [] },
     ...input,
   };
+  return input.health ? built : { ...built, health: scannedSkillHealth(built) };
 }
 
 function globalUniversal(name: string, hash: string): Deployment {

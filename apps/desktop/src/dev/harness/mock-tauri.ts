@@ -49,6 +49,7 @@ import {
   harnessSkillContent,
   skill,
 } from "./skill-fixture";
+import { withScannedHealth } from "./scanned-health";
 import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
@@ -236,7 +237,7 @@ export function installMockTauri(
     githubSkills?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   } = {},
 ): HarnessControl {
-  let currentSnapshot = initial;
+  let currentSnapshot = withScannedHealth(initial);
   const originalPackSources = new Map<string, string>();
   let configuredTokens: string | null = null;
   // Mirrors the event store: newest first, as `list_skill_events` returns it. An event Activity
@@ -453,7 +454,7 @@ export function installMockTauri(
 
   async function publish(next: SkillSnapshot): Promise<void> {
     currentSnapshot = {
-      ...next,
+      ...withScannedHealth(next),
       revision: currentSnapshot.revision + 1,
       scanned_at: new Date().toISOString(),
     };

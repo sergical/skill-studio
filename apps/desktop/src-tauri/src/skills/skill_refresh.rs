@@ -962,9 +962,29 @@ fn merge_partial_scan_skills(
         if let Some(fresh) = by_name.get_mut(&previous_skill.name) {
             let mut seen: BTreeSet<String> =
                 fresh.deployments.iter().map(|d| d.path.clone()).collect();
+            let kept: Vec<Deployment> = retained
+                .into_iter()
+                .filter(|d| seen.insert(d.path.clone()))
+                .collect();
+            // This run did not read those copies, so their problems are the
+            // last scan's; settle_snapshot_health drops any that no longer fit.
+            fresh.health.problems.extend(
+                previous_skill
+                    .health
+                    .problems
+                    .iter()
+                    .filter(|p| {
+                        p.copy
+                            .as_ref()
+                            .is_some_and(|id| kept.iter().any(|d| d.id == id.as_str()))
+                    })
+                    .cloned(),
+            );
             fresh
-                .deployments
-                .extend(retained.into_iter().filter(|d| seen.insert(d.path.clone())));
+                .health
+                .readers
+                .extend(previous_skill.health.readers.iter().cloned());
+            fresh.deployments.extend(kept);
         } else {
             let mut row = previous_skill.clone();
             row.deployments = retained;
@@ -990,6 +1010,7 @@ fn store_skill_snapshot(
             .ok_or("snapshot revision exhausted")?,
         None => 1,
     };
+    skill_assembly::settle_snapshot_health(&mut built.skills);
     *guard = Some(built.clone());
     Ok(built)
 }
@@ -1134,6 +1155,7 @@ fn reconcile_skill_names_at(
         return Ok(());
     }
     let core_skills = scan.skills;
+    let lock_only = scan.lock_only;
 
     // `targeted_paths` still needs every root/holding-dir path the names
     // could be at, even for a name the core scan found nothing at (a
@@ -1170,7 +1192,8 @@ fn reconcile_skill_names_at(
         state.mark_skills_dirty();
         format!("Targeted skill reconciliation could not read lifecycle registry: {error}")
     })?;
-    let mut replacements = skill_assembly::assemble_installed_skills(&core_skills, &lock);
+    let mut replacements =
+        skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let current_owner_ids: Vec<String> = current
         .skills
         .iter()
@@ -2498,6 +2521,8 @@ pub(crate) struct CoreScanResult {
     /// `CODEX_HOME`, or the `OpenCode` config root counts as unread, since
     /// nothing was scanned at all.
     pub unread_roots: Vec<PathBuf>,
+    /// Lock entries in any scope whose folder is gone - see `Inventory::lock_only`.
+    pub lock_only: Vec<skill_studio_core::dto::LockOnlySkill>,
 }
 
 /// Lease provider for a scan whose thread already holds the write lease:
@@ -2629,6 +2654,7 @@ fn core_scan_with_watcher(
             completeness: inventory.completeness,
             observations: inventory.observations,
             unread_roots: inventory.unread_roots,
+            lock_only: inventory.lock_only,
         },
         Err(e) => {
             eprintln!("skill refresh: core scan failed: {e}");
@@ -2657,6 +2683,7 @@ fn core_scan_with_watcher(
                     message: e.to_string(),
                 }],
                 unread_roots,
+                lock_only: Vec::new(),
             }
         }
     }
@@ -2811,6 +2838,7 @@ fn build_snapshot_releasing(
     }
     let core_skills = core_result.skills;
     let unread_roots = core_result.unread_roots;
+    let lock_only = core_result.lock_only;
 
     let lock_fs = skill_studio_host::RealFs::new();
     let lock = lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home))
@@ -2818,7 +2846,7 @@ fn build_snapshot_releasing(
     let fork_registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Skill refresh could not read lifecycle registry: {error}"))?;
     let assembly_start = Instant::now();
-    let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock);
+    let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let assembly_ms = assembly_start.elapsed().as_millis();
 
     let update_store = skill_update_check::read_update_check_store_at(update_check_path);
@@ -4982,6 +5010,7 @@ mod tests {
                 parked: false,
                 parked_at: None,
                 invocation: super::super::frontmatter::InvocationPolicy::Both,
+                health: Default::default(),
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
@@ -5646,6 +5675,45 @@ resolved_commit = "old"
             paths.len(),
             2,
             "the readable root's fresh deployment must also still be present: {paths:?}"
+        );
+    }
+
+    /// Flow: a write fixes a broken link and patches the snapshot in memory;
+    /// the full rescan comes later. Expectation: the skill leaves Broken at
+    /// once, as it did when Home read the link itself.
+    /// A failure means the core health in the snapshot outlived the copy it
+    /// described.
+    #[test]
+    fn repairing_a_broken_link_in_memory_clears_its_broken_problem() {
+        use skill_studio_core::identity::DeploymentId;
+        use skill_studio_core::skill_health::{HealthProblem, ProblemCode, ProblemLevel};
+
+        let state = fixture_state();
+        let mut initial = fixture_snapshot(Path::new("/home/.codex/skills/foo"));
+        let id = "dep:v1/global/codex/per-harness/foo/-/%24HOME%2F.codex%2Fskills%2Ffoo";
+        let skill = &mut initial.skills[0];
+        skill.deployments[0].id = id.to_string();
+        skill.deployments[0].is_symlink = true;
+        skill.deployments[0].symlink_is_broken = true;
+        skill.health.problems = vec![HealthProblem {
+            level: ProblemLevel::Broken,
+            code: ProblemCode::BrokenLink,
+            copy: Some(DeploymentId::parse(id).unwrap()),
+            other_copy: None,
+            message: String::new(),
+        }];
+        let published = store_skill_snapshot(&state, initial).unwrap();
+        assert!(published.skills[0].health.is_broken());
+
+        let repaired = patch_snapshot(&state, |snapshot| {
+            snapshot.skills[0].deployments[0].symlink_is_broken = false;
+        })
+        .unwrap()
+        .unwrap();
+        assert!(
+            !repaired.skills[0].health.is_broken(),
+            "a relinked copy is still Broken: {:?}",
+            repaired.skills[0].health.problems
         );
     }
 
@@ -7175,7 +7243,8 @@ resolved_commit = "old"
         )
         .unwrap();
         let mut good = fixture_snapshot(&home.join("unused"));
-        good.skills = skill_assembly::assemble_installed_skills(&full.skills, &lock);
+        good.skills =
+            skill_assembly::assemble_installed_skills(&full.skills, &lock, &full.lock_only);
         good.projects = full
             .projects
             .iter()
@@ -7184,7 +7253,8 @@ resolved_commit = "old"
         let state = fixture_state();
         let before = store_skill_snapshot(&state, good).unwrap();
         let mut candidate = before.clone();
-        candidate.skills = skill_assembly::assemble_installed_skills(&partial.skills, &lock);
+        candidate.skills =
+            skill_assembly::assemble_installed_skills(&partial.skills, &lock, &partial.lock_only);
         candidate.scan_partial = true;
         candidate.unread_roots = partial.unread_roots;
         candidate.scan_observations = partial

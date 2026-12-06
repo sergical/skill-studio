@@ -1311,6 +1311,21 @@
             "const": "root_unreadable",
             "description": "A root could not be read inside the budget.",
             "type": "string"
+          },
+          {
+            "const": "parked_copy_left_behind",
+            "description": "A parked copy sits next to a live copy in the folder it came from.",
+            "type": "string"
+          },
+          {
+            "const": "linked_root",
+            "description": "An agent reads the whole Universal folder through one root link.",
+            "type": "string"
+          },
+          {
+            "const": "no_folder",
+            "description": "A lock file lists the skill, but no folder of it was found.",
+            "type": "string"
           }
         ]
       },

@@ -6,7 +6,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "@skill-studio/ui";
-import { findLeftBehindPairs } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 import { SkillLocationScope } from "./SkillLocationScope";
 import {
@@ -23,6 +22,7 @@ import {
 } from "./skill-location-status";
 import type { ScopeGroup } from "./skill-location-status";
 import { rowSwitchView } from "./skill-location-switch-view";
+import { scannedSkillHealth } from "../../dev/harness/scanned-health";
 import {
   perSkillLinkDeployment,
   realCopyDeployment,
@@ -52,7 +52,7 @@ function fixtureDeployment(overrides: Partial<Deployment> = {}): Deployment {
 }
 
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
-  return {
+  const built: InstalledSkill = {
     name: "find-bugs",
     source: "getsentry/find-bugs",
     source_type: "github",
@@ -72,6 +72,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owners: [],
     description: null,
     fork: null,
@@ -85,6 +86,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     update_owner_ids:
       overrides.update_owner_ids ?? (overrides.has_update ? ["owner:v1/global/find-bugs"] : []),
   };
+  return overrides.health ? built : { ...built, health: scannedSkillHealth(built) };
 }
 
 /** A parked copy of the Universal folder, overridable per test. */
@@ -195,11 +197,15 @@ describe("buildScopeGroups", () => {
 
   it("treats a whole-root link as a plain link row with no agent switch", () => {
     const shared = fixtureDeployment();
-    const claude = wholeFolderDeployment({
-      agent: "Claude Code",
-      path: "/home/.claude/skills/find-bugs",
-      universalPath: "/home/.agents/skills/find-bugs",
-    });
+    // Read through the root link, so the same files as the Universal copy.
+    const claude = wholeFolderDeployment(
+      {
+        agent: "Claude Code",
+        path: "/home/.claude/skills/find-bugs",
+        universalPath: "/home/.agents/skills/find-bugs",
+      },
+      { content_hash: shared.content_hash },
+    );
     const skill = fixtureSkill({ deployments: [shared, claude] });
     const [global] = buildScopeGroups(skill);
     const row = global.rows.find((r) => r.harness === "claude-code");
@@ -364,6 +370,28 @@ describe("buildScopeGroups", () => {
     expect(groups.find((g) => g.projectPath === "/repo")?.parked).toHaveLength(1);
   });
 
+  // Flow: one agent's copy is a link to a checkout with other contents. Failure caught: the skill
+  // page says "Copies differ" while Home's Warnings, which follow the core rule, leave it out.
+  it("does not call a linked copy different, as Home's Warnings do not", () => {
+    const shared = fixtureDeployment();
+    const linked = fixtureDeployment({
+      agent: "Codex",
+      path: "/home/.codex/skills/find-bugs",
+      is_symlink: true,
+      symlink_target: "/home/src/find-bugs",
+      resolved_path: "/home/src/find-bugs",
+      content_hash: "other",
+    });
+    const skill = fixtureSkill({ deployments: [shared, linked] });
+    const groups = buildScopeGroups(skill);
+    const statuses = groups.flatMap((g) =>
+      g.rows.flatMap((r) => r.conditions.map((c) => c.status)),
+    );
+
+    expect(statuses).not.toContain("Copies differ");
+    expect(skill.health?.problems ?? []).toEqual([]);
+  });
+
   // Flow: a hand `mv` or install put a live folder back beside the parked one. Failure caught:
   // the parked row offers Turn on, which core refuses because a copy sits at the origin.
   it("flags a parked copy with a live copy at its origin and offers the two fixes instead of Turn on", () => {
@@ -373,7 +401,7 @@ describe("buildScopeGroups", () => {
     const [global] = buildScopeGroups(skill);
     const row = global.parked[0];
 
-    expect(row.level).toBe("error");
+    expect(row.level).toBe("warning");
     expect(row.conditions[0].status).toBe("Parked copy left behind");
     expect(row.leftBehind).toEqual({ live, parked });
     expect(rowMenu(row, global.label).entries.map((e) => e.label)).toEqual([
@@ -381,7 +409,7 @@ describe("buildScopeGroups", () => {
       "Keep parked",
       "Reveal in Finder",
     ]);
-    expect(skillRollup(skill, [global]).level).toBe("error");
+    expect(skillRollup(skill, [global]).level).toBe("warning");
 
     const markup = renderGroup(global);
     expect(markup).toContain("Keep live");
@@ -397,30 +425,6 @@ describe("buildScopeGroups", () => {
 
     expect(global.shared?.leftBehindLive).toBe(true);
     expect(parkActionFor(global.shared!, global.label, null)).toBeNull();
-  });
-
-  // Failure caught: a parked project copy pairs with a live copy in another project or in
-  // Global, so Keep live would delete the wrong folder.
-  it("pairs a parked project copy only with a live copy in the same project", () => {
-    const otherProject = fixtureDeployment({
-      scope: "project",
-      project_path: "/other",
-      path: "/other/.agents/skills/find-bugs",
-    });
-    const parked = parkedCopy({
-      path: "/home/.agents/skills-parked/project/find-bugs",
-      parked_origin: { kind: "universal", scope: "project", project_path: "/repo" },
-    });
-    const apart = fixtureSkill({ deployments: [fixtureDeployment(), otherProject, parked] });
-    expect(findLeftBehindPairs(apart)).toEqual([]);
-
-    const sameProject = fixtureDeployment({
-      scope: "project",
-      project_path: "/repo",
-      path: "/repo/.agents/skills/find-bugs",
-    });
-    const together = fixtureSkill({ deployments: [fixtureDeployment(), sameProject, parked] });
-    expect(findLeftBehindPairs(together)).toEqual([{ live: sameProject, parked }]);
   });
 
   // Failure caught: Park shows on a plugin copy or a link, which core refuses; or a project row

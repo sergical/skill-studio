@@ -245,8 +245,11 @@ mod tests {
             &Default::default(),
         )
         .unwrap();
-        let assembled =
-            super::super::skill_assembly::assemble_installed_skills(&inventory.skills, &lock);
+        let assembled = super::super::skill_assembly::assemble_installed_skills(
+            &inventory.skills,
+            &lock,
+            &inventory.lock_only,
+        );
         let installed = assembled
             .iter()
             .find(|skill| skill.name == "sample")
