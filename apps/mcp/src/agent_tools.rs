@@ -9,13 +9,18 @@
 //! A read that meets a running change waits the scope's read wait (2 s),
 //! then reads anyway and answers `partial: true` with a note, instead of
 //! `scope_busy` (`skill_studio_host::read_through_lease`).
+//!
+//! The writes that apply at once (`park`, `unpark`) and `undo` answer with
+//! the shared [`WriteAnswer`]: what changed, and one `undo` handle for the
+//! whole call. They parse their own arguments, so an unknown argument is a
+//! schema 2 error whose `fix` is the same call without it (B53).
 
 use std::sync::Arc;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, MetaObject};
 use rmcp::service::RequestContext;
-use rmcp::{tool, tool_router, RoleServer};
+use rmcp::{schemars, tool, tool_router, RoleServer};
 use skill_studio_core::agent::agent_answer::{
     agent_answer, agent_error_payload, agent_output_schema, fold_error_path, AnswerMeta,
     AnswerScope,
@@ -29,12 +34,14 @@ use skill_studio_core::agent::skill_detail::{SkillAnswer, SkillRequest};
 use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
+use skill_studio_core::agent::writes::{SkillsWriteRequest, UndoRequest, WriteAnswer};
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
+use skill_studio_core::error::FixCall;
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::Operation;
 use skill_studio_core::ports::{CancelToken, NeverCancel, OpContext, Runtime};
 use skill_studio_core::view::ViewRequest;
-use skill_studio_core::CoreError;
+use skill_studio_core::{CoreError, ErrorCode};
 
 use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
 
@@ -78,18 +85,74 @@ fn run_agent_read<T: AnswerPayload>(
     cancel: Arc<dyn CancelToken>,
     read: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
+    run_agent_call(
+        tool,
+        operation,
+        Access::Read { with_history },
+        view,
+        detail,
+        query_seed,
+        cancel,
+        read,
+    )
+}
+
+/// Whether a call reads (through a running change) or writes.
+#[derive(Clone, Copy)]
+enum Access {
+    Read { with_history: bool },
+    Write,
+}
+
+/// Runs one schema 2 write on a fresh `Runtime` with the history open and
+/// the usual exclusive leases.
+fn run_agent_write(
+    tool: &'static str,
+    operation: Operation,
+    detail: AnswerDetail,
+    write: impl FnOnce(&Runtime, &OpContext) -> Result<WriteAnswer, CoreError>,
+) -> CallToolResult {
+    run_agent_call(
+        tool,
+        operation,
+        Access::Write,
+        &ViewRequest::default(),
+        detail,
+        &(),
+        Arc::new(NeverCancel),
+        write,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_agent_call<T: AnswerPayload>(
+    tool: &'static str,
+    operation: Operation,
+    access: Access,
+    view: &ViewRequest,
+    detail: AnswerDetail,
+    query_seed: &impl serde::Serialize,
+    cancel: Arc<dyn CancelToken>,
+    call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
+) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
     let (runtime_scope, lease_root) = scope::resolve();
+    let with_history = match access {
+        Access::Read { with_history } => with_history,
+        Access::Write => true,
+    };
     let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root.clone()) {
         Ok(mut rt) => {
             let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
-            rt.ports.leases = leases.clone();
+            if matches!(access, Access::Read { .. }) {
+                rt.ports.leases = leases.clone();
+            }
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0.clone(),
                 scope: AnswerScope::of(&rt.scope.effective()),
             };
             let ctx = OpContext::with_cancel(correlation_id, cancel);
-            let result = read(&rt, &ctx)
+            let result = call(&rt, &ctx)
                 .map(|mut payload| {
                     if leases.met_busy() {
                         payload.mark_partial(BUSY_READ_NOTE.to_owned());
@@ -132,6 +195,73 @@ fn run_agent_read<T: AnswerPayload>(
         CallToolResult::structured(answer.structured)
     };
     result.with_meta(meta)
+}
+
+/// The published input schema of a tool that parses its own arguments,
+/// without the struct's name and doc: the tool's own description says it.
+fn input_schema<T: schemars::JsonSchema + std::any::Any>() -> Arc<JsonObject> {
+    let mut schema = (*rmcp::handler::server::common::schema_for_type::<T>()).clone();
+    schema.remove("title");
+    schema.remove("description");
+    Arc::new(schema)
+}
+
+type JsonObject = serde_json::Map<String, serde_json::Value>;
+
+/// Parses a write's arguments. An unknown argument is refused with the
+/// valid ones named and a `fix`: the same call without the unknown ones.
+fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any>(
+    tool: &str,
+    args: &JsonObject,
+) -> Result<T, CoreError> {
+    serde_json::from_value(serde_json::Value::Object(args.clone())).map_err(|error| {
+        let schema = input_schema::<T>();
+        let known: Vec<&String> = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .map(|properties| properties.keys().collect())
+            .unwrap_or_default();
+        let unknown: Vec<&String> = args.keys().filter(|key| !known.contains(key)).collect();
+        if unknown.is_empty() {
+            return CoreError::new(ErrorCode::InvalidRequest, error.to_string());
+        }
+        let names = |keys: &[&String]| {
+            keys.iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let kept: JsonObject = args
+            .iter()
+            .filter(|(key, _)| known.contains(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "{tool} does not take {}. It takes {}.",
+                names(&unknown),
+                names(&known)
+            ),
+        )
+        .with_fix(FixCall::new(tool, serde_json::Value::Object(kept)))
+    })
+}
+
+/// Parses a write's arguments, then runs it.
+fn parsed_write<R: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any>(
+    tool: &'static str,
+    operation: Operation,
+    args: &JsonObject,
+    detail: impl FnOnce(&R) -> AnswerDetail,
+    write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
+) -> CallToolResult {
+    match parse_args::<R>(tool, args) {
+        Ok(request) => run_agent_write(tool, operation, detail(&request), |rt, ctx| {
+            write(rt, ctx, &request)
+        }),
+        Err(error) => run_agent_write(tool, operation, AnswerDetail::Default, |_, _| Err(error)),
+    }
 }
 
 #[tool_router(router = agent_tool_router, vis = "pub(crate)")]
@@ -402,6 +532,78 @@ impl SkillStudioServer {
                         packs.as_ref().map(|remote| remote as _),
                     )
                 },
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Park skills",
+        description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SkillsWriteRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn park(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "park",
+                Operation::Park,
+                &args,
+                |req: &SkillsWriteRequest| req.detail,
+                skill_studio_core::agent::writes::park,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Unpark skills",
+        description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SkillsWriteRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn unpark(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "unpark",
+                Operation::Unpark,
+                &args,
+                |req: &SkillsWriteRequest| req.detail,
+                skill_studio_core::agent::writes::unpark,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Undo a change",
+        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it. Refuses before changing anything when a change cannot be undone.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<UndoRequest>(),
+        output_schema = output_schema::<WriteAnswer>()
+    )]
+    async fn undo(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "undo",
+                Operation::RestoreEvent,
+                &args,
+                |req: &UndoRequest| req.detail,
+                skill_studio_core::agent::writes::undo,
             )
         })
         .await

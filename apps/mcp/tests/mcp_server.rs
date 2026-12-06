@@ -833,80 +833,218 @@ async fn deployment_id_via_mcp(
         .to_string()
 }
 
-/// Follow the server's cleanup instructions on its default tool surface.
-#[tokio::test]
-async fn park_then_unpark_on_one_process_puts_the_skill_and_its_link_back() {
-    let (_home_dir, home) = live_home();
-    record_claude_skill_use(&home, "manual-only");
-    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+/// The schema 2 answer of a write with its undo handle replaced by the
+/// number of changes it names, so an answer compares exactly.
+async fn write_answer(
+    client: &RunningService<RoleClient, CountingClient>,
+    tool: &'static str,
+    arguments: serde_json::Value,
+) -> (serde_json::Value, Option<String>) {
+    let result = call_tool_result(client, tool, arguments).await;
+    let mut answer = schema_2_answer(&result);
+    let handle = answer
+        .get("undo")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    if let Some(handle) = &handle {
+        answer["undo"] = format!("<{} changes>", handle.split(',').count()).into();
+    }
+    if let Some(error) = answer.get_mut("error") {
+        error.as_object_mut().unwrap().remove("correlation_id");
+    }
+    (answer, handle)
+}
 
-    let library = call_tool(&client, "library", serde_json::json!({})).await;
-    let unused = library["data"]["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["uses"] == 0)
-        .expect("an unused library skill")["name"]
-        .as_str()
-        .unwrap();
-    assert_eq!(unused, "gamma");
-    let usage = call_tool(&client, "skill_usage", serde_json::json!({})).await;
-    assert!(usage["data"]["unused"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!(unused)));
-    let diagnosis = call_tool(&client, "diagnose", serde_json::json!({})).await;
-    let skill = diagnosis["data"]["inventory"]["skills"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == unused)
-        .unwrap();
-    let universal_id = skill["deployments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["root"]["kind"]["kind"] == "universal")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let park = call_tool(
+/// Flow: an agent tidies up with the schema 2 writes: parks two unused
+/// skills in one call, repeats it, undoes the whole call with its one
+/// handle, repeats the undo, parks a copy by its ref, turns it back on and
+/// undoes that, and undoes a review date through the handle `history`
+/// shows. Then the refusals: an unknown argument, a skill that is not
+/// parked, a handle that is not one.
+/// Expectation: each answer is exactly the one below (B39), and the files
+/// match: the shared folder and the Claude Code link go and come back.
+/// A failure means an agent cannot undo what it just did in one call, or
+/// misreads what a write changed.
+#[tokio::test]
+async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call() {
+    let (_home_dir, home) = live_home();
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let shared = home.join(".agents/skills/gamma/SKILL.md");
+    let link = home.join(".claude/skills/gamma");
+    let own = home.join(".claude/skills/manual-only/SKILL.md");
+    let untrusted_rows = serde_json::json!(["changed[].skill", "changed[].from", "changed[].to"]);
+
+    let (parked, handle) = write_answer(
         &client,
         "park",
-        serde_json::json!({ "deployment_id": universal_id }),
+        serde_json::json!({"skills": ["gamma", "manual-only"]}),
     )
     .await;
-    assert_eq!(park["status"], "ok", "{park:?}");
-    assert!(
-        home.join(".agents/skills-parked/universal/gamma/SKILL.md")
-            .is_file(),
-        "park did not move gamma to the parked root: {park:?}"
+    assert_eq!(
+        parked,
+        serde_json::json!({
+            "untrusted": untrusted_rows,
+            "changed": [
+                {"skill": "gamma", "from": "global", "to": "parked"},
+                {"skill": "manual-only", "from": "global/claude-code", "to": "parked/claude-code"},
+            ],
+            "undo": "<2 changes>",
+        })
     );
-    assert!(
-        home.join(".claude/skills/gamma")
-            .symlink_metadata()
-            .is_err(),
-        "park left the Claude Code link in place: {park:?}"
+    assert!(!shared.exists() && link.symlink_metadata().is_err() && !own.exists());
+
+    let (again, none) =
+        write_answer(&client, "park", serde_json::json!({"skills": ["gamma"]})).await;
+    assert_eq!(
+        again,
+        serde_json::json!({
+            "untrusted": ["unchanged[].skill"],
+            "changed": [],
+            "unchanged": [{"skill": "gamma", "why": "already parked"}],
+        })
+    );
+    assert_eq!(none, None);
+
+    let handle = handle.unwrap();
+    let (undone, redo) = write_answer(&client, "undo", serde_json::json!({"handle": handle})).await;
+    assert_eq!(
+        undone,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "changed[].undid"],
+            "changed": [
+                {"skill": "manual-only", "from": "parked/claude-code", "to": "global/claude-code", "undid": "park"},
+                {"skill": "gamma", "from": "parked", "to": "global", "undid": "park"},
+            ],
+            "undo": "<2 changes>",
+        })
+    );
+    assert!(redo.is_some());
+    assert!(shared.is_file() && link.symlink_metadata().is_ok() && own.is_file());
+
+    let (repeat, _) = write_answer(&client, "undo", serde_json::json!({"handle": handle})).await;
+    assert_eq!(
+        repeat,
+        serde_json::json!({
+            "untrusted": ["unchanged[].skill"],
+            "changed": [],
+            "unchanged": [
+                {"skill": "manual-only", "why": "already undone"},
+                {"skill": "gamma", "why": "already undone"},
+            ],
+        })
     );
 
-    let parked_id = deployment_id_via_mcp(&client, "gamma", "parked").await;
-    let unpark = call_tool(
+    let gamma = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name": "gamma"})).await,
+    );
+    let shared_ref = gamma["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|copy| copy["where"] == "global")
+        .unwrap()["ref"]
+        .clone();
+    let (by_ref, _) =
+        write_answer(&client, "park", serde_json::json!({"skills": [shared_ref]})).await;
+    assert_eq!(
+        by_ref["changed"],
+        serde_json::json!([{"skill": "gamma", "from": "global", "to": "parked"}])
+    );
+    let (on, turn_on) =
+        write_answer(&client, "unpark", serde_json::json!({"skills": ["gamma"]})).await;
+    assert_eq!(
+        on,
+        serde_json::json!({
+            "untrusted": untrusted_rows,
+            "changed": [{"skill": "gamma", "from": "parked", "to": "global"}],
+            "undo": "<1 changes>",
+        })
+    );
+    let (off, _) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": turn_on.unwrap()}),
+    )
+    .await;
+    assert_eq!(
+        off["changed"],
+        serde_json::json!([{"skill": "gamma", "from": "global", "to": "parked", "undid": "unpark"}])
+    );
+    assert!(!shared.exists());
+
+    let review = call_tool(
+        &client,
+        "review_set",
+        serde_json::json!({"skill": "manual-only", "date": "2027-01-01"}),
+    )
+    .await;
+    let history = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "history",
+            serde_json::json!({"skill": "manual-only"}),
+        )
+        .await,
+    );
+    assert_eq!(
+        history["changes"][0]["undo"], review["event_id"],
+        "{history}"
+    );
+    let (cleared, _) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": history["changes"][0]["undo"]}),
+    )
+    .await;
+    assert_eq!(
+        cleared["changed"],
+        serde_json::json!([{"skill": "manual-only", "where": "global", "undid": "review_date_change"}])
+    );
+    let after = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name": "manual-only"})).await,
+    );
+    assert!(after.get("review_date").is_none(), "{after}");
+
+    let (unknown, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["gamma"], "deployment_id": "x"}),
+    )
+    .await;
+    assert_eq!(
+        unknown,
+        serde_json::json!({
+            "untrusted": ["error.message", "error.fix.args"],
+            "error": {
+                "code": "invalid_request",
+                "message": "park does not take `deployment_id`. It takes `skills`, `detail`.",
+                "fix": {"tool": "park", "args": {"skills": ["gamma"]}},
+            },
+        })
+    );
+    let (not_parked, _) = write_answer(
         &client,
         "unpark",
-        serde_json::json!({ "deployment_id": parked_id }),
+        serde_json::json!({"skills": ["manual-only"]}),
     )
     .await;
+    assert_eq!(
+        not_parked,
+        serde_json::json!({
+            "untrusted": ["error.message"],
+            "error": {
+                "code": "unsupported",
+                "message": "No copy of manual-only can be changed. Park needs an installed folder and unpark needs a parked copy.",
+            },
+        })
+    );
+    let (not_a_handle, _) =
+        write_answer(&client, "undo", serde_json::json!({"handle": "gamma"})).await;
+    assert_eq!(
+        not_a_handle["error"]["code"], "invalid_request",
+        "{not_a_handle}"
+    );
     client.cancel().await.ok();
-
-    assert_eq!(unpark["status"], "ok", "{unpark:?}");
-    assert!(
-        home.join(".agents/skills/gamma/SKILL.md").is_file(),
-        "unpark left gamma in the parked root: {unpark:?}"
-    );
-    assert!(
-        home.join(".claude/skills/gamma").symlink_metadata().is_ok(),
-        "unpark did not recreate the Claude Code link: {unpark:?}"
-    );
 }
 
 #[tokio::test]
@@ -929,8 +1067,8 @@ async fn quarantine_sweep_removes_an_expired_copy_and_keeps_the_installed_skill(
 }
 
 /// Flow: park `gamma` over MCP after git tracks its folder.
-/// Expectation: an `ok` envelope whose `data.warnings` holds one line that
-/// says git tracks the folder.
+/// Expectation: an answer whose `warnings` holds one line that says git
+/// tracks the folder.
 /// A failure here means the MCP park hides from an agent that the move shows
 /// as deleted files in the repository, as the CLI warns on stderr.
 #[tokio::test]
@@ -947,17 +1085,12 @@ async fn the_park_tool_returns_a_warning_when_git_tracks_the_folder_or_names_the
     }
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
 
-    let universal_id = deployment_id_via_mcp(&client, "gamma", "universal").await;
-    let park = call_tool(
-        &client,
-        "park",
-        serde_json::json!({ "deployment_id": universal_id }),
-    )
-    .await;
+    let park = schema_2_answer(
+        &call_tool_result(&client, "park", serde_json::json!({ "skills": ["gamma"] })).await,
+    );
     client.cancel().await.ok();
 
-    assert_eq!(park["status"], "ok", "{park:?}");
-    let warnings = park["data"]["warnings"]
+    let warnings = park["warnings"]
         .as_array()
         .unwrap_or_else(|| panic!("park of a tracked folder returned no warnings: {park:?}"));
     assert_eq!(warnings.len(), 1, "{park:?}");
@@ -1204,6 +1337,7 @@ const WRITE_TOOLS: &[&str] = &[
     "turn_off_for_agent",
     "split",
     "unpark",
+    "undo",
     "review_set",
     "review_clear",
     "report_problem",
@@ -1219,8 +1353,9 @@ const WRITE_TOOLS: &[&str] = &[
 /// Flow: list tools with the default environment.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
-/// description that says how to undo it; only `remove`, `pack_remove` and
-/// `recovery_drop` are destructive.
+/// description that says how to undo it; only `remove`, `pack_remove`,
+/// `recovery_drop`, `unfork` and the schema 2 writes (which move or
+/// replace what is there) are destructive.
 /// A failure here means a client may auto-approve a write, warn on a read,
 /// or show an agent a write with no way back.
 #[tokio::test]
@@ -1291,7 +1426,13 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                 annotations.destructive_hint,
                 Some(matches!(
                     name,
-                    "remove" | "pack_remove" | "recovery_drop" | "unfork"
+                    "remove"
+                        | "pack_remove"
+                        | "recovery_drop"
+                        | "unfork"
+                        | "park"
+                        | "unpark"
+                        | "undo"
                 )),
                 "{name}'s destructive hint"
             );
@@ -1387,21 +1528,21 @@ async fn mcp_turn_on_keeps_concurrent_exclusion_and_refuses_lost_ignore_anchor()
         ])
         .await;
         let id = deployment_id_via_mcp(&client, "foo", "universal").await;
-        let parked = call_tool(&client, "park", serde_json::json!({"deployment_id": id})).await;
-        assert_eq!(parked["status"], "ok", "{parked}");
+        let parked = call_tool(&client, "park", serde_json::json!({"skills": [id]})).await;
+        assert!(parked.get("error").is_none(), "{parked}");
         if changed_anchor {
             std::fs::write(home.join(".agents/.gitignore"), "!/skills/*/\n").unwrap();
         }
         let before = park_dotagents::config_bytes(&home);
         let id = deployment_id_via_mcp(&client, "foo", "parked").await;
-        let result = call_tool(&client, "unpark", serde_json::json!({"deployment_id": id})).await;
+        let result = call_tool(&client, "unpark", serde_json::json!({"skills": [id]})).await;
         client.cancel().await.ok();
         if changed_anchor {
-            assert_ne!(result["status"], "ok", "{result}");
+            assert!(result.get("error").is_some(), "{result}");
             assert_eq!(park_dotagents::config_bytes(&home), before);
             assert!(!home.join(".agents/skills/foo").exists());
         } else {
-            assert_eq!(result["status"], "ok", "{result}");
+            assert!(result.get("error").is_none(), "{result}");
             let text = std::fs::read_to_string(home.join(".agents/agents.toml")).unwrap();
             assert!(text.contains("exclude = [\"foo\"]"), "{text}");
             assert!(home.join(".agents/skills/foo/SKILL.md").is_file());
@@ -1616,14 +1757,9 @@ async fn mcp_park_refuses_newer_history_without_tree_changes_or_writes_mutation_
         ("SKILL_STUDIO_TELEMETRY", "off"),
     ])
     .await;
-    let result = call_tool(
-        &client,
-        "park",
-        serde_json::json!({"deployment_id": deployment}),
-    )
-    .await;
+    let result = call_tool(&client, "park", serde_json::json!({"skills": [deployment]})).await;
     client.cancel().await.unwrap();
-    assert_ne!(result["status"], "ok");
+    assert!(result.get("error").is_some(), "{result}");
     let message = result.to_string();
     assert!(
         message.contains(&format!("folder is version {newer}")),
@@ -1736,10 +1872,10 @@ async fn mcp_park_scan_keeps_project_and_original_owner_or_names_the_lost_type()
         let parked = call_tool(
             &client,
             "park",
-            serde_json::json!({"deployment_id": original["id"]}),
+            serde_json::json!({"skills": [original["id"]]}),
         )
         .await;
-        assert_eq!(parked["status"], "ok", "{parked}");
+        assert!(parked.get("error").is_none(), "{parked}");
         let current =
             displayed_foo(&call_tool(&client, "scan", serde_json::json!({})).await["data"]);
         client.cancel().await.ok();
@@ -1771,15 +1907,19 @@ async fn mcp_turn_on_claude_copy_names_the_restored_id_or_names_the_parked_id() 
     let result = call_tool(
         &client,
         "park",
-        serde_json::json!({"deployment_id": original["id"]}),
+        serde_json::json!({"skills": [original["id"]]}),
     )
     .await;
-    assert_eq!(result["status"], "ok", "{result}");
+    assert!(result.get("error").is_none(), "{result}");
     let id = deployment_id_via_mcp(&client, "foo", "parked").await;
-    let result = call_tool(&client, "unpark", serde_json::json!({"deployment_id": id})).await;
+    let result = call_tool(&client, "unpark", serde_json::json!({"skills": [id]})).await;
+    assert_eq!(
+        result["changed"],
+        serde_json::json!([{"skill": "foo", "from": "parked/claude-code", "to": "global/claude-code"}])
+    );
+    let restored = displayed_foo(&call_tool(&client, "scan", serde_json::json!({})).await["data"]);
     client.cancel().await.ok();
-    assert_eq!(result["status"], "ok", "{result}");
-    assert_eq!(result["data"]["deployment_id"], original["id"]);
+    assert_eq!(restored["id"], original["id"]);
 }
 
 #[tokio::test]
@@ -1960,10 +2100,10 @@ async fn fixture_scope_refuses_write_without_tree_changes() {
         .await
         .unwrap();
     assert_eq!(result.is_error, Some(true));
-    let envelope: serde_json::Value =
+    let answer: serde_json::Value =
         serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-    assert_eq!(envelope["errors"][0]["code"], "invalid_scope");
-    assert!(envelope["errors"][0]["message"]
+    assert_eq!(answer["error"]["code"], "invalid_scope");
+    assert!(answer["error"]["message"]
         .as_str()
         .unwrap()
         .contains("read-only"));
@@ -2296,22 +2436,19 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         serde_json::json!(["error.message", "error.fix.args"])
     );
     let suggested = &overview["unused"]["call"];
+    let skill_md = std::fs::read(home.join(".claude/skills/manual-only/SKILL.md")).unwrap();
     let parked = call_tool(
         &client,
         suggested["tool"].as_str().unwrap(),
         suggested["args"].clone(),
     )
     .await;
-    assert_eq!(parked["status"], "ok", "{parked}");
+    assert_eq!(parked["changed"][0]["skill"], "manual-only", "{parked}");
     assert!(!home.join(".claude/skills/manual-only").exists());
 
     let other = home.join("import/manual-only");
     std::fs::create_dir_all(&other).unwrap();
-    std::fs::copy(
-        Path::new(parked["data"]["parked_path"].as_str().unwrap()).join("SKILL.md"),
-        other.join("SKILL.md"),
-    )
-    .unwrap();
+    std::fs::write(other.join("SKILL.md"), skill_md).unwrap();
     std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
@@ -2325,7 +2462,7 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     assert!(overview["unused"].get("call").is_none(), "{overview}");
 
     let parked = call_tool(&client, "park", serde_json::json!({"skills":["gamma"]})).await;
-    assert_eq!(parked["status"], "ok", "{parked}");
+    assert!(parked.get("error").is_none(), "{parked}");
     let gamma = schema_2_answer(
         &call_tool_result(&client, "skill", serde_json::json!({"name":"gamma"})).await,
     );
@@ -2669,7 +2806,7 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
         ("park", serde_json::json!({"skills": ["lib-0"]})),
     ] {
         let done = call_tool(&client, tool, args).await;
-        assert_eq!(done["status"], "ok", "{done}");
+        assert!(done.get("error").is_none(), "{done}");
     }
     let first = read("history", serde_json::json!({"limit": 2})).await;
     let first_rows = first["changes"].as_array().unwrap().clone();
@@ -2678,7 +2815,7 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     let next = first["page"]["next"].as_str().unwrap().to_owned();
     // A change lands between two pages: the cursor still continues.
     let done = call_tool(&client, "unpark", serde_json::json!({"skills": ["lib-0"]})).await;
-    assert_eq!(done["status"], "ok", "{done}");
+    assert!(done.get("error").is_none(), "{done}");
     let second = read("history", serde_json::json!({"limit": 2, "cursor": next})).await;
     let second_rows = second["changes"].as_array().unwrap();
     assert!(!second_rows.is_empty(), "{second}");
@@ -2844,7 +2981,7 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         serde_json::json!({"skills": ["manual-only"]}),
     )
     .await;
-    assert_eq!(done["status"], "ok", "{done}");
+    assert!(done.get("error").is_none(), "{done}");
     let tools = client.list_all_tools().await.expect("list tools");
     let read_only: Vec<String> = tools
         .iter()

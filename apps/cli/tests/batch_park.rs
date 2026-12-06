@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 #[path = "support/headless.rs"]
 mod headless;
-use headless::{cli, mcp, mcp_envelope};
+use headless::{cli, mcp};
 
 fn skill(home: &std::path::Path, name: &str) {
     let path = home.join(".agents/skills").join(name);
@@ -15,9 +15,38 @@ fn skill(home: &std::path::Path, name: &str) {
     .unwrap();
 }
 
+/// An MCP schema 2 write answer in the CLI's terms: `status`, and for a
+/// refusal each refused item as an `errors` entry with the call's code.
+fn mcp_write(home: &std::path::Path, tool: &str, names: &[&str]) -> Value {
+    let answer = mcp(home, tool, &json!({"skills": names}))["result"]["structuredContent"].clone();
+    let Some(error) = answer.get("error") else {
+        let status = if answer.get("failed").is_some() {
+            "partial"
+        } else {
+            "ok"
+        };
+        return json!({"status": status, "answer": answer});
+    };
+    let mut entries: Vec<String> = Vec::new();
+    for line in error["message"].as_str().unwrap().lines() {
+        match entries.last_mut() {
+            Some(last) if line.starts_with("  ") => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => entries.push(line.to_owned()),
+        }
+    }
+    let errors: Vec<Value> = entries
+        .into_iter()
+        .map(|message| json!({"code": error["code"], "message": message}))
+        .collect();
+    json!({"status": "error", "errors": errors})
+}
+
 fn park(home: &std::path::Path, surface: &str, names: &[&str]) -> Value {
     if surface == "mcp" {
-        mcp(home, "park", &json!({"skills": names}))["result"]["structuredContent"].clone()
+        mcp_write(home, "park", names)
     } else {
         let mut args = vec![surface];
         args.extend(names);
@@ -27,7 +56,9 @@ fn park(home: &std::path::Path, surface: &str, names: &[&str]) -> Value {
 
 #[test]
 fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
-    for surface in ["park", "disable", "mcp"] {
+    // MCP's schema 2 answers are checked exactly in
+    // `apps/mcp/tests/mcp_server.rs::schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call`.
+    for surface in ["park", "disable"] {
         let home = tempfile::tempdir().unwrap();
         for name in ["alpha", "beta"] {
             skill(home.path(), name);
@@ -53,24 +84,18 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
             assert_eq!(retry["parked_path"], first["parked_path"]);
             assert!(retry["event_id"].is_null());
         }
-        let restored = if surface == "mcp" {
-            mcp(home.path(), "unpark", &json!({"skills": ["alpha", "beta"]}))["result"]
-                ["structuredContent"]
-                .clone()
-        } else {
-            cli(
-                home.path(),
-                &[
-                    if surface == "disable" {
-                        "enable"
-                    } else {
-                        "unpark"
-                    },
-                    "alpha",
-                    "beta",
-                ],
-            )
-        };
+        let restored = cli(
+            home.path(),
+            &[
+                if surface == "disable" {
+                    "enable"
+                } else {
+                    "unpark"
+                },
+                "alpha",
+                "beta",
+            ],
+        );
         assert_eq!(restored["status"], "ok", "{surface}: {restored}");
         assert_eq!(restored["data"]["items"].as_array().unwrap().len(), 2);
         for name in ["alpha", "beta"] {
@@ -175,12 +200,7 @@ fn batch_unpark_refuses_bad_names_before_restoring_any_copy_on_cli_and_mcp() {
         let parked = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(parked["status"], "ok", "{parked}");
         let refused = if surface == "mcp" {
-            mcp(
-                home.path(),
-                "unpark",
-                &json!({"skills": ["alpha", "missing", "absent"]}),
-            )["result"]["structuredContent"]
-                .clone()
+            mcp_write(home.path(), "unpark", &["alpha", "missing", "absent"])
         } else {
             cli(home.path(), &["unpark", "alpha", "missing", "absent"])
         };
@@ -237,9 +257,7 @@ fn occupied_restore_destination_refuses_all_names_instead_of_restoring_alpha() {
         );
         std::fs::create_dir_all(home.path().join(".agents/skills/beta")).unwrap();
         let result = if surface == "mcp" {
-            mcp(home.path(), "unpark", &json!({"skills": ["alpha", "beta"]}))["result"]
-                ["structuredContent"]
-                .clone()
+            mcp_write(home.path(), "unpark", &["alpha", "beta"])
         } else {
             cli(home.path(), &["unpark", "alpha", "beta"])
         };
@@ -270,56 +288,30 @@ fn mid_batch_io_failure_keeps_done_event_and_names_failed_and_untried_items() {
         let result = park(home.path(), surface, &["alpha", "beta", "gamma"]);
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(result["status"], "partial", "{result}");
-        assert!(
-            result["data"]["items"][0]["event_id"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty()),
-            "{result}"
-        );
         let history = cli(home.path(), &["events", "--skill", "alpha"]);
-        assert_eq!(
-            history["data"][0]["id"],
-            result["data"]["items"][0]["event_id"]
-        );
-        assert_eq!(result["data"]["failure"]["skill"], "beta");
-        assert_eq!(result["data"]["not_tried"], json!(["gamma"]));
+        if surface == "mcp" {
+            // One undo handle reverses what the batch did before it stopped.
+            let answer = &result["answer"];
+            assert_eq!(answer["changed"][0]["skill"], "alpha", "{result}");
+            assert_eq!(answer["undo"], history["data"][0]["id"], "{result}");
+            assert_eq!(answer["failed"]["skill"], "beta");
+            assert_eq!(answer["not_tried"], json!(["gamma"]));
+        } else {
+            assert_eq!(
+                history["data"][0]["id"],
+                result["data"]["items"][0]["event_id"]
+            );
+            assert_eq!(result["data"]["failure"]["skill"], "beta");
+            assert_eq!(result["data"]["not_tried"], json!(["gamma"]));
+        }
         assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
     }
 }
 
-#[test]
-fn one_name_mcp_matches_cli_instead_of_returning_a_batch() {
-    let home = tempfile::tempdir().unwrap();
-    skill(home.path(), "alpha");
-    for operation in ["park", "unpark"] {
-        if operation == "unpark" {
-            assert_eq!(cli(home.path(), &["park", "alpha"])["status"], "ok");
-        }
-        let mut cli_result = cli(home.path(), &[operation, "alpha"]);
-        let reverse = if operation == "park" {
-            "unpark"
-        } else {
-            "park"
-        };
-        assert_eq!(cli(home.path(), &[reverse, "alpha"])["status"], "ok");
-        let mut mcp_result =
-            mcp_envelope(&mcp(home.path(), operation, &json!({"skills":["alpha"]})));
-        assert_eq!(cli_result["status"], "ok", "{cli_result}");
-        assert_eq!(mcp_result["status"], "ok", "{mcp_result}");
-        for result in [&mut cli_result, &mut mcp_result] {
-            for key in ["correlation_id", "event_id", "timings"] {
-                result.as_object_mut().unwrap().remove(key);
-            }
-            result["data"].as_object_mut().unwrap().remove("event_id");
-        }
-        assert_eq!(cli_result, mcp_result);
-        assert_eq!(cli(home.path(), &[reverse, "alpha"])["status"], "ok");
-    }
-}
-
 /// Flow: park one name that has two real copies. Expectation: the CLI and the
-/// MCP both return `ambiguous_target` and list the id of each copy. Failure
-/// means the MCP hides the ids the caller needs to pick one copy.
+/// MCP both return `ambiguous_target`; the CLI lists the id of each copy and
+/// the MCP points to `skill`, which lists each copy's ref. Failure means the
+/// caller cannot pick one copy.
 #[test]
 fn one_ambiguous_name_returns_the_same_code_and_copy_ids_on_cli_and_mcp() {
     for surface in ["park", "mcp"] {
@@ -338,7 +330,12 @@ fn one_ambiguous_name_returns_the_same_code_and_copy_ids_on_cli_and_mcp() {
             "{surface}: {result}"
         );
         let message = result["errors"][0]["message"].as_str().unwrap();
-        assert_eq!(message.matches(" id ").count(), 2, "{surface}: {result}");
+        if surface == "mcp" {
+            // The agent reads the copies' short refs with `skill`.
+            assert!(message.contains("Pass the ref of one"), "{result}");
+        } else {
+            assert_eq!(message.matches(" id ").count(), 2, "{surface}: {result}");
+        }
         assert!(other.join("SKILL.md").exists());
         assert!(home.path().join(".agents/skills/alpha/SKILL.md").exists());
     }
@@ -361,9 +358,7 @@ fn blocked_recorded_link_refuses_batch_unpark_before_restoring_any_copy_on_cli_a
         assert!(!link.exists());
         std::fs::write(&link, b"keep this file").unwrap();
         let result = if surface == "mcp" {
-            mcp(home.path(), "unpark", &json!({"skills": ["alpha", "beta"]}))["result"]
-                ["structuredContent"]
-                .clone()
+            mcp_write(home.path(), "unpark", &["alpha", "beta"])
         } else {
             cli(home.path(), &["unpark", "alpha", "beta"])
         };
@@ -421,9 +416,7 @@ fn batches_over_the_size_limit_are_refused_alike_on_cli_and_mcp_before_any_item_
         }
         let result = match surface {
             "mcp-park" => park(home.path(), "mcp", &names),
-            "mcp-unpark" => mcp(home.path(), "unpark", &json!({"skills": names}))["result"]
-                ["structuredContent"]
-                .clone(),
+            "mcp-unpark" => mcp_write(home.path(), "unpark", &names),
             cli_surface => park(home.path(), cli_surface, &names),
         };
         assert_eq!(result["status"], "error", "{surface}: {result}");
