@@ -22,7 +22,7 @@ import {
   pluginUpdatedToast,
   pluginUpdateSucceeded,
   skillLifecycleScopeSelection,
-  skillMutableLifecycleScopes,
+  skillLifecycleScopes,
   skillRemovalAvailability,
   skillRemovalDescription,
   skillUpdateAvailability,
@@ -52,16 +52,14 @@ function deriveLifecycleTargets(
   installedSkill: SkillWithStatus["installed_info"],
   lifecycleScope: SkillLifecycleScopeSelection | null,
 ) {
-  const mutableLifecycleScopes = installedSkill ? skillMutableLifecycleScopes(installedSkill) : [];
+  const lifecycleScopes = installedSkill ? skillLifecycleScopes(installedSkill) : [];
   const selectedLifecycleScope = installedSkill
     ? skillLifecycleScopeSelection(installedSkill, lifecycleScope)
     : null;
-  const mutableProjectPaths = mutableLifecycleScopes.flatMap((selection) =>
+  const mutableProjectPaths = lifecycleScopes.flatMap((selection) =>
     selection.scope === "project" && selection.projectPath ? [selection.projectPath] : [],
   );
-  const hasGlobalLifecycleScope = mutableLifecycleScopes.some(
-    (selection) => selection.scope === "global",
-  );
+  const hasGlobalLifecycleScope = lifecycleScopes.some((selection) => selection.scope === "global");
   const hasProjectLifecycleScope = mutableProjectPaths.length > 0;
   const removalAvailability =
     installedSkill && selectedLifecycleScope
@@ -77,7 +75,7 @@ function deriveLifecycleTargets(
     updateAvailability && !updateAvailability.available ? updateAvailability.reason : null;
 
   return {
-    mutableLifecycleScopes,
+    lifecycleScopes,
     selectedLifecycleScope,
     mutableProjectPaths,
     hasGlobalLifecycleScope,
@@ -244,7 +242,7 @@ export function InstalledSkillLifecycleActions({
     installedSkill ? skillLifecycleScopeSelection(installedSkill) : null,
   );
   const {
-    mutableLifecycleScopes,
+    lifecycleScopes,
     selectedLifecycleScope,
     mutableProjectPaths,
     hasGlobalLifecycleScope,
@@ -271,12 +269,12 @@ export function InstalledSkillLifecycleActions({
   );
 
   const handleLifecycleScopeChange = (scope: InstallScope) => {
-    const next = mutableLifecycleScopes.find((selection) => selection.scope === scope);
+    const next = lifecycleScopes.find((selection) => selection.scope === scope);
     if (next) setLifecycleScope(next);
   };
 
   const handleLifecycleProjectChange = (projectPath: string) => {
-    const next = mutableLifecycleScopes.find(
+    const next = lifecycleScopes.find(
       (selection) => selection.scope === "project" && selection.projectPath === projectPath,
     );
     if (next) setLifecycleScope(next);
@@ -286,7 +284,7 @@ export function InstalledSkillLifecycleActions({
 
   return (
     <div className="mt-auto flex flex-col gap-2 p-5">
-      {selectedLifecycleScope && mutableLifecycleScopes.length > 1 && (
+      {selectedLifecycleScope && lifecycleScopes.length > 1 && (
         <LifecycleScopePicker
           selectedLifecycleScope={selectedLifecycleScope}
           hasGlobalLifecycleScope={hasGlobalLifecycleScope}

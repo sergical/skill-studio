@@ -22,6 +22,7 @@ import {
   forkThenPull,
   excludeForkedOwner,
   forkTargetForSkill,
+  skillLifecycleScopes,
   skillMutableLifecycleScopes,
   skillParkVerb,
   skillRemovalAvailability,
@@ -89,7 +90,7 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
     }
     case "update": {
       const hasPlugins = skillPluginUpdateTargets(skill).length > 0;
-      if (!hasPlugins && skillMutableLifecycleScopes(skill).length === 0) return "no managed copy";
+      if (!hasPlugins && skillLifecycleScopes(skill).length === 0) return "no managed copy";
       // An outdated copy that cannot be resolved is skipped, and its plugins wait with it.
       if (managedUpdateBlocked(skill)) return "needs a specific location";
       if (hasPlugins || skillUpdateOwnerTargets(skill).length > 0) return null;
@@ -131,7 +132,7 @@ export function bulkUpdateTargets(skill: InstalledSkill): LifecycleTarget[] {
     update_owner_ids: skill.update_owner_ids.filter((ownerId) => !isPluginOwnerId(ownerId)),
     update_owners: skill.update_owners?.filter((update) => !isPluginOwnerId(update.owner_id)),
   };
-  return skillMutableLifecycleScopes(skill).flatMap((selection) => {
+  return skillLifecycleScopes(skill).flatMap((selection) => {
     const availability = skillUpdateAvailability(managedOnly, selection);
     return availability.available && "target" in availability ? [availability.target] : [];
   });

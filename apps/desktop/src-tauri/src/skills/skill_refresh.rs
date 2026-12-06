@@ -6027,9 +6027,9 @@ resolved_commit = "old"
     }
 
     /// Flow: the update-check store reports a newer commit for a skill whose
-    /// only owner is a wildcard dotagents entry (read-only). Expectation: the
-    /// skill lists no update owner and has no update badge. A failure means
-    /// Home offers an update `update_all_skills` always refuses.
+    /// only owner is a wildcard dotagents copy that no agents.lock lists.
+    /// Expectation: the skill lists no update owner and has no update badge.
+    /// A failure means Home offers an update `update_all_skills` refuses.
     #[test]
     fn a_skill_whose_only_outdated_owner_is_wildcard_dotagents_lists_no_update() {
         use super::super::skill_ownership::LifecycleOwnerKind;
@@ -6052,8 +6052,9 @@ resolved_commit = "old"
     }
 
     /// Flow: a skill is outdated for a skills.sh owner and a wildcard
-    /// dotagents owner. Expectation: only the skills.sh owner is listed. A
-    /// failure means the unrunnable owner still becomes an update target.
+    /// dotagents owner that no agents.lock lists. Expectation: only the
+    /// skills.sh owner is listed. A failure means the unrunnable owner still
+    /// becomes an update target.
     #[test]
     fn a_skill_with_an_updatable_and_a_wildcard_owner_lists_only_the_updatable_one() {
         use super::super::skill_ownership::LifecycleOwnerKind;

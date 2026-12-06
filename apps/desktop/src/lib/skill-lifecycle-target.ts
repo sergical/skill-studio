@@ -228,10 +228,36 @@ export async function pullForkAndUpdatePlugins(
 export function skillMutableLifecycleScopes(
   skill: SkillLifecycleView,
 ): SkillLifecycleScopeSelection[] {
+  return lifecycleScopes(skill, (deployment) => deployment.mutability === "mutable");
+}
+
+/**
+ * Scopes the skill page and bulk Update can act on: each scope with a mutable deployment, plus
+ * each scope holding a copy whose owner the backend lists in `update_owners`. The backend lists
+ * only owners it will update, such as a read-only copy that a wildcard dotagents entry installed.
+ */
+export function skillLifecycleScopes(
+  skill: SkillLifecycleView & Pick<InstalledSkill, "update_owner_ids" | "update_owners">,
+): SkillLifecycleScopeSelection[] {
+  const updateOwnerIds = new Set(
+    skillUpdateOwnerTargets(skill).flatMap(({ owner_id }) => owner_id ?? []),
+  );
+  return lifecycleScopes(
+    skill,
+    (deployment) =>
+      deployment.mutability === "mutable" ||
+      (deployment.owner_id != null && updateOwnerIds.has(deployment.owner_id)),
+  );
+}
+
+function lifecycleScopes(
+  skill: SkillLifecycleView,
+  include: (deployment: Deployment) => boolean,
+): SkillLifecycleScopeSelection[] {
   const selections: SkillLifecycleScopeSelection[] = [];
   const keys = new Set<string>();
   for (const deployment of skill.deployments) {
-    if (deployment.mutability !== "mutable") continue;
+    if (!include(deployment)) continue;
     if (deployment.scope !== "global" && deployment.scope !== "project") continue;
     const projectPath = deployment.scope === "project" ? (deployment.project_path ?? null) : null;
     if (deployment.scope === "project" && !projectPath) continue;
@@ -246,12 +272,12 @@ export function skillMutableLifecycleScopes(
   });
 }
 
-/** Keep a valid scope selection for this skill, or select its first mutable scope. */
+/** Keep a valid scope selection for this skill, or select its first scope it can act on. */
 export function skillLifecycleScopeSelection(
-  skill: SkillLifecycleView,
+  skill: Parameters<typeof skillLifecycleScopes>[0],
   current?: SkillLifecycleScopeSelection | null,
 ): SkillLifecycleScopeSelection | null {
-  const selections = skillMutableLifecycleScopes(skill);
+  const selections = skillLifecycleScopes(skill);
   if (current?.skillName === skill.name) {
     const match = selections.find(
       (selection) =>
@@ -482,24 +508,16 @@ export function skillRemovalEmptiesSkill(
 }
 
 /**
- * Exact owner targets whose persisted update state reports a newer commit. An
- * owner whose deployments are all read-only is skipped: the backend refuses to
- * update it, so offering it only produces a failure.
+ * Exact owner targets whose persisted update state reports a newer commit. The backend lists only
+ * owners it will update, so a read-only copy it lists (a wildcard dotagents copy) stays here.
  */
 export function skillUpdateOwnerTargets(
-  skill: Pick<InstalledSkill, "update_owner_ids" | "update_owners"> &
-    Partial<Pick<InstalledSkill, "deployments">>,
+  skill: Pick<InstalledSkill, "update_owner_ids" | "update_owners">,
 ): LifecycleTarget[] {
   const ownerIds = (
     skill.update_owners?.map((update) => update.owner_id) ?? skill.update_owner_ids
   ).filter((ownerId) => !isPluginOwnerId(ownerId));
-  const deployments = skill.deployments ?? [];
-  return [...new Set(ownerIds)].flatMap((owner_id) => {
-    const owned = deployments.filter((deployment) => deployment.owner_id === owner_id);
-    const runnable =
-      owned.length === 0 || owned.some((deployment) => deployment.mutability === "mutable");
-    return runnable ? [{ owner_id }] : [];
-  });
+  return [...new Set(ownerIds)].map((owner_id) => ({ owner_id }));
 }
 
 /** Resolve an update only when the selected scope has one owner and that owner has an update. */
@@ -511,9 +529,7 @@ export function skillUpdateAvailability(
   const ownerIds = new Set<string>();
   if (selection) {
     for (const deployment of deploymentsInScope(skill, selection.scope, selection.projectPath)) {
-      if (deployment.mutability === "mutable" && deployment.owner_id) {
-        ownerIds.add(deployment.owner_id);
-      }
+      if (deployment.owner_id) ownerIds.add(deployment.owner_id);
     }
   }
   const updateOwnerIds = new Set(
