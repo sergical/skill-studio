@@ -478,8 +478,7 @@ fn is_auth_failure(message: &str) -> bool {
 }
 
 /// For each distinct source repo among `candidates`, find forks whose original
-/// has commits the fork lacks, on the same small worker pool as the commit
-/// lookups. A repo that no longer exists loses its record. Any other failure
+/// has commits the fork lacks, on a small worker pool. A repo that no longer exists loses its record. Any other failure
 /// keeps the record from `previous` (if any), so a rate limit neither hides nor
 /// invents a note. After an auth failure or a second timeout the remaining repos are
 /// not asked and also keep their previous records. Repos no longer among
