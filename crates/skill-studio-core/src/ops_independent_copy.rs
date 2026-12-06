@@ -178,6 +178,8 @@ struct CopyRow {
     device: Option<u64>,
     inode: Option<u64>,
     staging: PathBuf,
+    /// The staging folder's fingerprint once it was built, if recorded.
+    staged_print: Option<String>,
     saved_link: PathBuf,
     link_target: Option<PathBuf>,
     copy_record: Option<Value>,
@@ -199,6 +201,7 @@ impl CopyRow {
             inode: payload["root_inode"].as_u64(),
             staging: path_at("staging")
                 .unwrap_or_else(|| root.join(format!("{STAGING_PREFIX}{}", event.id.0))),
+            staged_print: text("staged_fingerprint"),
             saved_link: path_at("saved_link")
                 .unwrap_or_else(|| root.join(format!("{SAVED_LINK_PREFIX}{}", event.id.0))),
             link_target: path_at("original_link_target"),
@@ -922,7 +925,9 @@ fn check_root(fs: &dyn ScopeFs, row: &CopyRow) -> Result<(), CoreError> {
 }
 
 /// Removes this row's staging folder: the copy built before the swap. It
-/// holds nothing but a copy of a skill that is still at its source.
+/// holds nothing but a copy of a skill that is still at its source. Once the
+/// row recorded the folder's fingerprint, it is removed only while it still
+/// matches, so an edit saved there after a crash is kept.
 fn remove_staging(rt: &Runtime, row: &CopyRow) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let kind = match fs.symlink_metadata(&row.staging) {
@@ -934,6 +939,15 @@ fn remove_staging(rt: &Runtime, row: &CopyRow) -> Result<(), CoreError> {
         || kind != FileKind::Dir
     {
         return Err(ambiguous("found unknown content where it staged the copy"));
+    }
+    if row
+        .staged_print
+        .as_ref()
+        .is_some_and(|staged| fingerprint(fs, &row.staging).ok().as_ref() != Some(staged))
+    {
+        return Err(ambiguous(
+            "found the staged copy changed since it was built",
+        ));
     }
     let (root, staging) = bind(fs, &rt.scope, &row.staging)?;
     remove_tree(fs, root.writer(), &staging)

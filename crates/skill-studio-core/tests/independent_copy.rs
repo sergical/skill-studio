@@ -376,3 +376,34 @@ fn an_undo_cut_short_is_finished_by_the_next_write() {
         );
     }
 }
+
+/// The app killed after it built the copy and before it swapped it in, then
+/// an edit saved in the hidden copy: the next write keeps that folder and
+/// the link, and leaves the copy row interrupted instead of deleting the
+/// edit.
+#[test]
+fn a_copy_cut_short_keeps_an_edit_saved_in_its_staged_copy() {
+    let home = home(false);
+    let rt = runtime(&home);
+    let link = home.join(".claude/skills/alpha");
+    let crashed =
+        make_independent_copy_with_phases(&rt, &ctx(), &request(&home, false), &crash_at("staged"));
+    assert!(crashed.is_err());
+    let copy = event_of(&rt, "make_independent_copy");
+    let staging = home
+        .join(".claude/skills")
+        .join(format!(".skill-studio-independent-{}", copy.id.0));
+    std::fs::write(staging.join("SKILL.md"), "an edit\n").unwrap();
+
+    next_write(&rt);
+
+    assert_eq!(
+        std::fs::read_to_string(staging.join("SKILL.md")).unwrap(),
+        "an edit\n"
+    );
+    assert_eq!(
+        link_text(&link),
+        Some(PathBuf::from("../../.agents/skills/alpha"))
+    );
+    assert_eq!(event_of(&rt, "make_independent_copy").status, "interrupted");
+}
