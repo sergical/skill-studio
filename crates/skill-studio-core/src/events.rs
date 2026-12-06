@@ -697,8 +697,8 @@ impl RepairExchange {
         }
     }
 
-    /// The linked file's folder, or the folder above the skill that holds it,
-    /// so the recovery file never lands inside another skill.
+    /// The linked file's folder, or the folder above the outermost skill that
+    /// holds it, so the recovery file never lands inside another skill.
     pub(crate) fn root_beside(
         fs: &dyn ScopeFs,
         scope: &crate::scope::NormalizedScope,
@@ -706,13 +706,13 @@ impl RepairExchange {
     ) -> Option<PathBuf> {
         let folder = file.parent()?;
         let reads = crate::ports::ScopedReads::new(fs, scope);
-        let skill = if file.file_name() == Some("SKILL.md".as_ref()) {
-            Some(folder)
-        } else {
-            folder
-                .ancestors()
-                .find(|dir| reads.symlink_metadata(&dir.join("SKILL.md")).is_ok())
-        };
+        let skill = folder
+            .ancestors()
+            .filter(|dir| {
+                (*dir == folder && file.file_name() == Some("SKILL.md".as_ref()))
+                    || reads.symlink_metadata(&dir.join("SKILL.md")).is_ok()
+            })
+            .last();
         match skill {
             Some(skill) => skill.parent().map(Path::to_path_buf),
             None => Some(folder.to_path_buf()),
