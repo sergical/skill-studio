@@ -746,6 +746,16 @@ mod tests {
         assert_eq!(home_names(true), agent_broken);
         assert_eq!(home_names(false), agent_warnings);
 
+        // `overview` publishes only these codes for a broken skill's `why`.
+        for problem in health.iter().flat_map(|h| &h.problems) {
+            if problem.level == skill_studio_core::skill_health::ProblemLevel::Broken {
+                assert!(
+                    skill_studio_core::skill_health::ProblemCode::BROKEN.contains(&problem.code),
+                    "{problem:?}"
+                );
+            }
+        }
+
         let skills: Vec<serde_json::Value> = inventory
             .skills
             .iter()

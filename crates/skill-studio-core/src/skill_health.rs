@@ -60,6 +60,16 @@ pub enum ProblemCode {
     NoFolder,
 }
 
+impl ProblemCode {
+    /// The codes of Broken problems: the ones that stop an agent loading
+    /// the skill.
+    pub const BROKEN: [Self; 3] = [
+        Self::BrokenLink,
+        Self::NoDescription,
+        Self::UnreadableHeader,
+    ];
+}
+
 /// One problem with a skill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HealthProblem {
