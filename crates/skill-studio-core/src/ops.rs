@@ -6132,18 +6132,17 @@ fn restore_event_body(
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
+    let origin = restore_chain_origin(&*session.store, &target)?;
     // Desktop 0.4.2 and older kept the backup of each Undo in a repair's
     // chain in its app-data folder too, so those rows bind it the same way.
-    let redo_of_repair = || -> Result<bool, CoreError> {
-        Ok(target.kind() == Some(crate::events::EventKind::Restore)
-            && restore_chain_origin(&*session.store, &target)?.is_some_and(|row| {
-                row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
-            }))
-    };
+    let redo_of_repair = target.kind() == Some(crate::events::EventKind::Restore)
+        && origin.as_ref().is_some_and(|row| {
+            row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
+        });
     let (repair_file, physical_repair) = if inverse["physical_repair_file"] == true {
         let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path)?;
         (Some(bound), true)
-    } else if ((repair_kind || redo_of_repair()?) && session.store.bind_original_backup(&target)?)
+    } else if ((repair_kind || redo_of_repair) && session.store.bind_original_backup(&target)?)
         || inverse.get("repair_file_parent").is_some()
     {
         (Some(bind_repair_file(rt, &path, inverse)?), false)
@@ -6582,9 +6581,8 @@ fn restore_event_body(
         attempt_inverse["lock_row_undo"]["expected"] =
             displaced_inverse["lock_row_undo"]["previous"].clone();
     }
-    let split_update = restore_chain_origin(&*session.store, &target)?.is_some_and(|origin| {
-        origin.kind() == Some(crate::events::EventKind::Update)
-            && origin.payload["split_copies"] == true
+    let split_update = origin.as_ref().is_some_and(|row| {
+        row.kind() == Some(crate::events::EventKind::Update) && row.payload["split_copies"] == true
     });
     if target.kind() == Some(crate::events::EventKind::Update) || split_update {
         let lock = &mut restore_inverse["lock_row_undo"];
