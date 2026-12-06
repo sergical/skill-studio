@@ -322,7 +322,7 @@
       ]
     },
     "11167437": {
-      "name": "API Worker sends data with no release or environment: check that the live Worker is deployed from main",
+      "name": "API Worker sends data with no release or environment: check the live Worker's Sentry setup and version metadata binding",
       "projectId": "4512090768474112",
       "type": "metric_issue",
       "config": {
