@@ -14,8 +14,8 @@ use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
-    convert_root_then_turn_off, convert_root_then_turn_off_with_phases, repair_link,
-    ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
+    self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
+    repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
 };
 use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
 use skill_studio_core::scope::RuntimeScope;
@@ -329,4 +329,39 @@ fn a_crash_after_the_link_is_removed_still_leaves_both_steps_undoable() {
     assert!(root.join("alpha/SKILL.md").exists());
     undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
     assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
+}
+
+/// A link added to the converted folder that the shared folder lacks would
+/// be lost by going back to the whole-folder link, so Undo refuses, even
+/// with force, and names it.
+#[test]
+fn undoing_a_conversion_keeps_a_link_added_since() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    ops_materialize::convert_root(
+        &rt,
+        &ctx(),
+        &ops_materialize::ConvertRootRequest {
+            root: root.clone(),
+            harness: AgentId::parse("claude-code").unwrap(),
+        },
+    )
+    .unwrap();
+    let own = home.join("code/own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::os::unix::fs::symlink(&own, root.join("own")).unwrap();
+
+    let refused = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: event_of(&rt, "explode_shared_dir").id,
+            force: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unsupported);
+    assert!(refused.message.contains("own"), "{}", refused.message);
+    assert_eq!(link_text(&root.join("own")), Some(own));
 }

@@ -429,3 +429,50 @@ pub fn record_legacy_link_removal(
     store.finish(&id, EventStatus::Done)?;
     Ok(id)
 }
+
+/// Converts the whole-folder link at `root` and turns `skill` off in it the
+/// way the desktop did before the core owned these writes, leaving the same
+/// rows and converted-folder records. Returns the conversion and turn-off
+/// row ids.
+pub fn record_legacy_conversion_and_turn_off(
+    store: &super::event_store::EventStore,
+    root: &Path,
+    skill: &str,
+    harness: &str,
+) -> Result<(String, String), String> {
+    use super::event_store::{allocate_id, fingerprint_path, EventDraft, EventStatus};
+    let conversion = super::skill_materialize::explode_shared_dir_with_event_id_and_hook(
+        store,
+        root,
+        harness,
+        &allocate_id(),
+        &|_| Ok(()),
+    )?;
+    let link = root.join(skill);
+    let id = allocate_id();
+    store.record(
+        &id,
+        &EventDraft {
+            kind: "unlink_harness".to_string(),
+            skill: skill.to_string(),
+            harness: Some(harness.to_string()),
+            scope: None,
+            project_path: None,
+            payload: serde_json::json!({ "root": root }),
+            inverse: Some(serde_json::json!({
+                "op": "recreate_symlink",
+                "link": link,
+                "target": std::fs::read_link(&link).map_err(|e| e.to_string())?,
+                "pre_fingerprint": fingerprint_path(&link),
+                "post_fingerprint": null,
+            })),
+            backup_dir: None,
+            restorable: true,
+        },
+    )?;
+    std::fs::remove_file(&link).map_err(|e| e.to_string())?;
+    store.patch_inverse_post_fingerprint(&id, &fingerprint_path(&link))?;
+    store.finish(&id, EventStatus::Done)?;
+    store.set_materialized_disabled(root, skill, true)?;
+    Ok((conversion, id))
+}

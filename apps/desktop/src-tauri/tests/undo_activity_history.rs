@@ -50,7 +50,9 @@ use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
 };
 use skill_studio_lib::skills::skill_park::park_with_runtime;
-use skill_studio_lib::skills::test_support::record_legacy_link_removal as repair_remove_link;
+use skill_studio_lib::skills::test_support::{
+    record_legacy_conversion_and_turn_off, record_legacy_link_removal as repair_remove_link,
+};
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
 const CLAUDE_ROOT_RELATIVE: &str = ".claude/skills";
@@ -910,6 +912,50 @@ fn cli_undoes_a_link_removal_the_desktop_wrote() {
         String::from_utf8_lossy(&answer.stdout)
     );
     assert_eq!(std::fs::read_link(&link).unwrap(), target);
+}
+
+/// An older desktop's "convert the folder, then turn one skill off": the
+/// CLI undoes the turn-off, then the conversion, and the agent folder is
+/// the original whole-folder link again.
+#[test]
+fn cli_undoes_a_conversion_and_turn_off_the_desktop_wrote() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let data = home.join(".local/share");
+    for skill in ["mu-one", "mu-two"] {
+        write_manual_universal_skill(&home, skill);
+    }
+    let root = home.join(CLAUDE_ROOT_RELATIVE);
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", &root).unwrap();
+    let store = open_event_store_at(&home.join("app_data"), &data.join("skill-studio")).unwrap();
+    let (conversion, turn_off) =
+        record_legacy_conversion_and_turn_off(&store, &root, "mu-one", "claude-code").unwrap();
+    drop(store);
+    let restore = |id: &str| {
+        let answer = std::process::Command::new(cli_binary::cli_binary_path())
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &data)
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .current_dir(&home)
+            .args(["restore", "--event-id", id, "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            answer.status.success(),
+            "{}",
+            String::from_utf8_lossy(&answer.stdout)
+        );
+    };
+
+    restore(&turn_off);
+    assert!(root.join("mu-one/SKILL.md").exists());
+    restore(&conversion);
+    assert_eq!(
+        std::fs::read_link(&root).unwrap(),
+        PathBuf::from("../.agents/skills")
+    );
 }
 
 #[test]

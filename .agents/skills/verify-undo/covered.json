@@ -50,7 +50,7 @@
         "CoreFinishesFailed",
         "CoreFinishesDone"
       ],
-      "sha256": "78b6640a290847d1be0263b29ce089bf65e55eb82ddf5b76a35786137dcd1cd5"
+      "sha256": "de2d776e9fb7e8838ebdf9152e1b1ba9efce8fdedbaab02bc673912b2f4fa585"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",

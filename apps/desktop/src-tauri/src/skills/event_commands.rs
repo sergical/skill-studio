@@ -948,6 +948,8 @@ pub async fn repair_skill_link(
         let skill_name = skill_name.to_string();
         let harness = deployment.agent.clone();
         let project_path = deployment.project_path.clone();
+        // The write scope holds both the link and the copy it will point at.
+        let mut scope_projects: Vec<PathBuf> = project_path.iter().map(PathBuf::from).collect();
 
         let action_request = match action.as_str() {
             "remove" => skill_studio_core::ops_materialize::RepairLinkAction::Remove,
@@ -962,6 +964,7 @@ pub async fn repair_skill_link(
                 if is_unresolved(target_deployment) {
                     return Err("Target location is not healthy".to_string());
                 }
+                scope_projects.extend(target_deployment.project_path.iter().map(PathBuf::from));
                 let resolved_target = std::fs::canonicalize(&target_path)
                     .map_err(|e| format!("Failed to resolve {target}: {e}"))?;
                 skill_studio_core::ops_materialize::RepairLinkAction::Relink {
@@ -970,7 +973,12 @@ pub async fn repair_skill_link(
             }
             other => return Err(format!("Unknown repair action: {other}")),
         };
-        let rt = core_write_runtime(project_path.as_deref())?;
+        scope_projects.dedup();
+        let rt = if scope_projects.is_empty() {
+            super::core_runtime::build_runtime_write()?
+        } else {
+            super::core_runtime::build_runtime_for_projects(&scope_projects)?
+        };
         skill_studio_core::ops_materialize::repair_link(
             &rt,
             &core_ctx(),

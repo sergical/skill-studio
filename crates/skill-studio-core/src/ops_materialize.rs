@@ -267,19 +267,24 @@ pub fn repair_link(
     };
     session.store.record(&session.guard, &id, &draft)?;
     let (handle, entry) = bind(fs, &rt.scope, link)?;
-    let written = (|| {
-        handle
-            .writer()
+    let writer = handle.writer();
+    let written = match &req.action {
+        RepairLinkAction::Remove => writer
             .fsops_remove_file(&entry)
-            .map_err(|e| CoreError::io(link, e))?;
-        if let RepairLinkAction::Relink { target } = &req.action {
-            handle
-                .writer()
-                .fsops_symlink(target, &entry)
-                .map_err(|e| CoreError::io(link, e))?;
+            .map_err(|e| CoreError::io(link, e)),
+        // The new link replaces the broken one in one rename, so the agent
+        // never sees the skill missing.
+        RepairLinkAction::Relink { target } => {
+            let staged = relink_staging(&entry, &id);
+            writer
+                .fsops_symlink(target, &staged)
+                .and_then(|()| writer.fsops_rename(&staged, &entry))
+                .map_err(|e| {
+                    let _ = writer.fsops_remove_file(&staged);
+                    CoreError::io(link, e)
+                })
         }
-        Ok(())
-    })();
+    };
     finish_link_event(
         fs,
         &session.guard,
@@ -394,13 +399,19 @@ pub fn recover_interrupted_conversions(
                 recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
             }
             Some(EventKind::MaterializeThenDisable) => recover_turn_off(rt, guard, store, row),
-            _ => settle_link_row(rt.ports.fs.as_ref(), guard, store, row),
+            _ => settle_link_row(rt.ports.fs.as_ref(), &rt.scope, guard, store, row),
         };
         if let Err(error) = result {
             left.push((row.id.clone(), error));
         }
     }
     (rows.len() > left.len(), left)
+}
+
+/// Where a relink stages the new link next to `link` before it renames it
+/// into place.
+fn relink_staging(link: &Path, id: &EventId) -> PathBuf {
+    link.with_file_name(format!(".skill-studio-relink-{}", id.0))
 }
 
 const LINK_KINDS: [EventKind; 3] = [
@@ -414,6 +425,7 @@ const LINK_KINDS: [EventKind; 3] = [
 /// means it ran, and its Undo puts the old link back.
 fn settle_link_row(
     fs: &dyn ScopeFs,
+    scope: &NormalizedScope,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     row: &EventRecord,
@@ -430,6 +442,19 @@ fn settle_link_row(
         return Err(ambiguous("does not say what the link was"));
     };
     let link = PathBuf::from(link);
+    if row.kind() == Some(EventKind::RepairRelinkLink) {
+        let staged = relink_staging(&link, &row.id);
+        if fs
+            .symlink_metadata(&staged)
+            .is_ok_and(|facts| facts.kind == FileKind::Symlink)
+        {
+            let (handle, entry) = bind(fs, scope, &staged)?;
+            handle
+                .writer()
+                .fsops_remove_file(&entry)
+                .map_err(|e| CoreError::io(&staged, e))?;
+        }
+    }
     let live = fingerprint(fs, &link)?;
     if live == pre {
         return store.finish(guard, &row.id, EventStatus::Failed, None);
@@ -686,6 +711,20 @@ fn undo_link(
     let conversion = target.kind() == Some(EventKind::ExplodeSharedDir);
     if let Some(reason) = conversion_undo_refusal(store, fs, &rt.scope.home.lexical, target)? {
         return Err(CoreError::new(ErrorCode::Unsupported, reason).at(&link));
+    }
+    if conversion {
+        let foreign = links_the_shared_folder_lacks(fs, &link, target)?;
+        if !foreign.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} has links that the shared folder does not have: {}. Remove them, then undo again.",
+                    link.display(),
+                    foreign.join(", ")
+                ),
+            )
+            .at(&link));
+        }
     }
     let live = fingerprint(fs, &link)?;
     if let Some(expected) = inverse["post_fingerprint"].as_str() {
@@ -1043,6 +1082,34 @@ fn remove_link_folder(
     writer
         .fsops_remove_dir(folder)
         .map_err(|e| CoreError::io(folder, e))
+}
+
+/// Links in converted `folder` that the whole-folder link of `conversion`
+/// would not bring back: each one that leads anywhere but the shared skill
+/// of the same name. `force` never removes these.
+fn links_the_shared_folder_lacks(
+    fs: &dyn ScopeFs,
+    folder: &Path,
+    conversion: &EventRecord,
+) -> Result<Vec<String>, CoreError> {
+    if fs.symlink_metadata(folder).map(|facts| facts.kind).ok() != Some(FileKind::Dir) {
+        return Ok(Vec::new());
+    }
+    let shared_root = payload_path(conversion, "shared_root")?;
+    let mut foreign = Vec::new();
+    for entry in fs.read_dir(folder).map_err(|e| CoreError::io(folder, e))? {
+        if entry.kind != FileKind::Symlink {
+            continue;
+        }
+        // A broken link leads nowhere, so dropping it loses nothing.
+        let Ok(resolved) = fs.canonicalize(&folder.join(&entry.name)) else {
+            continue;
+        };
+        if fs.canonicalize(&shared_root.join(&entry.name)).ok() != Some(resolved) {
+            foreign.push(entry.name);
+        }
+    }
+    Ok(foreign)
 }
 
 fn only_links(fs: &dyn ScopeFs, folder: &Path) -> Result<bool, CoreError> {
