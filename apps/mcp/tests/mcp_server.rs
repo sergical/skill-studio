@@ -1115,7 +1115,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .map(|path| home.join(path));
     let codex = serde_json::json!({"skills": ["gamma"], "agent": "codex"});
     let turned_off = serde_json::json!({
-        "untrusted": ["changed[].skill", "changed[].from", "changed[].to"],
+        "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "warnings"],
         "changed": [{
             "skill": "gamma",
             "from": "global",
@@ -1128,10 +1128,6 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     let without_warning = |mut answer: serde_json::Value| {
         let warnings = answer.as_object_mut().unwrap().remove("warnings");
         assert_eq!(warnings.map(|w| w.as_array().unwrap().len()), Some(1));
-        answer["untrusted"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|path| path != "warnings");
         answer
     };
 

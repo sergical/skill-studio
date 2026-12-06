@@ -415,7 +415,7 @@ pub(crate) fn agent_loads_copy(d: &DeploymentDto, facts: &HarnessFacts) -> bool 
 
 /// Turned off for this agent: by a setting that agent owns, by Skill Studio
 /// moving it aside, or as a disabled reader of a shared copy.
-pub(crate) fn off_for(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
+fn off_for(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
     d.disabled_by
         .is_some_and(|by| disables_reader(by, &facts.id))
         || d.disabled_readers.contains(&facts.id)

@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
-use crate::agent::writes::MAX_UNDO_CHANGES;
 use crate::agent::writes::{parked_label, Change, Failed, Unchanged, WriteAnswer};
 use crate::dto::{
     AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ParkRequest, ScanRequest,
@@ -23,10 +22,12 @@ use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
 use crate::harness::deployment_visible_to;
 use crate::harness::HarnessFacts;
-use crate::identity::{AgentId, BackingRelationship, DeploymentId, EventId, RootKind, SkillName};
+use crate::identity::{
+    AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
+};
 use crate::ops::{self, MAX_BATCH_ITEMS};
 use crate::ops_invocation::InvocationRequest;
-use crate::ops_skill_links::{agent_loads_copy, off_for};
+use crate::ops_skill_links::agent_loads_copy;
 use crate::ports::{OpContext, Runtime};
 
 /// Input of `turn_off` and `turn_on`.
@@ -218,6 +219,16 @@ fn physical(copy: &DeploymentDto) -> &std::path::Path {
     copy.resolved_path.as_deref().unwrap_or(&copy.path)
 }
 
+/// Whether the agent of `facts` loads the files of `copy`, directly or
+/// through a link, with no setting of its own turning it off there.
+fn loads_files_of(skill: &InstalledSkillDto, copy: &DeploymentDto, facts: &HarnessFacts) -> bool {
+    skill.deployments.iter().any(|other| {
+        other.root.kind != RootKind::Parked
+            && physical(other) == physical(copy)
+            && agent_loads_copy(other, facts)
+    })
+}
+
 /// The other agents that load the files of `copy`, directly or through a
 /// link to them.
 fn other_readers(
@@ -230,14 +241,7 @@ fn other_readers(
         .catalog
         .facts
         .iter()
-        .filter(|facts| facts.id != *agent)
-        .filter(|facts| {
-            skill.deployments.iter().any(|other| {
-                other.root.kind != RootKind::Parked
-                    && physical(other) == physical(copy)
-                    && agent_loads_copy(other, facts)
-            })
-        })
+        .filter(|facts| facts.id != *agent && loads_files_of(skill, copy, facts))
         .map(|facts| facts.id.clone())
         .collect()
 }
@@ -293,8 +297,8 @@ fn plan_turn_off(
     for copy in skill.deployments.iter().filter(|copy| {
         is_shared_folder_copy(copy)
             && only.as_ref().is_none_or(|id| *id == copy.id)
-            && !off_for(copy, facts)
             && crate::ops_agent_off::readers(rt, skill, copy).contains(agent)
+            && loads_files_of(skill, copy, facts)
     }) {
         let refusal = crate::ops_agent_off::refusal_in(
             rt,
@@ -441,12 +445,12 @@ fn plan_turn_on(
     if !loaded(skill, facts, None).is_empty() {
         return Ok(Plan::Unchanged(format!("already on for {agent}")));
     }
-    let shared_parked = parked.iter().any(|copy| {
+    let shared_parked = parked.iter().find(|copy| {
         copy.parked_origin
             .as_ref()
             .is_some_and(|origin| origin.kind == RootKind::Universal)
     });
-    if !shared_parked {
+    let Some(shared_parked) = shared_parked else {
         return Err(CoreError::new(
             ErrorCode::NotFound,
             format!(
@@ -455,7 +459,7 @@ fn plan_turn_on(
                 name.0
             ),
         ));
-    }
+    };
     Err(CoreError::new(
         ErrorCode::Unsupported,
         format!(
@@ -465,7 +469,7 @@ fn plan_turn_on(
     )
     .with_fix(FixCall::new(
         "unpark",
-        serde_json::json!({ "skills": [name.0] }),
+        serde_json::json!({ "skills": [shared_parked.id.as_str()] }),
     )))
 }
 
@@ -492,10 +496,11 @@ fn gainers(
         .iter()
         .filter(|facts| facts.id != *agent && deployment_visible_to(&restored, facts))
         .filter(|facts| {
-            !skill
-                .deployments
-                .iter()
-                .any(|live| live.root.kind != RootKind::Parked && agent_loads_copy(live, facts))
+            !skill.deployments.iter().any(|live| {
+                live.root.kind != RootKind::Parked
+                    && (live.root.scope == RootScope::Global || live.root.scope == origin.scope)
+                    && agent_loads_copy(live, facts)
+            })
         })
         .map(|facts| facts.id.clone())
         .collect()
@@ -613,7 +618,15 @@ fn most_changes(inventory: &Inventory, step: &Step) -> usize {
     match step {
         Step::Mode {
             skill, only: None, ..
-        } => skill_in(inventory, skill).map_or(1, |skill| skill.deployments.len()),
+        } => skill_in(inventory, skill).map_or(1, |skill| {
+            skill
+                .deployments
+                .iter()
+                .filter(|copy| copy.root.kind != RootKind::Parked)
+                .map(physical)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        }),
         _ => 1,
     }
 }
@@ -637,11 +650,12 @@ fn apply(
         })
         .map(|(step, _)| most_changes(&targets.inventory, step))
         .sum::<usize>();
-    if most > MAX_UNDO_CHANGES {
+    // One handle names every change, and it must fit in the default answer.
+    if most > MAX_BATCH_ITEMS {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
             format!(
-                "These skills have up to {most} copies to change, more than one undo handle covers ({MAX_UNDO_CHANGES}). Send them in smaller calls."
+                "These skills have up to {most} copies to change, more than one undo handle covers ({MAX_BATCH_ITEMS}). Send them in smaller calls."
             ),
         ));
     }
