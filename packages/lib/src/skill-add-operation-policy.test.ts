@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   addSkillFinishAction,
-  addSkillOperationProgressCopy,
-  addSkillOperationTerminalCopy,
   isAddSkillOperationCancellable,
   isAddSkillOperationTerminal,
   selectNewerAddSkillOperationEvent,
@@ -86,24 +84,6 @@ describe("add skill operation phase policy", () => {
     expect(shouldConsumeAddSkillOperation(completed, "op-1")).toBe(false);
     expect(shouldConsumeAddSkillOperation(event("op-1", 4, "needs-trust"), undefined)).toBe(false);
   });
-
-  it("shows the batch progress message and distinct terminal copy", () => {
-    expect(
-      addSkillOperationProgressCopy({
-        ...event("op-1", 3, "installing"),
-        message: "Installing 5 skills",
-      }),
-    ).toBe("Installing 5 skills");
-    expect(addSkillOperationTerminalCopy(event("op-1", 6, "cancelled"))).toBe("Cancelled");
-    expect(addSkillOperationTerminalCopy(event("op-1", 6, "timed-out"))).toBe("Timed out");
-    expect(
-      addSkillOperationTerminalCopy({
-        ...event("op-1", 6, "failed"),
-        error: "Copy destination already exists",
-      }),
-    ).toBe("Copy destination already exists");
-  });
-
   it("opens the installed skill and reports a partial batch", () => {
     expect(
       addSkillFinishAction({

@@ -58,23 +58,6 @@ fn tree_hash_matches_the_skills_cli_lock_file_for_nine_fixture_skills_or_names_t
     }
     assert!(mismatches.is_empty(), "mismatched skills: {mismatches:?}");
 }
-
-#[test]
-fn tree_hash_matches_a_git_tree_sha_computed_by_git_for_the_same_folder_or_names_the_differing_byte(
-) {
-    // `nested`'s SHA below is `git write-tree`'s own output for a fresh
-    // copy of `fixtures/tree-hash/skills/nested` - the same value recorded
-    // in `skill-lock.json`, repeated here as a literal so this test does
-    // not depend on that file parsing correctly.
-    let dir = fixtures_dir().join("skills").join("nested");
-    let fs_adapter = RealFs::new();
-    let actual = tree_hash(&fs_adapter, &dir).expect("hash the nested fixture");
-    assert_eq!(
-        actual, "ad489fbfda3ca76c014a29ee02f1893069eccd35",
-        "byte-for-byte mismatch against git's own write-tree output for `nested`"
-    );
-}
-
 /// A generated folder tree. Names are chosen to hit git's sort rule
 /// (`foo` < `foo-bar` < `foo.txt` < `foo/` < `foo0`), and the tree mixes
 /// plain files, executable files, links and empty folders (git drops

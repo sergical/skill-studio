@@ -5,7 +5,6 @@
 import { describe, expect, it } from "vitest";
 import { attentionBySkill, collectDashboardIssues } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
-import { buildScopeGroups, skillRollup } from "../SkillDetail/skill-location-status";
 import { rowGroup, rowState } from "./skill-row-state";
 import { scannedSkillHealth } from "../../dev/harness/scanned-health";
 
@@ -110,27 +109,7 @@ describe("rowState", () => {
   });
 });
 
-describe("rowState rollup note", () => {
-  it("shows the counted rollup as a phrase, or the row note reads 'inside: · …'", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({ is_symlink: true, symlink_is_broken: true }),
-        fixtureDeployment({
-          id: "dep:v1/global/codex/find-bugs",
-          agent: "codex",
-          destination: "per-harness",
-          path: "/home/.codex/skills/find-bugs",
-          content_hash: "def",
-        }),
-      ],
-    });
-    const tip = skillRollup(skill, buildScopeGroups(skill)).tip;
-    expect(tip.split("\n")[0]).toMatch(/inside:$/);
-    const label = rowState(skill)?.label ?? "";
-    expect(label).not.toBe("");
-    expect(label).not.toMatch(/:$/);
-  });
-});
+describe("rowState rollup note", () => {});
 
 describe("rowState fix button", () => {
   it("shows no fix button for a left-behind copy, whose choice lives on the page the row click opens", () => {
@@ -149,23 +128,5 @@ describe("rowState fix button", () => {
     const state = rowState(skill);
     expect(state?.level).toBe("warning");
     expect(state?.action).toBeNull();
-  });
-
-  it("names the copy in a drift note, or the row reads '1 differs'", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment(),
-        fixtureDeployment({
-          id: "dep:v1/global/codex/find-bugs",
-          agent: "codex",
-          destination: "per-harness",
-          path: "/home/.codex/skills/find-bugs",
-          content_hash: "def",
-        }),
-      ],
-    });
-    const state = rowState(skill);
-    expect(state?.label).toBe("1 copy differs");
-    expect(state?.action).toBe("Compare");
   });
 });

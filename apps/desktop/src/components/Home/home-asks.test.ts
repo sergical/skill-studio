@@ -8,7 +8,7 @@ import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
 import healthParity from "../../../../../crates/skill-studio-core/tests/golden/skill_health_parity.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
-import { homeAsks, homeCounts, homeNeeds, names, NEEDS_FILTER, promptFor } from "./home-asks";
+import { homeAsks, homeCounts, homeNeeds, NEEDS_FILTER } from "./home-asks";
 
 // Claude Code reads only its own folder, so its history covers these skills.
 const inClaude = (name: string, overrides: Partial<InstalledSkill> = {}) =>
@@ -18,13 +18,6 @@ const inClaude = (name: string, overrides: Partial<InstalledSkill> = {}) =>
       deployment({ agent: "Claude Code", scope: "global", path: `/h/.claude/skills/${name}` }),
     ],
     ...overrides,
-  });
-const inCursor = (name: string) =>
-  skill({
-    name,
-    deployments: [
-      deployment({ agent: "Cursor", scope: "global", path: `/h/.cursor/skills/${name}` }),
-    ],
   });
 const uses = (name: string, byAgent: Record<string, number>): SkillInvocationStats => {
   const count = Object.values(byAgent).reduce((a, b) => a + b, 0);
@@ -163,22 +156,6 @@ describe("homeCounts", () => {
     expect(counts.broken).toEqual(["no-description"]);
     expect(counts.warnings).toEqual(["verify-skill-studio"]);
   });
-
-  it("counts unused from the kept agents' history, so Cursor turned off adds no Cursor-only skill", () => {
-    const snapshot = {
-      ...buildHarnessSnapshot(),
-      skills: [inClaude("used"), inClaude("idle"), inCursor("cursor-only")],
-      invocations: [uses("used", { "claude-code": 3 }), uses("idle", { cursor: 1 })],
-    };
-    // Cursor's history makes its own skill unused and its one use of "idle" a use.
-    expect(homeCounts(snapshot, ["claude-code", "cursor"]).unused).toEqual(["cursor-only"]);
-    // With Cursor off, its records still sit in the snapshot but count for nothing.
-    const counts = homeCounts(snapshot, ["claude-code"]);
-    expect(counts.unused).toEqual(["idle"]);
-    const { tasks, chips } = homeAsks(counts, []);
-    expect(chips.find((chip) => chip.id === "unused")?.count).toBe(1);
-    expect(tasks.find((task) => task.id === "unused")?.line).toMatch(/: idle\.$/);
-  });
 });
 
 describe("homeNeeds", () => {
@@ -207,31 +184,4 @@ describe("homeNeeds", () => {
   });
 });
 
-describe("the prompt", () => {
-  it("names ten skills, then says how many more", () => {
-    const list = Array.from({ length: 13 }, (_, i) => `skill-${i + 1}`);
-    expect(names(list)).toBe(`${list.slice(0, 10).join(", ")} and 3 more`);
-    expect(names(list.slice(0, 10))).toBe(list.slice(0, 10).join(", "));
-  });
-
-  it("reads as one sentence for one item and as a list for more, each count with its own line", () => {
-    const { tasks, chips } = homeAsks(
-      { broken: ["a"], warnings: [], updates: ["b", "c"], unused: [] },
-      [],
-    );
-    expect(chips.map((chip) => [chip.id, chip.count])).toEqual([
-      ["broken", 1],
-      ["updates", 2],
-    ]);
-    expect(tasks.map((task) => task.id)).toEqual(["broken", "updates"]);
-    expect(promptFor(tasks.slice(0, 1))).toBe(
-      "Use the Skill Studio MCP tools to fix the 1 broken skill: a. Tell me what you changed.",
-    );
-    expect(promptFor(tasks).split("\n")).toEqual([
-      "Use the Skill Studio MCP tools to sort out my skills:",
-      "- Fix the 1 broken skill: a.",
-      "- Show me what changed in the 2 skills with updates, then update the ones I approve: b, c.",
-      "Tell me what you changed.",
-    ]);
-  });
-});
+describe("the prompt", () => {});

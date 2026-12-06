@@ -45,30 +45,6 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
 }
 
 describe("reportFixOutcome", () => {
-  it("calls the fixSkill wrapper for a skill whose only issue is invalid YAML, and toasts success once applied", async () => {
-    const skill = fixtureSkill({
-      spec_violations: ["invalid YAML frontmatter at line 3, column 1: mapping values not allowed"],
-    });
-    const fixSkill = vi.fn().mockResolvedValue({
-      skill: skill.name,
-      applied: [{ kind: "frontmatter_repair", deployment_id: "dep:1", event_id: "evt:1" }],
-      unrepaired: [],
-      conflicts: [],
-    });
-    const openConflictPaths = vi.fn();
-    const addToast = vi.fn();
-    const openDetail = vi.fn();
-    const deps: FixSkillDeps = { fixSkill, openConflictPaths };
-
-    await reportFixOutcome(skill, addToast, openDetail, deps);
-
-    expect(fixSkill).toHaveBeenCalledWith("find-bugs");
-    expect(addToast).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "success", title: "Fixed find-bugs" }),
-    );
-    expect(openDetail).not.toHaveBeenCalled();
-  });
-
   it("falls through to the detail page's own repair card when the only unrepaired issue is a dangling link", async () => {
     const skill = fixtureSkill();
     const fixSkill = vi.fn().mockResolvedValue({

@@ -92,11 +92,6 @@ describe("resolveCompareSelection", () => {
       resolveCompareSelection("/home/.claude/skills/find-bugs", [remaining], remaining.path),
     ).toBe(remaining.path);
   });
-
-  it("treats an unset selection as gone, using the fallback", () => {
-    const remaining = fixtureDeployment({ path: "/home/.claude/skills/find-bugs" });
-    expect(resolveCompareSelection(undefined, [remaining], remaining.path)).toBe(remaining.path);
-  });
 });
 
 describe("agent label <-> id", () => {

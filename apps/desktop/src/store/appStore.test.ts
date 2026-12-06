@@ -15,28 +15,6 @@ beforeEach(() => {
 });
 
 describe("skill selection", () => {
-  it("toggleSkillSelection adds an unselected path and removes a selected one", () => {
-    useAppStore.getState().toggleSkillSelection("/home/u/.agents/skills/find-bugs");
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(
-      new Set(["/home/u/.agents/skills/find-bugs"]),
-    );
-
-    useAppStore.getState().toggleSkillSelection("/home/u/.agents/skills/find-bugs");
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(new Set());
-  });
-
-  it("selectSkills replaces the selection with the given paths, for shift-click range-select", () => {
-    useAppStore.getState().toggleSkillSelection("/a");
-    useAppStore.getState().selectSkills(["/b", "/c", "/d"]);
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(new Set(["/b", "/c", "/d"]));
-  });
-
-  it("clearSkillSelection empties the selection", () => {
-    useAppStore.getState().selectSkills(["/a", "/b"]);
-    useAppStore.getState().clearSkillSelection();
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(new Set());
-  });
-
   it("setActiveView clears the selection so it doesn't leak across views", () => {
     useAppStore.getState().selectSkills(["/a", "/b"]);
     useAppStore.getState().setActiveView({ kind: "skills" });
@@ -44,19 +22,7 @@ describe("skill selection", () => {
   });
 });
 
-describe("selection mode", () => {
-  it("toggling two paths selects both", () => {
-    useAppStore.getState().toggleSkillSelection("/a");
-    useAppStore.getState().toggleSkillSelection("/b");
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(new Set(["/a", "/b"]));
-  });
-
-  it("opening a skill ends selection mode", () => {
-    useAppStore.getState().toggleSkillSelection("/a");
-    useAppStore.getState().openSkill("find-bugs");
-    expect(useAppStore.getState().selectedSkillPaths).toEqual(new Set());
-  });
-});
+describe("selection mode", () => {});
 
 describe("skillListFilter", () => {
   beforeEach(() => {
@@ -167,34 +133,12 @@ describe("back/forward history", () => {
       lastClosedSkillName: null,
     });
   });
-
-  it("setActiveView, openSkill, and closeSkill each record the place left, so Back can return to it", () => {
-    useAppStore.getState().setActiveView({ kind: "skills" });
-    useAppStore.getState().openSkill("a");
-    useAppStore.getState().closeSkill();
-    expect(history().back.map((view) => view.kind)).toEqual(["home", "skills", "skill"]);
-  });
-
   it("clearSkillIntent adds no entry, because the intent only describes how the page opened", () => {
     useAppStore.getState().openSkill("a", undefined, "compare");
     const before = history().back.length;
     useAppStore.getState().clearSkillIntent();
     expect(history().back).toHaveLength(before);
   });
-
-  it("goBack and goForward add no entries, so stepping back and forth does not grow the stacks", () => {
-    useAppStore.getState().setActiveView({ kind: "skills" });
-    useAppStore.getState().setActiveView({ kind: "settings" });
-    for (let i = 0; i < 3; i++) {
-      useAppStore.getState().goBack();
-      useAppStore.getState().goBack();
-      useAppStore.getState().goForward();
-      useAppStore.getState().goForward();
-    }
-    expect(history().back.length + history().forward.length).toBe(2);
-    expect(useAppStore.getState().activeView.kind).toBe("settings");
-  });
-
   it("a leave guard defers the step; Cancel leaves state unchanged and confirm runs the step", () => {
     useAppStore.getState().setActiveView({ kind: "skills" });
     let proceed: (() => void) | null = null;

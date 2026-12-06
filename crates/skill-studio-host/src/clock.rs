@@ -35,16 +35,3 @@ impl Clock for SystemClock {
         self.start.elapsed()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn monotonic_time_advances() {
-        let clock = SystemClock::new();
-        let first = clock.monotonic();
-        std::thread::sleep(Duration::from_millis(5));
-        assert!(clock.monotonic() > first);
-    }
-}

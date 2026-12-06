@@ -417,4 +417,28 @@ mod tests {
             "foo reported allowed despite the later \"*\": \"deny\" entry"
         );
     }
+
+    /// Flow: a mid-migration opencode.json keeps v1 `permission.skill` deny
+    /// while a v2 `permissions[]` allow also names another skill.
+    /// Expectation: the v1 deny still denies its skill (OR across shapes).
+    /// Failure: the v1 rule is ignored once any `permissions[]` entry exists.
+    #[test]
+    fn a_mixed_v1_deny_and_v2_permissions_file_still_denies_the_v1_skill() {
+        let fs = FixtureBuilder::new()
+            .dir("/home/.config/opencode")
+            .file(
+                "/home/.config/opencode/opencode.json",
+                br#"{"permission":{"skill":{"legacy-skill":"deny"}},"permissions":[{"action":"skill","resource":"modern-skill","effect":"allow"}]}"#,
+            )
+            .build_fs();
+        let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
+        assert!(
+            rules.is_denied("legacy-skill"),
+            "legacy-skill reported allowed despite permission.skill deny in a mixed v1+v2 file"
+        );
+        assert!(
+            !rules.is_denied("modern-skill"),
+            "modern-skill reported denied despite its permissions[] allow"
+        );
+    }
 }

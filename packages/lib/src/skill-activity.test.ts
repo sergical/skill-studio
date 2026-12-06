@@ -98,10 +98,6 @@ describe("filter by harness and trigger", () => {
     const filter: ActivityFilter = { harness: "all", trigger: "agent" };
     expect(dayBreakdown(stats, baseDayKey, filter).total).toBe(5);
   });
-
-  it("no filter counts everything", () => {
-    expect(dayBreakdown(stats, baseDayKey, ALL_ACTIVITY).total).toBe(7);
-  });
 });
 
 describe("window cutoff", () => {
@@ -193,15 +189,7 @@ describe("skillRows lastUsed", () => {
   });
 });
 
-describe("dayTotals", () => {
-  it("sums by local day, ignoring the window", () => {
-    const stats: SkillInvocationStats[] = [
-      fixtureStats("write-tests", [hourBucket(BASE_HOUR, { count: 2 })]),
-    ];
-    const totals = dayTotals(stats, ALL_ACTIVITY);
-    expect(totals[baseDayKey]).toBe(2);
-  });
-});
+describe("dayTotals", () => {});
 
 describe("statsInRange", () => {
   it("keeps only the calendar's days, so menu counts and day totals match it", () => {

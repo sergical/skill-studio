@@ -1,0 +1,17 @@
+ts	phase	decision	why	evidence	result
+2026-12-06T19:00:53Z	start	test-suite audit run begins on t3/audit-test-suite	figure-it-out for cross-cutting suite cleanup	branch t3/audit-test-suite @ d46c0731	open
+2026-12-06T19:00:53Z	frame	baseline ~2285 rust #[test] attrs, ~1100 js it/test calls, 35 e2e files, 5 ignored rust tests, 4 js skips, retries already 0 in playwright.perf	need old vs new counts for the PR	shell inventory 2026-05-06	baseline captured
+2026-12-06T19:00:53Z	frame	done predicate: every deleted duplicate names surviving coverage; junk sources fixed; typecheck+lint+full suite green; draft PR with before/after counts	falsifiable gate from user ask	user_query	open
+2026-12-06T19:00:59Z	harness	wrote WORKFLOW.md and classification schema; fan-out 8 read-only audit seams	Build the Lever + Separate Before Serializing	.audit/WORKFLOW.md	audits starting
+2026-12-06T19:07:43Z	start	resume after T3 restart cancelled 8 audits	only junk-sources.tsv landed; restarting the other 7 fresh	classifications dir listing	restarting
+2026-12-06T19:08:24Z	junk	pinned retries=0 (playwright+nextest); mirrored CONTRIBUTING don't-write list into AGENTS.md; softened coverage-gate wording in flows.md and mutants default	Encode Lessons in Structure while audits run	AGENTS.md,docs/flows.md,playwright.config.ts,.config/nextest.toml	junk generators patched, uncommitted
+2026-12-06T19:10:49Z	audit	desktop-e2e audit landed: keep 102 rewrite 8 delete 279 missing 9	one seam finished; subtract that seam next	.audit/classifications/desktop-e2e.tsv	VERIFIED artifact present
+2026-12-06T19:10:59Z	audit	cli-mcp.tsv also on disk (269 keep / 36 delete / 8 rewrite)	artifact present without polling	.audit/classifications/cli-mcp.tsv	landed
+2026-12-06T19:11:49Z	e2e-subtract	excluded screen-states from default suite; deleted contrast/settings-editor/skill-page layout files; slimmed personas/row-act/update-all; rewrote CSS assertions to outcomes	Subtract Before You Add on finished e2e audit	apps/desktop/e2e + playwright.config.ts	e2e seam edits applied
+2026-12-06T19:11:57Z	audit	core/host/packages TSVs also present	artifacts without polling	.audit/classifications/{core,host,packages}.tsv	landed
+2026-12-06T19:12:15Z	cli-mcp-subtract	removed 36 duplicate/helper CLI+MCP tests; deleted test_home_guard.rs; each names covered_by in ledger	Subtract Before You Add	.audit/cli-mcp-deletes-covered-by.tsv	applied
+2026-12-06T19:12:40Z	subtract	stripped core 33, host 11, cli-mcp 36, desktop-unit+packages JS deletes	Build the Lever strip scripts	scripts/gate/strip-*.py + ledgers	applied
+2026-12-06T19:13:02Z	subtract	deleted emptied unit shells and all-delete parameterized CSS/theme files	Subtract Before You Add	desktop unit files	applied
+2026-12-06T19:15:11Z	add	added opencode mixed v1+v2 deny test, npm launcher exit 69 test, settings-editor outcome e2e, plugin Update click e2e	missing high-value from gaps.tsv	opencode_config.rs, skill-studio.test.cjs, settings-editor.e2e.ts, plugin-updates.e2e.ts	added
+2026-12-06T19:35:39Z	verify	opencode mixed v1+v2 test passed; npm launcher exit 69 passed; typecheck failing on unused leftovers from strip (delegate fixing)	Prove It Works	/tmp mixed-test + node --test	INCONCLUSIVE until typecheck green
+2026-12-06T19:37:36Z	audit	all 8 seam audits delivered (core host cli-mcp desktop-e2e desktop-unit packages gaps junk)	delayed completion wake	.audit/classifications/*.tsv	VERIFIED

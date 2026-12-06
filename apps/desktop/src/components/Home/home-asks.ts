@@ -28,7 +28,7 @@ export const plural = (n: number, one: string, many = `${one}s`) =>
   `${formatCount(n)} ${n === 1 ? one : many}`;
 
 /** Names in a prompt: all of them up to ten, then a count the agent can look up itself. */
-export function names(list: string[]): string {
+function names(list: string[]): string {
   const shown = list.slice(0, 10);
   const rest = list.length - shown.length;
   return rest > 0 ? `${shown.join(", ")} and ${formatCount(rest)} more` : shown.join(", ");

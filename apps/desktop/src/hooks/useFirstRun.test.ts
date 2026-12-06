@@ -76,14 +76,6 @@ describe("saveChoiceThenOpenApp", () => {
     expect(onSaveFailed).toHaveBeenCalledOnce();
     expect(onSaveFailed.mock.calls[0]?.[0]).toContain("registry is read-only");
   });
-
-  it("a successful welcome save opens the app exactly once", async () => {
-    const onSaved = vi.fn();
-    const onSaveFailed = vi.fn();
-    await saveChoiceThenOpenApp(() => Promise.resolve(), { onSaved, onSaveFailed });
-    expect(onSaved).toHaveBeenCalledOnce();
-    expect(onSaveFailed).not.toHaveBeenCalled();
-  });
 });
 
 describe("buildFirstRunSave", () => {

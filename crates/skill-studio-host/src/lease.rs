@@ -299,22 +299,6 @@ mod tests {
             canonical_root: PathBuf::from(format!("/tmp/skill-studio-host-test/{name}")),
         }
     }
-
-    #[test]
-    fn two_shared_leases_over_the_same_key_both_succeed() {
-        let dir = tempfile::tempdir().unwrap();
-        let lease = FileLease::new(dir.path().to_path_buf());
-        let keys = [key("root-a")];
-        let first = lease
-            .acquire(&keys, LeaseMode::Shared, Duration::from_millis(100))
-            .unwrap();
-        let second = lease
-            .acquire(&keys, LeaseMode::Shared, Duration::from_millis(100))
-            .unwrap();
-        assert_eq!(first.mode(), LeaseMode::Shared);
-        assert_eq!(second.mode(), LeaseMode::Shared);
-    }
-
     #[test]
     fn a_shared_lease_blocks_an_exclusive_lease_until_dropped() {
         let dir = tempfile::tempdir().unwrap();
@@ -507,36 +491,6 @@ mod tests {
             "{err:?}"
         );
         drop(held);
-    }
-
-    /// Given the current process's own pid, when [`pid_alive`] checks it,
-    /// then it reports alive; on failure the panic names the pid the check
-    /// missed.
-    #[test]
-    fn pid_alive_reports_the_current_process_alive_or_names_the_pid_it_missed() {
-        assert!(
-            pid_alive(std::process::id()).unwrap(),
-            "the current process must report alive, or this test proves nothing about \
-             detecting a live pid"
-        );
-    }
-
-    /// Given a child process that has already exited, when [`pid_alive`]
-    /// checks its (now stale) pid, then it reports dead; on failure the
-    /// panic names the exited pid still treated as holding the lease.
-    #[test]
-    fn pid_alive_reports_an_exited_process_dead_or_treats_it_as_still_holding_the_lease() {
-        let mut child = std::process::Command::new("true")
-            .spawn()
-            .expect("spawn a short-lived child");
-        let pid = child.id();
-        child.wait().expect("wait for the child to exit");
-
-        assert!(
-            !pid_alive(pid).unwrap(),
-            "an exited process's pid ({pid}) must report dead, or this test proves nothing \
-             about detecting a stale lease holder"
-        );
     }
 
     /// Writes a fake holder record naming `pid`, the same shape

@@ -52,12 +52,12 @@ export interface UpdateAllControl {
   stopRequest: Promise<boolean> | null;
 }
 
-export function newUpdateAllControl(): UpdateAllControl {
+function newUpdateAllControl(): UpdateAllControl {
   return { batchId: crypto.randomUUID(), stopRequest: null };
 }
 
 /** Stops the batch after the step it is on, in the frontend phases and in the backend's own loop. */
-export function requestUpdateAllStop(control: UpdateAllControl): Promise<void> {
+function requestUpdateAllStop(control: UpdateAllControl): Promise<void> {
   const sent = cancelUpdateAll(control.batchId);
   control.stopRequest = sent.then(
     () => true,

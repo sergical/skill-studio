@@ -93,16 +93,6 @@ describe("buildInstalledSkillSourceLedgerModel", () => {
     expect(model.lifecycleOwner).toBe("skills.sh");
     expect(model.lifecycleManagement).toBe("Managed");
   });
-
-  it("labels a mutable copy as managed by Skill Studio Copy", () => {
-    const model = buildInstalledSkillSourceLedgerModel(
-      ledgerSkill({ deployments: [ledgerDeployment({ owner_kind: "copy" })] }),
-    );
-
-    expect(model.lifecycleOwner).toBe("Skill Studio Copy");
-    expect(model.lifecycleManagement).toBe("Managed");
-  });
-
   it("reports mixed ownership for distinct mutable owners", () => {
     const model = buildInstalledSkillSourceLedgerModel(
       ledgerSkill({
@@ -192,33 +182,6 @@ describe("buildInstalledSkillSourceLedgerModel", () => {
     expect(ambiguous.lifecycleOwner).toBe("Ambiguous");
     expect(ambiguous.lifecycleManagement).toBe("Read-only");
   });
-
-  it("uses source URLs and local wording when repository data is absent", () => {
-    expect(
-      buildInstalledSkillSourceLedgerModel(
-        ledgerSkill({ source: "", source_url: "https://github.com/acme/example" }),
-      ).source,
-    ).toBe("https://github.com/acme/example");
-    expect(
-      buildInstalledSkillSourceLedgerModel(
-        ledgerSkill({ source: "local", source_url: undefined, source_kind: "plugin" }),
-      ).source,
-    ).toBe("Agent plugin");
-    expect(
-      buildInstalledSkillSourceLedgerModel(
-        ledgerSkill({ source: "", source_url: undefined, source_kind: "manual", deployments: [] }),
-      ).source,
-    ).toBe("Local skill");
-  });
-
-  it("uses dotagents as the source fallback for a local ledger source", () => {
-    expect(
-      buildInstalledSkillSourceLedgerModel(
-        ledgerSkill({ source: "local", source_url: undefined, source_kind: "dotagents" }),
-      ).source,
-    ).toBe("dotagents");
-  });
-
   it("retains the plugin name in the source identity", () => {
     const pluginDeployment = ledgerDeployment({
       owner_kind: "plugin",
@@ -275,26 +238,6 @@ describe("buildInstalledSkillSourceLedgerModel", () => {
       ).updateState,
     ).toBe("2 owner updates available");
   });
-
-  it("shows an unknown install date and omits a missing modification date", () => {
-    const model = buildInstalledSkillSourceLedgerModel(
-      ledgerSkill({ installed_at: "", modified_at: undefined }),
-    );
-
-    expect(model.installed).toBe("Unknown");
-    expect(model.lastModified).toBeUndefined();
-  });
-
-  it("shows unknown lifecycle and omits metrics when no deployment content is readable", () => {
-    const model = buildInstalledSkillSourceLedgerModel(
-      ledgerSkill({ deployments: [], content_hashes: [], folder_bytes: 0, skill_md_tokens: 0 }),
-    );
-
-    expect(model.lifecycleManagement).toBe("Unknown");
-    expect(model.size).toBeUndefined();
-    expect(model.tokens).toBeUndefined();
-  });
-
   it("keeps size and token metrics for one-content skills", () => {
     const model = buildInstalledSkillSourceLedgerModel(ledgerSkill());
 

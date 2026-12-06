@@ -5,7 +5,7 @@
 // in crates/skill-studio-core/src/ops.rs (`process_entries`, `deployment_id`):
 // the id, destination, and backing
 // all follow from where the entry sits and how it reaches the Universal
-// folder. `scannerMismatches` names every field that disagrees with it.
+// folder.
 // ============================================================================
 
 import { HARNESS_CATALOG } from "@skill-studio/lib";
@@ -102,44 +102,6 @@ function candidateIdentity(candidate: DeploymentCandidate): CandidateIdentity {
 /** The skill name the scanner uses for an entry: its folder name. */
 function entryName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
-}
-
-/**
- * Every way `deployment` differs from a row the scanner could produce: the
- * identity fields must match `candidateIdentity` of its own inputs, and the
- * link fields must fit together (a whole-folder entry is a real folder, so it
- * has no `symlink_target`; a real folder has no link fields at all).
- */
-export function scannerMismatches(deployment: Deployment): string[] {
-  const problems: string[] = [];
-  const expected = candidateIdentity({ ...deployment, name: entryName(deployment.path) });
-  if (deployment.id !== expected.id) {
-    problems.push(`id is ${deployment.id}, the scanner derives ${expected.id}`);
-  }
-  if (deployment.destination !== expected.destination) {
-    problems.push(`destination is ${deployment.destination}, expected ${expected.destination}`);
-  }
-  if (JSON.stringify(deployment.backing) !== JSON.stringify(expected.backing)) {
-    problems.push(
-      `backing is ${JSON.stringify(deployment.backing)}, expected ${JSON.stringify(expected.backing)}`,
-    );
-  }
-  if (deployment.shared_via_whole_dir_link && deployment.is_symlink) {
-    problems.push("a whole-folder entry is read through its parent link, so is_symlink is false");
-  }
-  if (deployment.shared_via_whole_dir_link && deployment.symlink_target) {
-    problems.push("a whole-folder entry has no symlink_target of its own");
-  }
-  if (!deployment.is_symlink && deployment.symlink_target) {
-    problems.push("symlink_target is set on an entry that is not a link");
-  }
-  if (deployment.symlink_is_broken && !deployment.is_symlink) {
-    problems.push("symlink_is_broken is set on an entry that is not a link");
-  }
-  if ((deployment.scope === "project") !== Boolean(deployment.project_path)) {
-    problems.push("project_path must be set for a project row and only for one");
-  }
-  return problems;
 }
 
 /** The owner id the scanner gives a skills.sh or dotagents copy: core `ops.rs` `owner_id`. */

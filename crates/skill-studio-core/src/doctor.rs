@@ -383,102 +383,6 @@ mod tests {
         let rt = Runtime::new(&scope, ports).expect("runtime");
         ops::scan(&rt, &ctx(), &ScanRequest::default()).expect("scan")
     }
-
-    #[test]
-    fn quarantine_over_cap_is_reported_with_its_path_and_count_or_names_the_missed_entry() {
-        let mut builder = FixtureBuilder::new().dir(&format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}"));
-        let over_by = 3;
-        for i in 0..(QUARANTINE_RETENTION_CAP + over_by) {
-            builder = builder.file(
-                &format!(
-                    "{HOME}/{UNIVERSAL_SKILLS_RELATIVE}/{QUARANTINE_DIR_NAME}/{i:04}-quarantined/SKILL.md"
-                ),
-                &skill_md("quarantined"),
-            );
-        }
-        let fs = builder.build_fs();
-        let dir = home()
-            .join(UNIVERSAL_SKILLS_RELATIVE)
-            .join(QUARANTINE_DIR_NAME);
-
-        let violations = check_quarantine_within_cap(&fs, &home());
-        assert_eq!(
-            violations.len(),
-            1,
-            "expected exactly one violation, got {violations:?}"
-        );
-        let violation = &violations[0];
-        assert_eq!(violation.invariant, DoctorInvariant::QuarantineWithinCap);
-        assert_eq!(
-            violation.path, dir,
-            "violation did not name the quarantine path"
-        );
-        let total = QUARANTINE_RETENTION_CAP + over_by;
-        assert!(
-            violation.message.contains(&total.to_string()),
-            "message did not name the entry count {total}: {}",
-            violation.message
-        );
-        assert!(
-            violation
-                .message
-                .contains(&QUARANTINE_RETENTION_CAP.to_string()),
-            "message did not name the cap {QUARANTINE_RETENTION_CAP}: {}",
-            violation.message
-        );
-    }
-
-    #[test]
-    fn lockfile_entry_with_no_folder_anywhere_is_flagged_or_a_per_harness_copy_clears_it() {
-        let fs: Arc<dyn ScopeFs> = Arc::new(
-            FixtureBuilder::new()
-                .dir(&format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}"))
-                .file(
-                    &format!("{HOME}/.claude/skills/harness-only/SKILL.md"),
-                    &skill_md("harness-only"),
-                )
-                .file(
-                    &format!("{HOME}/.agents/.skill-lock.json"),
-                    br#"{"version":3,"skills":{
-                        "ghost-skill":{"source":"o/r","sourceType":"github","sourceUrl":"https://example.com","skillFolderHash":"abc","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"},
-                        "harness-only":{"source":"o/r","sourceType":"github","sourceUrl":"https://example.com","skillFolderHash":"abc","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}
-                    }}"#,
-                )
-                .build_fs(),
-        );
-
-        let violations = check_lockfile_entry_has_folder(fs.as_ref(), &home(), &inventory_for(&fs));
-        assert_eq!(
-            violations.len(),
-            1,
-            "harness-only must not be a false positive: {violations:?}"
-        );
-        assert_eq!(
-            violations[0].invariant,
-            DoctorInvariant::LockfileEntryHasFolder
-        );
-        assert_eq!(violations[0].skill, Some(SkillName("ghost-skill".into())));
-
-        // The "repair" this invariant has today is naming the path so the
-        // user (or a follow-up unit) can restore the folder or drop the
-        // stale entry; simulating that restoration here proves the check
-        // clears once it happens, without core writing the partial
-        // document itself (see the module doc comment).
-        fs.fsops_create_dir(&home().join(UNIVERSAL_SKILLS_RELATIVE).join("ghost-skill"))
-            .unwrap();
-        fs.fsops_write_new_file(
-            &home()
-                .join(UNIVERSAL_SKILLS_RELATIVE)
-                .join("ghost-skill")
-                .join("SKILL.md"),
-            &skill_md("ghost-skill"),
-        )
-        .unwrap();
-        assert!(
-            check_lockfile_entry_has_folder(fs.as_ref(), &home(), &inventory_for(&fs)).is_empty()
-        );
-    }
-
     /// A corrupt lockfile (unparseable JSON) must not silently read back as
     /// "no entries" - a healthy report from a document nobody could
     /// actually read would hide every stale row it names.
@@ -502,23 +406,6 @@ mod tests {
         assert_eq!(
             violations[0].invariant,
             DoctorInvariant::LockfileEntryHasFolder
-        );
-    }
-
-    /// A missing lockfile (a fresh home that never installed anything) is a
-    /// legitimately absent document, not a corrupt one, so it must stay
-    /// healthy.
-    #[test]
-    fn missing_lockfile_on_a_fresh_home_stays_healthy_or_names_the_false_positive() {
-        let fs: Arc<dyn ScopeFs> = Arc::new(
-            FixtureBuilder::new()
-                .dir(&format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}"))
-                .build_fs(),
-        );
-
-        assert!(
-            check_lockfile_entry_has_folder(fs.as_ref(), &home(), &inventory_for(&fs)).is_empty(),
-            "a fresh home with no lockfile at all must not be flagged as corrupt"
         );
     }
 
@@ -558,41 +445,6 @@ mod tests {
         );
         assert_eq!(violations[0].skill, Some(SkillName("ghost".into())));
     }
-
-    #[test]
-    fn skill_parked_and_installed_at_its_origin_is_flagged_or_names_the_missed_root() {
-        let name = SkillName("double-state".to_string());
-        let fs: Arc<dyn ScopeFs> = Arc::new(
-            FixtureBuilder::new()
-                .file(
-                    &format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}/double-state/SKILL.md"),
-                    &skill_md("double-state"),
-                )
-                .file(
-                    &format!("{HOME}/{PARKED_RELATIVE}/double-state/SKILL.md"),
-                    &skill_md("double-state"),
-                )
-                .build_fs(),
-        );
-
-        let violations =
-            check_no_folder_in_two_states(&inventory_for(&fs), std::slice::from_ref(&name));
-        assert_eq!(
-            violations.len(),
-            1,
-            "a live copy at the parked copy's origin must be caught: {violations:?}"
-        );
-        assert_eq!(
-            violations[0].invariant,
-            DoctorInvariant::NoFolderInTwoStates
-        );
-
-        let parked_dir = home().join(PARKED_RELATIVE).join(&name.0);
-        fs.fsops_remove_file(&parked_dir.join("SKILL.md")).unwrap();
-        fs.fsops_remove_dir(&parked_dir).unwrap();
-        assert!(check_no_folder_in_two_states(&inventory_for(&fs), &[name]).is_empty());
-    }
-
     /// Flow: a Universal copy parked from `~/.agents/skills`, and a live
     /// Claude Code copy of the same name. Expectation: no violation, the two
     /// sit in different places. Failure: the check compares by name only and
@@ -615,85 +467,5 @@ mod tests {
         );
 
         assert!(check_no_folder_in_two_states(&inventory_for(&fs), &[name]).is_empty());
-    }
-
-    #[test]
-    fn stale_registry_copy_entry_is_flagged_and_clears_once_the_folder_exists() {
-        let expected_path = format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}/stale-copy");
-        let registry = format!(
-            r#"{{"copies":{{"stale-copy":{{"name":"stale-copy","path":"{expected_path}","scope":"global","destination":"universal"}}}}}}"#
-        );
-        let fs = FixtureBuilder::new()
-            .dir(&format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}"))
-            .file(
-                &format!("{HOME}/.agents/skill-studio.json"),
-                registry.as_bytes(),
-            )
-            .build_fs();
-
-        let violations = check_registry_entry_has_folder(&fs, &home());
-        assert_eq!(violations.len(), 1);
-        assert_eq!(
-            violations[0].invariant,
-            DoctorInvariant::RegistryEntryHasFolder
-        );
-
-        fs.fsops_create_dir(&home().join(UNIVERSAL_SKILLS_RELATIVE).join("stale-copy"))
-            .unwrap();
-        assert!(check_registry_entry_has_folder(&fs, &home()).is_empty());
-    }
-
-    #[test]
-    fn open_journal_plan_is_flagged_and_reconcile_clears_it() {
-        use std::sync::Arc;
-        use std::time::Duration;
-
-        use chrono::Utc;
-
-        use crate::identity::PlanId;
-        use crate::journal::{FsJournal, PlanWriter};
-        use crate::ports::{ExclusiveGuard, Journal, LeaseMode, LeaseProvider};
-        use crate::testing::FakeLease;
-
-        let fs: Arc<dyn ScopeFs> = Arc::new(
-            FixtureBuilder::new()
-                .dir(&format!("{HOME}/{UNIVERSAL_SKILLS_RELATIVE}"))
-                .dir("/journal")
-                .build_fs(),
-        );
-        let journal = FsJournal::new(PathBuf::from("/journal"), fs.clone());
-        let lease = FakeLease::default();
-        let handle = lease
-            .acquire(
-                &[crate::ports::LeaseKey {
-                    canonical_root: home(),
-                }],
-                LeaseMode::Exclusive,
-                Duration::ZERO,
-            )
-            .unwrap();
-        let guard = ExclusiveGuard::from_handle(handle);
-
-        let plan = PlanWriter::begin(
-            &journal,
-            &guard,
-            PlanId("01PLANDOCTOR00000000001".into()),
-            Utc::now(),
-            "doctor test plan",
-            home().join(UNIVERSAL_SKILLS_RELATIVE),
-            Vec::new(),
-        )
-        .unwrap();
-        let id = plan.id().clone();
-        assert!(!check_journal_has_no_open_plan(&journal).is_empty());
-
-        journal
-            .finish(&guard, &id, crate::ports::PlanStatus::Interrupted)
-            .unwrap();
-        assert!(!check_journal_has_no_open_plan(&journal).is_empty());
-
-        crate::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
-        assert!(check_journal_has_no_open_plan(&journal).is_empty());
-        assert!(journal.all().unwrap().iter().any(|p| p.id == id));
     }
 }

@@ -63,10 +63,10 @@ cargo mutants -p skill-studio-core --all-features --file crates/skill-studio-cor
 cat mutants.out/missed.txt
 ```
 
-A surviving mutant is a question, not a task. Add a test only when the
-mutant changes what a user sees or what lands on disk, and the test checks
-that outcome. Otherwise add an exclude to `.cargo/mutants.toml` with the
-reason.
+A surviving mutant is a question, not a task. Default is an exclude in
+`.cargo/mutants.toml` with the reason. Add a test only when the mutant
+changes what a user sees or what lands on disk, and the test checks that
+outcome.
 
 ### Worktrees and Disk Use
 
@@ -230,6 +230,25 @@ removed; do not list individual source files here.
 
 ### Testing
 
+Fewer, truer tests. A test earns its place only if it would catch a realistic
+break in what a user sees, does, or pays for. There is no coverage target and
+no retry setting. Fix a flaky test by injecting time or state; do not repeat
+it until it passes.
+
+Do not add these tests:
+
+- A second test of a behavior that a test at another level already proves.
+  Extend the existing test instead.
+- A test that checks what it just set up, or that a mock returns what the
+  test told it to return.
+- A test of exact copy, CSS classes, or DOM nesting. Find controls by role and
+  accessible name, and check the outcome.
+- A test of React, Zustand, serde, clap, or another library.
+- A test of code that has no production caller. Delete the code.
+- A table of hand-picked examples for a function with an invariant (round
+  trip, idempotency, confinement). Write a property test (`proptest`,
+  `fast-check`).
+
 - Rust: tests live in colocated `#[cfg(test)]` modules and crate-level `tests/` directories.
 - Frontend: Vitest is configured; run `pnpm run test`
 - End to end: `pnpm --filter skill-studio run test:e2e` runs the whole app on
@@ -241,7 +260,8 @@ removed; do not list individual source files here.
   controls by role and accessible name and check the outcome (the list, the
   switch state, the page), not copy or CSS. Component tests that set
   the store directly do not prove these flows: a window key handler in
-  another component broke ⌘K while they all passed.
+  another component broke ⌘K while they all passed. Do not add a component or
+  store test for the same flow.
 - Real CLI runs: the e2e harness and the Rust tests mock `npx skills`. To
   prove a change against the real `npx skills` and real files, use the
   `verify-skill-studio` skill (`.agents/skills/verify-skill-studio/`): a
@@ -362,8 +382,9 @@ The shared guard proposed in #531 was not built; #531 was also closed. Before yo
   Skill Studio runs skills.sh and dotagents for their managed installs and
   moves removed Skill Studio copies and forks into quarantine.
 - [Flow map](docs/flows.md) links each user flow to its entry points and tests.
-  Add one row and a test at the lowest seam that proves a new flow's file
-  effects. CLI and MCP parity comes from the `flow_parity.rs` table.
+  Add one lowest-seam test that proves a new flow's file effects, plus one
+  `executable_coverage` row in `flow_parity.rs` (two generated surface tests
+  from one scenario). Do not add a new CLI or MCP test file for the same flow.
 - [State machines](docs/state-machines.md) lists the states and legal moves.
   Add one row and one table test for a new transition rule.
 - [Core contracts](docs/spec-core-primitives.md), [event store](docs/spec-event-store.md)

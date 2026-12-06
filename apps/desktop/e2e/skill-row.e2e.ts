@@ -206,17 +206,15 @@ test("opening a skill from Skills filtered to Claude Code shows the plugin copy 
 test("a skill installed only globally shows the globe alone in Where, and a project install shows its project", async ({
   page,
 }) => {
-  const where = (name: string) => skillRow(page, name).locator('[role="gridcell"]:nth-child(3)');
-
   await openFilteredSkills(page, "Skills", "pdf-processing");
   await expect(
-    where("pdf-processing").getByRole("img", { name: "Global", exact: true }),
+    skillRow(page, "pdf-processing").getByRole("img", { name: "Global", exact: true }),
   ).toBeVisible();
-  await expect(where("pdf-processing")).toHaveText("");
+  await expect(skillRow(page, "pdf-processing").getByText("acme-dashboard")).toHaveCount(0);
 
   await openFilteredSkills(page, "Skills", "sdk-migration");
-  await expect(where("sdk-migration")).toHaveText("acme-dashboard");
+  await expect(skillRow(page, "sdk-migration").getByText("acme-dashboard")).toBeVisible();
   await expect(
-    where("sdk-migration").getByRole("img", { name: "Global", exact: true }),
+    skillRow(page, "sdk-migration").getByRole("img", { name: "Global", exact: true }),
   ).toHaveCount(0);
 });

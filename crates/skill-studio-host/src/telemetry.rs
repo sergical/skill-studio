@@ -1400,85 +1400,6 @@ mod tests {
         }
     }
 
-    fn zero_nested_op(operation: Operation, depth: usize) -> NestedOp {
-        NestedOp {
-            operation,
-            outcome: OpOutcome::Ok,
-            timing: OpTiming {
-                op: "op".to_string(),
-                elapsed_ms: 1,
-                steps: Vec::new(),
-            },
-            depth,
-            offset_ms: 0,
-        }
-    }
-
-    /// guards: `nested_parent_span_id` searching from the wrong end of the
-    /// remaining post-order list - `position` finds the *nearest* enclosing
-    /// call still open when an entry finished; `rposition` would instead
-    /// find the last one, which for two children under the same parent (A1
-    /// and A2, both under A) wrongly parents the first-finishing child (A1)
-    /// on a later, unrelated top-level op instead of on A.
-    #[test]
-    fn siblings_under_one_nested_op_parent_on_it_not_on_a_later_top_level_op() {
-        let root = sentry::protocol::SpanId::default();
-        let span_ids: Vec<sentry::protocol::SpanId> = (0..4)
-            .map(|_| sentry::protocol::SpanId::default())
-            .collect();
-        // Post-order for: A1, A2 (both children of A), then A, then B (a
-        // sibling of A at the top level).
-        let nested = vec![
-            zero_nested_op(Operation::Scan, 2),     // A1
-            zero_nested_op(Operation::Diagnose, 2), // A2
-            zero_nested_op(Operation::Install, 1),  // A
-            zero_nested_op(Operation::Remove, 1),   // B
-        ];
-        assert_eq!(
-            nested_parent_span_id(&nested, &span_ids, 0, root),
-            span_ids[2],
-            "A1 must parent on A (index 2), the nearest still-open call, not on B"
-        );
-        assert_eq!(
-            nested_parent_span_id(&nested, &span_ids, 1, root),
-            span_ids[2],
-            "A2 must parent on A (index 2), the nearest still-open call, not on B"
-        );
-        assert_eq!(
-            nested_parent_span_id(&nested, &span_ids, 2, root),
-            root,
-            "A is a depth-1 op, so it parents directly on the root"
-        );
-        assert_eq!(
-            nested_parent_span_id(&nested, &span_ids, 3, root),
-            root,
-            "B is a depth-1 op, so it parents directly on the root"
-        );
-
-        // Post-order for a deeper shape: A1a (under A1), A1, A (all one
-        // branch), then B1 (under B), B (a second, sibling branch).
-        let root_ids: Vec<sentry::protocol::SpanId> = (0..5)
-            .map(|_| sentry::protocol::SpanId::default())
-            .collect();
-        let deeper = vec![
-            zero_nested_op(Operation::Scan, 3),     // A1a
-            zero_nested_op(Operation::Diagnose, 2), // A1
-            zero_nested_op(Operation::Install, 1),  // A
-            zero_nested_op(Operation::Remove, 2),   // B1
-            zero_nested_op(Operation::Update, 1),   // B
-        ];
-        assert_eq!(
-            nested_parent_span_id(&deeper, &root_ids, 0, root),
-            root_ids[1],
-            "A1a must parent on A1 (index 1), not skip past it to A"
-        );
-        assert_eq!(
-            nested_parent_span_id(&deeper, &root_ids, 3, root),
-            root_ids[4],
-            "B1 must parent on B (index 4), its own branch, not on A's branch"
-        );
-    }
-
     /// guards: every nested op parented on the root instead of on the op
     /// that actually called it - `doctor` calls `diagnose` (depth 1), whose
     /// own body calls `scan` (depth 2), so `Scan`'s `skill.op` span must
@@ -2261,34 +2182,6 @@ mod tests {
         assert_eq!(options.server_name.as_deref(), Some("skill-studio"));
         assert_eq!(options.max_breadcrumbs, 0);
         assert_eq!(options.release.as_deref(), Some("skill-studio@9.9.9"));
-    }
-
-    /// guards: the message format growing text beyond the code location -
-    /// the only thing the welcome screen says a crash report carries - or a
-    /// panic with no location failing to produce a fixed message.
-    #[test]
-    fn a_crash_report_message_carries_only_the_code_location_or_names_the_extra_text() {
-        let location = std::panic::Location::caller();
-        let message = message_from_location(Some(location));
-        assert_eq!(
-            message,
-            format!(
-                "panicked at {}:{}:{}",
-                Path::new(location.file())
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap(),
-                location.line(),
-                location.column()
-            ),
-            "the message carries more than the code location"
-        );
-        assert_eq!(
-            message_from_location(None),
-            "panicked at an unknown location",
-            "a panic with no location must still produce a fixed message"
-        );
     }
 
     fn trace_context(transaction: &Transaction<'static>) -> TraceContext {

@@ -154,44 +154,6 @@ fn unused_requires_history_from_an_agent_that_loads_the_skill() {
     );
 }
 
-/// Flow: `usage` as text, with the default window, with `--days 7`, and
-/// with `--days 60`.
-/// Expectation: the unused skill comes before the used one, and the
-/// summary line counts unused skills for the window asked for; 60 days is
-/// refused because the history holds only 30.
-/// A failure means the text report and the window flag disagree, or a
-/// window past the history reports uses that are not counted.
-#[test]
-fn usage_text_ends_with_a_summary_for_the_window() {
-    let (_dir, home) = home();
-    let stdout = String::from_utf8(run(&home, &[]).stdout).unwrap();
-    assert!(!stdout.contains("sessions"), "{stdout}");
-    let idle = stdout.find("idle").unwrap_or_else(|| panic!("{stdout}"));
-    let gamma = stdout.find("gamma").unwrap_or_else(|| panic!("{stdout}"));
-    assert!(idle < gamma, "unused skills should come first:\n{stdout}");
-    assert!(
-        stdout.contains("1 of 2 skills not used in 30 days"),
-        "{stdout}"
-    );
-
-    assert!(stdout.contains("last used not in 30 days"), "{stdout}");
-
-    let stdout = String::from_utf8(run(&home, &["--days", "7"]).stdout).unwrap();
-    assert!(
-        stdout.contains("1 of 2 skills not used in 7 days"),
-        "{stdout}"
-    );
-
-    let output = run(&home, &["--days", "60"]);
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!output.status.success(), "{text}");
-    assert!(text.contains("last 30 days of history"), "{text}");
-}
-
 /// Flow: CLI usage selects a harness and project from two recorded projects.
 /// Expect only matching uses and a complete report. Failure: filters are ignored.
 #[test]

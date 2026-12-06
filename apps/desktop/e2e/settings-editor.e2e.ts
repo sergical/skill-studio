@@ -1,17 +1,33 @@
 import { expect, test } from "@playwright/test";
-import { openApp } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
 
-test("moving through the editor choices with arrow keys shows a focus outline on the focused row", async ({
+test("picking an editor in Settings keeps the choice and Open in editor stays available", async ({
   page,
 }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Settings" }).click();
-
+  await openSidebarPage(page, "Settings");
   const group = page.getByRole("radiogroup", { name: "Open in editor" });
-  await group.getByRole("radio", { checked: true }).focus();
-  await page.keyboard.press("ArrowDown");
+  await expect(group).toBeVisible();
+  // Radio inputs are sr-only; users click the label row.
+  const vscodeRow = group.locator("label").filter({ hasText: "Visual Studio Code" });
+  await vscodeRow.scrollIntoViewIfNeeded();
+  await vscodeRow.click();
+  await expect(group.getByRole("radio", { name: /Visual Studio Code/ })).toBeChecked();
 
-  const focusedRow = group.locator("label:has(:focus-visible)");
-  await expect(focusedRow).toHaveCount(1);
-  await expect(focusedRow).toHaveCSS("outline-style", "solid");
+  await openSidebarPage(page, "Home");
+  await openSidebarPage(page, "Settings");
+  await expect(group.getByRole("radio", { name: /Visual Studio Code/ })).toBeChecked();
+
+  const selected = await page.evaluate(async () => {
+    return window.__TAURI_INTERNALS__.invoke("get_editor_choices");
+  });
+  expect(selected).toMatchObject({ selected: "Visual Studio Code" });
+
+  await openSkillPage(page, "commit");
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  const open = page.getByRole("menuitem", { name: "Open in editor" });
+  await expect(open).toBeEnabled();
+  await open.click();
+  await expect(toasts(page).getByText("Couldn't open in editor")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(/NaN|undefined/);
 });

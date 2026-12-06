@@ -12,7 +12,6 @@ import {
   buildInvocationFiles,
   buildScopeGroups,
   folderReaders,
-  invocationFooterNote,
   parkActionFor,
   promoteToGlobal,
   rowMenu,
@@ -682,21 +681,6 @@ describe("skillRollup", () => {
     expect(roll.level).toBe("warning");
     expect(roll.tip).toContain("Listed in the lock file");
   });
-
-  it("prefixes every child line with its scope", () => {
-    const shared = fixtureDeployment();
-    const claude = fixtureDeployment({
-      agent: "Claude Code",
-      is_symlink: true,
-      symlink_target: "/home/.agents/skills/find-bugs",
-      symlink_is_broken: true,
-      path: "/home/.claude/skills/find-bugs",
-    });
-    const skill = fixtureSkill({ deployments: [shared, claude] });
-    const groups = buildScopeGroups(skill);
-    const roll = skillRollup(skill, groups);
-    expect(roll.tip).toContain("Global · Claude Code:");
-  });
 });
 
 describe("titleLink", () => {
@@ -988,31 +972,6 @@ describe("buildInvocationFiles / invocationFooterNote", () => {
     const files = buildInvocationFiles(groups);
     expect(files).toHaveLength(1);
     expect(files[0].kind).toBe("shared");
-  });
-
-  it("explains the single file's own invocation value", () => {
-    const shared = fixtureDeployment({ invocation: "user-only" });
-    const skill = fixtureSkill({ deployments: [shared], invocation: "user-only" });
-    const groups = buildScopeGroups(skill);
-    const files = buildInvocationFiles(groups);
-    expect(invocationFooterNote(files, skill.name)).toBe("User only: only /find-bugs starts it.");
-  });
-
-  it("points at each-file-sets-its-own with more than one file", () => {
-    const shared = fixtureDeployment();
-    const codexCopy = fixtureDeployment({
-      agent: "Codex",
-      scope: "project",
-      project_path: "/repo",
-      path: "/repo/.codex/skills/find-bugs",
-    });
-    const skill = fixtureSkill({ deployments: [shared, codexCopy] });
-    const groups = buildScopeGroups(skill);
-    const files = buildInvocationFiles(groups);
-    expect(files).toHaveLength(2);
-    expect(invocationFooterNote(files, skill.name)).toBe(
-      "All locations sets every file; a file can still differ. Symlinks follow the folder they point to.",
-    );
   });
 });
 

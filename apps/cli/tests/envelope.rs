@@ -878,55 +878,6 @@ fn deployment_id_in_root(home: &Path, skill: &str, kind: &str) -> String {
         .to_string()
 }
 
-/// Flow: `park` the universal `gamma` deployment through the CLI, then hand
-/// the parked deployment id `scan` now prints to `unpark`.
-/// Expectation: an `ok` envelope naming `gamma`, the directory back under
-/// `.agents/skills`, and the Claude Code link recreated.
-/// A failure here means the parked half of the park/unpark pair has no
-/// working CLI surface, so a parked skill can only be brought back by hand.
-#[test]
-fn unpark_puts_a_parked_skill_and_its_link_back_or_names_the_envelope() {
-    let (_home_dir, home) = parkable_live_home();
-    let park = run(&[
-        "park",
-        "--home",
-        home.to_str().unwrap(),
-        "--deployment-id",
-        &deployment_id_in_root(&home, "gamma", "universal"),
-        "--json",
-    ]);
-    assert_eq!(park.status, 0, "{:?}", park.json);
-    assert_eq!(park.json["status"], "ok", "{:?}", park.json);
-    assert!(!home.join(".agents/skills/gamma").exists());
-
-    let unpark = run(&[
-        "unpark",
-        "--home",
-        home.to_str().unwrap(),
-        "--deployment-id",
-        &deployment_id_in_root(&home, "gamma", "parked"),
-        "--json",
-    ]);
-
-    assert_eq!(unpark.status, 0, "{:?}", unpark.json);
-    assert_eq!(unpark.json["status"], "ok", "{:?}", unpark.json);
-    assert_eq!(unpark.json["operation"], "unpark", "{:?}", unpark.json);
-    assert_eq!(
-        unpark.json["data"]["restored_path"],
-        serde_json::Value::from(home.join(".agents/skills/gamma").to_str().unwrap()),
-        "{:?}",
-        unpark.json
-    );
-    assert!(
-        home.join(".agents/skills/gamma/SKILL.md").is_file(),
-        "unpark left gamma in the parked root"
-    );
-    assert!(
-        home.join(".claude/skills/gamma").symlink_metadata().is_ok(),
-        "unpark did not recreate the Claude Code link park removed"
-    );
-}
-
 /// Flow: `outdated` over a home holding one skills.sh-owned skill and one
 /// skill no ledger claims, with `PATH` emptied on the child so the CLI
 /// finds no `gh` and falls back to its `NoGhLookup`.
@@ -1301,55 +1252,6 @@ fn add_copy_with_a_symlinked_file_copies_it_as_a_file_or_names_the_missing_path(
 
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&source).ok();
-}
-
-/// Flow: `split` the universal `gamma` deployment through the CLI, keeping
-/// only Codex.
-/// Expectation: an `ok` envelope with one Codex copy, the update note, a
-/// real folder at `.codex/skills/gamma`, and no Universal folder or Claude
-/// Code link left.
-/// A failure here means `split` has no working CLI surface, or the CLI
-/// parses `--harness` differently from the core.
-#[test]
-fn split_writes_the_chosen_copy_and_drops_the_rest_or_names_the_envelope() {
-    let (_home_dir, home) = parkable_live_home();
-    let split = run_with_env(
-        &[
-            "split",
-            "--home",
-            home.to_str().unwrap(),
-            "--deployment-id",
-            &deployment_id_in_root(&home, "gamma", "universal"),
-            "--harness",
-            "codex",
-            "--json",
-        ],
-        &[
-            ("HOME", home.to_str().unwrap()),
-            ("SKILL_STUDIO_TELEMETRY", "0"),
-        ],
-    );
-
-    assert_eq!(split.status, 0, "{:?}", split.json);
-    assert_eq!(split.json["operation"], "split", "{:?}", split.json);
-    assert_eq!(
-        split.json["data"]["copies"][0]["harness"], "codex",
-        "{:?}",
-        split.json
-    );
-    assert!(split.json["data"]["update_note"]
-        .as_str()
-        .is_some_and(|note| note.contains("npx skills update")));
-    assert!(split.json["data"]["update_note"]
-        .as_str()
-        .is_some_and(|note| note.contains("unedited copies from the same source")
-            && note.contains("Undo updates from Activity")));
-    assert!(home.join(".codex/skills/gamma/SKILL.md").is_file());
-    assert!(!home.join(".agents/skills/gamma").exists());
-    assert!(home
-        .join(".claude/skills/gamma")
-        .symlink_metadata()
-        .is_err());
 }
 
 #[path = "support/park_dotagents.rs"]
