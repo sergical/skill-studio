@@ -86,7 +86,9 @@ test("Update on a row updates a skill a wildcard dotagents entry installed, and 
 
   await skillRow(page, name).getByRole("button", { name: "Update", exact: true }).click();
 
-  await expect(skillRow(page, name).getByText("Updated", { exact: true })).toBeVisible();
+  await expect(
+    skillRow(page, name).getByRole("button", { name: "Update", exact: true }),
+  ).toHaveCount(0);
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 1);
 });
