@@ -5846,16 +5846,17 @@ fn restore_chain_ends_at_harness_event(
     })
 }
 
-fn restore_chain_is_split_update(
+/// The change at the start of `start`'s Undo chain: `start` itself unless it
+/// is a restore row. `None` when the chain breaks or loops.
+fn restore_chain_origin(
     store: &dyn crate::ports::HistoryStore,
     start: &crate::events::EventRecord,
-) -> Result<bool, CoreError> {
+) -> Result<Option<crate::events::EventRecord>, CoreError> {
     let mut current = start.clone();
     let mut visited = std::collections::HashSet::new();
     while visited.insert(current.id.clone()) {
         if current.kind() != Some(crate::events::EventKind::Restore) {
-            return Ok(current.kind() == Some(crate::events::EventKind::Update)
-                && current.payload["split_copies"] == true);
+            return Ok(Some(current));
         }
         let Some(id) = current.payload["target_event"].as_str() else {
             break;
@@ -5865,7 +5866,7 @@ fn restore_chain_is_split_update(
         };
         current = event;
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// An imported repair names one skill file. Its recorded parent (or its
@@ -6131,10 +6132,17 @@ fn restore_event_body(
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
+    let origin = restore_chain_origin(&*session.store, &target)?;
+    // Desktop 0.4.2 and older kept the backup of each Undo in a repair's
+    // chain in its app-data folder too, so those rows bind it the same way.
+    let redo_of_repair = target.kind() == Some(crate::events::EventKind::Restore)
+        && origin.as_ref().is_some_and(|row| {
+            row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
+        });
     let (repair_file, physical_repair) = if inverse["physical_repair_file"] == true {
         let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path)?;
         (Some(bound), true)
-    } else if (repair_kind && session.store.bind_original_backup(&target)?)
+    } else if ((repair_kind || redo_of_repair) && session.store.bind_original_backup(&target)?)
         || inverse.get("repair_file_parent").is_some()
     {
         (Some(bind_repair_file(rt, &path, inverse)?), false)
@@ -6573,7 +6581,9 @@ fn restore_event_body(
         attempt_inverse["lock_row_undo"]["expected"] =
             displaced_inverse["lock_row_undo"]["previous"].clone();
     }
-    let split_update = restore_chain_is_split_update(&*session.store, &target)?;
+    let split_update = origin.as_ref().is_some_and(|row| {
+        row.kind() == Some(crate::events::EventKind::Update) && row.payload["split_copies"] == true
+    });
     if target.kind() == Some(crate::events::EventKind::Update) || split_update {
         let lock = &mut restore_inverse["lock_row_undo"];
         if split_update && !lock.is_null() && lock["previous"].is_null() {
