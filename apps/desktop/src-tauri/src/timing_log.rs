@@ -784,6 +784,36 @@ mod tests {
         assert_eq!(read.unwrap(), "kept");
     }
 
+    /// Flow: the app starts, and the kept-save scan is asked for before
+    /// startup recovery has run. Expectation: the scan runs only once
+    /// recovery finished, so it sees the files recovery leaves (#939).
+    #[test]
+    fn the_kept_save_read_waits_for_startup_recovery_to_finish() {
+        let ready = std::sync::OnceLock::new();
+        std::thread::scope(|threads| {
+            let (sent, ran) = std::sync::mpsc::channel();
+            let ready = &ready;
+            threads.spawn(move || {
+                let read: Result<(), String> =
+                    run_after_startup_recovery(Some(ready), RecoveryGate::Finished, || {
+                        sent.send(()).unwrap();
+                        Ok(())
+                    });
+                read.unwrap();
+            });
+            assert!(
+                ran.recv_timeout(std::time::Duration::from_millis(300))
+                    .is_err(),
+                "the kept-save read ran before startup recovery finished"
+            );
+            ready
+                .set(crate::skills::event_commands::StartupRecoveryOutcome::Completed)
+                .unwrap();
+            ran.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+        });
+    }
+
     use super::*;
     use std::fs::File;
     use std::io::BufRead;

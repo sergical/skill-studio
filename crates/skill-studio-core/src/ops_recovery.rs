@@ -110,9 +110,14 @@ pub struct KeptSave {
 /// handle it opened before the change writes there. Reads only; the
 /// desktop names these files when it starts. It holds the shared lease, so
 /// it waits for a recovery that holds the write lease: before recovery
-/// finishes, a staged copy and a save look alike.
+/// finishes, a staged copy and a save look alike. It waits as long as a
+/// write would, since the desktop asks once per launch.
 pub fn kept_editor_saves(rt: &Runtime) -> Result<Vec<KeptSave>, CoreError> {
-    let _guard = crate::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
+    let _lease = rt.ports.leases.acquire(
+        &rt.scope.lease_keys(),
+        crate::ports::LeaseMode::Shared,
+        rt.scope.raw.write_timeout(),
+    )?;
     let fs = rt.ports.fs.as_ref();
     let mut pairs = crate::journal::rollback_files_with_later_saves(&scope_journal(rt), fs)?;
     if let Some(store) = rt
