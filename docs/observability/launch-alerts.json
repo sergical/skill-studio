@@ -322,7 +322,7 @@
       ]
     },
     "11167437": {
-      "name": "API Worker sends data with no release: the live Worker is older than main, redeploy it",
+      "name": "API Worker sends data with no release or environment: check that the live Worker is deployed from main",
       "projectId": "4512090768474112",
       "type": "metric_issue",
       "config": {
