@@ -759,7 +759,11 @@ mod tests {
                 .contains(&"why".into()),
             "{candidate}"
         );
-        let listed = candidate["properties"]["why"]["enum"].as_array().unwrap();
+        assert_eq!(
+            candidate["properties"]["why"]["enum"],
+            serde_json::json!(["broken_link", "no_description", "unreadable_header"]),
+            "{candidate}"
+        );
         let why: Vec<&serde_json::Value> = overview["broken"]["skills"]
             .as_array()
             .unwrap()
@@ -767,7 +771,18 @@ mod tests {
             .map(|skill| &skill["why"])
             .collect();
         assert_eq!(why, ["broken_link", "no_description"], "{overview}");
-        assert!(why.iter().all(|code| listed.contains(code)), "{listed:?}");
+        for job in ["unused", "duplicate"] {
+            for skill in overview[job]["skills"].as_array().unwrap() {
+                assert!(skill.get("why").is_none(), "{skill}");
+            }
+        }
+        assert!(
+            !overview["duplicate"]["skills"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{overview}"
+        );
 
         let skills: Vec<serde_json::Value> = inventory
             .skills
