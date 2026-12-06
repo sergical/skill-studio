@@ -137,8 +137,9 @@ items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
 its own `undo` handle, which redoes them. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
-and failed answers as an error. These three tools are destructive, not
-read-only, and closed-world (`openWorldHint: false`).
+and failed answers as an error. These three tools are destructive and
+open-world: they ask git whether it tracks a folder, and run dotagents
+for the skills it manages.
 
 ## Bounded answers
 

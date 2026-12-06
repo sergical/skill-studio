@@ -7531,12 +7531,22 @@ pub(crate) fn resolve_batch_targets(
                             (skill, copy.id.clone())
                         }
                         // A full id the scan no longer finds can name a copy
-                        // that a park moved: park and unpark look it up in
-                        // history, so a repeated call answers "already parked".
-                        Err(error) if error.code == ErrorCode::NotFound => {
+                        // that a park moved. Park looks it up in history, so a
+                        // repeated park answers "already parked". Any other
+                        // missing id is refused here, before anything moves.
+                        Err(error) if error.code == ErrorCode::NotFound && !unpark => {
                             let Some((id, name)) = DeploymentId::parse(target)
                                 .ok()
                                 .and_then(|id| id.skill_name().map(|name| (id, name)))
+                                .filter(|(_, name)| {
+                                    inventory.skills.iter().any(|skill| {
+                                        skill.name == *name
+                                            && skill
+                                                .deployments
+                                                .iter()
+                                                .any(|copy| copy.root.kind == RootKind::Parked)
+                                    })
+                                })
                             else {
                                 return Err(error);
                             };

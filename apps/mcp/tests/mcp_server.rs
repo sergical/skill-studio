@@ -846,8 +846,8 @@ async fn write_answer(
         .get("undo")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    if let Some(handle) = &handle {
-        answer["undo"] = format!("<{} changes>", handle.split(',').count()).into();
+    if handle.is_some() {
+        answer["undo"] = "<undo>".into();
     }
     if let Some(error) = answer.get_mut("error") {
         error.as_object_mut().unwrap().remove("correlation_id");
@@ -857,10 +857,11 @@ async fn write_answer(
 
 /// Flow: an agent tidies up with the schema 2 writes: parks two unused
 /// skills in one call, repeats it, undoes the whole call with its one
-/// handle, repeats the undo, parks a copy by its ref, turns it back on and
-/// undoes that, and undoes a review date through the handle `history`
-/// shows. Then the refusals: an unknown argument, a skill that is not
-/// parked, a handle that is not one.
+/// handle, repeats the undo, parks one skill again and retries the old
+/// handle, redoes with the undo's own handle, parks a copy by its ref, turns
+/// it back on and undoes that, and undoes a review date through the handle
+/// `history` shows. Then the refusals: a schema 1 `deployment_id`, a skill
+/// that is not parked, a handle that is not one.
 /// Expectation: each answer is exactly the one below (B39), and the files
 /// match: the shared folder and the Claude Code link go and come back.
 /// A failure means an agent cannot undo what it just did in one call, or
@@ -888,7 +889,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "gamma", "from": "global", "to": "parked"},
                 {"skill": "manual-only", "from": "global/claude-code", "to": "parked/claude-code"},
             ],
-            "undo": "<2 changes>",
+            "undo": "<undo>",
         })
     );
     assert!(!shared.exists() && link.symlink_metadata().is_err() && !own.exists());
@@ -915,10 +916,9 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "manual-only", "from": "parked/claude-code", "to": "global/claude-code", "undid": "park"},
                 {"skill": "gamma", "from": "parked", "to": "global", "undid": "park"},
             ],
-            "undo": "<2 changes>",
+            "undo": "<undo>",
         })
     );
-    assert!(redo.is_some());
     assert!(shared.is_file() && link.symlink_metadata().is_ok() && own.is_file());
 
     let (repeat, _) = write_answer(&client, "undo", serde_json::json!({"handle": handle})).await;
@@ -933,6 +933,41 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
             ],
         })
     );
+
+    // The old handle leaves alone a copy that a newer park put in the
+    // same place, and the redo handle parks again only what it can.
+    let (_, later) = write_answer(&client, "park", serde_json::json!({"skills": ["gamma"]})).await;
+    let (stale, _) = write_answer(&client, "undo", serde_json::json!({"handle": handle})).await;
+    assert_eq!(stale["changed"], serde_json::json!([]), "{stale}");
+    assert!(!shared.exists() && own.is_file());
+    let (redone, again) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": redo.unwrap()}),
+    )
+    .await;
+    assert_eq!(
+        redone,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "changed[].undid", "unchanged[].skill"],
+            "changed": [
+                {"skill": "manual-only", "from": "global/claude-code", "to": "parked/claude-code", "undid": "unpark"},
+            ],
+            "unchanged": [{"skill": "gamma", "why": "already undone"}],
+            "undo": "<undo>",
+        })
+    );
+    assert!(!own.exists());
+    for handle in [again, later] {
+        let (back, _) = write_answer(
+            &client,
+            "undo",
+            serde_json::json!({"handle": handle.unwrap()}),
+        )
+        .await;
+        assert_eq!(back["changed"].as_array().unwrap().len(), 1, "{back}");
+    }
+    assert!(shared.is_file() && own.is_file());
 
     let gamma = schema_2_answer(
         &call_tool_result(&client, "skill", serde_json::json!({"name": "gamma"})).await,
@@ -957,7 +992,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
         serde_json::json!({
             "untrusted": untrusted_rows,
             "changed": [{"skill": "gamma", "from": "parked", "to": "global"}],
-            "undo": "<1 changes>",
+            "undo": "<undo>",
         })
     );
     let (off, _) = write_answer(
@@ -1005,20 +1040,20 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
     );
     assert!(after.get("review_date").is_none(), "{after}");
 
-    let (unknown, _) = write_answer(
+    let (schema_1, _) = write_answer(
         &client,
         "park",
-        serde_json::json!({"skills": ["gamma"], "deployment_id": "x"}),
+        serde_json::json!({"deployment_id": "dep:v1/x"}),
     )
     .await;
     assert_eq!(
-        unknown,
+        schema_1,
         serde_json::json!({
             "untrusted": ["error.message", "error.fix.args"],
             "error": {
                 "code": "invalid_request",
                 "message": "park does not take `deployment_id`. It takes `skills`, `detail`.",
-                "fix": {"tool": "park", "args": {"skills": ["gamma"]}},
+                "fix": {"tool": "park", "args": {"skills": ["dep:v1/x"]}},
             },
         })
     );

@@ -231,11 +231,26 @@ fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let kept: JsonObject = args
+        let mut kept: JsonObject = args
             .iter()
             .filter(|(key, _)| known.contains(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+        // A schema 1 call named its copy in `deployment_id`; the fix moves
+        // it into `skills`, so the suggested call runs.
+        if let (Some(id), true) = (
+            args.get("deployment_id").filter(|id| id.is_string()),
+            known.iter().any(|key| *key == "skills"),
+        ) {
+            let skills = kept
+                .entry("skills")
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            if let Some(list) = skills.as_array_mut() {
+                if !list.contains(id) {
+                    list.push(id.clone());
+                }
+            }
+        }
         CoreError::new(
             ErrorCode::InvalidRequest,
             format!(
@@ -540,7 +555,7 @@ impl SkillStudioServer {
     #[tool(
         title = "Park skills",
         description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it.",
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = output_schema::<WriteAnswer>()
     )]
@@ -564,7 +579,7 @@ impl SkillStudioServer {
     #[tool(
         title = "Unpark skills",
         description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again.",
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = output_schema::<WriteAnswer>()
     )]
@@ -588,7 +603,7 @@ impl SkillStudioServer {
     #[tool(
         title = "Undo a change",
         description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it. Refuses before changing anything when a change cannot be undone.",
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = output_schema::<WriteAnswer>()
     )]

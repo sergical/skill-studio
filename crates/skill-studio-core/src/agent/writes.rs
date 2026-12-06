@@ -144,6 +144,7 @@ pub struct Failed {
     #[schemars(extend("x-untrusted" = true))]
     pub skill: String,
     /// Stable code, the same as an error's.
+    #[schemars(with = "String")]
     pub code: ErrorCode,
     /// What went wrong. It can quote names and paths.
     #[schemars(extend("x-untrusted" = true))]
@@ -169,14 +170,18 @@ impl WriteAnswer {
     fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
-                return Err(CoreError::new(failed.code, failed.message.clone()));
+                return Err(CoreError::new(
+                    failed.code,
+                    format!("{}: {} Nothing changed.", failed.skill, failed.message),
+                ));
             }
         }
         Ok(self.with_undo(ids).fit(detail))
     }
 
-    /// Cuts `changed`, then `unchanged`, from the end until the answer
-    /// fits `detail`. The outcome, `undo` and the counts always stay.
+    /// Cuts `unchanged`, then `changed`, then `warnings` and `not_tried`,
+    /// from the end until the answer fits `detail`. The outcome, `failed`,
+    /// `undo` and the count of changes always stay.
     pub fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
@@ -190,6 +195,12 @@ impl WriteAnswer {
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
             self.changed_total = Some(total);
+        }
+        while size(&self) > budget && !self.warnings.is_empty() {
+            self.warnings.pop();
+        }
+        while size(&self) > budget && !self.not_tried.is_empty() {
+            self.not_tried.pop();
         }
         self.notes.push(CUT_ROWS_NOTE.to_owned());
         self
@@ -259,9 +270,15 @@ pub fn park(
     let names = ProjectNames::for_inventory(&batch.inventory);
     let mut answer = WriteAnswer::default();
     let mut ids = Vec::new();
+    let mut warnings: Vec<(String, Vec<&str>)> = Vec::new();
     for ((skill, id), outcome) in batch.targets.iter().zip(batch.items) {
         let copy = find_copy(&batch.inventory, id);
-        answer.warnings.extend(outcome.warnings);
+        for warning in outcome.warnings {
+            match warnings.iter_mut().find(|(text, _)| *text == warning) {
+                Some((_, skills)) => skills.push(&skill.0),
+                None => warnings.push((warning, vec![&skill.0])),
+            }
+        }
         match outcome.event_id {
             Some(event) => {
                 ids.push(event);
@@ -278,6 +295,10 @@ pub fn park(
             }),
         }
     }
+    answer.warnings = warnings
+        .into_iter()
+        .map(|(text, skills)| format!("{}: {text}", skills.join(", ")))
+        .collect();
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
     answer.finish(&ids, req.detail)
@@ -321,6 +342,8 @@ fn failed(failure: crate::dto::BatchFailure) -> Failed {
 
 /// How one recorded change is reversed.
 enum Reverse {
+    /// A later change already moved the copy back.
+    Done,
     /// Turn the copy parked at `parked` back on.
     Unpark { parked: std::path::PathBuf },
     /// Park the copy turned on at `live` again.
@@ -329,8 +352,9 @@ enum Reverse {
     Restore,
 }
 
-/// Checks that `row` can be reversed, before anything changes.
-fn reverse_of(row: &EventRecord) -> Result<Reverse, CoreError> {
+/// Checks that `row` can be reversed, before anything changes. `later`
+/// holds the skill's changes recorded after it.
+fn reverse_of(row: &EventRecord, later: &[EventRecord]) -> Result<Reverse, CoreError> {
     let path = |key: &str| {
         row.payload
             .get(key)
@@ -349,6 +373,23 @@ fn reverse_of(row: &EventRecord) -> Result<Reverse, CoreError> {
                 return Err(refused("it did not finish."));
             }
             let to = path("to").ok_or_else(|| refused("its history row names no folder."))?;
+            // An old handle must not move a copy that a newer change put
+            // in the same place: the change it names is spent once a later
+            // opposite move took the copy from where it left it.
+            let opposite = if kind == EventKind::Park {
+                EventKind::Unpark
+            } else {
+                EventKind::Park
+            };
+            if row.reverted_by.is_some()
+                || later.iter().any(|newer| {
+                    newer.kind() == Some(opposite)
+                        && newer.status == EventStatus::Done
+                        && path_of(newer, "from").as_deref() == Some(to.as_path())
+                })
+            {
+                return Ok(Reverse::Done);
+            }
             Ok(if kind == EventKind::Park {
                 Reverse::Unpark { parked: to }
             } else {
@@ -427,6 +468,7 @@ fn reverse_one(
         path_of(row, "from").is_some_and(|from| find_by_path(inventory, &from, parked).is_some())
     };
     match how {
+        Reverse::Done => Ok(Reversed::Unchanged),
         Reverse::Unpark { parked } => {
             let inventory = scan_skill(rt, ctx, &row.skill)?;
             let Some(copy) = find_by_path(&inventory, parked, true) else {
@@ -513,6 +555,36 @@ fn reverse_one(
     }
 }
 
+/// The changes to `row`'s skill recorded after it, newest first.
+fn later_changes(
+    store: &dyn crate::ports::HistoryStore,
+    row: &EventRecord,
+) -> Result<Vec<EventRecord>, CoreError> {
+    if !matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
+        return Ok(Vec::new());
+    }
+    let mut later = Vec::new();
+    let mut after = None;
+    loop {
+        let page = store.list(&crate::events::EventFilter {
+            skill: Some(row.skill.clone()),
+            limit: 200,
+            after: after.clone(),
+        })?;
+        let full = page.len() == 200;
+        for event in page {
+            if event.id.0 <= row.id.0 {
+                return Ok(later);
+            }
+            after = Some(event.id.clone());
+            later.push(event);
+        }
+        if !full {
+            return Ok(later);
+        }
+    }
+}
+
 fn path_of(row: &EventRecord, key: &str) -> Option<std::path::PathBuf> {
     row.payload
         .get(key)
@@ -537,7 +609,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         let mut errors = Vec::new();
         for id in &ids {
             match store.get(id)? {
-                Some(row) => match reverse_of(&row) {
+                Some(row) => match reverse_of(&row, &later_changes(store.as_ref(), &row)?) {
                     Ok(how) => rows.push((row, how)),
                     Err(error) => errors.push(error),
                 },
@@ -583,5 +655,30 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
             }
         }
     }
+    let redo = redoable(rt, redo)?;
     answer.finish(&redo, req.detail)
+}
+
+/// The changes an undo wrote that `undo` can reverse in turn. Some undos,
+/// such as the undo of an independent copy, record a change with no undo
+/// of its own; a redo handle that named it would be refused whole.
+fn redoable(rt: &Runtime, ids: Vec<EventId>) -> Result<Vec<EventId>, CoreError> {
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut kept = Vec::new();
+    for id in ids {
+        let Some(row) = store.get(&id)? else { continue };
+        if reverse_of(&row, &later_changes(store.as_ref(), &row)?).is_ok() {
+            kept.push(id);
+        }
+    }
+    Ok(kept)
 }
