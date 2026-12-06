@@ -1339,11 +1339,9 @@ fn rollback_kept_file(plan: &PlanRecord, index: usize) -> PathBuf {
 /// Rollback kept files that hold a save, each with the file it was moved
 /// aside from. A program saved into the displaced file through a handle it
 /// held open, so the kept file holds neither what the rolled-back write
-/// wrote nor all or part of a backup copy a rollback staged there without
-/// swapping it in ([`restore_file_from_backup`] reads them the same way).
-/// Once the swap happened the live file holds the backup, and the kept file
-/// is the displaced one, even when its text is a shorter version of the
-/// backup. A file that cannot be read names nothing.
+/// wrote nor a backup copy a rollback staged there. Once the swap happened,
+/// the kept file is the displaced one, even when its text is a shorter
+/// version of the backup. A file that cannot be read names nothing.
 pub fn rollback_files_with_later_saves(
     journal: &dyn Journal,
     fs: &dyn ScopeFs,
@@ -1367,12 +1365,21 @@ pub fn rollback_files_with_later_saves(
             if crate::events::regular_file_fingerprint(&held) == *written {
                 continue;
             }
+            // A whole backup copy names nothing: as a save it would hold only
+            // the original text. A part of one is a staged copy only while the
+            // live name still holds the write, as [`restore_file_from_backup`]
+            // reads it; after the swap it is a shorter save.
             let staged_backup = backup.as_ref().is_some_and(|entry| {
                 journal
                     .read_backup(&plan.id, &entry.relative)
                     .map_or(true, |bytes| {
-                        bytes.starts_with(&held)
-                            && fs.read_capped(path, u64::MAX).ok().as_ref() != Some(&bytes)
+                        bytes == held
+                            || (bytes.starts_with(&held)
+                                && crate::events::fingerprint_path(fs, path)
+                                    .ok()
+                                    .flatten()
+                                    .as_ref()
+                                    == Some(written))
                     })
             });
             if !staged_backup {

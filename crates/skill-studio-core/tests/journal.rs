@@ -329,6 +329,8 @@ fn a_shorter_editor_save_after_a_finished_rollback_is_named() {
     editor.set_len(0).unwrap();
     editor.write_all(b"original text\n").unwrap();
     drop(editor);
+    // The person keeps working in the restored file before the next start.
+    std::fs::write(&path, b"original text\nlast line\nnew line\n").unwrap();
 
     let kept =
         skill_studio_core::journal::rollback_files_with_later_saves(&journal, fs.as_ref()).unwrap();

@@ -416,6 +416,18 @@ fn reopen_as_unpublished(
     home: &Path,
     event_id: &skill_studio_core::identity::EventId,
 ) {
+    reopen_without(rt, home, event_id, &["repair_published"]);
+}
+
+/// Copies the finished repair row into a fresh history as a pending row
+/// without the `markers` its payload recorded, as if the app stopped before
+/// writing them.
+fn reopen_without(
+    rt: &mut Runtime,
+    home: &Path,
+    event_id: &skill_studio_core::identity::EventId,
+    markers: &[&str],
+) {
     use skill_studio_core::ports::MutationSession;
     let row = MutationSession::begin(rt, &ctx())
         .unwrap()
@@ -429,11 +441,10 @@ fn reopen_as_unpublished(
     let mut session = MutationSession::begin(rt, &ctx()).unwrap();
     let mut draft: skill_studio_core::events::EventDraft =
         serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
-    draft
-        .payload
-        .as_object_mut()
-        .unwrap()
-        .remove("repair_published");
+    let payload = draft.payload.as_object_mut().unwrap();
+    for marker in markers {
+        payload.remove(*marker);
+    }
     session
         .store
         .record(&session.guard, event_id, &draft)
@@ -493,6 +504,50 @@ fn a_crashed_repair_keeps_the_displaced_editor_save_and_names_it_on_undo() {
     assert_eq!(error.code, skill_studio_core::ErrorCode::RecoveryPending);
     assert!(error.message.contains(stage.to_str().unwrap()));
     assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+}
+
+/// Flow: a repair stops while it writes the replacement into its recovery
+/// file, before it records that file as prepared. Expectation: the next start
+/// names no kept save, because that file holds part of Skill Studio's own text.
+#[test]
+fn a_repair_stopped_while_staging_its_replacement_names_no_kept_save() {
+    use skill_studio_core::dto::RepairOutcome;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let live = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let original = std::fs::read(&live).unwrap();
+    let mut rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    let replacement = std::fs::read(&live).unwrap();
+    let row = skill_studio_core::ports::MutationSession::begin(&rt, &ctx())
+        .unwrap()
+        .store
+        .get(&event_id)
+        .unwrap()
+        .unwrap();
+    let stage = std::path::PathBuf::from(
+        row.payload["repair_exchange"]["recovery_file"]
+            .as_str()
+            .unwrap(),
+    );
+    reopen_without(
+        &mut rt,
+        temp.path(),
+        &event_id,
+        &["repair_prepared", "repair_published"],
+    );
+    std::fs::write(&live, &original).unwrap();
+    std::fs::write(&stage, &replacement[..replacement.len() / 2]).unwrap();
+
+    assert_eq!(
+        skill_studio_core::ops_recovery::kept_editor_saves(&rt).unwrap(),
+        Vec::new()
+    );
 }
 
 #[test]

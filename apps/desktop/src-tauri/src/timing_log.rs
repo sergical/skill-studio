@@ -776,6 +776,12 @@ mod tests {
             });
         assert!(!ran.get(), "a timed write ran after failed recovery");
         assert!(result.unwrap_err().contains("fixture recovery failed"));
+
+        // The kept-save read runs after a failed recovery: a kept save can be
+        // what stopped it.
+        let read: Result<&str, String> =
+            run_after_startup_recovery(Some(&ready), RecoveryGate::Finished, || Ok("kept"));
+        assert_eq!(read.unwrap(), "kept");
     }
 
     use super::*;
