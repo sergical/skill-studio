@@ -13,12 +13,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use skill_studio_core::dto::{DeploymentDto, InstalledSkillDto};
+use skill_studio_core::dto::{DeploymentDto, InstalledSkillDto, LockOnlySkill};
+use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
-    AgentId as CoreAgentId, BackingRelationship as CoreBackingRelationship,
+    AgentId as CoreAgentId, BackingRelationship as CoreBackingRelationship, DeploymentId,
     DeploymentMutability as CoreDeploymentMutability, LifecycleOwnerKind as CoreLifecycleOwnerKind,
     RootKind, RootRef, RootScope, SkillDestination as CoreSkillDestination, SourceKind,
 };
+use skill_studio_core::skill_health::{inventory_health, ProblemCode, SkillHealth};
 
 use super::frontmatter::invocation_policy_from;
 use super::skill_deployment::{
@@ -260,6 +262,7 @@ fn new_installed_skill(
         parked: false,
         parked_at: None,
         invocation: crate::skills::frontmatter::InvocationPolicy::Both,
+        health: SkillHealth::no_folder(),
     }
 }
 
@@ -275,8 +278,23 @@ fn new_installed_skill(
 pub fn assemble_installed_skills(
     core_skills: &[InstalledSkillDto],
     lock: &SkillLockFile,
+    lock_only: &[LockOnlySkill],
 ) -> Vec<InstalledSkill> {
     let mut by_name: HashMap<String, InstalledSkill> = HashMap::new();
+    let health = inventory_health(core_skills, &HarnessCatalog::builtin());
+    let mut health_by_name: HashMap<&str, SkillHealth> = HashMap::new();
+    for (core_skill, health) in core_skills.iter().zip(health) {
+        match health_by_name.entry(core_skill.name.0.as_str()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(health);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let merged = slot.get_mut();
+                merged.problems.extend(health.problems);
+                merged.readers.extend(health.readers);
+            }
+        }
+    }
 
     for core_skill in core_skills {
         let name = &core_skill.name.0;
@@ -336,12 +354,71 @@ pub fn assemble_installed_skills(
             .or_insert_with(|| new_installed_skill(name, lock, SourceKind::SkillsSh));
     }
 
+    // A lock entry in any scope (a project's lock too) whose folder is gone:
+    // the scan's `lock_only`, the same list the CLI and MCP warn about.
+    for entry in lock_only {
+        by_name
+            .entry(entry.name.0.clone())
+            .or_insert_with(|| new_installed_skill(&entry.name.0, lock, SourceKind::SkillsSh));
+    }
+
     let mut skills: Vec<InstalledSkill> = by_name.into_values().collect();
+    for skill in &mut skills {
+        if let Some(health) = health_by_name.remove(skill.name.as_str()) {
+            skill.health = health;
+        }
+        let missing_folder = lock_only.iter().any(|entry| entry.name.0 == skill.name);
+        if missing_folder
+            && !skill
+                .health
+                .problems
+                .iter()
+                .any(|problem| problem.code == ProblemCode::NoFolder)
+        {
+            skill
+                .health
+                .problems
+                .extend(SkillHealth::no_folder().problems);
+        }
+    }
     resolve_linked_backing_ids(&mut skills);
     // HashMap order is random per process; a stable name order keeps every
     // list (Home updates, Skills) from reshuffling between rescans.
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
+}
+
+/// Keeps each skill's core health in step with its copies after the snapshot
+/// changes without a full scan (a surgical patch, a reconcile of a few
+/// names): a problem about a copy the skill no longer has goes, a broken-link
+/// problem goes once its copy is no longer broken, and a root link stays one
+/// problem, on the first skill by name that has it. The next full scan
+/// replaces all of it with fresh core health.
+pub fn settle_snapshot_health(skills: &mut [InstalledSkill]) {
+    let mut seen_roots: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut order: Vec<usize> = (0..skills.len()).collect();
+    order.sort_by(|&a, &b| skills[a].name.cmp(&skills[b].name));
+    for index in order {
+        let skill = &mut skills[index];
+        let deployments = &skill.deployments;
+        let find = |id: &DeploymentId| deployments.iter().find(|d| d.id == id.as_str());
+        skill.health.problems.retain(|problem| {
+            let copy = problem.copy.as_ref().map(&find);
+            if matches!(copy, Some(None))
+                || problem
+                    .other_copy
+                    .as_ref()
+                    .is_some_and(|id| find(id).is_none())
+            {
+                return false;
+            }
+            match problem.code {
+                ProblemCode::BrokenLink => copy.flatten().is_some_and(|d| d.symlink_is_broken),
+                ProblemCode::LinkedRoot => seen_roots.insert(problem.message.clone()),
+                _ => true,
+            }
+        });
+    }
 }
 
 /// Fills in the target id `backing_from_core` left blank for every `LinkedTo`
@@ -556,6 +633,7 @@ mod tests {
                 ("my-skill", dotagents),
             ]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].source_kind, SourceKind::Dotagents);
@@ -573,7 +651,7 @@ mod tests {
         });
 
         let skills =
-            assemble_installed_skills(&skills_from(vec![("my-skill", plugin)]), &empty_lock());
+            assemble_installed_skills(&skills_from(vec![("my-skill", plugin)]), &empty_lock(), &[]);
         let deployment = &skills[0].deployments[0];
         assert!(deployment.disabled);
         assert_eq!(
@@ -593,7 +671,7 @@ mod tests {
         });
 
         let skills =
-            assemble_installed_skills(&skills_from(vec![("my-skill", plugin)]), &empty_lock());
+            assemble_installed_skills(&skills_from(vec![("my-skill", plugin)]), &empty_lock(), &[]);
         let deployment = &skills[0].deployments[0];
         assert!(!deployment.disabled);
         assert_eq!(deployment.disabled_by, None);
@@ -607,7 +685,8 @@ mod tests {
         dto.owner_id =
             Some(skill_studio_core::identity::OwnerId::parse("owner:v1/global/tdd").unwrap());
 
-        let skills = assemble_installed_skills(&skills_from(vec![("tdd", dto)]), &empty_lock());
+        let skills =
+            assemble_installed_skills(&skills_from(vec![("tdd", dto)]), &empty_lock(), &[]);
         assert_eq!(skills[0].source, "local");
         assert_eq!(
             skills[0].deployments[0].owner_id.as_deref(),
@@ -624,6 +703,7 @@ mod tests {
                 ("mid", deployment_dto("mid", "pi")),
             ]),
             &empty_lock(),
+            &[],
         );
         let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["alpha", "mid", "zeta"]);
@@ -639,6 +719,7 @@ mod tests {
         let skills = assemble_installed_skills(
             &skills_from(vec![("my-skill", a), ("my-skill", b)]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills[0].spec_violations.len(), 1);
     }
@@ -661,7 +742,7 @@ mod tests {
             },
         );
 
-        let skills = assemble_installed_skills(&skills_from(vec![("write-tests", c)]), &lock);
+        let skills = assemble_installed_skills(&skills_from(vec![("write-tests", c)]), &lock, &[]);
         let skill = &skills[0];
         assert_eq!(skill.source, "obra/write-tests");
         assert_eq!(
@@ -688,10 +769,44 @@ mod tests {
             },
         );
 
-        let skills = assemble_installed_skills(&Vec::new(), &lock);
+        let skills = assemble_installed_skills(&Vec::new(), &lock, &[]);
         assert_eq!(skills.len(), 1);
         assert!(skills[0].deployments.is_empty());
         assert_eq!(skills[0].source_kind, SourceKind::SkillsSh);
+        assert!(skills[0].health.has_warning(), "{:?}", skills[0].health);
+    }
+
+    /// Flow: the user deletes a skill folder from a tracked project; the
+    /// project's lock still lists it, and the skill stays installed globally.
+    /// Expectation: Home counts the skill under Warnings, as the CLI and MCP
+    /// `diagnose` do from the same scan. A failure means desktop reads only
+    /// the home lock again.
+    #[test]
+    fn a_project_lock_entry_with_no_folder_counts_as_a_warning() {
+        use skill_studio_core::identity::ProjectRef;
+        let lock_only = [
+            LockOnlySkill {
+                name: skill_studio_core::identity::SkillName("tdd".into()),
+                source: "obra/skills".into(),
+                scope: RootScope::Project(ProjectRef("/repo".into())),
+            },
+            LockOnlySkill {
+                name: skill_studio_core::identity::SkillName("gone".into()),
+                source: "obra/skills".into(),
+                scope: RootScope::Project(ProjectRef("/repo".into())),
+            },
+        ];
+        let skills = assemble_installed_skills(
+            &skills_from(vec![("tdd", deployment_dto("tdd", "Codex"))]),
+            &empty_lock(),
+            &lock_only,
+        );
+        let names: Vec<&str> = skills
+            .iter()
+            .filter(|skill| skill.health.has_warning())
+            .map(|skill| skill.name.as_str())
+            .collect();
+        assert_eq!(names, ["gone", "tdd"]);
     }
 
     #[test]
@@ -710,6 +825,7 @@ mod tests {
         let skills = assemble_installed_skills(
             &skills_from(vec![("my-skill", broken), ("my-skill", valid)]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].deployments.len(), 2);
@@ -718,6 +834,8 @@ mod tests {
         assert_eq!(skills[0].description_tokens, 7);
         assert_eq!(skills[0].folder_bytes, 100);
         assert_eq!(skills[0].file_count, 3);
+        // Home reads Broken from the core health the snapshot carries.
+        assert!(skills[0].health.is_broken(), "{:?}", skills[0].health);
     }
 
     #[test]
@@ -730,6 +848,7 @@ mod tests {
         let skills = assemble_installed_skills(
             &skills_from(vec![("motion", global), ("motion", project)]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].spec_violations.len(), 1);
@@ -759,6 +878,7 @@ mod tests {
         let skills = assemble_installed_skills(
             &skills_from(vec![("motion", global), ("motion", project)]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills.len(), 1);
 
@@ -787,6 +907,7 @@ mod tests {
         let skills = assemble_installed_skills(
             &skills_from(vec![("my-skill", a), ("my-skill", b)]),
             &empty_lock(),
+            &[],
         );
         assert_eq!(skills[0].content_hashes.len(), 2);
 

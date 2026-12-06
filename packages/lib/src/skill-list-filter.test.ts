@@ -37,6 +37,14 @@ function fixtureDeployment(overrides: Partial<Deployment> = {}): Deployment {
   };
 }
 
+/** What the scan sends for a skill whose only copy is a broken link. */
+const BROKEN_LINK: InstalledSkill["health"] = {
+  problems: [{ level: "broken", code: "broken_link", copy: null, other_copy: null, message: "" }],
+  readers: [],
+};
+/** What the scan sends for a skill only Cursor loads. */
+const CURSOR_ONLY: InstalledSkill["health"] = { problems: [], readers: ["cursor"] };
+
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
   return {
     name: "find-bugs",
@@ -58,6 +66,7 @@ function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: ["claude-code"] },
     ...overrides,
     update_owner_ids: overrides.update_owner_ids ?? [],
   };
@@ -131,6 +140,7 @@ describe("applySkillListFilter", () => {
       fixtureSkill({
         name: "broken",
         deployments: [fixtureDeployment({ symlink_is_broken: true })],
+        health: BROKEN_LINK,
       }),
       fixtureSkill({ name: "healthy" }),
     ];
@@ -171,6 +181,7 @@ describe("applySkillListFilter", () => {
       fixtureSkill({
         name: "broken-and-stale",
         deployments: [fixtureDeployment({ symlink_is_broken: true })],
+        health: BROKEN_LINK,
         update_owner_ids: ["owner-1"],
       }),
       fixtureSkill({ name: "stale", update_owner_ids: ["owner-1"] }),
@@ -267,6 +278,7 @@ describe("applySkillListFilter", () => {
       fixtureSkill({
         name: "cursor-only",
         deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
+        health: CURSOR_ONLY,
       }),
     ];
     expect(applySkillListFilter(skills, unused, undefined, { invocations: [] })).toEqual([]);
@@ -287,6 +299,7 @@ describe("applySkillListFilter", () => {
       fixtureSkill({
         name: "cursor-only",
         deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
+        health: CURSOR_ONLY,
       }),
     ];
     const history = [

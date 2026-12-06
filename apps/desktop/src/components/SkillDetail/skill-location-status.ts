@@ -12,14 +12,12 @@ import {
   AGENTS_READING_SHARED_ROOT,
   describeSpecViolations,
   deploymentLabelFromAgentId,
+  copiesThatDiffer,
   deploymentLinkKind,
-  driftReference,
-  driftingCopies,
-  findLeftBehindPairs,
+  leftBehindPairs,
   homeRelativePath,
   isBlockingSpecViolation,
   specViolationSeverity,
-  locationSummary,
   parentDirectory,
 } from "@skill-studio/lib";
 import type {
@@ -414,10 +412,11 @@ function parkedStillInDotagentsCondition(deployment: Deployment): Condition {
   };
 }
 
-/** A parked copy whose origin has a live copy again: the two need one decision. */
+/** A parked copy whose origin has a live copy again: the two need one decision. Agents still
+ * load the live copy, so it is a warning, as Home and the core rules count it. */
 function leftBehindCondition(pair: LeftBehindPair): Condition {
   return {
-    level: "error",
+    level: "warning",
     status: "Parked copy left behind",
     phrase: "parked copy left behind",
     plural: "parked copies left behind",
@@ -594,9 +593,9 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     byKey.set(key, list);
   }
 
-  const summary = locationSummary(skill);
-  const driftSet = new Set(driftingCopies(summary));
-  const leftBehind = findLeftBehindPairs(skill);
+  const drift = copiesThatDiffer(skill);
+  const driftSet = new Set(drift.drifting);
+  const leftBehind = leftBehindPairs(skill);
   const liveInPair = (d: Deployment) =>
     leftBehind.some((p) => p.live === d) ? { leftBehindLive: true as const } : {};
   const keys = [...byKey.keys()].sort((a, b) =>
@@ -609,7 +608,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     const isGlobal = key === "";
     const sharedDeployment =
       deployments.find((d) => deploymentLinkKind(d) === "shared-root") ?? null;
-    const ctx: GroupContext = { scopeKey: key, driftReference: driftReference(summary), driftSet };
+    const ctx: GroupContext = { scopeKey: key, driftReference: drift.reference, driftSet };
 
     const shared: LocationRow | null = sharedDeployment
       ? (() => {

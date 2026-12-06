@@ -61,6 +61,7 @@ function ledgerSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     description: null,
     fork: null,
     parked_at: null,

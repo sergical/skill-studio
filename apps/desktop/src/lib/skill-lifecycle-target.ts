@@ -1,7 +1,7 @@
 import {
   agentIdFromDeploymentLabel,
   basename,
-  findLeftBehindPairs,
+  leftBehindPairs,
   homeRelativePath,
   parentDirectory,
 } from "@skill-studio/lib";
@@ -1154,7 +1154,7 @@ export function skillRemovalDescription(preview: SkillRemovalPreview): string {
   return [removes, otherLinks, stays, "This cannot be undone."].filter(Boolean).join(" ");
 }
 
-type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked">>;
+type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked" | "health">>;
 
 /**
  * The folder the header Park or Unpark moves. Park takes the live Global
@@ -1164,7 +1164,7 @@ type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked">>;
  * Locations card is where to act.
  */
 function parkableDeployment(skill: ParkView): Deployment | undefined {
-  if (findLeftBehindPairs(skill).length > 0) return undefined;
+  if (leftBehindPairs(skill).length > 0) return undefined;
   if (skill.parked) {
     return skill.deployments.find(
       (deployment) =>
@@ -1230,7 +1230,7 @@ interface ParkEveryAgentPlan {
  * a parked copy sits beside a live one; the Locations card resolves that first.
  */
 export function parkEveryAgentPlan(skill: ParkView): ParkEveryAgentPlan {
-  if (findLeftBehindPairs(skill).length > 0) return { targets: [], projectFolders: [] };
+  if (leftBehindPairs(skill).length > 0) return { targets: [], projectFolders: [] };
   if (skill.parked) {
     const parked = skill.deployments.filter((deployment) => deployment.scope === "parked");
     return {

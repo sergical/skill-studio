@@ -428,6 +428,10 @@ pub struct InstalledSkill {
     /// `frontmatter::invocation_policy`.
     #[serde(default = "default_invocation")]
     pub invocation: InvocationPolicy,
+    /// What is wrong with the skill and which agents load it, by the core
+    /// rules every surface shares (`skill_studio_core::skill_health`).
+    #[serde(default)]
+    pub health: skill_studio_core::skill_health::SkillHealth,
 }
 
 fn default_invocation() -> InvocationPolicy {

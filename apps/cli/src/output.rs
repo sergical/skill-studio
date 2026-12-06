@@ -234,6 +234,9 @@ fn issue_kind_words(kind: IssueKind) -> &'static str {
         IssueKind::Parked => "parked",
         IssueKind::Disabled => "turned off",
         IssueKind::RootUnreadable => "folder not read in time",
+        IssueKind::ParkedCopyLeftBehind => "parked copy left behind",
+        IssueKind::LinkedRoot => "agent reads a linked folder",
+        IssueKind::NoFolder => "folder missing",
     }
 }
 

@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Button } from "@skill-studio/ui";
-import { findLeftBehindPairs } from "@skill-studio/lib";
+import { leftBehindPairs } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 import { ResolveLeftBehindMenu } from "./ResolveLeftBehindMenu";
@@ -50,7 +50,7 @@ export function RowFixButton({ skill, label, onAct, busy, children }: RowFixButt
   }
   if (children) return children;
   if (label === null) {
-    const [pair] = findLeftBehindPairs(skill);
+    const [pair] = leftBehindPairs(skill);
     return pair ? <ResolveLeftBehindMenu skillName={skill.name} pair={pair} /> : null;
   }
   return (

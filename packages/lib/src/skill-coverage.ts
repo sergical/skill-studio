@@ -155,29 +155,6 @@ export function locationSummary(skill: InstalledSkill): LocationSummary {
   return summary;
 }
 
-/** The copy every other copy is measured against: the Universal folder, or with none the first
- * live copy that has a content hash. */
-export function driftReference(summary: LocationSummary): Deployment | null {
-  return summary.truth ?? comparableCopies(summary)[0] ?? null;
-}
-
-function comparableCopies(summary: LocationSummary): Deployment[] {
-  return summary.copies.filter((copy) => copy.scope !== "parked" && copy.content_hash);
-}
-
-/**
- * Which live copies have drifted from `driftReference`: a different content hash. A parked copy
- * is off for every agent, so it never counts. Same-content copies aren't a drift risk worth a
- * warning border - see `SkillLocationCell`.
- */
-export function driftingCopies(summary: LocationSummary): Deployment[] {
-  const reference = driftReference(summary);
-  if (!reference?.content_hash) return [];
-  return comparableCopies(summary).filter(
-    (copy) => copy !== reference && copy.content_hash !== reference.content_hash,
-  );
-}
-
 /** `pickCompareDefaults`'s picks, either of which is unset when `candidates` is empty. */
 export interface CompareDefaults {
   left: Deployment | undefined;

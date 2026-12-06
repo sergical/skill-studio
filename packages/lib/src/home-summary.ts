@@ -5,11 +5,9 @@
 // ============================================================================
 
 import { issueAttentionCategory } from "./skill-attention";
-import { skillVisibleToAgent } from "./skill-coverage";
 import { FIRST_CLASS_AGENTS, agentsCoveredByDeployment } from "./skill-health";
 import type { HealthIssue } from "./skill-health";
 import { ownSkillsView } from "./skill-plugin-partition";
-import { HARNESS_CATALOG } from "./skill-types.generated";
 import type { InstalledSkill, SkillInvocationStats, SkillSnapshot } from "./skill-types";
 
 /**
@@ -179,32 +177,42 @@ export function agentsWithHistory(history: SkillHistory): Set<string> {
   return agents;
 }
 
-/** What the 30-day history can say about one skill. */
+/** What the 30-day history can say about one skill: core's `UsageState`. */
 export type SkillUsageIn30Days = "used" | "unused" | "no-readable-history";
 
 /**
- * The one rule for "unused": a skill is unused only when at least one agent that reads a copy of
- * it has readable history (any record) and the skill has no use in 30 days. With history from
- * Claude Code only, a skill only Cursor reads has no readable history, not no use. `agents`, when
- * given, are the agents the user keeps: an agent they turned off adds no use and no history, even
- * while its records are still in the snapshot. Returns a classifier so a caller checking many
- * skills reads `invocations` once.
+ * Core's `skill_usage_state` (crates/skill-studio-core/src/skill_health.rs), over the history and
+ * the agents that load the skill (`skill.health.readers`, from the core scan): used with a use;
+ * else unused when an agent that loads it has readable history; else no readable history. The
+ * shared cases in `usage-state-cases.json` hold both to the same answers.
+ */
+export function usageState(
+  uses: number,
+  readers: readonly string[],
+  agentsWithReadableHistory: ReadonlySet<string>,
+): SkillUsageIn30Days {
+  if (uses > 0) return "used";
+  return readers.some((agent) => agentsWithReadableHistory.has(agent))
+    ? "unused"
+    : "no-readable-history";
+}
+
+/**
+ * The one rule for "unused" (`usageState`) over the snapshot's history. `agents`, when given, are
+ * the agents the user keeps: an agent they turned off adds no use and no history, even while its
+ * records are still in the snapshot. Returns a classifier so a caller checking many skills reads
+ * `invocations` once.
  */
 export function skillUsageIn30Days(
   history: SkillHistory,
   agents?: readonly string[],
 ): (skill: InstalledSkill) => SkillUsageIn30Days {
   const usesBySkill = usesIn30DaysBySkill(history.invocations, agents);
-  const readable = agentsWithHistory(history);
-  const withHistory = HARNESS_CATALOG.filter(
-    ({ id }) => readable.has(id) && (!agents || agents.includes(id)),
+  const readable = new Set(
+    [...agentsWithHistory(history)].filter((id) => !agents || agents.includes(id)),
   );
-  return (skill) => {
-    if ((usesBySkill.get(skill.name) ?? 0) > 0) return "used";
-    return withHistory.some(({ id }) => skillVisibleToAgent(skill, id) !== "none")
-      ? "unused"
-      : "no-readable-history";
-  };
+  return (skill) =>
+    usageState(usesBySkill.get(skill.name) ?? 0, skill.health?.readers ?? [], readable);
 }
 
 /**

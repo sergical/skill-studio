@@ -276,18 +276,21 @@ index in memory.
 
 ## Update check
 
-`src-tauri/src/skills/skill_update_check.rs` checks each global-scope,
-GitHub-backed skill on a 6-hour timer and from Home's **Check for updates**. A
-dotagents skill compares the commit in `agents.lock` with the newest commit
-`gh api` reports for its path. A skills.sh skill compares the lock entry's
-`skillFolderHash` with the source repo's tree SHA at HEAD for that path, one
-tree call per repo. The CLI and MCP `outdated` use the same rules from
-`crates/skill-studio-core/src/skill_update_check.rs`. The desktop saves results at
-`<app data dir>/skill-studio/update-check.json`, so a snapshot rebuild can
-read them without shelling out. Access is read-only through the user's own
-`gh` login; the app stores no tokens. "Update" runs the tool that owns the
-skill (`npx @sentry/dotagents install` or `npx skills update`). The two writes
-it makes itself, a commit pin and `skillFolderHash`, are listed in
+The core's `ops::outdated` decides whether an installed skill has an update,
+for the CLI, MCP and the desktop alike. A dotagents skill compares the commit
+pinned in `agents.lock` with the newest commit `gh api` reports for its path. A
+skills.sh skill compares the lock entry's `skillFolderHash` with the source
+repository's tree SHA for that folder, one tree lookup per repository. A fork
+compares its recorded base commit with its upstream path. The CLI and MCP
+return one row per skill name. The desktop
+(`src-tauri/src/skills/skill_update_check.rs`) asks `ops::outdated_by_owner`
+for one result per installed copy, on a 6-hour timer plus Home's **Check for
+updates**, and saves the results per lifecycle owner at
+`<app data dir>/skill-studio/update-check.json` so a snapshot rebuild can read
+them without shelling out. Access is read-only through the user's own `gh`
+login; the app stores no tokens. "Update" runs the tool that owns the skill
+(`npx @sentry/dotagents install` or `npx skills update`). The two writes it
+makes itself, a commit pin and `skillFolderHash`, are listed in
 [who writes a tool's files](#who-writes-a-tools-files).
 
 ## Fork / Pull upstream / Un-fork

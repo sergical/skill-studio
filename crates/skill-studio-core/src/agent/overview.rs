@@ -194,7 +194,18 @@ pub struct Candidate {
     pub blockers: Vec<String>,
     /// For a broken skill: what is wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "broken_code_schema")]
     pub why: Option<ProblemCode>,
+}
+
+/// `why` holds only a Broken code, so its schema lists those codes alone,
+/// without their descriptions: `tools/list` repeats it once per job, and
+/// the `skill` answer explains each problem.
+fn broken_code_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ProblemCode::BROKEN,
+    })
 }
 
 /// Builds the `overview` answer from one scan.

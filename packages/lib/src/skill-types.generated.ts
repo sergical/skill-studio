@@ -69,6 +69,12 @@ export type DisabledBy =
  */
 export type OriginTool = "dotagents" | "skills-sh";
 /**
+ * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+ *
+ * Legacy spellings are normalized at input boundaries.
+ */
+export type AgentIdentity = string;
+/**
  * Which `OpenCode` config format is present, so a caller can tell the user
  * to hand-edit a `.jsonc` file rather than silently showing no disables.
  */
@@ -164,12 +170,6 @@ export type RootScope =
       scope: "project";
       project: ProjectRef;
     };
-/**
- * Kebab-case harness identifier, for example `claude-code` or `opencode`.
- *
- * Legacy spellings are normalized at input boundaries.
- */
-export type AgentIdentity = string;
 /**
  * How a skill use started.
  */
@@ -1134,6 +1134,7 @@ export interface InstalledSkill {
    * The three invocation-control states a skill's frontmatter can express.
    */
   invocation: "both" | "user-only" | "model-only";
+  health: SkillHealth;
 }
 /**
  * Persisted update state for one exact lifecycle owner.
@@ -1363,6 +1364,54 @@ export interface ForkInfo {
   repo: string;
   base_commit: string;
   forked_at: string;
+}
+/**
+ * What is wrong with the skill and which agents load it, by the core
+ * rules every surface shares (`skill_studio_core::skill_health`).
+ */
+export interface SkillHealth {
+  /**
+   * Broken problems first, then warnings.
+   */
+  problems: HealthProblem[];
+  /**
+   * Agents that load a live copy.
+   */
+  readers: AgentIdentity[];
+}
+/**
+ * One problem with a skill.
+ */
+export interface HealthProblem {
+  /**
+   * Broken or warning.
+   */
+  level: "broken" | "warning";
+  /**
+   * What kind of problem.
+   */
+  code:
+    | "broken_link"
+    | "no_description"
+    | "unreadable_header"
+    | "header_warning"
+    | "copies_differ"
+    | "parked_copy_left_behind"
+    | "linked_root"
+    | "no_folder";
+  /**
+   * The copy it is about.
+   */
+  copy?: DeploymentId | null;
+  /**
+   * The other copy the problem names: the library copy a differing copy
+   * is compared with, or the live copy next to a parked copy left behind.
+   */
+  other_copy?: DeploymentId | null;
+  /**
+   * For a header problem, the violation as the scan wrote it.
+   */
+  message: string;
 }
 /**
  * Per-skill use summary sent to the frontend.

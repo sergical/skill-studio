@@ -60,6 +60,7 @@ function fixtureSkill(name: string, overrides: Partial<InstalledSkill> = {}): In
     folder_truncated: false,
     parked: false,
     invocation: "both",
+    health: { problems: [], readers: [] },
     update_owners: [],
     update_owner_ids: [],
     description: null,

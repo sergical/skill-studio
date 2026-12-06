@@ -406,6 +406,7 @@ mod tests {
                 parked: false,
                 parked_at: None,
                 invocation: super::super::frontmatter::InvocationPolicy::Both,
+                health: Default::default(),
             }],
             projects: Vec::new(),
             invocations: Vec::new(),
@@ -472,6 +473,7 @@ mod tests {
             fork: None,
             parked: false,
             parked_at: None,
+            health: Default::default(),
             invocation: super::super::frontmatter::InvocationPolicy::Both,
         }
     }
@@ -491,8 +493,11 @@ mod tests {
             version: 3,
             skills: Default::default(),
         };
-        let skills =
-            super::super::skill_assembly::assemble_installed_skills(&core_skills.skills, &lock);
+        let skills = super::super::skill_assembly::assemble_installed_skills(
+            &core_skills.skills,
+            &lock,
+            &core_skills.lock_only,
+        );
         let mut snapshot = fixture_snapshot(home, None);
         snapshot.skills = skills;
         snapshot
@@ -861,8 +866,6 @@ mod tests {
         // would have left it before `update_skill` ran: both owners outdated.
         let store_state = |installed: &str, latest: &str, error: Option<&str>| {
             skill_update_check::SkillUpdateState {
-                repo: "obra/write-tests".to_string(),
-                path: "skills/alpha".to_string(),
                 installed_commit: Some(installed.to_string()),
                 latest_commit: Some(latest.to_string()),
                 latest_commit_at: None,
@@ -2276,7 +2279,7 @@ fn update_split_copies_command(
 ) -> Result<serde_json::Value, crate::timing_log::CommandError> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
     let (fetch, lookup) = super::skill_install::resolve_fetch_and_lookup(app)?;
-    let gh_bin = super::skill_update_check::resolve_gh_binary()
+    let gh_bin = super::github_lookup::resolve_gh_binary()
         .ok_or("Install the GitHub CLI (gh) to update split copies.")?;
     let outcome = super::skill_split_update::update_split_skill(
         rt,
@@ -2285,7 +2288,7 @@ fn update_split_copies_command(
         &skill.name,
         fetch.as_ref(),
         lookup.as_ref(),
-        &super::skill_update_check::GhTreeLookup { gh_bin },
+        &super::github_lookup::GhTreeLookup { gh_bin },
     )?;
     let result = super::skill_split_update::split_update_result(&skill.name, &outcome);
     if result.is_ok() {
@@ -2752,7 +2755,7 @@ fn recheck_plugin_versions(app: &tauri::AppHandle, home: &Path, plugin_id: &str)
     if !crate::skills::data_folder_status::data_folder_writable(app) {
         return;
     }
-    if let Some(gh_bin) = super::skill_update_check::resolve_gh_binary() {
+    if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
         super::skill_plugin_update::try_refresh_plugin_version(
             home,
             &app_data,
