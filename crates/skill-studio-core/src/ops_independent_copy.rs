@@ -884,10 +884,19 @@ fn keep_copy(
     let link_target = row.link_target()?;
     let (root, path) = bind(fs, &rt.scope, &row.path)?;
     let writer = root.writer();
-    if fs.symlink_metadata(&row.path).map(|facts| facts.kind).ok() != Some(FileKind::Dir) {
+    let in_place =
+        fs.symlink_metadata(&row.path).map(|facts| facts.kind).ok() == Some(FileKind::Dir);
+    if in_place && !is_absent(fs, aside) {
+        return Err(ambiguous(
+            "found a folder where the copy was while the copy is still moved aside",
+        ));
+    }
+    if !in_place {
         if fs.symlink_metadata(aside).map(|facts| facts.kind).ok() != Some(FileKind::Dir)
-            || expected
-                .is_some_and(|expected| fingerprint(fs, aside).ok().as_deref() != Some(expected))
+            || match expected {
+                Some(expected) => fingerprint(fs, aside)? != expected,
+                None => false,
+            }
         {
             return Err(ambiguous(
                 "found the shared skill gone and the copy no longer whole",
