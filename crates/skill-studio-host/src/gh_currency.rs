@@ -596,6 +596,7 @@ mod tests {
         assert!(lookup.contains("o/r", "head", "new").unwrap());
         assert!(!lookup.contains("o/r", "old", "new").unwrap());
         let calls = runner.calls.lock().unwrap();
+        assert!(calls[0][1].contains("path=skills%2Fx"), "{:?}", calls[0]);
         assert!(calls[0][1].contains("sha=feature%2Fx"), "{:?}", calls[0]);
         assert!(calls[1][1].contains("compare/new...head"), "{:?}", calls[1]);
     }
