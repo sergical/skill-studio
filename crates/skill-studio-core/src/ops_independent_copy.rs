@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use crate::dto::RestoreOutcome;
-use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
+use crate::events::{EventDraft, EventKind, EventRecord, EventStatus, ROLLED_BACK_PAYLOAD_KEY};
 use crate::identity::{AgentId, CorrelationId, EventId, RootScope, SkillDestination, SkillName};
 use crate::ops_install::{read_registry_document, write_registry_document};
 use crate::ops_materialize::{
@@ -35,6 +35,7 @@ use crate::{CoreError, ErrorCode};
 const STAGING_PREFIX: &str = ".skill-studio-independent-";
 const SAVED_LINK_PREFIX: &str = ".skill-studio-linked-";
 const RESTORE_LINK_PREFIX: &str = ".skill-studio-restore-";
+const UNDONE_PREFIX: &str = ".skill-studio-undone-";
 const COPY_FILE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Payload keys an Undo row repeats from its copy row, so recovery can tell
 /// that the two still describe the same copy.
@@ -302,6 +303,7 @@ fn make(
             let _ = remove_tree(fs, root.writer(), &entry);
         }
     }
+    store.patch_payload(guard, &id, json!({ ROLLED_BACK_PAYLOAD_KEY: true }))?;
     store.finish(guard, &id, EventStatus::Failed, None)?;
     // The folder conversion made for this copy goes too, unless the
     // folder changed since.
@@ -445,19 +447,26 @@ impl Steps<'_> {
             write_registry_document(guard, fs, home, registry)?;
             registry_written = true;
             phase("registry")?;
+            // Recovery finds a copy in place without its saved link by its
+            // ownership entry, so the link goes before the row is done.
+            writer
+                .fsops_remove_file(&saved_entry)
+                .map_err(|e| CoreError::io(self.saved_link, e))?;
+            phase("link_dropped")?;
             store.finish(guard, self.id, EventStatus::Done, None)
         })();
         if let Err(error) = swapped {
             if !is_crash(&error) {
                 let _ = writer.fsops_rename_new(&link_entry, &staging);
-                let _ = writer.fsops_rename_new(&saved_entry, &link_entry);
+                if writer.fsops_rename_new(&saved_entry, &link_entry).is_err() {
+                    let _ = writer.fsops_symlink(&literal, &link_entry);
+                }
                 if registry_written {
                     let _ = put_ownership(guard, fs, home, self.copy_id, previous);
                 }
             }
             return Err(error);
         }
-        let _ = writer.fsops_remove_file(&saved_entry);
         let _ = writer.fsops_fsync_dir(self.parent);
         Ok(())
     }
@@ -493,11 +502,25 @@ fn undo(
         ))
         .at(&row.path));
     }
-    row.link_target()?;
+    let shared = row.root.join(row.link_target()?);
+    if fs
+        .canonicalize(&shared)
+        .and_then(|real| fs.symlink_metadata(&real))
+        .map(|facts| facts.kind)
+        .ok()
+        != Some(FileKind::Dir)
+    {
+        return Err(changed(format!(
+            "{} is gone, so Undo would replace the only copy of the skill with a broken link. Undo did not run.",
+            shared.display()
+        ))
+        .at(&row.path));
+    }
     let restore_id = rt.ports.ids.next_event_id();
     let staged_link = row
         .root
         .join(format!("{RESTORE_LINK_PREFIX}{}", restore_id.0));
+    let aside = row.root.join(format!("{UNDONE_PREFIX}{}", restore_id.0));
     let mut payload = json!({
         "target_event": target.id.0,
         "copy_deployment_id": row.copy_id,
@@ -534,16 +557,19 @@ fn undo(
         phase("recorded")?;
         previous = remove_ownership(guard, fs, home, &row)?;
         phase("ownership_removed")?;
-        put_link_back(rt, &row, &staged_link, phase)
+        put_link_back(rt, &row, &staged_link, &aside, phase)
     })();
     if let Err(error) = result {
         if is_crash(&error) {
             return Err(error);
         }
-        // Nothing is removed while the copy is still whole: give its
-        // ownership back and leave the change undoable. Otherwise the next
-        // write finishes this Undo.
-        if fingerprint(fs, &row.path)? == live {
+        // While the copy is still in place, give its ownership back and
+        // leave the change undoable. Otherwise the next write finishes
+        // this Undo.
+        let in_place = fs
+            .symlink_metadata(&row.path)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir);
+        if in_place && fingerprint(fs, &row.path)? == live {
             if previous.is_some() {
                 put_ownership(guard, fs, home, &row.copy_id, previous)?;
             }
@@ -562,12 +588,16 @@ fn undo(
     })
 }
 
-/// Removes the copy and publishes the link staged at `staged_link` in its
-/// place. The publish refuses to replace anything at the copy's path.
+/// Moves the copy aside to `aside`, publishes the link staged at
+/// `staged_link` in its place, then deletes the copy. A crash part way
+/// through deleting leaves the link in place and the rest of the copy
+/// aside, where the next write finds it. The publish refuses to replace
+/// anything at the copy's path.
 fn put_link_back(
     rt: &Runtime,
     row: &CopyRow,
     staged_link: &Path,
+    aside: &Path,
     phase: Phase<'_>,
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
@@ -582,13 +612,42 @@ fn put_link_back(
     } else if !link_matches(fs, &staged, target) {
         return Err(ambiguous("found unknown content where it stages the link"));
     }
-    remove_tree(fs, writer, &path)?;
-    phase("copy_removed")?;
+    let (_, aside_entry) = bind(fs, &rt.scope, aside)?;
+    writer
+        .fsops_rename_new(&path, &aside_entry)
+        .map_err(|e| CoreError::io(&row.path, e))?;
+    phase("copy_moved")?;
     writer
         .fsops_rename_new(&staged, &path)
         .map_err(|e| CoreError::io(&row.path, e))?;
     let _ = writer.fsops_fsync_dir(&row.root);
-    Ok(())
+    phase("link_back")?;
+    remove_aside(rt, row, aside)
+}
+
+/// Deletes what an Undo moved aside, if anything.
+fn remove_aside(rt: &Runtime, row: &CopyRow, aside: &Path) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    match fs.symlink_metadata(aside) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(facts) if facts.kind == FileKind::Dir && aside.parent() == Some(row.root.as_path()) => {
+            let (root, entry) = bind(fs, &rt.scope, aside)?;
+            remove_tree(fs, root.writer(), &entry)
+        }
+        Ok(_) => Err(ambiguous(
+            "found unknown content where it moved the copy aside",
+        )),
+        Err(error) => Err(CoreError::io(aside, error)),
+    }
+}
+
+/// Whether the copies registry already owns this row's copy.
+fn recorded(fs: &dyn ScopeFs, home: &Path, row: &CopyRow) -> Result<bool, CoreError> {
+    let registry = read_registry_document(fs, home)?;
+    Ok(row.copy_record.is_some()
+        && copies(&registry)
+            .and_then(|c| c.get(&row.copy_id))
+            .is_some_and(|existing| owns(existing, row)))
 }
 
 fn recover_copy(
@@ -612,7 +671,10 @@ fn recover_copy(
     }
     let saved = link_matches(fs, &row.saved_link, target);
     match fs.symlink_metadata(&row.path).map(|facts| facts.kind) {
-        Ok(FileKind::Dir) if saved && is_absent(fs, &row.staging) => {
+        Ok(FileKind::Dir)
+            if is_absent(fs, &row.staging)
+                && (saved || recorded(fs, &rt.scope.home.lexical, &row)?) =>
+        {
             claim_copy(rt, guard, store, &row)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && saved => {
@@ -638,6 +700,7 @@ fn fail_copy(
 ) -> Result<bool, CoreError> {
     let fs = rt.ports.fs.as_ref();
     remove_ownership(guard, fs, &rt.scope.home.lexical, row)?;
+    store.patch_payload(guard, &row.id, json!({ ROLLED_BACK_PAYLOAD_KEY: true }))?;
     store.finish(guard, &row.id, EventStatus::Failed, None)?;
     if let Some(conversion) = &row.conversion {
         if fs
@@ -739,6 +802,7 @@ fn resume_undo(
     {
         return Err(ambiguous("does not match the copy it undoes"));
     }
+    let aside = row.root.join(format!("{UNDONE_PREFIX}{}", restore.id.0));
     let link_target = row.link_target()?;
     if link_matches(fs, &row.path, link_target) {
         remove_ownership(guard, fs, home, &row)?;
@@ -746,6 +810,7 @@ fn resume_undo(
             let (root, staged) = bind(fs, &rt.scope, &staged_link)?;
             let _ = root.writer().fsops_remove_file(&staged);
         }
+        remove_aside(rt, &row, &aside)?;
         return store.finish(guard, &restore.id, EventStatus::Done, None);
     }
     match fs.symlink_metadata(&row.path).map(|facts| facts.kind) {
@@ -759,7 +824,7 @@ fn resume_undo(
                 return Err(ambiguous("found the copy changed"));
             }
             remove_ownership(guard, fs, home, &row)?;
-            put_link_back(rt, &row, &staged_link, &|_| Ok(()))?;
+            put_link_back(rt, &row, &staged_link, &aside, &|_| Ok(()))?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             remove_ownership(guard, fs, home, &row)?;
@@ -773,6 +838,7 @@ fn resume_undo(
                 return Err(ambiguous("found unknown content where it stages the link"));
             }
             .map_err(|e| CoreError::io(&row.path, e))?;
+            remove_aside(rt, &row, &aside)?;
         }
         _ => return Err(ambiguous("found unknown content where the copy was")),
     }

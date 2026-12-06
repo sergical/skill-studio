@@ -173,8 +173,8 @@ fn agent_folder_names(home: &Path) -> Vec<String> {
 
 /// The copy holds the same files, script mode and inner link as the shared
 /// skill, never the editor file kept beside it, and is recorded as owned.
-/// Undo refuses while the copy holds an edit, then puts the exact link back
-/// and drops the ownership entry.
+/// Undo refuses while the copy holds an edit or while the shared skill is
+/// gone, then puts the exact link back and drops the ownership entry.
 #[test]
 fn a_copy_replaces_the_link_and_undo_puts_the_link_back() {
     let home = home(false);
@@ -219,6 +219,17 @@ fn a_copy_replaces_the_link_and_undo_puts_the_link_back() {
         "a refused Undo keeps the edit"
     );
     std::fs::write(link.join("SKILL.md"), SKILL_MD).unwrap();
+
+    let shared = home.join(".agents/skills/alpha");
+    let moved = home.join(".agents/alpha-moved");
+    std::fs::rename(&shared, &moved).unwrap();
+    let refused = undo(&rt, &id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::DriftConflict);
+    assert!(
+        is_real_folder(&link),
+        "the copy stays while it is the only one"
+    );
+    std::fs::rename(&moved, &shared).unwrap();
 
     undo(&rt, &id).unwrap();
     assert_eq!(
@@ -269,6 +280,7 @@ fn a_copy_cut_short_is_finished_or_rolled_back_by_the_next_write() {
         (false, "staged", false),
         (false, "replaced", true),
         (false, "registry", true),
+        (false, "link_dropped", true),
         (true, "staged", false),
     ] {
         let home = home(whole_folder);
@@ -334,7 +346,7 @@ fn a_copy_cut_short_is_finished_or_rolled_back_by_the_next_write() {
 /// back, the ownership entry is gone and the copy shows as undone.
 #[test]
 fn an_undo_cut_short_is_finished_by_the_next_write() {
-    for phase in ["ownership_removed", "copy_removed"] {
+    for phase in ["ownership_removed", "copy_moved", "link_back"] {
         let home = home(false);
         let rt = runtime(&home);
         let link = home.join(".claude/skills/alpha");

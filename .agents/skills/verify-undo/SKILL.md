@@ -255,7 +255,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   (`ops_independent_copy.rs`, `recover_undo`). Recovery first releases its
   claim like any other; then this pass claims again, and either finishes
   only after the link is back or releases the claim. It also runs when an
-  Undo failed with the copy half removed and left its row `pending`. The
+  Undo failed after it moved the copy aside and left its row `pending`. The
   test `an_undo_cut_short_is_finished_by_the_next_write` covers it.
 - Backup expiry, `recovery drop`, and a journal plan that recovery cannot
   reverse.
