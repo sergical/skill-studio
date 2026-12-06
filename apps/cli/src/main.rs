@@ -2775,7 +2775,7 @@ fn run_outdated(
         timings: false,
         ..Default::default()
     };
-    let result = skill_studio_host::check_for_updates(&rt, &ctx, &req);
+    let result = skill_studio_host::check_for_updates(&rt, &ctx, &req).map(|report| report.records);
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(
         &envelope,

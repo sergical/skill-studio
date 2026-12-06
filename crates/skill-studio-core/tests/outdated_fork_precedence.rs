@@ -170,7 +170,8 @@ fn a_forked_skill_with_a_leftover_manual_link_reports_the_fork_rules_currency_or
         }),
         &UnusedPluginLookup,
     )
-    .expect("outdated");
+    .expect("outdated")
+    .records;
 
     let record = result
         .get("find-bugs")

@@ -4219,10 +4219,21 @@ pub fn outdated(
     tree_lookup: &dyn crate::skill_update_check::SourceTreeLookup,
     commit_lookup: &dyn crate::skill_update_check::CommitLookup,
     plugin_lookup: &dyn crate::skill_update_check::PluginManifestLookup,
-) -> Result<BTreeMap<String, crate::skill_update_check::OutdatedRecord>, CoreError> {
+) -> Result<OutdatedReport, CoreError> {
     rt.run(Operation::Outdated, ctx, || {
         outdated_body(rt, ctx, req, tree_lookup, commit_lookup, plugin_lookup)
     })
+}
+
+/// What [`outdated`] found: one record per skill name, and whether the
+/// scan behind it read every skill folder. A skill in a folder the scan
+/// could not read has no record, so a partial check is not a clean one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedReport {
+    /// One record per skill name.
+    pub records: BTreeMap<String, crate::skill_update_check::OutdatedRecord>,
+    /// Whether the scan read every skill folder.
+    pub completeness: Completeness,
 }
 
 fn outdated_body(
@@ -4232,7 +4243,7 @@ fn outdated_body(
     tree_lookup: &dyn crate::skill_update_check::SourceTreeLookup,
     commit_lookup: &dyn crate::skill_update_check::CommitLookup,
     plugin_lookup: &dyn crate::skill_update_check::PluginManifestLookup,
-) -> Result<BTreeMap<String, crate::skill_update_check::OutdatedRecord>, CoreError> {
+) -> Result<OutdatedReport, CoreError> {
     let clock = rt.ports.clock.as_ref();
     let start = clock.monotonic();
     let inventory = scan(rt, ctx, req)?;
@@ -4272,7 +4283,10 @@ fn outdated_body(
         start,
         Vec::new(),
     ));
-    Ok(result)
+    Ok(OutdatedReport {
+        records: result,
+        completeness: inventory.completeness,
+    })
 }
 
 /// One lifecycle owner's currency: the copy of a skill one skills.sh lock,

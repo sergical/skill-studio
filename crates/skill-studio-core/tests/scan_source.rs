@@ -226,7 +226,8 @@ fn outdated_reports_missing_locked_skills_in_home_and_project() {
         &UnusedLookup,
         &UnusedLookup,
     )
-    .unwrap();
+    .unwrap()
+    .records;
     let records = serde_json::to_value(records).unwrap();
     for name in ["home-missing", "project-missing", "dot-missing"] {
         assert_eq!(

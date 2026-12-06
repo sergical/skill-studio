@@ -4570,6 +4570,7 @@ mod tests {
             &NoPlugins,
         )
         .unwrap()
+        .records
         .remove("foo")
         .unwrap()
         .currency;

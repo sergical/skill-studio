@@ -286,12 +286,37 @@ fn skills_doc(harness: &str) -> Option<&'static str> {
     })
 }
 
+/// Which sessions a reader keeps before it counts them against the read
+/// limit, so a caller that wants one project's or one agent's sessions is
+/// not cut short by newer sessions it would drop anyway.
+#[derive(Debug, Clone, Default)]
+pub struct SessionFilter {
+    /// Only sessions recorded in this folder, when the request names no
+    /// project: a project the history recorded can be outside the runtime
+    /// scope, so it has no skill list of its own to predict. A request's
+    /// `project_path` wins.
+    pub recorded_project: Option<PathBuf>,
+    /// Only this agent's sessions; the other agents are not read.
+    pub agent: Option<AgentId>,
+}
+
 /// Reads the newest sessions of each agent and joins each session's listing
 /// with its uses. Reads only.
 pub fn skill_sessions(
     rt: &Runtime,
     ctx: &OpContext,
     req: &SkillSessionsRequest,
+) -> Result<SkillSessionsReport, CoreError> {
+    skill_sessions_filtered(rt, ctx, req, &SessionFilter::default())
+}
+
+/// [`skill_sessions`], keeping only the sessions `filter` names before the
+/// per-agent read limit applies.
+pub fn skill_sessions_filtered(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &SkillSessionsRequest,
+    filter: &SessionFilter,
 ) -> Result<SkillSessionsReport, CoreError> {
     rt.run(Operation::SkillSessions, ctx, || {
         let clock = rt.ports.clock.as_ref();
@@ -315,49 +340,57 @@ pub fn skill_sessions(
         let report = listing_rows(rt, ctx, &inputs, std::slice::from_ref(&scope), &listing_req)?;
         steps.push(step(clock, "listing_prediction", listing_started));
         let since = history_start(clock.now());
+        let session_project = match &scope {
+            RootScope::Project(project) => Some(project.0.as_path()),
+            RootScope::Global => filter.recorded_project.as_deref(),
+        };
         let mut agents = Vec::new();
         let mut skills = Vec::new();
         let mut all_sessions = Vec::new();
         for facts in &rt.ports.catalog.facts {
             ctx.checkpoint()?;
+            if filter
+                .agent
+                .as_ref()
+                .is_some_and(|agent| *agent != facts.id)
+            {
+                continue;
+            }
             let row = report.listings.iter().find(|r| r.harness == facts.id);
             let corpus = corpus(rt, &inputs.inventory, facts, &scope, row)?;
             let transcripts_started = clock.monotonic();
             use crate::harness::{registered_harness, SessionListingReader};
-            let (records, sessions) =
-                match registered_harness(facts.id.as_str()).map(|row| row.session_reader) {
-                    Some(SessionListingReader::Claude) => {
-                        let sessions = read_claude_sessions(rt, ctx, &scope, since, limit)?;
-                        steps.push(step(clock, "claude_transcripts", transcripts_started));
-                        (SessionRecords::ListingAndUses, sessions)
-                    }
-                    Some(SessionListingReader::Codex) => {
-                        let sessions = read_codex_sessions(rt, ctx, &scope, since, limit)?;
-                        steps.push(step(clock, "codex_transcripts", transcripts_started));
-                        (SessionRecords::ListingAndUses, sessions)
-                    }
-                    Some(SessionListingReader::Pi) => (
-                        SessionRecords::SavedGuidance,
-                        pi_sessions::read_pi_sessions(rt, ctx, &scope, since, limit)?,
-                    ),
-                    Some(SessionListingReader::OpenCode) => {
-                        let project = match &scope {
-                            RootScope::Global => None,
-                            RootScope::Project(p) => Some(p.0.as_path()),
-                        };
-                        let sessions = rt.ports.fs.opencode_guidance(
-                            &rt.scope.home.lexical,
-                            rt.scope.raw.opencode_databases.as_deref(),
-                            project,
-                            since,
-                            limit,
-                        );
-                        (SessionRecords::SavedGuidance, sessions)
-                    }
-                    Some(SessionListingReader::UsesOnly) | None => {
-                        (SessionRecords::UsesOnly, Vec::new())
-                    }
-                };
+            let (records, sessions) = match registered_harness(facts.id.as_str())
+                .map(|row| row.session_reader)
+            {
+                Some(SessionListingReader::Claude) => {
+                    let sessions = read_claude_sessions(rt, ctx, session_project, since, limit)?;
+                    steps.push(step(clock, "claude_transcripts", transcripts_started));
+                    (SessionRecords::ListingAndUses, sessions)
+                }
+                Some(SessionListingReader::Codex) => {
+                    let sessions = read_codex_sessions(rt, ctx, session_project, since, limit)?;
+                    steps.push(step(clock, "codex_transcripts", transcripts_started));
+                    (SessionRecords::ListingAndUses, sessions)
+                }
+                Some(SessionListingReader::Pi) => (
+                    SessionRecords::SavedGuidance,
+                    pi_sessions::read_pi_sessions(rt, ctx, session_project, since, limit)?,
+                ),
+                Some(SessionListingReader::OpenCode) => {
+                    let sessions = rt.ports.fs.opencode_guidance(
+                        &rt.scope.home.lexical,
+                        rt.scope.raw.opencode_databases.as_deref(),
+                        session_project,
+                        since,
+                        limit,
+                    );
+                    (SessionRecords::SavedGuidance, sessions)
+                }
+                Some(SessionListingReader::UsesOnly) | None => {
+                    (SessionRecords::UsesOnly, Vec::new())
+                }
+            };
             let built = build_agent(
                 &facts.id,
                 &facts.display_name,
@@ -813,18 +846,19 @@ fn read_lines(rt: &Runtime, path: &Path, mut each: impl FnMut(&[u8])) -> bool {
     true
 }
 
-/// Top-level Claude Code transcripts; subagent transcripts get no listing.
+/// Top-level Claude Code transcripts, of `project` only when given;
+/// subagent transcripts get no listing.
 fn read_claude_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    scope: &RootScope,
+    project: Option<&Path>,
     since: DateTime<Utc>,
     limit: usize,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let projects = rt.scope.global_root_path(Path::new(".claude/projects"));
-    let dirs = match scope {
-        RootScope::Project(project) => vec![projects.join(claude_project_slug(&project.0))],
-        RootScope::Global => subdirs(rt, &projects)
+    let dirs = match project {
+        Some(project) => vec![projects.join(claude_project_slug(project))],
+        None => subdirs(rt, &projects)
             .into_iter()
             .filter(|dir| {
                 !dir.file_name()
@@ -894,19 +928,17 @@ pub(crate) fn codex_rollouts(rt: &Runtime) -> Vec<(DateTime<Utc>, PathBuf)> {
     files
 }
 
-/// Codex rollouts, newest first, without sessions in temporary folders.
+/// Codex rollouts, newest first, of `project` only when given, without
+/// sessions in temporary folders.
 fn read_codex_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    scope: &RootScope,
+    project: Option<&Path>,
     since: DateTime<Utc>,
     limit: usize,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let files = codex_rollouts(rt);
-    let project = match scope {
-        RootScope::Project(p) => Some(p.0.to_string_lossy().into_owned()),
-        RootScope::Global => None,
-    };
+    let project = project.map(|p| p.to_string_lossy().into_owned());
     // A project filter is known only after parsing, so read past `limit`
     // files until `limit` sessions match.
     let mut out = Vec::new();

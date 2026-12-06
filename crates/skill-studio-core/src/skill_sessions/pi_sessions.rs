@@ -3,7 +3,6 @@ use super::{
     jsonl_files, newest, read_lines, subdirs, temporary_dir, ParsedSession, RecordedEntry,
 };
 use crate::error::CoreError;
-use crate::identity::RootScope;
 use crate::ports::{OpContext, Runtime};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -161,7 +160,7 @@ fn read_pi_session(rt: &Runtime, path: &Path) -> Option<ParsedSession> {
 pub(super) fn read_pi_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    scope: &RootScope,
+    project: Option<&Path>,
     since: DateTime<Utc>,
     limit: usize,
 ) -> Result<Vec<ParsedSession>, CoreError> {
@@ -176,7 +175,7 @@ pub(super) fn read_pi_sessions(
         if let Some(session) = read_pi_session(rt, &path) {
             let cwd = session.project_path.as_deref();
             if cwd.is_some_and(|p| temporary_dir(rt, p))
-                || matches!(scope, RootScope::Project(project) if cwd.map(Path::new) != Some(&project.0))
+                || project.is_some_and(|project| cwd.map(Path::new) != Some(project))
             {
                 continue;
             }

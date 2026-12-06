@@ -2695,6 +2695,94 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     client.cancel().await.ok();
 }
 
+/// Flow: an agent reads skill lists, packs and updates on a home where one
+/// skill folder cannot be read, then a recorded project's sessions after
+/// many newer sessions in another folder.
+/// Expectation: the first three answers say `partial` with a note, and the
+/// project's sessions still list.
+/// A failure means a permissions problem reads as a clean inventory or a
+/// clean update check, or a project's sessions vanish behind busier ones.
+#[cfg(unix)]
+#[tokio::test]
+async fn schema_2_reads_say_what_they_could_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_home_dir, home) = live_home();
+    let locked = home.join(".agents/skills/locked/SKILL.md");
+    std::fs::create_dir_all(locked.parent().unwrap()).unwrap();
+    std::fs::write(&locked, "---\nname: locked\ndescription: unreadable\n---\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // One older session in `/work`, a recorded folder outside the server's
+    // projects, then more newer sessions elsewhere than one read takes.
+    let session = |dir: &str, cwd: &str, id: String, at: chrono::DateTime<chrono::Utc>| {
+        let dir = home.join(".claude/projects").join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{id}.jsonl")),
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"assistant","sessionId":id,"timestamp":at.to_rfc3339(),"cwd":cwd,
+                    "message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"gamma"}}]}})
+            ),
+        )
+        .unwrap();
+    };
+    let now = chrono::Utc::now();
+    session(
+        "-work",
+        "/work",
+        "work".to_owned(),
+        now - chrono::Duration::days(2),
+    );
+    for i in 0..=skill_studio_core::skill_sessions::DEFAULT_SESSIONS {
+        session(
+            "-other",
+            "/other",
+            format!("other-{i}"),
+            now - chrono::Duration::hours(1),
+        );
+    }
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap()), ("PATH", "")]).await;
+    let mut answers = Vec::new();
+    for tool in ["skill_lists", "packs", "check_updates"] {
+        answers.push((
+            tool,
+            schema_2_answer(&call_tool_result(&client, tool, serde_json::json!({})).await),
+        ));
+    }
+    let work = schema_2_answer(
+        &call_tool_result(
+            &client,
+            "usage",
+            serde_json::json!({"project": "/work/", "sessions": true}),
+        )
+        .await,
+    );
+    let mut codex = Vec::new();
+    for sessions in [false, true] {
+        codex.push(schema_2_answer(
+            &call_tool_result(
+                &client,
+                "usage",
+                serde_json::json!({"agent": "codex", "sessions": sessions}),
+            )
+            .await,
+        ));
+    }
+    client.cancel().await.ok();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for (tool, answer) in &answers {
+        assert_eq!(answer["partial"], true, "{tool}: {answer}");
+        assert!(
+            answer["notes"].as_array().is_some_and(|n| !n.is_empty()),
+            "{tool}: {answer}"
+        );
+    }
+    assert_eq!(work["sessions"].as_array().map(Vec::len), Some(1), "{work}");
+    assert_eq!(work["sessions"][0]["project"], "/work", "{work}");
+    // Claude Code's 101 sessions must not add a read-limit note to Codex.
+    assert_eq!(codex[1]["notes"], codex[0]["notes"], "{}", codex[1]);
+}
+
 /// Flow: an agent calls every read-only tool on a home with skills, uses,
 /// packs and history.
 /// Expectation: the home is byte for byte the same afterwards (B46).

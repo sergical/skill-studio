@@ -109,10 +109,11 @@ pub struct Issue {
 }
 
 /// Whether a scan saw everything it was asked to see.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Completeness {
     /// Every root was read.
+    #[default]
     Complete,
     /// Some roots were skipped; see `observations`.
     Partial,
