@@ -1080,14 +1080,7 @@ fn reverse_steps(
                 previous_mode,
                 written,
             } => {
-                // Where this step keeps a displaced file an editor may still hold open.
-                let saved = crate::fsops::retained_file_path(
-                    &plan.root,
-                    &format!(
-                        "rollback-{}-{index}",
-                        crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes()).bare_hex()
-                    ),
-                );
+                let saved = rollback_kept_file(plan, index);
                 if let Some(temporary) = temporary {
                     // The forward write's staged file never held the live name:
                     // rollback swaps through `saved`, outside the skill folder.
@@ -1329,6 +1322,72 @@ fn restore_file_from_backup(
         fs.fsops_rename(&tmp_path, path)?;
     }
     fs.fsops_fsync_dir(&parent)
+}
+
+/// Where rollback of `plan`'s step `index` keeps the displaced file an
+/// editor may still hold open.
+fn rollback_kept_file(plan: &PlanRecord, index: usize) -> PathBuf {
+    crate::fsops::retained_file_path(
+        &plan.root,
+        &format!(
+            "rollback-{}-{index}",
+            crate::identity::Fingerprint::of_bytes(plan.id.0.as_bytes()).bare_hex()
+        ),
+    )
+}
+
+/// Rollback kept files that hold a save, each with the file it was moved
+/// aside from. A program saved into the displaced file through a handle it
+/// held open, so the kept file holds neither what the rolled-back write
+/// wrote nor a backup copy a rollback staged there. Once the swap happened,
+/// the kept file is the displaced one, even when its text is a shorter
+/// version of the backup. A file that cannot be read names nothing.
+pub fn rollback_files_with_later_saves(
+    journal: &dyn Journal,
+    fs: &dyn ScopeFs,
+) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
+    let mut found = Vec::new();
+    for plan in journal.all()? {
+        for (index, step) in plan.steps.iter().enumerate() {
+            let PlanStep::WriteFile {
+                path,
+                written: Some(written),
+                backup,
+                ..
+            } = step
+            else {
+                continue;
+            };
+            let kept = rollback_kept_file(&plan, index);
+            let Ok(held) = fs.read_capped(&kept, u64::MAX) else {
+                continue;
+            };
+            if crate::events::regular_file_fingerprint(&held) == *written {
+                continue;
+            }
+            // A whole backup copy names nothing: as a save it would hold only
+            // the original text. A part of one is a staged copy only while the
+            // live name still holds the write, as [`restore_file_from_backup`]
+            // reads it; after the swap it is a shorter save.
+            let staged_backup = backup.as_ref().is_some_and(|entry| {
+                journal
+                    .read_backup(&plan.id, &entry.relative)
+                    .map_or(true, |bytes| {
+                        bytes == held
+                            || (bytes.starts_with(&held)
+                                && crate::events::fingerprint_path(fs, path)
+                                    .ok()
+                                    .flatten()
+                                    .as_ref()
+                                    == Some(written))
+                    })
+            });
+            if !staged_backup {
+                found.push((kept, path.clone()));
+            }
+        }
+    }
+    Ok(found)
 }
 
 const FILE_RESTORE_TEMP_SUFFIX: &str = ".restore";

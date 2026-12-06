@@ -465,6 +465,7 @@ pub fn run() {
             skills::event_commands::materialize_harness_root_then_disable,
             skills::event_commands::make_skill_independent_copy,
             skills::event_commands::repair_skill_link,
+            skills::event_commands::kept_editor_saves,
             // Background refresh / invocation snapshot
             skills::skill_update_check::check_skill_updates_now,
             skills::skill_refresh::get_skill_snapshot,
