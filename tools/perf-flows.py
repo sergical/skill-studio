@@ -1,5 +1,5 @@
-"""Cleanup-flow costs: remove, turn off for one agent, split, fix and set
-invocation, each with its undo, through the built CLI and `skill-studio mcp`,
+"""Cleanup-flow costs: remove, turn off for one agent, split, fix, set
+invocation and park, each with its undo, through the built CLI and `skill-studio mcp`,
 with the real `npx skills` and a local pack in a temporary home.
 
     cargo build --workspace --all-features --bins
@@ -60,6 +60,8 @@ STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
 # first page. Each home sits at a path of this many characters on every
 # machine (macOS and Linux temporary folders differ in length).
 HOME_PATH_CHARS = 64
+# Steps that only move folders and write history: one `npx` call is a bug.
+NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -228,9 +230,12 @@ class Run:
         start = time.perf_counter()
         envelope, raw, *model = call()
         elapsed = (time.perf_counter() - start) * 1000
+        npx_calls = len([l for l in self.log.read_text().splitlines() if l.strip()])
+        if step in NO_NPX_STEPS and npx_calls:
+            sys.exit(f"{step} ran npx {npx_calls} time(s); it should run none")
         self.samples[step] = {
             "ms": round(elapsed, 1),
-            "npx_calls": len([l for l in self.log.read_text().splitlines() if l.strip()]),
+            "npx_calls": npx_calls,
             "journal_events": journal_rows(self.home) - before,
             "answer_bytes": self.size(raw.decode()),
             **({"model_bytes": self.size(model[0])} if model else {}),
@@ -244,6 +249,7 @@ class Run:
         result, _ = server.request("tools/list", {})
         elapsed = (time.perf_counter() - start) * 1000
         tools = json.dumps(result["tools"], separators=(",", ":"), ensure_ascii=False)
+        self.tool_names = {tool["name"] for tool in result["tools"]}
         self.samples["mcp.connect"] = {
             "ms": round(elapsed, 1),
             "tools": len(result["tools"]),
@@ -283,6 +289,8 @@ class Run:
         self.cli("invocation_check", ["invocation", d])
         out = self.cli("invocation_set", ["invocation", d, "--manual"])
         self.cli("invocation_restore", ["restore", "--event-id", event_ids(out)[0]])
+        self.cli("park", ["park", a])
+        self.cli("unpark", ["unpark", a])
 
     def mcp_steps(self, server):
         a, b, c, d = self.names[4:8]
@@ -304,6 +312,11 @@ class Run:
         self.mcp(server, "invocation_check", "invocation", {"skill": d})
         out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
         self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})
+        # Before schema 2 `undo`, unpark was the way to undo a park.
+        self.mcp(server, "park", "park", {"skills": [a]})
+        out = self.mcp(server, "unpark", "unpark", {"skills": [a]})
+        if "undo" in self.tool_names:
+            self.mcp(server, "undo", "undo", {"handle": out["undo"]})
 
 
 def p95(samples):

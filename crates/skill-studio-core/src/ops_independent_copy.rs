@@ -515,20 +515,7 @@ fn undo(
         ))
         .at(&row.path));
     }
-    let shared = row.root.join(row.link_target()?);
-    if fs
-        .canonicalize(&shared)
-        .and_then(|real| fs.symlink_metadata(&real))
-        .map(|facts| facts.kind)
-        .ok()
-        != Some(FileKind::Dir)
-    {
-        return Err(changed(format!(
-            "{} is gone, so Undo would replace the only copy of the skill with a broken link. Undo did not run.",
-            shared.display()
-        ))
-        .at(&row.path));
-    }
+    check_shared(fs, &row)?;
     let restore_id = rt.ports.ids.next_event_id();
     let staged_link = row
         .root
@@ -817,6 +804,18 @@ fn resume_undo(
     }
     let aside = row.root.join(format!("{UNDONE_PREFIX}{}", restore.id.0));
     let link_target = row.link_target()?;
+    let expected = target
+        .inverse
+        .as_ref()
+        .and_then(|inverse| inverse["post_fingerprint"].as_str());
+    if check_shared(fs, &row).is_err() {
+        keep_copy(rt, &row, &staged_link, &aside, expected)?;
+        if let Some(record) = row.copy_record.clone() {
+            put_ownership(guard, fs, home, &row.copy_id, Some(record))?;
+        }
+        store.release_revert(guard, &target.id, &restore.id)?;
+        return store.finish(guard, &restore.id, EventStatus::Failed, None);
+    }
     if link_matches(fs, &row.path, link_target) {
         remove_ownership(guard, fs, home, &row)?;
         if link_matches(fs, &staged_link, link_target) {
@@ -828,10 +827,6 @@ fn resume_undo(
     }
     match fs.symlink_metadata(&row.path).map(|facts| facts.kind) {
         Ok(FileKind::Dir) => {
-            let expected = target
-                .inverse
-                .as_ref()
-                .and_then(|inverse| inverse["post_fingerprint"].as_str());
             let live = fingerprint(fs, &row.path)?;
             if expected.is_some_and(|expected| expected != live) {
                 return Err(ambiguous("found the copy changed"));
@@ -856,6 +851,78 @@ fn resume_undo(
         _ => return Err(ambiguous("found unknown content where the copy was")),
     }
     store.finish(guard, &restore.id, EventStatus::Done, None)
+}
+
+/// Fails when the shared skill the copy's link led to is gone: putting the
+/// link back would replace the only copy of the skill with a broken link.
+fn check_shared(fs: &dyn ScopeFs, row: &CopyRow) -> Result<(), CoreError> {
+    let shared = row.root.join(row.link_target()?);
+    if fs
+        .canonicalize(&shared)
+        .and_then(|real| fs.symlink_metadata(&real))
+        .map(|facts| facts.kind)
+        .ok()
+        != Some(FileKind::Dir)
+    {
+        return Err(changed(format!(
+            "{} is gone, so Undo would replace the only copy of the skill with a broken link. Undo did not run.",
+            shared.display()
+        ))
+        .at(&row.path));
+    }
+    Ok(())
+}
+
+/// Puts the copy an interrupted Undo moved aside back at its path, in place
+/// of the link the Undo put back. Refuses when the copy aside is not whole:
+/// a crash part way through deleting it.
+fn keep_copy(
+    rt: &Runtime,
+    row: &CopyRow,
+    staged_link: &Path,
+    aside: &Path,
+    expected: Option<&str>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let link_target = row.link_target()?;
+    let (root, path) = bind(fs, &rt.scope, &row.path)?;
+    let writer = root.writer();
+    let in_place =
+        fs.symlink_metadata(&row.path).map(|facts| facts.kind).ok() == Some(FileKind::Dir);
+    if in_place && !is_absent(fs, aside) {
+        return Err(ambiguous(
+            "found a folder where the copy was while the copy is still moved aside",
+        ));
+    }
+    if !in_place {
+        if fs.symlink_metadata(aside).map(|facts| facts.kind).ok() != Some(FileKind::Dir)
+            || match expected {
+                Some(expected) => fingerprint(fs, aside)? != expected,
+                None => false,
+            }
+        {
+            return Err(ambiguous(
+                "found the shared skill gone and the copy no longer whole",
+            ));
+        }
+        if link_matches(fs, &row.path, link_target) {
+            writer
+                .fsops_remove_file(&path)
+                .map_err(|e| CoreError::io(&row.path, e))?;
+        } else if !is_absent(fs, &path) {
+            return Err(ambiguous("found unknown content where the copy was"));
+        }
+        let (_, aside_entry) = bind(fs, &rt.scope, aside)?;
+        writer
+            .fsops_rename_new(&aside_entry, &path)
+            .map_err(|e| CoreError::io(&row.path, e))?;
+        let _ = writer.fsops_fsync_dir(&row.root);
+    }
+    if link_matches(fs, staged_link, link_target) {
+        let (_, staged) = bind(fs, &rt.scope, staged_link)?;
+        let _ = writer.fsops_remove_file(&staged);
+    }
+    Ok(())
 }
 
 /// Fails unless `link` is a link that leads to the folder `expected` names.

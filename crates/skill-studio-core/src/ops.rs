@@ -7329,16 +7329,39 @@ fn run_batch<T>(
     ctx: &OpContext,
     operation: Operation,
     names: &[SkillName],
+    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+) -> Result<BatchProgress<T>, CoreError> {
+    run_resolved_batch(
+        rt,
+        ctx,
+        operation,
+        || {
+            let ids = resolve_batch_names(rt, ctx, names, operation == Operation::Unpark)?;
+            Ok(names.iter().cloned().zip(ids).collect())
+        },
+        run,
+    )
+}
+
+/// Runs `run` on each resolved copy in order, inside one operation trace.
+/// A failure after resolution keeps the earlier results and names the
+/// failed item and the items not tried.
+fn run_resolved_batch<T>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    operation: Operation,
+    resolve: impl FnOnce() -> Result<Vec<(SkillName, DeploymentId)>, CoreError>,
     mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
+    let mut resolved = Vec::new();
     let mut failed_item = None;
     // A mid-batch failure belongs to the operation trace. Its caller still
     // needs the successfully completed items to know what landed on disk.
     let result = rt.run(operation, ctx, || {
-        let ids = resolve_batch_names(rt, ctx, names, operation == Operation::Unpark)?;
-        for (index, id) in ids.into_iter().enumerate() {
-            items.push(run(id).inspect_err(|_| failed_item = Some(index))?);
+        resolved = resolve()?;
+        for (index, (_, id)) in resolved.iter().enumerate() {
+            items.push(run(id.clone()).inspect_err(|_| failed_item = Some(index))?);
         }
         Ok(())
     });
@@ -7349,12 +7372,259 @@ fn run_batch<T>(
                 return Err(error);
             };
             let failure = crate::dto::BatchFailure {
-                skill: names[index].clone(),
+                skill: resolved[index].0.clone(),
                 error: error.sanitized(&rt.scope),
             };
-            Ok((items, Some(failure), names[index + 1..].to_vec()))
+            let not_tried = resolved[index + 1..]
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+            Ok((items, Some(failure), not_tried))
         }
     }
+}
+
+/// A park or unpark batch whose items are skill names or copy refs, with
+/// the scan its items were checked against.
+pub(crate) struct TargetBatch<T> {
+    /// The scan before any change.
+    pub inventory: Inventory,
+    /// Each item's skill and copy, in request order.
+    pub targets: Vec<(SkillName, DeploymentId)>,
+    /// What happened.
+    pub items: Vec<T>,
+    /// The item that failed after every item was checked.
+    pub failure: Option<crate::dto::BatchFailure>,
+    /// Items not tried after the failure.
+    pub not_tried: Vec<SkillName>,
+}
+
+/// Parks each target: a skill name, or one copy by its ref or full id.
+/// Every target is checked before any copy moves.
+pub(crate) fn park_targets(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &[String],
+) -> Result<TargetBatch<ParkOutcome>, CoreError> {
+    run_target_batch(rt, ctx, Operation::Park, targets, |id| {
+        park_with_git_warning(rt, ctx, || Ok(id))
+    })
+}
+
+/// Turns each parked target on: a skill name, or one parked copy by its ref
+/// or full id. Every target is checked before any copy moves.
+pub(crate) fn unpark_targets(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &[String],
+) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
+    run_target_batch(rt, ctx, Operation::Unpark, targets, |deployment_id| {
+        unpark(rt, ctx, &UnparkRequest { deployment_id })
+    })
+}
+
+fn run_target_batch<T>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    operation: Operation,
+    targets: &[String],
+    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+) -> Result<TargetBatch<T>, CoreError> {
+    let mut scanned = None;
+    let mut resolved = Vec::new();
+    let (items, failure, not_tried) = run_resolved_batch(
+        rt,
+        ctx,
+        operation,
+        || {
+            let (inventory, found) =
+                resolve_batch_targets(rt, ctx, targets, operation == Operation::Unpark)?;
+            scanned = Some(inventory);
+            resolved.clone_from(&found);
+            Ok(found)
+        },
+        run,
+    )?;
+    let inventory = scanned.ok_or_else(|| {
+        CoreError::new(ErrorCode::Internal, "the batch finished without its scan")
+    })?;
+    Ok(TargetBatch {
+        inventory,
+        targets: resolved,
+        items,
+        failure,
+        not_tried,
+    })
+}
+
+/// Resolves each target (a skill name, or a copy's ref or full id) and
+/// checks its destination before a park or unpark batch. A target that
+/// names a skill is a name even when it looks like a ref.
+pub(crate) fn resolve_batch_targets(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &[String],
+    unpark: bool,
+) -> Result<(Inventory, Vec<(SkillName, DeploymentId)>), CoreError> {
+    if targets.is_empty() {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "Pass at least one skill name.",
+        ));
+    }
+    check_batch_size(targets.len())?;
+    let is_copy = |target: &str| {
+        crate::agent::copy_ref::looks_like_copy_ref(target)
+            || target.starts_with(DeploymentId::PREFIX)
+    };
+    let names = if targets.iter().any(|target| is_copy(target.trim())) {
+        Vec::new()
+    } else {
+        targets
+            .iter()
+            .map(|t| SkillName(t.trim().to_owned()))
+            .collect()
+    };
+    let inventory = scan(
+        rt,
+        ctx,
+        &ScanRequest {
+            skills: names,
+            timings: false,
+            ..Default::default()
+        },
+    )?;
+    let action = if unpark {
+        BatchAction::Unpark
+    } else {
+        BatchAction::Park
+    };
+    let mut found = Vec::new();
+    let mut errors = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for target in targets {
+        let target = target.trim();
+        let resolved = (|| {
+            let (skill, id) = match inventory.skills.iter().find(|s| s.name.0 == target) {
+                Some(skill) => {
+                    let id = resolve_scanned_batch_target(rt, skill, action).map_err(|error| {
+                        if error.code != ErrorCode::AmbiguousTarget {
+                            return error;
+                        }
+                        CoreError::new(
+                            ErrorCode::AmbiguousTarget,
+                            format!(
+                                "More than one copy of {target} can be changed. Pass the ref of one; skill lists each copy's ref and where it is."
+                            ),
+                        )
+                        .with_fix(crate::error::FixCall::new(
+                            "skill",
+                            serde_json::json!({ "name": target }),
+                        ))
+                    })?;
+                    (skill, id)
+                }
+                None if is_copy(target) => {
+                    match crate::agent::copy_ref::resolve_copy(&inventory, target) {
+                        Ok((skill, copy)) => {
+                            check_batch_copy(rt, skill, copy, action)?;
+                            (skill, copy.id.clone())
+                        }
+                        // A full id the scan no longer finds can name a copy
+                        // that a park moved. Park looks it up in history, so a
+                        // repeated park answers "already parked". Any other
+                        // missing id is refused here, before anything moves.
+                        Err(error) if error.code == ErrorCode::NotFound && !unpark => {
+                            let Some((id, name)) = DeploymentId::parse(target)
+                                .ok()
+                                .and_then(|id| id.skill_name().map(|name| (id, name)))
+                                .filter(|(id, name)| {
+                                    parked_from(rt, &inventory, name, id).unwrap_or(false)
+                                })
+                            else {
+                                return Err(error);
+                            };
+                            if !seen.insert(id.clone()) {
+                                return Err(CoreError::new(
+                                    ErrorCode::InvalidRequest,
+                                    format!("{target} names a copy that this call already names."),
+                                ));
+                            }
+                            return Ok((name, id));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                None => return Err(inventory.missing_target(format_args!("skill named {target}"))),
+            };
+            if !seen.insert(id.clone()) {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    format!("{target} names a copy that this call already names."),
+                ));
+            }
+            Ok((skill.name.clone(), id))
+        })();
+        match resolved {
+            Ok(pair) => found.push(pair),
+            Err(error) => errors.push((target.to_owned(), error)),
+        }
+    }
+    if errors.is_empty() {
+        return Ok((inventory, found));
+    }
+    Err(batch_error(rt, errors, targets.len()))
+}
+
+/// Whether a parked copy of `name` came from the copy `id`: its park row,
+/// still active, records that id.
+fn parked_from(
+    rt: &Runtime,
+    inventory: &Inventory,
+    name: &SkillName,
+    id: &DeploymentId,
+) -> Result<bool, CoreError> {
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(false);
+    };
+    for copy in inventory
+        .skills
+        .iter()
+        .filter(|skill| skill.name == *name)
+        .flat_map(|skill| &skill.deployments)
+        .filter(|copy| copy.root.kind == RootKind::Parked)
+    {
+        let row = find_active_park_row(store.as_ref(), name, &copy.path, rt.ports.fs.as_ref())?;
+        if row.is_some_and(|row| row.payload["deployment_id"].as_str() == Some(id.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// One error for every item a batch refused, each message led by the item.
+fn batch_error(rt: &Runtime, mut errors: Vec<(String, CoreError)>, items: usize) -> CoreError {
+    if errors.len() == 1 && items == 1 {
+        return errors.remove(0).1;
+    }
+    let failures: Vec<_> = errors
+        .into_iter()
+        .map(|(name, error)| {
+            let mut entry = error.sanitized(&rt.scope);
+            entry.message = format!("{name}: {}", entry.message);
+            entry
+        })
+        .collect();
+    let message = failures
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    CoreError::new(failures[0].code, message).with_batch_errors(failures)
 }
 
 /// Resolve names and check the destinations before a park or unpark batch.
@@ -7408,26 +7678,14 @@ pub fn resolve_batch_names(
             Err(error) => errors.push((name, error)),
         }
     }
-    match errors.len() {
-        0 => Ok(ids),
-        1 if names.len() == 1 => Err(errors.remove(0).1),
-        _ => {
-            let failures: Vec<_> = errors
-                .into_iter()
-                .map(|(name, error)| {
-                    let mut entry = error.sanitized(&rt.scope);
-                    entry.message = format!("{}: {}", name.0, entry.message);
-                    entry
-                })
-                .collect();
-            let message = failures
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n");
-            Err(CoreError::new(failures[0].code, message).with_batch_errors(failures))
-        }
+    if errors.is_empty() {
+        return Ok(ids);
     }
+    let errors = errors
+        .into_iter()
+        .map(|(name, error)| (name.0.clone(), error))
+        .collect();
+    Err(batch_error(rt, errors, names.len()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -7473,6 +7731,33 @@ pub(crate) fn resolve_scanned_batch_target(
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
     };
+    check_batch_copy(rt, skill, deployment, action)?;
+    Ok(deployment.id.clone())
+}
+
+/// Checks one chosen copy and its destination before a park or unpark
+/// batch moves anything.
+fn check_batch_copy(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    deployment: &DeploymentDto,
+    action: BatchAction,
+) -> Result<(), CoreError> {
+    let name = &skill.name;
+    match action {
+        BatchAction::Unpark if deployment.root.kind != RootKind::Parked => {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("That copy of {name} is not parked."),
+            ));
+        }
+        BatchAction::Unpark => {}
+        BatchAction::Park | BatchAction::RecommendPark => {
+            if deployment.root.kind != RootKind::Parked {
+                refuse_unparkable(deployment)?;
+            }
+        }
+    }
     if deployment.root.kind == RootKind::Parked {
         let store = rt
             .ports
@@ -7493,7 +7778,7 @@ pub(crate) fn resolve_scanned_batch_target(
         park_destination(rt, deployment, name)?;
         crate::ops_park_dotagents::plan_park(rt, deployment, name)?;
     }
-    Ok(deployment.id.clone())
+    Ok(())
 }
 
 fn check_previous_park(

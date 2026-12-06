@@ -118,7 +118,9 @@ def record(revision):
         for key, tool, arguments in calls:
             raw = answer_contracts.mcp_call(BIN / "skill-studio-mcp", home, tool, arguments)
             envelope = answer_contracts.payload(raw, "mcp")
-            data = envelope["data"]
+            # park and unpark answer in schema 2: the fields sit at the top, beside _meta.
+            data = envelope["data"] if "data" in envelope else {
+                k: v for k, v in envelope.items() if k not in ("_meta", "untrusted")}
             # Save the fields the cards show. Paths are made relative to the example home.
             if key == "listing":
                 listing = next(row for row in data["listings"] if row["harness"] == "claude-code")

@@ -47,6 +47,19 @@ impl Fixture {
         assert!(!result["data"].is_null(), "{result}");
         result
     }
+    /// A write that answers in schema 2 over MCP: the CLI's envelope, or
+    /// the MCP answer, each checked to have succeeded.
+    fn write(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
+        match self.surface {
+            Surface::Cli => self.call(args, tool, operation, input),
+            Surface::Mcp => {
+                let answer = self.raw(args, tool, operation, input);
+                assert!(answer.get("error").is_none(), "{tool}: {answer}");
+                assert!(answer.get("failed").is_none(), "{tool}: {answer}");
+                answer
+            }
+        }
+    }
     fn raw(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string())];
         self.raw_with_env(args, tool, operation, input, &env)
@@ -1068,42 +1081,44 @@ esac
         }
         "Park / unpark" | "Park for every agent" => {
             let live = f.deployment("universal");
-            let first = f.call(
-                &["park", "--id", &live],
-                "park",
-                "park",
-                &json!({"deployment_id":live}),
-            );
-            let id = f.deployment("parked");
+            let (args, input) = if flow == "Park / unpark" {
+                (vec!["park", "gamma"], json!({"skills":["gamma"]}))
+            } else {
+                (
+                    vec!["park", "--id", live.as_str()],
+                    json!({"skills":[live]}),
+                )
+            };
+            let first = f.write(&args, "park", "park", &input);
             let history =
                 || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
             let before = history();
-            let retry = if flow == "Park / unpark" {
-                f.call(
-                    &["park", "gamma"],
-                    "park",
-                    "park",
-                    &json!({"skills":["gamma"]}),
-                )
-            } else {
-                f.call(
-                    &["park", "--id", &live],
-                    "park",
-                    "park",
-                    &json!({"deployment_id":live}),
-                )
-            };
-            assert_eq!(retry["data"]["already_parked"], true, "{retry}");
-            assert!(retry["event_id"].is_null(), "{retry}");
-            assert_eq!(retry["data"]["parked_path"], first["data"]["parked_path"]);
-            assert!(retry["data"].get("warnings").is_none(), "{retry}");
+            let retry = f.write(&args, "park", "park", &input);
+            match f.surface {
+                Surface::Cli => {
+                    assert_eq!(retry["data"]["already_parked"], true, "{retry}");
+                    assert!(retry["event_id"].is_null(), "{retry}");
+                    assert_eq!(retry["data"]["parked_path"], first["data"]["parked_path"]);
+                    assert!(retry["data"].get("warnings").is_none(), "{retry}");
+                }
+                Surface::Mcp => {
+                    assert_eq!(first["changed"][0]["to"], "parked", "{first}");
+                    assert_eq!(
+                        retry["unchanged"],
+                        json!([{"skill":"gamma","why":"already parked"}]),
+                        "{retry}"
+                    );
+                    assert!(retry.get("undo").is_none(), "{retry}");
+                }
+            }
             assert!(!f.path("gamma").exists());
             assert_eq!(history(), before);
-            f.call(
+            let id = f.deployment("parked");
+            f.write(
                 &["unpark", "--id", &id],
                 "unpark",
                 "unpark",
-                &json!({"deployment_id":id}),
+                &json!({"skills":[id]}),
             );
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),

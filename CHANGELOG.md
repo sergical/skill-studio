@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP agents can call `overview` for cleanup candidates, `skills` to filter the inventory, and `skill` to inspect a copy by its eight-character ref. These reads distinguish unused skills from skills without readable history and identify copies an agent sees twice. The default answer fits in 4 KB. [Agent surface specification](docs/spec-agent-surface.md)
 - MCP agents can call `skill_lists` to see which skills each agent's skill list shortens or leaves out, `usage` for uses by skill, agent or project, `history` for recent changes with their undo handles, `packs` for installed packs and `check_updates` to ask each skill's and pack's source for a newer version. `overview` now counts the skills each agent's list cuts. `history` pages by position, so a change made between two pages no longer stales the cursor. MCP `extras` answers in the same lean form; CLI `extras` is unchanged.
 - A read over MCP that meets a running change waits 2 s, then answers what it read with a note, instead of failing with `scope_busy`.
+- MCP `park` and `unpark` take up to 100 skill names or copy refs and answer what moved, from where to where, what was already parked, and one `undo` handle for the whole call. The new `undo` tool takes that handle, or a `history` handle, and reverses every change the call made, newest first.
+
+### Changed
+
+- MCP `park` and `unpark` no longer take `deployment_id`; pass the id or the copy's ref in `skills`. An argument a tool does not take is refused with a call that would work.
 
 ### Fixed
 

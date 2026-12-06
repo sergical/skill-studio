@@ -6,7 +6,7 @@ a shared skill usage index in memory and loads it on the first usage call.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 52 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 53 tools
 published by default and their input schemas:
 
 ```text
@@ -20,8 +20,8 @@ preview_frontmatter_repair  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
 review_clear  review_due  review_set  scan  skill
 skill_links  skill_lists  skill_sessions  skill_usage
-skills  split  turn_off_check  turn_off_for_agent  unfork
-unpark  update  update_all  usage
+skills  split  turn_off_check  turn_off_for_agent  undo
+unfork  unpark  update  update_all  usage
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
@@ -120,6 +120,26 @@ first 8 hex characters of the SHA-256 of its full id; `where` reads
 `global`, `global/codex`, `project:app` or `project:app/codex`. Each of the
 tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 `check_updates`) and an `outputSchema`.
+
+## Schema 2 writes
+
+`park`, `unpark` and `undo` answer in schema 2 too. `park` and `unpark`
+take `skills`: up to 100 skill names, copy refs or full ids. An exact skill
+name wins over a ref. A skill with more than one copy that the call could
+change is refused with a `fix` that reads `skill`, so the agent can pass
+one copy's `ref`. An argument the tool does not take is refused with a
+`fix` that drops it.
+
+The answer lists `changed` rows (`skill`, `from` and `to` as `where`
+values, such as `global` to `parked`), `unchanged` rows with a `why`
+(`already parked`), and, when a batch stopped, the `failed` item and the
+items `not_tried`. `undo` is one handle for every change the call made.
+`undo {handle}` reverses them newest first and answers `undid` rows and
+its own `undo` handle, which redoes them. `undo` also takes a `history`
+handle, such as one for a review date change. A call that changed nothing
+and failed answers as an error. These three tools are destructive and
+open-world: they ask git whether it tracks a folder, and run dotagents
+for the skills it manages.
 
 ## Bounded answers
 

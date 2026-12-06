@@ -377,6 +377,42 @@ fn an_undo_cut_short_is_finished_by_the_next_write() {
     }
 }
 
+/// The app killed during Undo, then the shared skill removed before the
+/// next write: finishing the Undo would delete the only copy and leave a
+/// broken link, so the next write puts the copy back and the change stays
+/// undoable.
+#[test]
+fn an_undo_cut_short_keeps_the_copy_when_the_shared_skill_is_gone() {
+    for phase in ["ownership_removed", "copy_moved", "link_back"] {
+        let home = home(false);
+        let rt = runtime(&home);
+        let link = home.join(".claude/skills/alpha");
+        let id = make_independent_copy(&rt, &ctx(), &request(&home, false)).unwrap();
+
+        let crashed = undo_independent_copy_with_phases(&rt, &ctx(), &id, &crash_at(phase));
+        assert!(crashed.is_err());
+        std::fs::remove_dir_all(home.join(".agents/skills/alpha")).unwrap();
+        next_write(&rt);
+
+        let case = format!("crash at {phase}");
+        assert!(is_real_folder(&link), "{case}");
+        assert_eq!(
+            std::fs::read_to_string(link.join("SKILL.md")).unwrap(),
+            SKILL_MD,
+            "{case}"
+        );
+        assert!(ownership(&home, &link).is_some(), "{case}");
+        assert_eq!(agent_folder_names(&home), ["alpha", "beta"], "{case}");
+        assert!(
+            !matches!(
+                event_of(&rt, "make_independent_copy").restore,
+                RestoreCapability::Reverted { .. }
+            ),
+            "{case}"
+        );
+    }
+}
+
 /// The app killed after it built the copy and before it swapped it in, then
 /// an edit saved in the hidden copy: the next write keeps that folder and
 /// the link, and leaves the copy row interrupted instead of deleting the
