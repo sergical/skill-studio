@@ -78,6 +78,9 @@ jobs:
     # read-only. Publication happens later, in the `publish` job.
     permissions:
       contents: write
+    outputs:
+      # The checkout path the dSYMs name as their build root; both legs share it.
+      rust_build_root: ${{ steps.dsyms.outputs.build_root }}
     strategy:
       # tauri-action's own `latest.json` merge (from `uploadUpdaterJson`) is
       # a non-atomic download-edit-upload against the same release: two
@@ -148,16 +151,19 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
-            echo "::warning::SENTRY_AUTH_TOKEN is missing. Skipping WebView source map upload."
-            exit 0
+            echo "::error::SENTRY_AUTH_TOKEN is missing, so Sentry could not show file and line for this release's WebView frames."
+            exit 1
           fi
           sentry_auth_token="$SENTRY_AUTH_TOKEN"
           unset SENTRY_AUTH_TOKEN
           pnpm --filter skill-studio run build
-          pnpm exec sentry-cli sourcemaps inject apps/desktop/dist/assets
+          # vite.config.ts names sources by repo path, which the code mapping
+          # in sentry-release.sh links to GitHub.
+          grep -qF '"apps/desktop/src/main.tsx"' apps/desktop/dist/assets/*.map
+          pnpm exec sentry sourcemap inject apps/desktop/dist/assets
           node scripts/release/stamp-webview-debug-ids.mjs apps/desktop/dist
-          SENTRY_AUTH_TOKEN="$sentry_auth_token" pnpm exec sentry-cli sourcemaps upload --org sergtech \
-            --project skill-studio-desktop-react --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" apps/desktop/dist/assets
+          SENTRY_AUTH_TOKEN="$sentry_auth_token" SENTRY_ORG=sergtech SENTRY_PROJECT=skill-studio-desktop-react \
+            pnpm exec sentry sourcemap upload --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" apps/desktop/dist/assets
           find apps/desktop/dist -type f -name '*.map' -delete
           # Package the exact JS that was just uploaded, including its debug IDs.
           config=apps/desktop/src-tauri/tauri.release.conf.json
@@ -345,6 +351,7 @@ jobs:
           echo "cli_bin=$cli_dir/skill-studio" >> "$GITHUB_ENV"
 
       - name: Upload matching desktop and CLI debug files to Sentry
+        id: dsyms
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           TARGET: ${{ matrix.target }}
@@ -352,6 +359,7 @@ jobs:
           release_dir="target/$TARGET/release"
           bash scripts/release/upload-sentry-dsyms.sh \
             "$release_dir/skill-studio-desktop" "$release_dir/skill-studio"
+          echo "build_root=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
 
       # Runs on the native leg only: both legs build the same source, and the
       # x86_64 binary would need Rosetta to run on this arm64 runner.
@@ -460,13 +468,36 @@ jobs:
           path: .gate/out/npm-smoke/
           if-no-files-found: error
 
+  # Tells Sentry which commits the release holds and maps our stack paths to
+  # GitHub, then reads both back. `publish` waits for it, so no release goes
+  # public while its Sentry issues would show no commits or source links.
+  sentry-release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Set the release's commits and code mappings, and read them back
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+          RUST_BUILD_ROOT: ${{ needs.build.outputs.rust_build_root }}
+        run: scripts/release/sentry-release.sh "skill-studio@${GITHUB_REF_NAME#v}" "$RUST_BUILD_ROOT"
+
   # Publication is a separate job on purpose: it runs only after both matrix
   # legs have finished, and it verifies the draft release actually carries both
   # architectures before anyone can download it. This is what makes a release
   # atomic - a leg that failed leaves the draft unpublished instead of a public
   # release that only ships one architecture.
   publish:
-    needs: [build, release-smoke]
+    needs: [build, release-smoke, sentry-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -509,6 +540,29 @@ jobs:
           else
             gh release edit "$REF_NAME" --draft=false --latest
           fi
+
+  # Marks the release live in Sentry once users can download it.
+  sentry-deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Record the production deploy in Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          release="sergtech/skill-studio@${GITHUB_REF_NAME#v}"
+          pnpm exec sentry release finalize "$release"
+          pnpm exec sentry release deploy "$release" production
 
   # Publishes the CLI to npm only after `publish` has verified the GitHub
   # release, so npm never carries a version whose release is incomplete.
