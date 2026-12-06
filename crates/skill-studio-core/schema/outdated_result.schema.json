@@ -31,7 +31,7 @@
           "x-untrusted": true
         },
         "latest_commit_at": {
-          "description": "The newest commit's date, dotagents only - `None` for skills.sh\n(tree SHAs carry no date) and whenever `latest_commit` is `None`.",
+          "description": "The newest commit's date, dotagents only - `None` for skills.sh\n(tree SHAs carry no date), whenever `latest_commit` is `None`, and when\nthe installed commit already contains the newest one.",
           "type": [
             "string",
             "null"

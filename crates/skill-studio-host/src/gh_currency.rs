@@ -403,10 +403,10 @@ fn read_commit(
 ) -> Result<Option<CommitInfo>, CoreError> {
     let encode =
         |value| percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC);
-    let mut api_path = format!("repos/{repo}/commits?path={}&per_page=1", encode(path));
-    if let Some(at) = at {
-        api_path.push_str(&format!("&sha={}", encode(at)));
-    }
+    let sha = at
+        .map(|at| format!("&sha={}", encode(at)))
+        .unwrap_or_default();
+    let api_path = format!("repos/{repo}/commits?path={}&per_page=1{sha}", encode(path));
     // `@tsv` over `[.sha, .commit.committer.date]`, the same query the
     // desktop's own `GhCommitLookup` used before this ported it: one
     // call gets both the sha and the date, rather than a second lookup
@@ -576,6 +576,31 @@ mod tests {
             .unwrap();
         assert_eq!(result.sha, "abc123");
         assert_eq!(result.committed_at.as_deref(), Some("2026-02-01T00:00:00Z"));
+    }
+
+    /// Flow: a wildcard follows `feature/x`, and its lock commit differs
+    /// from the newest commit for the skill.
+    /// Expectation: the commit lookup reads that branch, and the compare
+    /// answer `ahead` means the lock commit already has the newest one.
+    #[test]
+    fn a_branch_lookup_reads_the_branch_and_compare_answers_containment() {
+        let runner = Arc::new(ScriptedGhRunner::new(vec![
+            output(0, "new\t2026-02-01T00:00:00Z\n", ""),
+            output(0, "ahead\n", ""),
+            output(0, "diverged\n", ""),
+        ]));
+        let lookup = GhCommitLookup::with_runner(runner.clone());
+        lookup
+            .latest_commit("o/r", "skills/x", Some("feature/x"))
+            .unwrap();
+        assert!(lookup.contains("o/r", "head", "new").unwrap());
+        assert!(!lookup.contains("o/r", "old", "new").unwrap());
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(
+            calls[0][1],
+            "repos/o/r/commits?path=skills%2Fx&per_page=1&sha=feature%2Fx"
+        );
+        assert_eq!(calls[1][1], "repos/o/r/compare/new...head?per_page=1");
     }
 
     /// Flow: the tree endpoint's real JSON shape, `tree[]` entries plus a

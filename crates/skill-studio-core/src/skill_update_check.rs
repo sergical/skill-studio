@@ -98,7 +98,8 @@ pub struct OutdatedRecord {
     #[schemars(extend("x-untrusted" = true))]
     pub latest_commit: Option<String>,
     /// The newest commit's date, dotagents only - `None` for skills.sh
-    /// (tree SHAs carry no date) and whenever `latest_commit` is `None`.
+    /// (tree SHAs carry no date), whenever `latest_commit` is `None`, and when
+    /// the installed commit already contains the newest one.
     #[schemars(extend("x-untrusted" = true))]
     pub latest_commit_at: Option<String>,
     /// Why the lookup could not confirm currency, when `currency` is
@@ -465,12 +466,15 @@ pub(crate) fn source_precedence(kind: SourceKind) -> (bool, SourceKind) {
     (kind != SourceKind::Fork, kind)
 }
 
+/// Repository, path, and the ref a commit lookup read from.
+type CommitKey = (String, String, Option<String>);
+
 /// The remote revisions observed during one update check. Owners sharing a source
 /// reuse its result, even when their installed revisions differ.
 #[derive(Default)]
 pub struct RepositoryCheck {
     trees: LookupCache<String, Result<Arc<HashMap<String, String>>, String>>,
-    commits: LookupCache<(String, String, Option<String>), Result<Option<CommitInfo>, String>>,
+    commits: LookupCache<CommitKey, Result<Option<CommitInfo>, String>>,
     /// Keyed by repository, pin and newest commit: the answer is the same for every path.
     contains: LookupCache<(String, String, String), Result<bool, String>>,
 }
@@ -513,8 +517,8 @@ impl RepositoryCheck {
     /// dotagents records the repository's HEAD, which is often newer than the
     /// last commit that touched `path`. When the two differ, `contains` asks
     /// whether the pin already has that commit; if it does, the copy is current
-    /// and the record reports the pin as the newest side. The answer is shared
-    /// by every path whose newest commit is the same.
+    /// and the record reports the pin as the newest side, with no date. The
+    /// answer is shared by every path whose newest commit is the same.
     pub fn commit(
         &self,
         repo: &str,
@@ -543,7 +547,7 @@ impl RepositoryCheck {
                     installed,
                     CommitInfo {
                         sha: pin.to_owned(),
-                        committed_at: latest.committed_at,
+                        committed_at: None,
                     },
                 )));
             }

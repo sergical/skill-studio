@@ -1246,10 +1246,9 @@ mod tests {
     /// Flow: `agents.toml` installs every skill of a repo with `name = "*"`,
     /// and "Check for updates" found a newer commit for one of them.
     /// Expectation: Home lists the update, and Update builds the dotagents
-    /// install the CLI runs, with no ref pin. Once the wildcard is pinned to
-    /// a `ref`, Home lists no update and Update names the ref. A failure
-    /// means Home hides an update the CLI reports, or offers one Update
-    /// refuses.
+    /// install the CLI runs, with no ref pin, also when the wildcard follows
+    /// a branch. A failure means Home hides an update the CLI reports, or
+    /// offers one Update refuses.
     #[test]
     fn a_skill_from_a_wildcard_dotagents_entry_shows_its_update_and_updates() {
         use skill_studio_core::dto::InstallMethod;
@@ -1343,6 +1342,119 @@ mod tests {
         let request = request.unwrap_or_else(|e| panic!("Update must run, got: {e}"));
         assert_eq!(request.source.as_deref(), Some("o/r"));
         assert_eq!(request.ref_pin, None);
+    }
+
+    /// Flow: a wildcard on `main` installed alpha and beta, and both show an
+    /// update. Update on alpha runs `dotagents install`, which moves both
+    /// `agents.lock` rows. Expectation: Home shows no update for either.
+    #[test]
+    fn updating_one_wildcard_member_clears_the_update_of_each_member_the_install_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let app_data = tmp.path().join("app-data");
+        let _home_guard = super::super::test_support::HomeGuard::new(&home);
+        let agents_dir = home.join(".agents");
+        let names = ["alpha", "beta"];
+        for name in names {
+            let dir = agents_dir.join("skills").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: test\n---\nbody"),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            agents_dir.join("agents.toml"),
+            "[[skills]]\nname = \"*\"\nsource = \"o/r\"\nref = \"main\"\n",
+        )
+        .unwrap();
+        let lock_at = |commit: &str| {
+            let rows = names
+                .iter()
+                .map(|name| format!("[skills.{name}]\nsource = \"o/r\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{commit}\"\n"))
+                .collect::<Vec<_>>()
+                .concat();
+            std::fs::write(agents_dir.join("agents.lock"), rows).unwrap();
+        };
+        lock_at(&"a".repeat(40));
+        let snapshot = discovered_dotagents_snapshot(&home, &[]);
+        let deployment = |name: &str| {
+            snapshot
+                .skills
+                .iter()
+                .find(|skill| skill.name == name)
+                .and_then(|skill| skill.deployments.iter().find(|d| d.owner_id.is_some()))
+                .cloned()
+                .expect("the scan reads each member as a dotagents copy")
+        };
+        let owner = |name: &str| deployment(name).owner_id.unwrap();
+        let saved: serde_json::Map<String, serde_json::Value> = names
+            .iter()
+            .map(|name| {
+                (
+                    owner(name),
+                    serde_json::json!({
+                        "installed_commit": "a".repeat(40), "latest_commit": "b".repeat(40),
+                        "latest_commit_at": null, "checked_at": "2026-01-01T00:00:00Z", "error": null,
+                    }),
+                )
+            })
+            .collect();
+        let path = skill_update_check::update_check_path(&app_data);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "version": 3, "checked_at": "2026-01-01T00:00:00Z",
+                "gh_status": { "kind": "ok" }, "owners": saved,
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // `dotagents install` reinstalled both members from main's new HEAD.
+        lock_at(&"c".repeat(40));
+        let reinstalled =
+            reinstalled_dotagents_owners(&app_data, &home, &snapshot, &deployment("alpha"));
+        assert_eq!(reinstalled, vec![("beta".to_string(), owner("beta"))]);
+
+        let current_owner_ids = skill_refresh::snapshot_owner_ids(&snapshot.skills);
+        let state = skill_refresh::SkillRefreshState::fixture(snapshot.clone());
+        for (name, owner_id) in
+            std::iter::once(("alpha".to_string(), owner("alpha"))).chain(reinstalled)
+        {
+            clear_outdated_state(
+                &app_data,
+                &state,
+                &name,
+                Some(&owner_id),
+                &current_owner_ids,
+            )
+            .unwrap();
+        }
+        let mut skills = snapshot.skills.clone();
+        skill_refresh::apply_skill_snapshot_overlays(
+            &home,
+            &[],
+            &mut skills,
+            &super::super::skill_fork_registry::ForkRegistry::default(),
+            &skill_update_check::read_update_check_store(&app_data),
+            &super::super::skill_plugin_update::PluginVersionCache::default(),
+            &current_owner_ids,
+        )
+        .unwrap();
+        for skill in skills
+            .iter()
+            .filter(|skill| names.contains(&skill.name.as_str()))
+        {
+            assert!(
+                skill.update_owner_ids.is_empty(),
+                "{}: {:?}",
+                skill.name,
+                skill.update_owner_ids
+            );
+        }
     }
 
     #[test]
@@ -2253,6 +2365,61 @@ fn clear_outdated_state(
     })
 }
 
+/// The other copies a dotagents Update reinstalled. `dotagents install`
+/// refreshes every entry in the scope, so each dotagents copy there with a
+/// pending update whose `agents.lock` commit moved since the last check was
+/// reinstalled from the ref that check read, like the updated copy.
+/// Returns `(skill name, owner id)` pairs.
+fn reinstalled_dotagents_owners(
+    app_data: &Path,
+    home: &Path,
+    snapshot: &skill_refresh::SkillSnapshot,
+    updated: &super::skill_dto::Deployment,
+) -> Vec<(String, String)> {
+    use super::skill_ownership::LifecycleOwnerKind;
+    let is_dotagents = |deployment: &super::skill_dto::Deployment| {
+        matches!(
+            deployment.owner_kind,
+            LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::WildcardDotagents
+        )
+    };
+    if !is_dotagents(updated) {
+        return Vec::new();
+    }
+    let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
+    let ledgers = super::skill_ownership::load_ownership_ledgers(home, &project_paths);
+    let Some(ledger) = skill_lifecycle::ledger_matching_deployment(&ledgers, updated) else {
+        return Vec::new();
+    };
+    let store = skill_update_check::read_update_check_store(app_data);
+    let mut reinstalled = std::collections::BTreeSet::new();
+    for skill in &snapshot.skills {
+        for deployment in skill.deployments.iter().filter(|d| is_dotagents(d)) {
+            let Some(owner_id) = deployment.owner_id.as_ref() else {
+                continue;
+            };
+            let same_scope = skill_lifecycle::ledger_matching_deployment(&ledgers, deployment)
+                .is_some_and(|found| std::ptr::eq(found, ledger));
+            let Some(saved) = store.owners.get(owner_id) else {
+                continue;
+            };
+            let locked = ledger
+                .dotagents
+                .iter()
+                .find(|entry| entry.name == skill.name)
+                .and_then(|entry| entry.installed_commit.as_ref());
+            if same_scope
+                && Some(owner_id) != updated.owner_id.as_ref()
+                && skill_update_check::has_update(saved)
+                && locked.is_some_and(|locked| saved.installed_commit.as_ref() != Some(locked))
+            {
+                reinstalled.insert((skill.name.clone(), owner_id.clone()));
+            }
+        }
+    }
+    reinstalled.into_iter().collect()
+}
+
 /// Runs `clear_outdated_state` for one owner and, when it produced a fresh
 /// snapshot, emits it - the `AppHandle`-holding half production commands use;
 /// tests call `clear_outdated_state` directly instead.
@@ -2360,13 +2527,24 @@ pub async fn update_skill(
             result,
         )?;
 
-        clear_outdated_state_and_emit(
-            &app,
-            &refresh_state,
-            &skill.name,
-            deployment.owner_id.as_deref(),
-            &skill_refresh::snapshot_owner_ids(&snapshot.skills),
-        );
+        let current_owner_ids = skill_refresh::snapshot_owner_ids(&snapshot.skills);
+        let reinstalled = dirs::home_dir()
+            .map(|home| reinstalled_dotagents_owners(&app_data, &home, &snapshot, &deployment))
+            .unwrap_or_default();
+        let updated = std::iter::once((skill.name.clone(), deployment.owner_id.clone()));
+        for (skill_name, owner_id) in updated.chain(
+            reinstalled
+                .into_iter()
+                .map(|(name, owner)| (name, Some(owner))),
+        ) {
+            clear_outdated_state_and_emit(
+                &app,
+                &refresh_state,
+                &skill_name,
+                owner_id.as_deref(),
+                &current_owner_ids,
+            );
+        }
         Ok(serde_json::to_value(outcome).map_err(|e| e.to_string())?)
     })
     .await
