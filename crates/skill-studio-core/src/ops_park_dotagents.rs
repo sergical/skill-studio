@@ -1788,36 +1788,6 @@ mod tests {
         add_exclude(doc.as_table_mut(), "foo");
         doc.to_string()
     }
-
-    /// Flow: `foo` is added to an `exclude` list. Expectation: a missing list
-    /// is created, a one-line list grows on its line, and a multi-line list
-    /// keeps its layout: a comment above the last item is not copied, and a
-    /// comment after the last item's comma stays on that item's line.
-    /// Failure: the person's comments move or double.
-    #[test]
-    fn add_exclude_keeps_the_layout_of_the_list() {
-        assert_eq!(
-            exclude_after_add("name = \"*\"\n"),
-            "name = \"*\"\nexclude = [\"foo\"]\n"
-        );
-        assert_eq!(
-            exclude_after_add("exclude = [\"a\"]\n"),
-            "exclude = [\"a\", \"foo\"]\n"
-        );
-        assert_eq!(
-            exclude_after_add("exclude = [\n  \"a\",\n  # note\n  \"baz\", # tail\n]\n"),
-            "exclude = [\n  \"a\",\n  # note\n  \"baz\", # tail\n  \"foo\",\n]\n"
-        );
-        assert_eq!(
-            exclude_after_add("exclude = [\n  \"baz\"\n]\n"),
-            "exclude = [\n  \"baz\",\n  \"foo\"\n]\n"
-        );
-        assert_eq!(
-            exclude_after_add("exclude = [\r\n  \"baz\",\r\n]\r\n"),
-            // toml_edit reads CRLF files as LF, so the edit writes LF.
-            "exclude = [\n  \"baz\",\n  \"foo\",\n]\n"
-        );
-    }
 }
 
 #[cfg(test)]

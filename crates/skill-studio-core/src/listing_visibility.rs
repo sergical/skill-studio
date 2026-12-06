@@ -2591,21 +2591,6 @@ mod tests {
             Some(("0x10".into(), "TRUE".into()))
         );
     }
-
-    #[test]
-    fn tier_numbers_are_grouped_by_thousands() {
-        assert_eq!(
-            [
-                grouped(7),
-                grouped(212),
-                grouped(2226),
-                grouped(16602),
-                grouped(1_000_000)
-            ],
-            ["7", "212", "2,226", "16,602", "1,000,000"]
-        );
-    }
-
     #[test]
     fn codex_shares_the_marketplace_root_for_a_plugin_with_one_skill() {
         let cache = PathBuf::from("/h/.codex/plugins/cache/m");

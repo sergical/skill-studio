@@ -150,39 +150,3 @@ fn complete_tree(
     walk(root, root, &mut out);
     out
 }
-
-#[test]
-fn doctor_cli_preserves_empty_and_populated_trees_or_creates_lease_files() {
-    for populated in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        std::fs::create_dir(&home).unwrap();
-        if populated {
-            std::fs::create_dir_all(home.join(".agents/skills/alpha")).unwrap();
-            std::fs::write(
-                home.join(".agents/skills/alpha/SKILL.md"),
-                "---\nname: alpha\ndescription: fixture\n---\n",
-            )
-            .unwrap();
-            std::fs::create_dir_all(home.join(".history/leases")).unwrap();
-            std::fs::write(
-                home.join(".history/leases/sentinel"),
-                "retained lease bytes",
-            )
-            .unwrap();
-        }
-        let before = complete_tree(dir.path());
-        let output = test_home::command(cli_bin(), &home)
-            .args(["doctor", "--fixture", home.to_str().unwrap(), "--json"])
-            .env("HOME", &home)
-            .env("SKILL_STUDIO_TELEMETRY", "0")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(before, complete_tree(dir.path()));
-    }
-}

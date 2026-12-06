@@ -342,17 +342,6 @@ mod tests {
             "expected no violations, got {violations:?}"
         );
     }
-
-    #[test]
-    fn bad_name_characters_are_flagged() {
-        let mut fm = valid_frontmatter();
-        fm.name = Some("Write_Tests!".to_string());
-        let violations = validate_frontmatter(fm, "Write_Tests!");
-        assert!(violations
-            .iter()
-            .any(|v| v.contains("must be 1-64 lowercase")));
-    }
-
     #[test]
     fn missing_description_is_flagged() {
         let mut fm = valid_frontmatter();

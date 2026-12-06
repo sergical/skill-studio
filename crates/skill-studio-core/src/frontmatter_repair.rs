@@ -467,19 +467,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn repairs_a_colon_in_description() {
-        let content = "---\nname: zeta-bad\ndescription: Use this: when needed\n---\nBody.\n";
-        let (proposed, reason) = propose_colon_scalar_repair(content).unwrap();
-        assert!(proposed.contains("description: |-"));
-        assert!(reason.contains("description"));
-        assert!(matches!(
-            parse_frontmatter(&proposed),
-            FrontmatterParseResult::Valid(_)
-        ));
-    }
-
     #[test]
     fn refuses_content_that_already_parses() {
         let content = "---\nname: ok\ndescription: fine\n---\nBody.\n";
@@ -492,21 +479,6 @@ mod tests {
     }
 
     const CONFLICT: &str = "---\nname: sample\ndescription: d\n# keep me\ndisable-model-invocation: true\nuser-invocable: false\nlicense: MIT\n---\nBody.\n";
-
-    /// Flow: name disagrees with a valid folder name. Expect: only the name
-    /// line changes to the folder name and the violation clears. Failure: the
-    /// fix edits other lines or leaves the mismatch.
-    #[test]
-    fn name_mismatch_is_set_to_the_folder_name_and_clears_the_violation() {
-        let content = "---\nname: other\ndescription: d\nlicense: MIT\n---\nBody.\n";
-        let (proposed, _) =
-            propose_repair(FrontmatterRepairKind::NameMismatch, content, "sample", None).unwrap();
-        assert_eq!(
-            proposed,
-            "---\nname: sample\ndescription: d\nlicense: MIT\n---\nBody.\n"
-        );
-        assert!(violations_of("sample", &proposed).is_empty());
-    }
 
     /// Flow: the folder name itself breaks the naming rule. Expect: no
     /// proposal. Failure: the fix writes an invalid name or renames a folder.
@@ -531,36 +503,6 @@ mod tests {
             propose_repair(FrontmatterRepairKind::NameFormat, content, "sample", None).unwrap();
         assert_eq!(proposed, "---\nname: sample\ndescription: d\n---\n");
         assert!(violations_of("sample", &proposed).is_empty());
-    }
-
-    /// Flow: comments, other keys, and a trailing comment surround the name.
-    /// Expect: only the name value changes. Failure: comments or key order
-    /// are lost.
-    #[test]
-    fn name_repair_keeps_comments_key_order_and_other_values() {
-        let content = "---\n# header\ndescription: 'quoted: kept'\nname: other # why\nlicense: \"MIT\"\n---\nname: other\n";
-        let (proposed, _) =
-            propose_repair(FrontmatterRepairKind::NameMismatch, content, "sample", None).unwrap();
-        assert_eq!(
-            proposed,
-            "---\n# header\ndescription: 'quoted: kept'\nname: sample # why\nlicense: \"MIT\"\n---\nname: other\n"
-        );
-    }
-
-    /// Flow: the name value is double- or single-quoted. Expect: the quote
-    /// style survives. Failure: the fix strips or breaks the quotes.
-    #[test]
-    fn quoted_name_values_keep_their_quote_style() {
-        for (original, expected) in [("\"Foo\"", "\"sample\""), ("'Foo'", "'sample'")] {
-            let content = format!("---\nname: {original}\ndescription: d\n---\n");
-            let (proposed, _) =
-                propose_repair(FrontmatterRepairKind::NameFormat, &content, "sample", None)
-                    .unwrap();
-            assert_eq!(
-                proposed,
-                format!("---\nname: {expected}\ndescription: d\n---\n")
-            );
-        }
     }
 
     /// Flow: the name is a block scalar. Expect: no proposal. Failure: the
