@@ -16,10 +16,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("relativeScanTime", () => {});
-
-describe("rescanTooltip", () => {});
-
 describe("hasNewerSkillSnapshotEmission", () => {
   it("does not complete from an initial snapshot read", () => {
     expect(hasNewerSkillSnapshotEmission(0, undefined)).toBe(false);

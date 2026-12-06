@@ -17,7 +17,7 @@
     "apps/desktop": {
       "entry": ["playwright.perf.config.ts", "e2e/perf/*.perf.ts"],
       "project": ["src/**/*.{ts,tsx}", "e2e/**/*.ts"],
-      "ignoreDependencies": ["tailwindcss"]
+      "ignoreDependencies": ["tailwindcss", "@stylexjs/stylex"]
     },
     "apps/server": {
       "project": ["src/**/*.ts"]
