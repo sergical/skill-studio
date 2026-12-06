@@ -876,6 +876,42 @@ fn cli_restores_a_desktop_repair_whose_backup_still_lives_in_app_data() {
         .is_file());
 }
 
+/// A broken link the desktop removed, in the row shape older desktops
+/// wrote (harness as its display label), undoes from the CLI. Before the
+/// core owned link Undo, the CLI listed the row and then refused it.
+#[test]
+fn cli_undoes_a_link_removal_the_desktop_wrote() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let data = home.join(".local/share");
+    let skill = "lambda-link";
+    write_manual_universal_skill(&home, skill);
+    let claude_dir = home.join(CLAUDE_ROOT_RELATIVE);
+    std::fs::create_dir_all(&claude_dir).unwrap();
+    let link = claude_dir.join(skill);
+    let target = home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let store = open_event_store_at(&home.join("app_data"), &data.join("skill-studio")).unwrap();
+    let event_id = repair_remove_link(&store, &link, skill, "Claude Code").unwrap();
+    drop(store);
+
+    let answer = std::process::Command::new(cli_binary::cli_binary_path())
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", &data)
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .current_dir(&home)
+        .args(["restore", "--event-id", &event_id, "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        answer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answer.stdout)
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), target);
+}
+
 #[test]
 fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_skill_md() {
     let home = unique_temp_dir("undo_desktop_frontmatter_repair");

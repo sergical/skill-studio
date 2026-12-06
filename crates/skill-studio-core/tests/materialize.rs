@@ -47,7 +47,7 @@ fn history_db(home: &Path) -> PathBuf {
 }
 
 /// A home whose `~/.claude/skills` links the shared folder, as `npx skills`
-/// leaves it, with two shared skills.
+/// leaves it, with two shared skills and one linked in from a checkout.
 fn linked_home() -> PathBuf {
     let home = unique_temp_dir("materialize");
     std::fs::create_dir_all(&home).unwrap();
@@ -61,6 +61,14 @@ fn linked_home() -> PathBuf {
         )
         .unwrap();
     }
+    let checkout = home.join("code/gamma");
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(
+        checkout.join("SKILL.md"),
+        "---\nname: gamma\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&checkout, home.join(".agents/skills/gamma")).unwrap();
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
     home
@@ -135,6 +143,11 @@ fn turning_off_one_skill_converts_the_folder_and_both_steps_undo() {
         link_text(&root.join("beta")),
         Some(PathBuf::from("../../.agents/skills/beta")),
         "links are relative, the way npx skills writes them"
+    );
+    assert_eq!(
+        std::fs::canonicalize(root.join("gamma")).unwrap(),
+        home.join("code/gamma"),
+        "a skill linked in from a checkout stays visible to the agent"
     );
     let intent = event_of(&rt, "materialize_then_disable");
     assert_eq!(intent.status, "done");
@@ -218,7 +231,7 @@ fn a_desktop_link_row_undoes_and_redoes_through_the_shared_undo() {
 }
 
 /// Repointing a broken link records the old target; Undo puts the broken
-/// link back exactly, and a change made since needs force.
+/// link back exactly, and Redo repoints it again.
 #[test]
 fn repairing_a_broken_link_undoes_to_the_exact_old_link() {
     let home = linked_home();
@@ -243,8 +256,15 @@ fn repairing_a_broken_link_undoes_to_the_exact_old_link() {
     .unwrap();
     assert_eq!(link_text(&link), Some(home.join(".agents/skills/alpha")));
 
-    undo(&rt, &id).unwrap();
+    let restore = undo(&rt, &id).unwrap();
     assert_eq!(link_text(&link), Some(PathBuf::from("/gone/alpha")));
+
+    undo(&rt, &restore).unwrap();
+    assert_eq!(
+        link_text(&link),
+        Some(home.join(".agents/skills/alpha")),
+        "Redo points the link at the healthy copy again"
+    );
 }
 
 /// A crash after the old whole-folder link is removed leaves no folder at
@@ -279,4 +299,34 @@ fn a_crash_mid_conversion_is_finished_by_the_next_write() {
     assert!(root.join("beta/SKILL.md").exists());
     assert_eq!(event_of(&rt, "materialize_then_disable").status, "done");
     assert_eq!(event_of(&rt, "explode_shared_dir").status, "done");
+}
+
+/// The app killed right after the skill's link is removed: the next write
+/// finishes the turn-off, and both steps still undo in order.
+#[test]
+fn a_crash_after_the_link_is_removed_still_leaves_both_steps_undoable() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+
+    let crashed = convert_root_then_turn_off_with_phases(
+        &rt,
+        &ctx(),
+        &turn_off_request(&home, "alpha"),
+        &|phase| {
+            if phase == "disable_link_removed" {
+                Err(CoreError::new(ErrorCode::Internal, INJECTED_CRASH))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(crashed.is_err());
+    let _ = undo(&rt, &EventId("01JNOSUCHEVENT000000000000".into()));
+    assert_eq!(event_of(&rt, "materialize_then_disable").status, "done");
+
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    assert!(root.join("alpha/SKILL.md").exists());
+    undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
 }

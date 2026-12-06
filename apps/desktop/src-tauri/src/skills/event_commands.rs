@@ -606,7 +606,7 @@ pub async fn materialize_harness_root(
             let snapshot =
                 super::skill_lifecycle::rebuild_fresh_lifecycle_snapshot(&app, &refresh_state)?;
             let (_, project) = validate_materialize_target(&snapshot, &target, &harness, &root)?;
-            let rt = core_write_runtime(project_path.as_deref())?;
+            let rt = core_write_runtime(project.as_deref())?;
             skill_studio_core::ops_materialize::convert_root(
                 &rt,
                 &core_ctx(),
@@ -668,8 +668,18 @@ fn core_ctx() -> skill_studio_core::ports::OpContext {
     ))
 }
 
+/// The core id for `harness`, given as a wire name (`claude-code`) or as
+/// the display label a scanned deployment carries (`Claude Code`).
 fn core_agent(harness: &str) -> Result<skill_studio_core::identity::AgentId, String> {
-    skill_studio_core::identity::AgentId::parse(harness).map_err(core_rejection)
+    use skill_studio_core::identity::AgentId as CoreAgentId;
+    CoreAgentId::parse_harness(harness)
+        .or_else(|error| {
+            AgentId::all()
+                .into_iter()
+                .find(|agent| agent.display_name() == harness)
+                .map_or(Err(error), |agent| CoreAgentId::parse(agent.cli_name()))
+        })
+        .map_err(core_rejection)
 }
 
 fn core_rejection(error: skill_studio_core::CoreError) -> String {
@@ -722,7 +732,7 @@ pub async fn materialize_harness_root_then_disable(
                 );
             }
             validate_skill_dir_name(&installed_skill.name)?;
-            let rt = core_write_runtime(project_path.as_deref())?;
+            let rt = core_write_runtime(project.as_deref())?;
             skill_studio_core::ops_materialize::convert_root_then_turn_off(
                 &rt,
                 &core_ctx(),

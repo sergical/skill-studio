@@ -200,11 +200,12 @@ pub fn convert_root_then_turn_off_with_phases(
     }
     phase("conversion_completed")?;
     phase("before_disable")?;
-    match turn_off_link(rt, guard, store, &req.root, &req.skill, &req.harness) {
+    match turn_off_link(rt, guard, store, &req.root, &req.skill, &req.harness, phase) {
         Ok(_) => {
             phase("disable_completed")?;
             store.finish(guard, &intent, EventStatus::Done, None)?;
         }
+        Err(error) if is_crash(&error) => return Err(error),
         Err(error) => {
             return match undo_unchanged_conversion(rt, guard, store, &req.root, &conversion) {
                 Ok(true) => {
@@ -372,25 +373,77 @@ pub fn recover_interrupted_conversions(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
 ) -> (bool, Vec<(EventId, CoreError)>) {
+    // Link rows first: a combined turn-off reads its link row's outcome.
     let rows = match store.interrupted_of_kinds(&[
+        EventKind::UnlinkHarness,
+        EventKind::RepairRemoveLink,
+        EventKind::RepairRelinkLink,
         EventKind::ExplodeSharedDir,
         EventKind::MaterializeThenDisable,
     ]) {
-        Ok(rows) => rows,
+        Ok(mut rows) => {
+            rows.sort_by_key(|row| row.kind().is_none_or(|kind| !LINK_KINDS.contains(&kind)));
+            rows
+        }
         Err(error) => return (false, vec![(EventId(String::new()), error)]),
     };
     let mut left = Vec::new();
     for row in &rows {
-        let result = if row.kind() == Some(EventKind::ExplodeSharedDir) {
-            recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
-        } else {
-            recover_turn_off(rt, guard, store, row)
+        let result = match row.kind() {
+            Some(EventKind::ExplodeSharedDir) => {
+                recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
+            }
+            Some(EventKind::MaterializeThenDisable) => recover_turn_off(rt, guard, store, row),
+            _ => settle_link_row(rt.ports.fs.as_ref(), guard, store, row),
         };
         if let Err(error) = result {
             left.push((row.id.clone(), error));
         }
     }
     (rows.len() > left.len(), left)
+}
+
+const LINK_KINDS: [EventKind; 3] = [
+    EventKind::UnlinkHarness,
+    EventKind::RepairRemoveLink,
+    EventKind::RepairRelinkLink,
+];
+
+/// Settles a link change a crash left `interrupted` by what is on disk. A
+/// link that is still as it was means the change never ran; anything else
+/// means it ran, and its Undo puts the old link back.
+fn settle_link_row(
+    fs: &dyn ScopeFs,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    row: &EventRecord,
+) -> Result<(), CoreError> {
+    let inverse = row
+        .inverse
+        .as_ref()
+        .filter(|inverse| is_link_inverse(inverse))
+        .ok_or_else(|| ambiguous("has no link to put back"))?;
+    let (Some(link), Some(pre)) = (
+        inverse["link"].as_str(),
+        inverse["pre_fingerprint"].as_str(),
+    ) else {
+        return Err(ambiguous("does not say what the link was"));
+    };
+    let link = PathBuf::from(link);
+    let live = fingerprint(fs, &link)?;
+    if live == pre {
+        return store.finish(guard, &row.id, EventStatus::Failed, None);
+    }
+    store.patch_inverse(guard, &row.id, json!({ "post_fingerprint": live }))?;
+    store.finish(guard, &row.id, EventStatus::Done, None)?;
+    if row.kind() == Some(EventKind::UnlinkHarness) {
+        if let (Some(root), Some(name)) = (link.parent(), link.file_name()) {
+            if store.converted_root(root)?.is_some() {
+                store.set_converted_skill_off(guard, root, &name.to_string_lossy(), true)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`recover_interrupted_conversions`] for one conversion row, with a hook
@@ -536,6 +589,7 @@ fn turn_off_link(
     root: &Path,
     skill: &SkillName,
     harness: &AgentId,
+    phase: Phase<'_>,
 ) -> Result<EventId, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let link = root.join(&skill.0);
@@ -561,6 +615,9 @@ fn turn_off_link(
         .writer()
         .fsops_remove_file(&entry)
         .map_err(|e| CoreError::io(&link, e));
+    if removed.is_ok() {
+        phase("disable_link_removed")?;
+    }
     finish_link_event(fs, guard, store, &id, &link, removed)?;
     if store.converted_root(root)?.is_some() {
         store.set_converted_skill_off(guard, root, &skill.0, true)?;
@@ -675,16 +732,16 @@ fn undo_link(
     };
     // Redo puts back what this Undo displaced. Undo of a conversion has no
     // Redo: run Convert again.
-    let mirror = if conversion {
-        None
-    } else if recreate {
-        Some(
-            json!({ "op": "remove_symlink", "link": link, "pre_fingerprint": live, "post_fingerprint": Value::Null }),
-        )
-    } else {
-        displaced
-            .as_ref()
-            .map(|old| recreate_inverse(&link, old, &live))
+    let mirror = match (&displaced, recreate) {
+        _ if conversion => None,
+        (Some(old), _) => Some(recreate_inverse(&link, old, &live)),
+        (None, true) => Some(json!({
+            "op": "remove_symlink",
+            "link": link,
+            "pre_fingerprint": live,
+            "post_fingerprint": Value::Null,
+        })),
+        (None, false) => None,
     };
     let restore_id = rt.ports.ids.next_event_id();
     store.record(
@@ -904,7 +961,7 @@ fn recover_turn_off(
             {
                 return Err(ambiguous("found a changed link for the selected copy"));
             }
-            match turn_off_link(rt, guard, store, &root, &skill, &harness) {
+            match turn_off_link(rt, guard, store, &root, &skill, &harness, &|_| Ok(())) {
                 Ok(_) => store.finish(guard, &event.id, EventStatus::Done, None),
                 Err(error) => {
                     if undo_unchanged_conversion(rt, guard, store, &root, &conversion)? {
@@ -936,10 +993,19 @@ fn build_link_folder(
             .read_dir(shared_root)
             .map_err(|e| CoreError::io(shared_root, e))?
         {
-            if entry.kind != FileKind::Dir {
+            let shared_entry = shared_root.join(&entry.name);
+            // A skill linked into the shared folder (a local checkout) is a
+            // skill too.
+            let is_skill_dir = entry.kind == FileKind::Dir
+                || (entry.kind == FileKind::Symlink
+                    && fs
+                        .canonicalize(&shared_entry)
+                        .and_then(|resolved| fs.symlink_metadata(&resolved))
+                        .is_ok_and(|facts| facts.kind == FileKind::Dir));
+            if !is_skill_dir {
                 continue;
             }
-            let target = relative_link_target(fs, folder, &shared_root.join(&entry.name));
+            let target = relative_link_target(fs, folder, &shared_entry);
             let link = folder.join(&entry.name);
             writer
                 .fsops_symlink(&target, &link)
@@ -1078,7 +1144,7 @@ fn invalid(message: impl Into<String>) -> CoreError {
 fn ambiguous(what: &str) -> CoreError {
     CoreError::new(
         ErrorCode::DriftConflict,
-        format!("The interrupted folder conversion {what}; its files were left as they are"),
+        format!("The interrupted change {what}; its files were left as they are"),
     )
 }
 

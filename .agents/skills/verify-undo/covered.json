@@ -43,12 +43,14 @@
         "CoreRecordsRestoreRow",
         "CoreClaims",
         "CoreWritesAtOnce",
+        "CoreStartsWrite",
+        "CoreEndsWrite",
         "CoreWriteFails",
         "CoreReleasesAfterFailure",
         "CoreFinishesFailed",
         "CoreFinishesDone"
       ],
-      "sha256": "88fe0383031f6b639e91db5b8d8a0fed8f868462892decd94c58d8e2aed12b0e"
+      "sha256": "78b6640a290847d1be0263b29ce089bf65e55eb82ddf5b76a35786137dcd1cd5"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
