@@ -378,6 +378,9 @@ impl ScopeFs for ScopedReads<'_> {
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         self.inner.fsops_rename(from, to)
     }
+    fn fsops_rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.inner.fsops_rename_new(from, to)
+    }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.inner.fsops_symlink(target, link)
     }
@@ -526,6 +529,10 @@ pub trait ScopeFs: Send + Sync {
     /// Renames within one filesystem, confined by the caller's own
     /// [`crate::fsops::Root`] rather than a [`ScopedPath`].
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Atomically move an entry only if the destination is absent.
+    fn fsops_rename_new(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     /// Creates a symlink at `link` pointing at `target`, confined by the
     /// caller's own [`crate::fsops::Root`] rather than a [`ScopedPath`].
     fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()>;
@@ -1072,6 +1079,9 @@ pub enum PlanStep {
         /// Original permission bits for a replaced regular file.
         #[serde(default)]
         previous_mode: Option<u32>,
+        /// Only these replacement bytes belong to this write during reversal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        written: Option<Fingerprint>,
     },
 }
 
@@ -1828,6 +1838,7 @@ impl MutationSession {
             &hold.guard,
             hold.store.as_mut(),
             rt.ports.fs.as_ref(),
+            &rt.scope,
             rt.ports.sink.as_ref(),
         )?;
         let reconciliation = crate::journal::reconcile_scope_journal(rt, &hold.guard)?;

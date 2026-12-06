@@ -42,6 +42,54 @@ pub enum InvocationConflictChoice {
     ModelOnly,
 }
 
+/// The desktop caches a preview before applying it. Its existing id binds the copy and owner to the exact replacement.
+pub fn selected_repair_id(
+    deployment_id: &str,
+    path: &std::path::Path,
+    owner_id: Option<&str>,
+    owner_kind: &str,
+    expected_fingerprint: &str,
+    proposed: &str,
+) -> String {
+    let identity = format!(
+        "{deployment_id}\0{}\0{}\0{owner_kind}\0{expected_fingerprint}\0{proposed}",
+        path.display(),
+        owner_id.unwrap_or("")
+    );
+    crate::identity::Fingerprint::of_bytes(identity.as_bytes())
+        .as_str()
+        .to_owned()
+}
+
+/// A name repair must keep working for a peer linked to this file under its current name.
+pub fn check_repair_name_peers<'a>(
+    real: &std::path::Path,
+    content: &str,
+    peers: impl Iterator<Item = &'a std::path::Path>,
+    canonicalize: impl Fn(&std::path::Path) -> std::io::Result<std::path::PathBuf>,
+) -> Result<(), crate::CoreError> {
+    let crate::frontmatter::FrontmatterParseResult::Valid(parsed) =
+        crate::frontmatter::parse_frontmatter(content)
+    else {
+        return Ok(());
+    };
+    let Some(name) = parsed.name else {
+        return Ok(());
+    };
+    for peer in peers {
+        if peer.file_name().is_some_and(|f| f == name.as_str())
+            && canonicalize(peer).is_ok_and(|resolved| resolved == real)
+        {
+            let message = format!(
+                "Another copy at {} reaches this SKILL.md under a different folder name, so fixing the name here would break it. Rename or remove that link first.",
+                peer.display()
+            );
+            return Err(crate::CoreError::new(crate::ErrorCode::Unsupported, message).at(peer));
+        }
+    }
+    Ok(())
+}
+
 /// Finds the line index of the closing `---` fence, given the file already
 /// starts with an opening one. `None` when the file has no fence, or the
 /// fence never closes.

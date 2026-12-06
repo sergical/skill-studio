@@ -35,6 +35,8 @@
     "RecoveryEnds": "The recovery pass ends.",
     "CoreOpensSwapPlan": "The core records the folder swap in a journal plan.",
     "CorePreparesInvocationParent": "The core recreates the missing policy folder before restoring the files.",
+    "CoreRecordsRepairPublication": "Activity records that Undo published its repair.",
+    "CorePreparesRepairPublication": "Activity records the proposed file identity before replacement.",
     "CoreWritesAtOnce": "The core puts the files back in one operation.",
     "CoreOwnerChangesFolder": "The original installer changes the skill folder or its agent links before the archived files are put back.",
     "CoreRestoresAgentLinks": "The core puts the skill's original agent links back.",

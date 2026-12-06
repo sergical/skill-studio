@@ -1241,7 +1241,9 @@ mod tests {
     fn recover_make(store: &EventStore, home: &Path, event_id: &str) -> Result<(), String> {
         let status = store.get(event_id).unwrap().unwrap().status;
         if status == "pending" {
-            store.reconcile_at_startup().unwrap();
+            store
+                .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+                .unwrap();
         } else if status != "interrupted" {
             return Ok(());
         }
@@ -1256,7 +1258,9 @@ mod tests {
     fn recover_restore(store: &EventStore, home: &Path, event_id: &str) -> Result<(), String> {
         let status = store.get(event_id).unwrap().unwrap().status;
         if status == "pending" {
-            store.reconcile_at_startup().unwrap();
+            store
+                .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+                .unwrap();
         } else if status != "interrupted" {
             return Ok(());
         }
@@ -1681,7 +1685,9 @@ mod tests {
         .unwrap_err();
         let event_id = store.list(1, None).unwrap()[0].id.clone();
         mark_pending(&store, &event_id);
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let mut event = store.get(&event_id).unwrap().unwrap();
         let data = independent_copy_event_data(&event).unwrap();
         let mut registry = read_fork_registry(&home).unwrap();
@@ -1737,7 +1743,9 @@ mod tests {
         .unwrap_err();
         let event_id = store.list(1, None).unwrap()[0].id.clone();
         mark_pending(&store, &event_id);
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let event = store.get(&event_id).unwrap().unwrap();
         let data = independent_copy_event_data(&event).unwrap();
         fs::rename(&link, &data.saved_link).unwrap();
@@ -1988,7 +1996,9 @@ mod tests {
             &crash_at("materialize_root_removed"),
         )
         .unwrap_err();
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let parent = store
             .interrupted_independent_copy_events()
             .unwrap()
@@ -2116,7 +2126,9 @@ mod tests {
         .unwrap_err();
         assert!(error.starts_with(INJECTED_CRASH_PREFIX));
         let event_id = store.list(1, None).unwrap()[0].id.clone();
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
 
         let write_lease = super::super::write_lease::WriteLease::default();
         let guard = write_lease.try_acquire(&home).unwrap();

@@ -28,6 +28,8 @@ attempt already put them back. This is about the change's main path only; see "N
 covered". A finished undo keeps its claim, so a change cannot be undone twice
 (`FinishedUndoKeepsClaim`).
 
+Before publishing, `CorePreparesRepairPublication` stores the proposed file identity. Right after the file lands, before the folder sync, `CoreRecordsRepairPublication` records success. The displaced inode stays available to its editor, beside the skill folder. Recovery settles each pending row on its own: an unreadable or missing file, or a preserved editor save, leaves that row interrupted and never blocks other changes, and a repair that never reached the file is marked as having nothing to undo. Undo of a change whose recovery file holds a later editor save refuses and names that file.
+
 The model is [model/UndoClaim.tla](model/UndoClaim.tla). It follows one change
 through Undo by the two pieces of code that can undo it: the core
 (`Owner = "core"`) and the desktop's own event store (`Owner = "desktop"`).

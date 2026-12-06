@@ -322,7 +322,7 @@
       ]
     },
     "11167437": {
-      "name": "skill-studio-api – data without a release or environment",
+      "name": "API Worker sends data with no release or environment: check the live Worker's Sentry setup and version metadata binding",
       "projectId": "4512090768474112",
       "type": "metric_issue",
       "config": {
@@ -352,7 +352,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -361,7 +361,7 @@
       ]
     },
     "11167438": {
-      "name": "skill-studio-desktop-react – data without a release or environment",
+      "name": "Desktop app (WebView) sends data with no release or environment: check the release build's Sentry setup",
       "projectId": "4512090766901248",
       "type": "metric_issue",
       "config": {
@@ -391,7 +391,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -400,7 +400,7 @@
       ]
     },
     "11167439": {
-      "name": "skill-studio-desktop-rust – data without a release or environment",
+      "name": "Desktop app (Rust) sends data with no release or environment: check the release build's Sentry setup",
       "projectId": "4512090767622144",
       "type": "metric_issue",
       "config": {
@@ -430,7 +430,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }
@@ -439,7 +439,7 @@
       ]
     },
     "11167440": {
-      "name": "skill-studio-marketing – data without a release or environment",
+      "name": "Marketing site sends data with no release or environment: check the Cloudflare build's Sentry setup",
       "projectId": "4512090769391616",
       "type": "metric_issue",
       "config": {
@@ -469,7 +469,7 @@
               "dataset": "events_analytics_platform",
               "query": "(environment:production !has:release) OR !has:environment",
               "aggregate": "count(span.duration)",
-              "timeWindow": 3600,
+              "timeWindow": 86400,
               "environment": null,
               "eventTypes": ["trace_item_span"]
             }

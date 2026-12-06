@@ -63,13 +63,13 @@ hosted at `https://api.useskillstudio.com`. The Worker also has a
 stays enabled pending owner review of the [deploy configuration](wrangler.jsonc)
 and any callers of the endpoint.
 
-The shortest path, from `apps/server`:
+Set the secrets once, from `apps/server`, then deploy with the workflow:
 
 ```bash
 pnpm exec wrangler login
 pnpm exec wrangler secret put SKILLS_SH_API_KEY   # paste the real skills.sh key when prompted
 pnpm exec wrangler secret put SENTRY_DSN          # optional; without it error reporting is off
-pnpm exec wrangler deploy
+gh workflow run deploy-server.yml                 # deploy, with Sentry source maps, commits and checks
 ```
 
 `SENTRY_ENVIRONMENT` (a Worker variable or secret, unset by default) names the Sentry environment;
@@ -79,11 +79,20 @@ When `SENTRY_DSN` is set, a failed skills.sh request, an upstream 401, 429, 5xx 
 and an unhandled route error are sent to Sentry - never the user block, request headers,
 cookies, query strings, request body, breadcrumbs or timezone. Production traces sample 10% of requests using route templates. DNT and Global Privacy Control turn off Sentry for the request.
 
-The optional second path is `.github/workflows/deploy-server.yml`, which
-redeploys on demand (`workflow_dispatch`) using `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key. With
-the `SENTRY_AUTH_TOKEN` repo secret it also uploads the Worker's source maps to
-Sentry; without it, it warns and deploys without them.
+`.github/workflows/deploy-server.yml` deploys when a
+change under `apps/server/` lands on `main`, and on demand
+(`workflow_dispatch`), using the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` repo secrets - it never sees the skills.sh key. It
+needs the `SENTRY_AUTH_TOKEN` repo secret, an organization token (scope
+`org:ci`), and fails without it. The GitHub link lookup needs `project:read`,
+which an organization token lacks, so it uses the `SENTRY_READ_TOKEN` secret. [`scripts/sentry-worker.sh`](scripts/sentry-worker.sh)
+names each source by its repository path (`/apps/server/src/…`) in the source
+map, uploads it, declares the [code mapping](sentry-code-mappings.json), and
+makes the Cloudflare version ID a Sentry release with its commits and a
+production deploy. It then asks Sentry for the release's commits and for the
+GitHub link of `apps/server/src/skills-proxy-app.ts`, and fails the job if
+either is missing. A `wrangler deploy` by hand skips all of this, so Sentry
+shows its errors without source lines or commits.
 
 The repo variable `SKILL_STUDIO_SERVER_URL` must be `https://api.useskillstudio.com`
 for release builds. Set it only after the first deploy answers on `/health`.

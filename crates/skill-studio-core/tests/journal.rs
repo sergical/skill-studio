@@ -183,6 +183,99 @@ fn journal_recovery_keeps_a_private_files_mode_or_restores_it_world_readable() {
 
 #[cfg(unix)]
 #[test]
+fn reopening_after_a_stopped_write_preserves_the_editors_later_save() {
+    let (directory, fs, journal, guard) = real_journal_fixture();
+    let home = directory.path().join("home");
+    let path = home.join("SKILL.md");
+    std::fs::write(&path, b"original").unwrap();
+    let root = Root::open(fs.as_ref(), home.clone()).unwrap();
+    let plan = PlanWriter::begin(
+        &journal,
+        &guard,
+        PlanId("updated-file".into()),
+        Utc::now(),
+        "update",
+        home,
+        Vec::new(),
+    )
+    .unwrap();
+    fsops::write_file(
+        &root,
+        &plan,
+        Path::new("SKILL.md"),
+        b"applied",
+        &read_stamp(fs.as_ref(), &path).unwrap(),
+    )
+    .unwrap();
+    drop(plan);
+    std::fs::write(&path, b"saved in the editor").unwrap();
+    skill_studio_core::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"saved in the editor");
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_stopped_at_any_step_keeps_a_handle_save_outside_the_skill_folder() {
+    use std::io::Write as _;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    for cut in 1.. {
+        let (directory, fs, journal, guard) = real_journal_fixture();
+        let home = directory.path().join("home");
+        let path = home.join("skill/SKILL.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        let root = Root::open(fs.as_ref(), home.clone()).unwrap();
+        let plan = PlanWriter::begin(
+            &journal,
+            &guard,
+            PlanId("held-file".into()),
+            Utc::now(),
+            "update",
+            home.clone(),
+            Vec::new(),
+        )
+        .unwrap();
+        fsops::write_file(
+            &root,
+            &plan,
+            Path::new("skill/SKILL.md"),
+            b"applied",
+            &read_stamp(fs.as_ref(), &path).unwrap(),
+        )
+        .unwrap();
+        drop(plan);
+        let mut editor = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let crashing = skill_studio_core::testing::CrashFs::new(fs.clone(), cut);
+        let finished = catch_unwind(AssertUnwindSafe(|| {
+            skill_studio_core::journal::reconcile(&journal, &guard, &crashing)
+        }))
+        .is_ok();
+        editor.set_len(0).unwrap();
+        editor.write_all(b"saved through the handle").unwrap();
+        drop(editor);
+
+        let report = skill_studio_core::journal::reconcile(&journal, &guard, fs.as_ref()).unwrap();
+        assert!(report.interrupted.is_empty(), "cut {cut}: {report:?}");
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1,
+            "cut {cut}: only SKILL.md stays in the skill folder"
+        );
+        let holders = [path.clone()]
+            .into_iter()
+            .chain(std::fs::read_dir(&home).unwrap().map(|e| e.unwrap().path()))
+            .filter(|p| std::fs::read(p).is_ok_and(|b| b == b"saved through the handle"))
+            .count();
+        assert_eq!(holders, 1, "cut {cut}: the handle's save is kept once");
+        if finished {
+            assert_eq!(std::fs::read(&path).unwrap(), b"original");
+            break;
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn journal_recovery_recreates_a_raw_relative_link_or_returns_a_plain_file() {
     let (directory, fs, journal, guard) = real_journal_fixture();
     let home = directory.path().join("home");
