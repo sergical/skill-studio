@@ -430,6 +430,16 @@ pub enum SourceKind {
     Fork,
 }
 
+/// Whether a split copy belongs to the same GitHub source the skills.sh lock tracks.
+pub fn tracks_split_copy(
+    source: &str,
+    source_type: &str,
+    has_skill_path: bool,
+    split_source: Option<&str>,
+) -> bool {
+    source_type == "github" && has_skill_path && split_source == Some(source)
+}
+
 /// Content fingerprint in the `sha256:<hex>` form.
 ///
 /// Invariant: the hex is lowercase and 64 characters long. One scheme covers
@@ -445,6 +455,16 @@ impl Fingerprint {
     /// Hashes bytes.
     pub fn of_bytes(bytes: &[u8]) -> Self {
         Fingerprint(format!("{}{}", Self::PREFIX, sha256_hex(bytes)))
+    }
+
+    pub(crate) fn from_digest(digest: [u8; 32]) -> Self {
+        use std::fmt::Write as _;
+        let mut text = String::with_capacity(Self::PREFIX.len() + 64);
+        text.push_str(Self::PREFIX);
+        for byte in digest {
+            let _ = write!(text, "{byte:02x}");
+        }
+        Self(text)
     }
 
     /// Accepts `sha256:<hex>` or a bare 64-character hex (legacy rows).

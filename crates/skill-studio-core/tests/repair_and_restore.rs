@@ -237,6 +237,362 @@ fn apply_then_restore_round_trips_the_original_bytes() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+use skill_studio_core::identity::EventId;
+use skill_studio_core::ports::IdSource;
+
+struct EditorSave(std::path::PathBuf, Arc<dyn IdSource>);
+impl IdSource for EditorSave {
+    fn next_event_id(&self) -> EventId {
+        // The operation requests an Activity id after checking the current bytes.
+        std::fs::write(&self.0, "Work saved in the editor").unwrap();
+        self.1.next_event_id()
+    }
+}
+#[test]
+fn a_later_editor_save_survives_applying_a_frontmatter_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    repairable_home(home);
+    let path = home
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let mut rt = runtime_for(home);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let deployment_id = inventory.skills[0].deployments[0].id.clone();
+    let preview =
+        ops::preview_frontmatter_repair(&rt, &ctx(), &RepairPreviewRequest { deployment_id })
+            .unwrap();
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), rt.ports.ids.clone()));
+
+    let result = ops::apply_frontmatter_repair(
+        &rt,
+        &ctx(),
+        &RepairApplyRequest {
+            preview,
+            mode: RepairApplyMode::ApplyFix,
+        },
+    );
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "Work saved in the editor"
+    );
+    assert_eq!(
+        result.unwrap_err().code,
+        skill_studio_core::ErrorCode::StaleProposal
+    );
+}
+
+#[test]
+fn a_later_editor_save_survives_undoing_a_frontmatter_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let path = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let before_repair = std::fs::read(&path).unwrap();
+    let mut rt = runtime_for(temp.path());
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let preview = ops::preview_frontmatter_repair(
+        &rt,
+        &ctx(),
+        &RepairPreviewRequest {
+            deployment_id: inventory.skills[0].deployments[0].id.clone(),
+        },
+    )
+    .unwrap();
+    let skill_studio_core::dto::RepairOutcome::Applied { event_id, .. } =
+        ops::apply_frontmatter_repair(
+            &rt,
+            &ctx(),
+            &RepairApplyRequest {
+                preview,
+                mode: RepairApplyMode::ApplyFix,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("fixture should need repair");
+    };
+    let ids = rt.ports.ids.clone();
+    rt.ports.ids = Arc::new(EditorSave(path.clone(), ids.clone()));
+    let error = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "Work saved in the editor"
+    );
+    let rows = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    assert_eq!(
+        rows.iter().find(|e| e.id == event_id).unwrap().restore,
+        skill_studio_core::dto::RestoreCapability::Yes
+    );
+    rt.ports.ids = ids;
+    // An editor can independently return to the old text after an Undo that never published.
+    let later = &before_repair;
+    std::fs::write(&path, later).unwrap();
+    let undone = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: true,
+        },
+    )
+    .unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undone.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), *later);
+}
+
+#[test]
+fn undo_of_a_repair_recorded_by_the_previous_version_restores_the_original() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let path = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let original = std::fs::read(&path).unwrap();
+    let rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    // The previous version recorded only the deployment and mode, and no
+    // physical-file marker in the inverse.
+    let mut session = MutationSession::begin(&rt, &ctx()).unwrap();
+    let guard = &session.guard;
+    session
+        .store
+        .patch_payload(
+            guard,
+            &event_id,
+            serde_json::json!({"repair_exchange": null, "repair_prepared": null, "repair_published": null}),
+        )
+        .unwrap();
+    session
+        .store
+        .patch_inverse(
+            guard,
+            &event_id,
+            serde_json::json!({"physical_repair_file": null}),
+        )
+        .unwrap();
+    drop(session);
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+/// Reopens Activity as it was just before the repair recorded its publication:
+/// the row is pending again, as after a crash, on a fresh database.
+fn reopen_as_unpublished(
+    rt: &mut Runtime,
+    home: &Path,
+    event_id: &skill_studio_core::identity::EventId,
+) {
+    use skill_studio_core::ports::MutationSession;
+    let row = MutationSession::begin(rt, &ctx())
+        .unwrap()
+        .store
+        .get(event_id)
+        .unwrap()
+        .unwrap();
+    rt.ports.history = Arc::new(SqliteHistoryOpener::new(
+        home.join(".interrupted/events.sqlite3"),
+    ));
+    let mut session = MutationSession::begin(rt, &ctx()).unwrap();
+    let mut draft: skill_studio_core::events::EventDraft =
+        serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
+    draft
+        .payload
+        .as_object_mut()
+        .unwrap()
+        .remove("repair_published");
+    session
+        .store
+        .record(&session.guard, event_id, &draft)
+        .unwrap();
+}
+
+#[test]
+fn a_crashed_repair_keeps_the_displaced_editor_save_and_names_it_on_undo() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::events::EventStatus;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    use std::io::Write as _;
+    let live = temp
+        .path()
+        .join(MANUAL_SKILL_ROOT_RELATIVE)
+        .join("zeta-bad/SKILL.md");
+    let mut editor = std::fs::OpenOptions::new().write(true).open(&live).unwrap();
+    let mut rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    reopen_as_unpublished(&mut rt, temp.path(), &event_id);
+    editor.set_len(0).unwrap();
+    editor.write_all(b"last editor save").unwrap();
+    editor.sync_all().unwrap();
+
+    // Other changes go ahead; the repair row settles alone.
+    let session = MutationSession::begin(&rt, &ctx()).unwrap();
+    let row = session.store.get(&event_id).unwrap().unwrap();
+    drop(session);
+    assert_eq!(row.status, EventStatus::Interrupted);
+    let stage = std::path::PathBuf::from(
+        row.payload["repair_exchange"]["recovery_file"]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+    let error = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, skill_studio_core::ErrorCode::RecoveryPending);
+    assert!(error.message.contains(stage.to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+}
+
+#[test]
+fn a_skill_folder_removed_during_a_crashed_repair_does_not_block_other_changes() {
+    use skill_studio_core::dto::RepairOutcome;
+    use skill_studio_core::events::EventStatus;
+    use skill_studio_core::ports::MutationSession;
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let mut rt = runtime_for(temp.path());
+    let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+        panic!("expected a repair");
+    };
+    reopen_as_unpublished(&mut rt, temp.path(), &event_id);
+    std::fs::remove_dir_all(
+        temp.path()
+            .join(MANUAL_SKILL_ROOT_RELATIVE)
+            .join("zeta-bad"),
+    )
+    .unwrap();
+
+    let session = MutationSession::begin(&rt, &ctx()).unwrap();
+    assert_eq!(
+        session.store.get(&event_id).unwrap().unwrap().status,
+        EventStatus::Interrupted
+    );
+}
+
+#[test]
+fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
+    use skill_studio_core::dto::RepairOutcome;
+    fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.symlink_metadata().unwrap().is_dir() {
+                found.extend(files_in(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+    // A plain skill, one whose SKILL.md links to a document inside it, one
+    // linked to a document directly in the home, one linked to another
+    // skill's SKILL.md, and one linked to a document inside another skill.
+    for linked in [
+        None,
+        Some("skill"),
+        Some("home"),
+        Some("other skill"),
+        Some("inside other skill"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let skill = home.join(MANUAL_SKILL_ROOT_RELATIVE).join("zeta-bad");
+        let other = home.join("shared-skills/zeta");
+        match linked {
+            Some("skill") => {
+                repairable_home_with_linked_skill_md(&home, &skill.join("docs/source.md"));
+            }
+            Some("home") => {
+                repairable_home_with_linked_skill_md(&home, &home.join("shared-skill.md"));
+            }
+            Some("other skill") => {
+                repairable_home_with_linked_skill_md(&home, &other.join("SKILL.md"));
+            }
+            Some(_) => {
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(other.join("SKILL.md"), b"---\nname: zeta\n---\n").unwrap();
+                repairable_home_with_linked_skill_md(&home, &other.join("references/source.md"));
+            }
+            None => repairable_home(&home),
+        }
+        let before = files_in(&skill);
+        let other_before = other.exists().then(|| files_in(&other));
+        let rt = runtime_for(&home);
+        let RepairOutcome::Applied { event_id, .. } = preview_and_apply(&rt).unwrap() else {
+            panic!("expected a repair");
+        };
+        let undo = ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id,
+                force: false,
+            },
+        )
+        .unwrap();
+        ops::restore_event(
+            &rt,
+            &ctx(),
+            &RestoreRequest {
+                event_id: undo.restore_event_id,
+                force: false,
+            },
+        )
+        .unwrap();
+
+        // A copy, a fork or an install update of this folder sees only the skill.
+        assert_eq!(files_in(&skill), before, "linked: {linked:?}");
+        assert_eq!(other.exists().then(|| files_in(&other)), other_before);
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        assert_eq!(inventory.skills.len(), 1);
+    }
+}
+
 /// Mutating the repaired file between apply and restore is reported as
 /// drift, and a plain restore (without `force`) is refused and writes
 /// nothing.
@@ -569,7 +925,7 @@ fn a_restore_whose_write_fails_releases_the_claim_for_a_later_retry() {
     };
     let repaired_bytes = std::fs::read(&skill_md).unwrap();
 
-    failing_fs.fail_next_write_atomic();
+    failing_fs.fail_next_fsops_exchange();
     let failed = ops::restore_event(
         &rt,
         &ctx(),
@@ -916,17 +1272,14 @@ fn repair_of_a_symlinked_skill_md_writes_the_shared_target_and_keeps_the_link_or
     let home = unique_temp_dir("repair_linked_skill_md");
     let target = home.join("shared").join("zeta.md");
     let link = repairable_home_with_linked_skill_md(&home, &target);
+    let original = std::fs::read(&target).unwrap();
     let rt = runtime_for(&home);
 
     let outcome = preview_and_apply(&rt).unwrap();
 
-    assert!(
-        matches!(
-            outcome,
-            skill_studio_core::dto::RepairOutcome::Applied { .. }
-        ),
-        "expected Applied, got {outcome:?}"
-    );
+    let skill_studio_core::dto::RepairOutcome::Applied { event_id, .. } = outcome else {
+        panic!("expected Applied, got {outcome:?}");
+    };
     assert!(
         std::fs::symlink_metadata(&link)
             .unwrap()
@@ -940,6 +1293,44 @@ fn repair_of_a_symlinked_skill_md_writes_the_shared_target_and_keeps_the_link_or
         repaired.contains("description: |-"),
         "the shared target was not repaired: {repaired}"
     );
+    let undo = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&link).unwrap(), original);
+    let moved = target.with_extension("original");
+    std::fs::rename(&target, &moved).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    let refusal = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undo.restore_event_id.clone(),
+            force: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert!(!refusal.force_restorable);
+    assert!(target.is_dir());
+    std::fs::remove_dir(&target).unwrap();
+    std::fs::rename(&moved, &target).unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: undo.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), repaired);
+    assert!(link.is_symlink());
 
     std::fs::remove_dir_all(&home).ok();
 }

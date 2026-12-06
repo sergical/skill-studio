@@ -1187,7 +1187,9 @@ mod tests {
         .unwrap_err();
         assert!(crash.starts_with("injected independent-copy crash"));
 
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let event = store
             .interrupted_convert_then_disable_events()
             .unwrap()
@@ -1243,7 +1245,9 @@ mod tests {
             &test_guard(&home),
         )
         .unwrap_err();
-        store.reconcile_at_startup().unwrap();
+        store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let event = store
             .interrupted_convert_then_disable_events()
             .unwrap()
