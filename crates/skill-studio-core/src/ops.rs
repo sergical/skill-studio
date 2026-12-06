@@ -6040,6 +6040,18 @@ fn restore_event_body(
             ),
         )
     })?;
+    if crate::ops_materialize::is_link_inverse(inverse) {
+        let inverse = inverse.clone();
+        let outcome = crate::ops_materialize::restore_link_event(
+            rt,
+            &mut session,
+            &target,
+            &inverse,
+            req.force,
+        )?;
+        session.finish(rt, ctx);
+        return Ok(outcome);
+    }
     let mut recovered_inverse = inverse.clone();
     if target.status == crate::events::EventStatus::Interrupted
         && target.payload["split_copies"] == true
