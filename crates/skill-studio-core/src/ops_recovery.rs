@@ -93,6 +93,35 @@ impl Outcome for RecoveryDropOutcome {
     }
 }
 
+/// Kept files that hold a save made after Skill Studio moved the file
+/// aside, so the save is not in the live file: the recovery file of a
+/// frontmatter repair, its Undo or its Redo
+/// (`.skill-studio-recovery-...`), and the kept file of a journal rollback
+/// (`.skill-studio-rollback-...`). A program that saves through a file
+/// handle it opened before the change writes there. Reads only; the
+/// desktop names these files when it starts.
+pub fn kept_editor_saves(rt: &Runtime) -> Result<Vec<PathBuf>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let mut kept = crate::journal::rollback_files_with_later_saves(&scope_journal(rt), fs)?;
+    if let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    {
+        let rows = store.list(&crate::events::EventFilter {
+            skill: None,
+            limit: u32::MAX,
+            after: None,
+        })?;
+        kept.extend(rows.iter().filter_map(|row| {
+            crate::events::preserved_repair_edit(fs, &rt.scope, &row.id.0, &row.payload)
+        }));
+    }
+    kept.sort();
+    kept.dedup();
+    Ok(kept)
+}
+
 fn scope_journal(rt: &Runtime) -> FsJournal {
     FsJournal::new(
         crate::ops_install::journal_root(&rt.scope.home.lexical),

@@ -1135,6 +1135,14 @@ export async function dataFolderStatus(): Promise<string | null> {
   return callCommand("data_folder_status");
 }
 
+/**
+ * Kept files that hold a save Skill Studio moved aside after it stopped mid-change, so the save
+ * is not in the live `SKILL.md`. Read once at startup.
+ */
+export async function keptEditorSaves(): Promise<string[]> {
+  return callCommand("kept_editor_saves");
+}
+
 /** Check installed skill sources now and publish a fresh snapshot. */
 export async function checkSkillUpdatesNow(): Promise<SkillSnapshot["update_check"]> {
   return callCommand<SkillSnapshot["update_check"]>("check_skill_updates_now");

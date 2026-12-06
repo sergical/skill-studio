@@ -261,12 +261,24 @@ fn recovery_stopped_at_any_step_keeps_a_handle_save_outside_the_skill_folder() {
             1,
             "cut {cut}: only SKILL.md stays in the skill folder"
         );
-        let holders = [path.clone()]
+        let holders: Vec<_> = [path.clone()]
             .into_iter()
             .chain(std::fs::read_dir(&home).unwrap().map(|e| e.unwrap().path()))
             .filter(|p| std::fs::read(p).is_ok_and(|b| b == b"saved through the handle"))
-            .count();
-        assert_eq!(holders, 1, "cut {cut}: the handle's save is kept once");
+            .collect();
+        assert_eq!(
+            holders.len(),
+            1,
+            "cut {cut}: the handle's save is kept once"
+        );
+        // A save kept outside the live file is named at the next start (#924).
+        let kept_aside: Vec<_> = holders.into_iter().filter(|p| *p != path).collect();
+        assert_eq!(
+            skill_studio_core::journal::rollback_files_with_later_saves(&journal, fs.as_ref())
+                .unwrap(),
+            kept_aside,
+            "cut {cut}"
+        );
         if finished {
             assert_eq!(std::fs::read(&path).unwrap(), b"original");
             break;

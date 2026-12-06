@@ -7202,7 +7202,7 @@ pub use crate::ops_discard::discard;
 pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
-pub use crate::ops_recovery::{recovery_drop, recovery_list};
+pub use crate::ops_recovery::{kept_editor_saves, recovery_drop, recovery_list};
 pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;

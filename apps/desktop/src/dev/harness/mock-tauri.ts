@@ -2120,6 +2120,8 @@ export function installMockTauri(
           // The harness never runs a real data folder migration, so it is
           // always clear - App.tsx's first-run gate must never block here.
           return null;
+        case "kept_editor_saves":
+          return [];
 
         default:
           // eslint-disable-next-line no-console

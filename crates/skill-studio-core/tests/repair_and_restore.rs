@@ -473,6 +473,8 @@ fn a_crashed_repair_keeps_the_displaced_editor_save_and_names_it_on_undo() {
             .unwrap(),
     );
     assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
+    // The next start names the kept save before anyone tries Undo (#924).
+    assert_eq!(ops::kept_editor_saves(&rt).unwrap(), vec![stage.clone()]);
     let error = ops::restore_event(
         &rt,
         &ctx(),
@@ -590,6 +592,11 @@ fn repair_undo_and_redo_leave_nothing_else_in_the_skill_folder() {
         assert_eq!(other.exists().then(|| files_in(&other)), other_before);
         let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
         assert_eq!(inventory.skills.len(), 1);
+        // Each recovery file holds only a side of its change: no notice.
+        assert!(
+            ops::kept_editor_saves(&rt).unwrap().is_empty(),
+            "linked: {linked:?}"
+        );
     }
 }
 
