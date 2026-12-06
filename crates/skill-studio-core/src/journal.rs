@@ -1339,7 +1339,7 @@ fn rollback_kept_file(plan: &PlanRecord, index: usize) -> PathBuf {
 /// Rollback kept files that hold a save, each with the file it was moved
 /// aside from. A program saved into the displaced file through a handle it
 /// held open, so the kept file holds neither what the rolled-back write
-/// wrote nor a backup copy a rollback staged there. Once the swap happened,
+/// wrote nor a backup copy a rollback staged there. Once recovery finished,
 /// the kept file is the displaced one, even when its text is a shorter
 /// version of the backup. A file that cannot be read names nothing.
 pub fn rollback_files_with_later_saves(
@@ -1366,15 +1366,20 @@ pub fn rollback_files_with_later_saves(
                 continue;
             }
             // A whole backup copy names nothing: as a save it would hold only
-            // the original text. A part of one is a staged copy only while the
-            // live name still holds the write, as [`restore_file_from_backup`]
-            // reads it; after the swap it is a shorter save.
+            // the original text. A part of one is a staged copy only while
+            // recovery has not finished and the live name still holds the
+            // write, as [`restore_file_from_backup`] reads it. Recovery marks
+            // the plan `Reversed` once every original is back, so after that
+            // it is a shorter save, even when a retried change wrote the live
+            // name again.
+            let reversed = plan.status == PlanStatus::Reversed;
             let staged_backup = backup.as_ref().is_some_and(|entry| {
                 journal
                     .read_backup(&plan.id, &entry.relative)
                     .map_or(true, |bytes| {
                         bytes == held
-                            || (bytes.starts_with(&held)
+                            || (!reversed
+                                && bytes.starts_with(&held)
                                 && crate::events::fingerprint_path(fs, path)
                                     .ok()
                                     .flatten()

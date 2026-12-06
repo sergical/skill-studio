@@ -506,6 +506,41 @@ fn a_crashed_repair_keeps_the_displaced_editor_save_and_names_it_on_undo() {
     assert_eq!(std::fs::read_to_string(&stage).unwrap(), "last editor save");
 }
 
+/// Flow: the app starts, and recovery holds the write lease while it puts
+/// back what a crash left half done. The startup scan for kept editor saves
+/// starts at the same time. Expectation: the scan waits until recovery lets
+/// go, because before then a half-restored file and a save look alike (#939).
+#[test]
+fn the_kept_save_scan_waits_for_a_running_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    repairable_home(temp.path());
+    let rt = runtime_for(temp.path());
+    let recovery =
+        skill_studio_core::ports::acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+    std::thread::scope(|threads| {
+        let (sent, scanned) = std::sync::mpsc::channel();
+        let rt = &rt;
+        threads.spawn(move || {
+            sent.send(skill_studio_core::ops_recovery::kept_editor_saves(rt))
+                .unwrap();
+        });
+        assert!(
+            scanned
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the scan ran while recovery held the write lease"
+        );
+        drop(recovery);
+        assert_eq!(
+            scanned
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap(),
+            Vec::new()
+        );
+    });
+}
+
 /// Flow: a repair stops while it writes the replacement into its recovery
 /// file, before it records that file as prepared. Expectation: the next start
 /// names no kept save, because that file holds part of Skill Studio's own text.

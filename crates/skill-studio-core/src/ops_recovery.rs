@@ -108,8 +108,11 @@ pub struct KeptSave {
 /// (`.skill-studio-recovery-...`), and the kept file of a journal rollback
 /// (`.skill-studio-rollback-...`). A program that saves through a file
 /// handle it opened before the change writes there. Reads only; the
-/// desktop names these files when it starts.
+/// desktop names these files when it starts. It holds the shared lease, so
+/// it waits for a recovery that holds the write lease: before recovery
+/// finishes, a staged copy and a save look alike.
 pub fn kept_editor_saves(rt: &Runtime) -> Result<Vec<KeptSave>, CoreError> {
+    let _guard = crate::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
     let fs = rt.ports.fs.as_ref();
     let mut pairs = crate::journal::rollback_files_with_later_saves(&scope_journal(rt), fs)?;
     if let Some(store) = rt
