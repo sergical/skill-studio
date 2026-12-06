@@ -144,6 +144,8 @@ pub fn usage_answer(
         })
         .collect();
     let mut notes = Vec::new();
+    // Coverage notes explain the answer; only a read gap makes it partial.
+    let mut partial = report.partial;
     if report.partial {
         notes.push(
             "Some session history could not be read, so some uses may be missing.".to_owned(),
@@ -173,6 +175,7 @@ pub fn usage_answer(
         ) {
             Ok(report) => {
                 if read_sessions_cut(&report.sessions) {
+                    partial = true;
                     notes.push(format!(
                         "Only the newest {} sessions per agent were read, so older sessions in the window may be missing.",
                         skill_studio_core::skill_sessions::DEFAULT_SESSIONS
@@ -204,8 +207,6 @@ pub fn usage_answer(
                     .collect();
                 sessions.sort_by(|a, b| b.at.cmp(&a.at));
                 use skill_studio_core::skill_sessions::SessionRecords;
-                // An agent the answer shows, by a counted use or a returned
-                // session, gets the note on how its sessions read.
                 for agent in &report.agents {
                     let id = agent.harness.to_string();
                     if !tallies.iter().any(|t| t.agents.contains_key(&id))
@@ -229,7 +230,10 @@ pub fn usage_answer(
                     }
                 }
             }
-            Err(error) => notes.push(format!("Sessions could not be read: {}", error.text())),
+            Err(error) => {
+                partial = true;
+                notes.push(format!("Sessions could not be read: {}", error.text()));
+            }
         }
     }
     let window = UsageWindow {
@@ -243,13 +247,7 @@ pub fn usage_answer(
         .filter(|name| request.skill.as_ref().is_none_or(|s| *s == **name))
         .count();
     Ok(build_usage(
-        window,
-        &tallies,
-        not_used,
-        request.by,
-        sessions,
-        !notes.is_empty(),
-        notes,
+        window, &tallies, not_used, request.by, sessions, partial, notes,
     ))
 }
 

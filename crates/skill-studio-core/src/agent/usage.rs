@@ -112,7 +112,7 @@ pub struct UsageAnswer {
     /// Most uses first.
     pub rows: Vec<UsageRow>,
     /// With `sessions: true`: sessions in the window by `at`, newest
-    /// first, each with the skill loads it recorded.
+    /// first, each with skills it loaded where supported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<UsageSession>,
     /// Some of the disk or history could not be read.

@@ -286,7 +286,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Skill usage",
-        description = "Skill uses in a window (default 30 days) by skill, agent or project, most first, filterable by each. sessions: true adds sessions started in the window (OpenCode: last updated), each with the skill loads it recorded, even outside the window, and may have missed. A use is one load in one session; totals count loads in the window. Unused skills are a count; skills {unused} lists them. Writes nothing.",
+        description = "Skill uses in a window (default 30 days) by skill, agent or project, most first, filterable by each. sessions: true adds sessions started in the window (OpenCode: last updated), each with skills it loaded where supported, even outside the window, and may have missed. A use is one load in one session; totals count loads in the window. skills {unused} lists the unused. Writes nothing.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<UsageAnswer>()
     )]

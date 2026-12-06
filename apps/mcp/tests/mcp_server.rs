@@ -2608,9 +2608,11 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     )
     .unwrap();
     let pi_note = |answer: &serde_json::Value| {
-        answer["notes"]
-            .as_array()
-            .is_some_and(|notes| notes.iter().any(|n| n.as_str().unwrap().starts_with("pi ")))
+        answer["notes"].as_array().is_some_and(|notes| {
+            notes
+                .iter()
+                .any(|n| n.as_str().unwrap().split_whitespace().any(|w| w == "pi"))
+        })
     };
     let quiet = read("usage", serde_json::json!({"sessions": true})).await;
     assert!(
@@ -2623,6 +2625,8 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     );
     assert!(quiet["rows"][0]["agents"].get("pi").is_none(), "{quiet}");
     assert!(pi_note(&quiet), "{quiet}");
+    // The note explains the answer; nothing went unread.
+    assert!(quiet.get("partial").is_none(), "{quiet}");
     let gamma_md = home.join(".agents/skills/gamma/SKILL.md");
     std::fs::write(
         pi_sessions.join("loaded.jsonl"),
