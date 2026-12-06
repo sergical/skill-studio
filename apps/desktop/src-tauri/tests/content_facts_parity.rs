@@ -183,7 +183,7 @@ fn core_token_and_folder_counters_match_desktop() {
 }
 
 /// Pins the standalone digest (`ops::skill_content_hash`, the entry point
-/// mutation guards in `skill_add.rs`/`skill_independent_copy.rs` call with no
+/// mutation guards in `skill_add.rs`/`ops_independent_copy.rs` call with no
 /// scan in hand) to both the scanned `content_hash` of the same folder and
 /// the desktop's own thin wrapper (`core_content_hash::live_skill_content_hash`),
 /// so all three ways of getting this folder's hash agree.

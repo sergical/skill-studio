@@ -858,7 +858,7 @@ have compared them across every `LifecycleOwnerKind` variant.
 `discover_named_skill_candidates_cached`, `SkillFactsCache` and
 `live_skill_content_hash`. `provenance.rs` exports `SourceKind` and
 `classify_source_kind`. `live_skill_content_hash` is the notable one: the
-mutation guards in `skill_add_operation.rs` and `skill_independent_copy.rs`
+mutation guards in `skill_add_operation.rs` and `ops_independent_copy.rs`
 call it outside any scan, so core must expose the same digest as an
 operation those guards can call, not only as a field on a scanned
 deployment.

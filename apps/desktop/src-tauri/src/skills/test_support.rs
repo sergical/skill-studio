@@ -441,13 +441,7 @@ pub fn record_legacy_conversion_and_turn_off(
     harness: &str,
 ) -> Result<(String, String), String> {
     use super::event_store::{allocate_id, fingerprint_path, EventDraft, EventStatus};
-    let conversion = super::skill_materialize::explode_shared_dir_with_event_id_and_hook(
-        store,
-        root,
-        harness,
-        &allocate_id(),
-        &|_| Ok(()),
-    )?;
+    let conversion = record_legacy_conversion(store, root, harness)?;
     let link = root.join(skill);
     let id = allocate_id();
     store.record(
@@ -475,4 +469,166 @@ pub fn record_legacy_conversion_and_turn_off(
     store.finish(&id, EventStatus::Done)?;
     store.set_materialized_disabled(root, skill, true)?;
     Ok((conversion, id))
+}
+
+/// Converts the whole-folder link at `root` into one relative link per
+/// shared skill the way the desktop did: the same `explode_shared_dir` row
+/// and converted-folder record. Returns the row id.
+fn record_legacy_conversion(
+    store: &super::event_store::EventStore,
+    root: &Path,
+    harness: &str,
+) -> Result<String, String> {
+    use super::event_store::{allocate_id, fingerprint_path, EventDraft, EventStatus};
+    let error = |e: std::io::Error| e.to_string();
+    let literal = std::fs::read_link(root).map_err(error)?;
+    let shared_root = std::fs::canonicalize(root).map_err(error)?;
+    let pre = fingerprint_path(root);
+    let id = allocate_id();
+    let staging = root.with_file_name(format!(".skill-studio-materialize-{id}"));
+    std::fs::create_dir(&staging).map_err(error)?;
+    for entry in std::fs::read_dir(&shared_root).map_err(error)? {
+        let name = entry.map_err(error)?.file_name();
+        if shared_root.join(&name).is_dir() {
+            // Relative to the folder, the way `npx skills` writes links.
+            let folder = std::fs::canonicalize(root.parent().ok_or("no parent")?)
+                .map_err(error)?
+                .join(root.file_name().ok_or("no name")?);
+            let to = shared_root.join(&name);
+            let shared = folder
+                .components()
+                .zip(to.components())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let mut target = std::path::PathBuf::new();
+            for _ in shared..folder.components().count() {
+                target.push("..");
+            }
+            target.extend(to.components().skip(shared));
+            std::os::unix::fs::symlink(target, staging.join(&name)).map_err(error)?;
+        }
+    }
+    let staged = fingerprint_path(&staging);
+    store.record(
+        &id,
+        &EventDraft {
+            kind: "explode_shared_dir".to_string(),
+            skill: String::new(),
+            harness: Some(harness.to_string()),
+            scope: None,
+            project_path: None,
+            payload: serde_json::json!({
+                "root": root,
+                "shared_root": shared_root,
+                "staging": staging,
+                "literal_root_target": literal,
+                "staged_fingerprint": staged,
+            }),
+            inverse: Some(serde_json::json!({
+                "op": "recreate_symlink",
+                "link": root,
+                "target": literal,
+                "pre_fingerprint": pre,
+                "post_fingerprint": null,
+            })),
+            backup_dir: None,
+            restorable: true,
+        },
+    )?;
+    std::fs::remove_file(root).map_err(error)?;
+    std::fs::rename(&staging, root).map_err(error)?;
+    store.patch_inverse_post_fingerprint(&id, &fingerprint_path(root))?;
+    store.register_materialized_root(root, harness, &shared_root, &id)?;
+    store.finish(&id, EventStatus::Done)?;
+    Ok(id)
+}
+
+/// Makes the link at `link` an independent copy the way the desktop did
+/// before the core owned this write: the copy folder, its ownership entry in
+/// `skill-studio.json`, and a done `make_independent_copy` row with the same
+/// payload and inverse. Returns the row id.
+pub fn record_legacy_independent_copy(
+    store: &super::event_store::EventStore,
+    home: &Path,
+    link: &Path,
+    skill: &str,
+    harness: &str,
+    slot: &str,
+) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt;
+
+    use super::event_store::{allocate_id, fingerprint_path, EventDraft, EventStatus};
+    let error = |e: std::io::Error| e.to_string();
+    let parent = link.parent().ok_or("The link has no folder")?;
+    let literal = std::fs::read_link(link).map_err(error)?;
+    let source = std::fs::canonicalize(link).map_err(error)?;
+    let pre = fingerprint_path(link);
+    let id = allocate_id();
+    let copy_id = super::skill_deployment::deployment_id(
+        skill,
+        "global",
+        super::skill_deployment::SkillDestination::PerHarness,
+        slot,
+        None,
+        link,
+    );
+    std::fs::remove_file(link).map_err(error)?;
+    super::skill_fs::copy_dir_preserving_symlinks(&source, link)?;
+    let staged = fingerprint_path(link);
+    let record = serde_json::json!({
+        "deployment_id": copy_id,
+        "name": skill,
+        "path": link,
+        "scope": "global",
+        "destination": "per_harness",
+        "slot": slot,
+        "project_path": null,
+        "content_hash": super::core_content_hash::live_skill_content_hash(link)?,
+        "disabled": false,
+    });
+    let registry_path = home.join(".agents/skill-studio.json");
+    let mut registry: serde_json::Value = std::fs::read(&registry_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| serde_json::json!({ "version": 3 }));
+    registry["copies"][&copy_id] = record.clone();
+    std::fs::write(&registry_path, registry.to_string()).map_err(error)?;
+    let root_facts = std::fs::symlink_metadata(parent).map_err(error)?;
+    store.record(
+        &id,
+        &EventDraft {
+            kind: "make_independent_copy".to_string(),
+            skill: skill.to_string(),
+            harness: Some(harness.to_string()),
+            scope: Some("global".to_string()),
+            project_path: None,
+            payload: serde_json::json!({
+                "deployment_path": link,
+                "copy_deployment_id": copy_id,
+                "source": source,
+                "expected_root": parent,
+                "staging": parent.join(format!(".skill-studio-independent-{id}")),
+                "saved_link": parent.join(format!(".skill-studio-linked-{id}")),
+                "convert_whole_root": false,
+                "materialize_event_id": null,
+                "expected_real_root": std::fs::canonicalize(parent).map_err(error)?,
+                "root_device": root_facts.dev(),
+                "root_inode": root_facts.ino(),
+                "original_link_target": literal,
+                "staged_fingerprint": staged,
+                "copy_record": record,
+            }),
+            inverse: Some(serde_json::json!({
+                "op": "recreate_symlink",
+                "link": link,
+                "target": literal,
+                "pre_fingerprint": pre,
+                "post_fingerprint": staged,
+            })),
+            backup_dir: None,
+            restorable: true,
+        },
+    )?;
+    store.finish(&id, EventStatus::Done)?;
+    Ok(id)
 }

@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "50bd39e9312ebe0b9e22b92465a8ef0c862771b8",
+  "accepted_on_top_of": "c75acb9923642384bf3fa25d9267a8dd2e881935",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "286bbc025c2bb28b1da2b38099420fb720491f91fe28b836461328fa1a309ef4"
+      "sha256": "c88a0334190cc7020689900779ead7283e37acc444d0fc753237573b7403ff3e"
     },
     {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
@@ -51,6 +51,22 @@
         "CoreFinishesDone"
       ],
       "sha256": "de2d776e9fb7e8838ebdf9152e1b1ba9efce8fdedbaab02bc673912b2f4fa585"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops_independent_copy.rs",
+      "function": "undo",
+      "mirrors": [
+        "CoreRecordsRestoreRow",
+        "CoreClaims",
+        "CoreWritesAtOnce",
+        "CoreStartsWrite",
+        "CoreEndsWrite",
+        "CoreWriteFails",
+        "CoreReleasesAfterFailure",
+        "CoreFinishesFailed",
+        "CoreFinishesDone"
+      ],
+      "sha256": "a83a29e09bc05a9ed997bdb94a469b09110ae5d42aa7f313d451d59a0970c0b4"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -86,7 +102,7 @@
       "file": "crates/skill-studio-core/src/events.rs",
       "function": "release_restore_claim",
       "mirrors": ["RecoveryReleasesClaim"],
-      "sha256": "6733aaccf2f82ab2adf26359429d7aa190c9cae8a536719e1c43218c8cc698c5"
+      "sha256": "562c955f30394a6dd0f1282647c20afd27fa0eb397c4d3f429b6dd3f2aded5cf"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -297,7 +313,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_desktop_event",
       "mirrors": ["YouAskDesktopToUndo", "YouAskCoreToUndo"],
-      "sha256": "9a856ce49836ac22bdfd4865f60702b77b891f1e02b53cf59d1c9dc2c83773a1"
+      "sha256": "ee83b497dd23201f65f5842df4876accf6d251216cbea7c9f8df3f5b84b81c06"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
@@ -309,7 +325,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "3233bc8607bfb5c60cc297b7d852d41ba44d8b32c7d7ab149ba879418f4947bd"
+      "sha256": "43c50484a4d2131c728d7d346cb3ae1935c4d7038d431420fdef385adee15d57"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

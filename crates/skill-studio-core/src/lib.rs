@@ -62,6 +62,7 @@ pub mod ops_agent_off;
 mod ops_discard;
 mod ops_doctor;
 pub mod ops_fork;
+pub mod ops_independent_copy;
 mod ops_install;
 mod ops_install_cli;
 pub mod ops_invocation;
