@@ -372,11 +372,24 @@ impl SqliteHistoryOpener {
     /// Lists old desktop Activity before import, or locates old backups for a live restore.
     #[must_use]
     pub fn with_desktop_backups_for(
-        mut self,
+        self,
         operation: skill_studio_core::ops::Operation,
         platform_data: Option<PathBuf>,
     ) -> Self {
-        let directory = platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root));
+        self.with_desktop_app_data(
+            operation,
+            platform_data.map(|root| crate::usage_report::desktop_app_data_path(&root)),
+        )
+    }
+
+    /// [`Self::with_desktop_backups_for`] with the desktop's app-data folder
+    /// given directly, as the desktop app knows it.
+    #[must_use]
+    pub fn with_desktop_app_data(
+        mut self,
+        operation: skill_studio_core::ops::Operation,
+        directory: Option<PathBuf>,
+    ) -> Self {
         match operation {
             skill_studio_core::ops::Operation::ListEvents => self.original_desktop = directory,
             skill_studio_core::ops::Operation::RestoreEvent => {
