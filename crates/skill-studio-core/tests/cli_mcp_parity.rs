@@ -56,6 +56,11 @@ const EXCLUSIONS: &[Exclusion] = &[
                   call, with no confirm step between",
     },
     Exclusion {
+        name: "outdated_by_owner",
+        reason: "`outdated` per installed copy, for the desktop's saved per-copy badges; the \
+                  CLI and MCP `outdated` apply the same lookups and rules, one row per name",
+    },
+    Exclusion {
         name: "skill_content_hash",
         reason: "a hashing helper `scan`/`diagnose` call internally, not a request/outcome op",
     },
