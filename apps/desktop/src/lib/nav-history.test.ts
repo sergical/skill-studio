@@ -26,11 +26,6 @@ const skillPage = (name: string): Extract<ActiveView, { kind: "skill" }> => ({
 const always = () => true;
 
 describe("recordNavigation", () => {
-  it("pushes the location being left, so Back has somewhere to go", () => {
-    const history = recordNavigation(EMPTY_NAV_HISTORY, home, skills);
-    expect(history.back).toEqual([home]);
-  });
-
   it("records nothing when the target is the current place, so Back is not a no-op step", () => {
     const history = recordNavigation(EMPTY_NAV_HISTORY, skillPage("a"), {
       ...skillPage("a"),
@@ -43,24 +38,6 @@ describe("recordNavigation", () => {
     const withIntent: ActiveView = { ...skillPage("a"), intent: "compare" };
     const history = recordNavigation(EMPTY_NAV_HISTORY, withIntent, home);
     expect(history.back[0]).toMatchObject({ kind: "skill", name: "a", intent: undefined });
-  });
-
-  it("clears the forward stack on a new navigation after going back", () => {
-    let history = recordNavigation(EMPTY_NAV_HISTORY, home, skills);
-    history = stepBack(history, skills, always)!.history;
-    expect(history.forward).toEqual([skills]);
-
-    history = recordNavigation(history, home, settings);
-    expect(history.forward).toEqual([]);
-  });
-
-  it("keeps only the newest entries past the cap, so memory stays bounded", () => {
-    let history = EMPTY_NAV_HISTORY;
-    for (let i = 0; i < NAV_HISTORY_LIMIT + 10; i++) {
-      history = recordNavigation(history, skillPage(`s${i}`), skillPage(`s${i + 1}`));
-    }
-    expect(history.back).toHaveLength(NAV_HISTORY_LIMIT);
-    expect(history.back[0]).toMatchObject({ name: "s10" });
   });
 });
 

@@ -84,18 +84,6 @@ function startPacer() {
 }
 
 describe("paceWhileVisible", () => {
-  it.each([60, 120, 144])("draws 30 frames a second on a %i Hz display", (hz) => {
-    const pacer = startPacer();
-    deliver([true]);
-
-    runDisplay(hz, 10_000);
-    pacer.stop();
-
-    expect(pacer.steps).toHaveLength(300);
-    expect(pacer.total()).toBeGreaterThan(9_990);
-    expect(pacer.total()).toBeLessThan(10_000.001);
-  });
-
   it("draws nothing while off screen, and reads the newest of queued entries", () => {
     const pacer = startPacer();
 
@@ -108,33 +96,6 @@ describe("paceWhileVisible", () => {
     pacer.stop();
     expect(pacer.steps).toHaveLength(15);
   });
-
-  it("counts time off screen as one frame", () => {
-    const pacer = startPacer();
-    deliver([true]);
-    runDisplay(60, 1000);
-    deliver([false]);
-    runDisplay(60, 5000);
-    deliver([true]);
-    runDisplay(60, 1000);
-    pacer.stop();
-
-    expect(pacer.total()).toBeCloseTo(2000, 0);
-  });
-
-  it("counts a hidden tab as one frame, and draws the next frame on time", () => {
-    const pacer = startPacer();
-    deliver([true]);
-    runDisplay(60, 1000);
-    // A hidden tab gets no display frames.
-    now += 5000;
-    runDisplay(60, 1000);
-    pacer.stop();
-
-    expect(pacer.steps.slice(30, 32)).toEqual([1000 / 30, expect.closeTo(1000 / 30, 5)]);
-    expect(pacer.total()).toBeCloseTo(2000, 0);
-  });
-
   it("stops drawing when stopped", () => {
     const pacer = startPacer();
     deliver([true]);

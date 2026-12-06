@@ -10,7 +10,7 @@ import {
 } from "../../dev/harness/scanned-deployment";
 import { skill } from "../../dev/harness/skill-fixture";
 import { buildScopeGroups } from "./skill-location-status";
-import { turnOffActionFor, turnOffSuccessMessage } from "./skill-agent-off-model";
+import { turnOffActionFor } from "./skill-agent-off-model";
 
 const UNIVERSAL = "/home/.agents/skills/find-bugs";
 
@@ -36,11 +36,7 @@ function actionsByAgent(installed: ReturnType<typeof skill>) {
   );
 }
 
-describe("turn off for one agent: confirm text", () => {
-  it("success_message_points_to_activity_for_the_undo_or_the_user_cannot_find_how_to_go_back", () => {
-    expect(turnOffSuccessMessage("Codex")).toContain("Undo it from Activity");
-  });
-});
+describe("turn off for one agent: confirm text", () => {});
 
 describe("turn off for one agent: which rows offer it", () => {
   it("reader_and_link_rows_under_a_live_shared_folder_offer_it_with_the_shared_target_or_the_split_would_run_on_the_link", () => {

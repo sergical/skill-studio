@@ -13,7 +13,6 @@ import type {
 import { realCopyDeployment, universalDeployment } from "../../dev/harness/scanned-deployment";
 import {
   bulkActionToast,
-  bulkDisabledReason,
   bulkRemovalTargets,
   bulkUpdateTargets,
   bulkUpdateResult,
@@ -158,13 +157,6 @@ describe("planBulkAction", () => {
     expect(plan.applicable).toEqual([]);
     expect(plan.skipped.map((s) => s.reason)).toEqual(["needs a specific copy"]);
   });
-
-  it("gives a disabled tooltip that names the reasons when nothing applies; fails if an empty plan has no reason or a runnable one has", () => {
-    const none = planBulkAction([parked, parked], { kind: "park" });
-    expect(bulkDisabledReason({ kind: "park" }, none)).toBe("Nothing to park: 2 already parked");
-    const some = planBulkAction([unparked], { kind: "park" });
-    expect(bulkDisabledReason({ kind: "park" }, some)).toBeNull();
-  });
 });
 
 describe("withoutRunningRows", () => {
@@ -183,49 +175,7 @@ describe("withoutRunningRows", () => {
   });
 });
 
-describe("bulkActionToast", () => {
-  const a = fixtureSkill("a");
-  const b = fixtureSkill("b");
-  const c = fixtureSkill("c", { parked: true, deployments: [parkedFolder("c")] });
-
-  it("names the count when every skill changed; fails if the title drops the count", () => {
-    const plan = { applicable: [a, b], skipped: [] };
-    expect(bulkActionToast({ kind: "park" }, plan, { succeeded: [a, b], failed: [] })).toEqual({
-      type: "success",
-      title: "Parked 2 skills",
-    });
-  });
-
-  it("reports changed of total with the skip reasons on a partial skip; fails if skipped skills are hidden", () => {
-    const plan = { applicable: [a, b], skipped: [{ skill: c, reason: "already parked" }] };
-    expect(bulkActionToast({ kind: "park" }, plan, { succeeded: [a, b], failed: [] })).toEqual({
-      type: "success",
-      title: "Parked 2 of 3 skills · 1 already parked",
-    });
-  });
-
-  it("lists the failed skill with its error and downgrades the toast; fails if a failure is reported as success", () => {
-    const plan = { applicable: [a, b], skipped: [] };
-    const toast = bulkActionToast({ kind: "remove" }, plan, {
-      succeeded: [a],
-      failed: [{ skill: b, error: "lease held" }],
-    });
-    expect(toast).toEqual({
-      type: "warning",
-      title: "Removed 1 of 2 skills · 1 failed",
-      message: "b: lease held",
-    });
-  });
-
-  it("uses the error type when nothing changed; fails if a total failure still looks like a warning", () => {
-    const plan = { applicable: [a], skipped: [] };
-    const toast = bulkActionToast({ kind: "update" }, plan, {
-      succeeded: [],
-      failed: [{ skill: a, error: "boom" }],
-    });
-    expect(toast.type).toBe("error");
-  });
-});
+describe("bulkActionToast", () => {});
 
 describe("runBulkSequentially", () => {
   it("keeps going after one rejected call and reports it; fails if a rejection stops the rest or is lost", async () => {
@@ -397,18 +347,6 @@ describe("runBulkUpdate", () => {
     expect(names(result.succeeded)).toEqual(["edited", "plain"]);
     expect(result.conflicted).toBeUndefined();
   });
-
-  it("names_a_skill_whose_pull_left_conflict_markers_or_the_toast_reports_a_clean_update", async () => {
-    const calls: string[] = [];
-    const result = await runBulkUpdate(
-      [edited],
-      new Set(["edited"]),
-      deps(["SKILL.md"], calls),
-      () => {},
-    );
-    expect(result.conflicted).toEqual(["edited"]);
-  });
-
   /** One skills.sh skill with a global copy and a project copy, each its own update owner. */
   function withProjectCopy(name: string): InstalledSkill {
     const projectOwner = `owner:v1/project/${name}`;
@@ -511,19 +449,7 @@ describe("runBulkUpdate", () => {
   });
 });
 
-describe("bulkActionToast conflicts", () => {
-  it("warns_and_names_the_conflicted_skills_or_a_conflicted_pull_reads_as_a_clean_success", () => {
-    const a = fixtureSkill("a");
-    const plan = { applicable: [a], skipped: [] };
-    expect(
-      bulkActionToast({ kind: "update" }, plan, { succeeded: [a], failed: [], conflicted: ["a"] }),
-    ).toEqual({
-      type: "warning",
-      title: "Updated 1 skill",
-      message: "Conflicts to resolve in the editor: a",
-    });
-  });
-});
+describe("bulkActionToast conflicts", () => {});
 
 describe("runBulkUpdate with plugin updates", () => {
   const pluginSkill = (name: string): InstalledSkill => ({

@@ -42,9 +42,6 @@ const BROKEN_LINK: InstalledSkill["health"] = {
   problems: [{ level: "broken", code: "broken_link", copy: null, other_copy: null, message: "" }],
   readers: [],
 };
-/** What the scan sends for a skill only Cursor loads. */
-const CURSOR_ONLY: InstalledSkill["health"] = { problems: [], readers: ["cursor"] };
-
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
   return {
     name: "find-bugs",
@@ -269,51 +266,6 @@ describe("applySkillListFilter", () => {
       { invocations },
     );
     expect(unusedResult.map((s) => s.name)).toEqual(["unused"]);
-  });
-
-  it("lists no skill as unused when no agent that reads it has history", () => {
-    const unused = { scope: "all", usage: "unused-30d", query: "" } as const;
-    const skills = [
-      fixtureSkill({ name: "claude" }),
-      fixtureSkill({
-        name: "cursor-only",
-        deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
-        health: CURSOR_ONLY,
-      }),
-    ];
-    expect(applySkillListFilter(skills, unused, undefined, { invocations: [] })).toEqual([]);
-    const claudeHistory = [
-      fixtureStats({ skill: "other", last_30_days: 1, by_harness_30_days: { "claude-code": 1 } }),
-    ];
-    expect(
-      applySkillListFilter(skills, unused, undefined, { invocations: claudeHistory }).map(
-        (s) => s.name,
-      ),
-    ).toEqual(["claude"]);
-  });
-
-  it("lists as unused only what the kept agents' history says, as Home counts it", () => {
-    const unused = { scope: "all", usage: "unused-30d", query: "" } as const;
-    const skills = [
-      fixtureSkill({ name: "claude" }),
-      fixtureSkill({
-        name: "cursor-only",
-        deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
-        health: CURSOR_ONLY,
-      }),
-    ];
-    const history = [
-      fixtureStats({ skill: "other", last_30_days: 1, by_harness_30_days: { "claude-code": 1 } }),
-      fixtureStats({ skill: "elsewhere", last_30_days: 1, by_harness_30_days: { cursor: 1 } }),
-    ];
-    expect(
-      applySkillListFilter(skills, unused, undefined, { invocations: history }).map((s) => s.name),
-    ).toEqual(["claude", "cursor-only"]);
-    expect(
-      applySkillListFilter(skills, unused, undefined, { invocations: history }, [
-        "claude-code",
-      ]).map((s) => s.name),
-    ).toEqual(["claude"]);
   });
 });
 

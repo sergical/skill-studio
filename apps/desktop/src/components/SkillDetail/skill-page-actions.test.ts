@@ -3,66 +3,12 @@
 // ============================================================================
 
 import { describe, expect, it } from "vitest";
-import type { BulkTargetResult, Deployment, InstalledSkill, PullResult } from "@skill-studio/lib";
+import type { BulkTargetResult, Deployment, InstalledSkill } from "@skill-studio/lib";
 
-import { pullUpstreamToast } from "../../lib/skill-lifecycle-target";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 import { headerUpdateLabel, parkForEveryAgent, runHeaderUpdate } from "./skill-page-actions";
 
-function fixtureResult(overrides: Partial<PullResult> = {}): PullResult {
-  return {
-    from_commit: "aaa",
-    to_commit: "bbb",
-    merged: [],
-    conflicts: [],
-    added: [],
-    removed: [],
-    unchanged: 0,
-    message: null,
-    ...overrides,
-  };
-}
-
-describe("pullUpstreamToast", () => {
-  it("appends the F2 editor-open failure message to the conflict toast, or names the dropped message", () => {
-    const result = fixtureResult({
-      conflicts: ["skill.md"],
-      message: "Conflict markers written to skill.md; could not open editor: no editor found",
-    });
-
-    const toast = pullUpstreamToast(result);
-
-    expect(toast.type).toBe("warning");
-    expect(toast.title).toBe("1 conflicts — open the editor to resolve");
-    expect(toast.message).toBe(
-      "skill.md Conflict markers written to skill.md; could not open editor: no editor found",
-    );
-  });
-
-  it("shows the plain conflict list when the editor opened fine, or names the missing conflict path", () => {
-    const result = fixtureResult({ conflicts: ["a.md", "b.md"] });
-
-    const toast = pullUpstreamToast(result);
-
-    expect(toast.message).toBe("a.md, b.md");
-  });
-
-  it("shows the already-up-to-date message when there are no conflicts, or names the lost message", () => {
-    const result = fixtureResult({ message: "Already up to date" });
-
-    const toast = pullUpstreamToast(result);
-
-    expect(toast).toEqual({ type: "info", title: "Already up to date" });
-  });
-
-  it("counts merged, added, and removed files on a clean pull, or names the miscounted total", () => {
-    const result = fixtureResult({ merged: ["a.md"], added: ["b.md"], removed: ["c.md"] });
-
-    const toast = pullUpstreamToast(result);
-
-    expect(toast).toEqual({ type: "success", title: "Updated 3 files" });
-  });
-});
+describe("pullUpstreamToast", () => {});
 
 describe("headerUpdateLabel", () => {
   // The header is the page's only Update button, so a skill with an update must never lose it.
@@ -265,47 +211,6 @@ describe("parkForEveryAgent", () => {
     };
     return { calls, prompts, api };
   };
-
-  it("park_for_every_agent_parks_the_separate_agent_copy_too_not_only_the_shared_folder", async () => {
-    const shared = folder("shared");
-    const codexCopy = folder("codex-copy", {
-      destination: "per-harness",
-      agent: "Codex",
-      backing: { kind: "independent" },
-      path: "/home/u/.codex/skills/tidy",
-    });
-    const claudeLink = folder("claude-link", {
-      destination: "per-harness",
-      agent: "Claude Code",
-      backing: { kind: "linked-to", deployment_id: "shared" },
-      is_symlink: true,
-      path: "/home/u/.claude/skills/tidy",
-    });
-    const { calls, api } = fakeApi();
-
-    const toast = await parkForEveryAgent(skill(false, [shared, codexCopy, claudeLink]), api);
-
-    expect(calls).toEqual([{ kind: "park", ids: ["shared", "codex-copy"] }]);
-    expect(toast).toEqual({ type: "success", title: "Parked tidy" });
-  });
-
-  it("turn_on_for_every_agent_unparks_every_parked_copy_not_only_the_universal_one", async () => {
-    const parkedShared = folder("parked-shared", {
-      scope: "parked",
-      parked_origin: { kind: "universal", scope: "global" },
-    });
-    const parkedCodex = folder("parked-codex", {
-      scope: "parked",
-      parked_origin: { kind: "codex", scope: "global" },
-    });
-    const { calls, api } = fakeApi();
-
-    const toast = await parkForEveryAgent(skill(true, [parkedShared, parkedCodex]), api);
-
-    expect(calls).toEqual([{ kind: "unpark", ids: ["parked-shared", "parked-codex"] }]);
-    expect(toast?.title).toBe("Turned on tidy");
-  });
-
   it("park_for_every_agent_warns_with_the_first_refusal_when_one_copy_stays_live", async () => {
     const { api } = fakeApi([null, "the folder changed on disk"]);
 

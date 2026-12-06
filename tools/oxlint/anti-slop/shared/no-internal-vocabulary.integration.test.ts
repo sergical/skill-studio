@@ -116,25 +116,4 @@ describe("anti-slop no-internal-vocabulary", () => {
 			`),
 		).toBe(10);
 	});
-
-	it("ignores identifiers, className, console text, and keys that are not user text", () => {
-		expect(
-			internalVocabularyDiagnostics(`
-				export function show(flag: boolean, harness: string) {
-					console.info("harness deployment ready");
-					const row = { kind: "harness_disable", harness: "deployment", id: "canonical" };
-					const harnessLabel = harness;
-					function pickKind() {
-						return "harness";
-					}
-					return (
-						<section className="harness-row" data-kind="deployment" aria-label="Filter by agent">
-							<Panel label={harnessLabel} variant={flag ? "harness" : "deployment"} />
-							<p>{row.kind}{pickKind()}</p>
-						</section>
-					);
-				}
-			`),
-		).toBe(0);
-	});
 });

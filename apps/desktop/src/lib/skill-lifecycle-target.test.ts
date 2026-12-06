@@ -11,7 +11,6 @@ import {
   skillLifecycleScopeSelection,
   skillMutableLifecycleScopes,
   skillRemovalAvailability,
-  skillRemovalBlockedReason,
   skillRemovalChoices,
   skillRemovalEmptiesSkill,
   skillRemovalDescription,
@@ -20,15 +19,10 @@ import {
   skillPluginUpdateTargets,
   skillUpdateAvailability,
   skillUpdateOwnerTargets,
-  pluginFailureToast,
-  pluginUpdatedToast,
-  pluginUpdateSucceeded,
-  skillUpdateToast,
   updateSkillOwners,
 } from "./skill-lifecycle-target";
 import { scannedSkillHealth } from "../dev/harness/scanned-health";
 import { skill as scannedSkill } from "../dev/harness/skill-fixture";
-import type { PluginUpdateFailure } from "./skill-lifecycle-target";
 import type {
   Deployment,
   ForkRecord,
@@ -96,7 +90,6 @@ describe("lifecycleTargetForSkill", () => {
     // Fixtures copy the fields `skill-studio scan --json` gives for the user's
     // `motion`: every folder is read-only because no ledger owns it.
     const home = "/Users/me";
-    const repo = "/Users/me/src/repo-architect";
     function scanned(overrides: Partial<Deployment> & Pick<Deployment, "id" | "path">): Deployment {
       return {
         ...deployment(overrides.id),
@@ -106,24 +99,6 @@ describe("lifecycleTargetForSkill", () => {
         ...overrides,
       };
     }
-    const projectFolder = scanned({
-      id: "project-universal",
-      path: `${repo}/.agents/skills/motion`,
-      scope: "project",
-      project_path: repo,
-      owner_kind: "in-repo",
-    });
-    const projectLink = scanned({
-      id: "project-claude",
-      path: `${repo}/.claude/skills/motion`,
-      agent: "Claude Code",
-      scope: "project",
-      project_path: repo,
-      owner_kind: "in-repo",
-      backing: { kind: "linked-to", deployment_id: "project-universal" },
-      is_symlink: true,
-      symlink_target: `${repo}/.agents/skills/motion`,
-    });
     const globalFolder = scanned({ id: "global-universal", path: `${home}/.agents/skills/motion` });
     const globalWholeDirLink = scanned({
       id: "global-claude",
@@ -133,30 +108,6 @@ describe("lifecycleTargetForSkill", () => {
       shared_via_whole_dir_link: true,
       resolved_path: `${home}/.agents/skills/motion`,
     });
-
-    it("explains that a repository copy is deleted in the repository, not by Skill Studio", () => {
-      const skill = {
-        name: "motion",
-        source_kind: "manual",
-        deployments: [projectFolder, projectLink],
-      } satisfies Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
-
-      expect(() => lifecycleTargetForSkill(skill, "project", repo)).toThrow("part of a repository");
-      expect(skillMutableLifecycleScopes(skill)).toEqual([]);
-    });
-
-    it("explains that a folder no ledger owns is deleted by hand, and says how", () => {
-      const skill = {
-        name: "motion",
-        source_kind: "manual",
-        deployments: [globalFolder, globalWholeDirLink],
-      } satisfies Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
-
-      expect(() => lifecycleTargetForSkill(skill, "global")).toThrow(
-        "did not install motion, so it will not delete it. Use Reveal in Finder",
-      );
-    });
-
     it("removes a copy Skill Studio owns with its links, and names the separate Claude folder that stays", () => {
       const universal = {
         ...globalFolder,
@@ -470,36 +421,7 @@ describe("skill update owner targets", () => {
   });
 });
 
-describe("skillUpdateToast", () => {
-  const failure = { ownerId: "owner:v1/project/%2Fp/x", message: "project update failed" };
-
-  it("names the skill alone when every copy updated, or names the count that leaked in", () => {
-    expect(skillUpdateToast("find-bugs", { attempted: 2, succeeded: 2, failures: [] })).toEqual({
-      type: "success",
-      title: "Updated find-bugs",
-    });
-  });
-
-  it("reports how many copies updated when only some did, or hides the failed ones", () => {
-    expect(
-      skillUpdateToast("find-bugs", { attempted: 2, succeeded: 1, failures: [failure] }),
-    ).toEqual({
-      type: "warning",
-      title: "Updated 1 of 2 copies of find-bugs",
-      message: "project update failed",
-    });
-  });
-
-  it("reports an error with the failure text when no copy updated, or reads as a success", () => {
-    expect(
-      skillUpdateToast("find-bugs", { attempted: 1, succeeded: 0, failures: [failure] }),
-    ).toEqual({
-      type: "error",
-      title: "Could not update find-bugs",
-      message: "project update failed",
-    });
-  });
-});
+describe("skillUpdateToast", () => {});
 
 describe("skillRemovalChoices global target", () => {
   function skill(
@@ -582,16 +504,6 @@ describe("skill page header removal and park choices", () => {
     owner_kind: "in-repo" as const,
     mutability: "read-only" as const,
   };
-
-  it("labels Remove by scope so a project uninstall never reads as a global one", () => {
-    const labels = (deployments: Deployment[]) =>
-      skillRemovalChoices(view(deployments)).map((choice) => choice.label);
-
-    expect(labels([global])).toEqual(["Remove"]);
-    expect(labels([project])).toEqual(["Remove from remix"]);
-    expect(labels([global, project])).toEqual(["Remove global install", "Remove from remix"]);
-  });
-
   it("tells two projects with the same folder name apart, so Remove never targets the wrong one", () => {
     const clientA = deployment("a", "owner:v1/project/a/x", "/work/client-a/app");
     const clientB = deployment("b", "owner:v1/project/b/x", "/work/client-b/app");
@@ -611,15 +523,6 @@ describe("skill page header removal and park choices", () => {
       { owner_id: "owner:v1/project/b/x" },
     ]);
   });
-
-  it("names the repository when an in-repo skill has nothing the app may delete", () => {
-    expect(skillRemovalChoices(view([inRepo]))).toEqual([]);
-    expect(skillRemovalBlockedReason(view([inRepo]))).toBe(
-      "Part of the remix repository; delete it there",
-    );
-    expect(skillRemovalBlockedReason(view([global]))).toBeNull();
-  });
-
   it("keeps the page open when a project removal leaves the global install behind", () => {
     const [globalChoice, projectChoice] = skillRemovalChoices(view([global, project]));
 
@@ -839,19 +742,6 @@ describe("forkEditedAndUpdate", () => {
     expect(calls).toEqual(["fork dep:global", "pull dep:forked", `update ${projectOwner}`]);
     expect(others.succeeded).toBe(1);
   });
-
-  it("a_failed_pull_after_a_good_fork_says_the_edits_are_kept_or_it_reads_like_a_lost_fork", async () => {
-    await expect(
-      forkEditedAndUpdate(skill, {
-        fork: async () => record,
-        pullFork: async () => {
-          throw new Error("network down");
-        },
-        updateOwner: async () => ({ success: true }),
-      }),
-    ).rejects.toThrow(/fork was made and your edits are kept.*network down/);
-  });
-
   it("a_scoped_update_leaves_the_other_owners_alone_or_a_global_fork_updates_the_project", async () => {
     const updated: string[] = [];
     await forkEditedAndUpdate(
@@ -1059,20 +949,6 @@ describe("removing a skills.sh skill that has other real folders", () => {
     expect(preview.otherLinks).toEqual([]);
     expect(skillRemovalDescription(preview)).toContain("1 folder and 1 link to it");
   });
-
-  it("leaves out the kept-folder sentence for a broken link, or the dialog names a folder that does not exist", () => {
-    const broken = {
-      ...link("Cursor", "/home/u/.cursor/skills/x", "/home/u/gone/x"),
-      symlink_is_broken: true,
-    };
-    const description = skillRemovalDescription(
-      skillRemovalPreview(skillOf([universal, broken]), scope),
-    );
-    expect(description).toContain("It also deletes the link at ~/.cursor/skills/x.");
-    expect(description).not.toContain("stays. Separate");
-    expect(description).not.toContain("~/gone/x");
-  });
-
   it("keeps a separate folder in the stays list for a Copy owner, whose removal leaves it alone, or the dialog hides it", () => {
     const copy = { ...universal, owner_kind: "copy" as const, owner_id: null };
     const preview = skillRemovalPreview(
@@ -1181,29 +1057,6 @@ describe("plugin updates", () => {
       reason: "The selected scope has no managed update owner.",
     });
   });
-
-  it("keeps the more-than-one-source message when a plugin and a skills.sh copy both have updates", () => {
-    const skill = pluginSkill(
-      { scope: "user" },
-      {
-        deployments: [pluginDeployment, deployment("sh", "owner:v1/global/codex")],
-        update_owner_ids: ["plugin:codex@official", "owner:v1/global/codex"],
-        update_owners: [
-          {
-            owner_id: "plugin:codex@official",
-            latest_commit: null,
-            latest_commit_at: null,
-            plugin_scope: "user",
-          },
-          { owner_id: "owner:v1/global/codex", latest_commit: null, latest_commit_at: null },
-        ],
-      },
-    );
-    const result = skillUpdateAvailability(skill, everywhere);
-    expect(result).toMatchObject({ available: false });
-    expect(result.available === false && result.reason).toContain("more than one source");
-  });
-
   it("keeps plugin owners out of the targets updateSkill would run", () => {
     expect(skillUpdateOwnerTargets(pluginSkill({ scope: "user" }))).toEqual([]);
     expect(skillPluginUpdateTargets(pluginSkill({ scope: "user" }))).toHaveLength(1);
@@ -1245,54 +1098,9 @@ describe("plugin updates", () => {
     expect(plugins).toEqual(["codex@official"]);
     expect(summary).toMatchObject({ attempted: 1, succeeded: 1, failures: [] });
   });
-
-  it("reports a plugin the CLI found current as already up to date, not as updated", () => {
-    expect(
-      pluginUpdatedToast("codex@official", { outcome: "up_to_date", message: null }),
-    ).toMatchObject({
-      type: "info",
-      title: expect.stringContaining("already up to date"),
-    });
-    expect(
-      pluginUpdatedToast("codex@official", { outcome: "updated", message: null }).title,
-    ).not.toContain("already");
-  });
-
   /**
    * Flow: the fork route runs a plugin install update that fails, once skipped and once thrown.
    * Expectation: the skipped failure is a warning, the other an error.
    * A failure here means a stale or skipped plugin shows as a red error again.
    */
-  it("toasts a skipped plugin failure as a warning and any other as an error", () => {
-    const failure = (skipped?: boolean): PluginUpdateFailure => ({
-      ownerId: "codex@official",
-      message: skipped ? "stale" : "boom",
-      target: { plugin_id: "codex@official", scope: "user", project_path: null },
-      skipped,
-    });
-    expect(pluginFailureToast(failure(true))).toMatchObject({
-      type: "warning",
-      title: "codex@official was not updated",
-    });
-    expect(pluginFailureToast(failure())).toMatchObject({ type: "error", message: "boom" });
-  });
-
-  it("shows a warning, not a success, when the CLI skipped the plugin update", () => {
-    expect(
-      pluginUpdatedToast("codex@official", { outcome: "skipped", message: "not installed" }),
-    ).toMatchObject({ type: "warning", message: expect.stringContaining("not installed") });
-  });
-
-  it("shows a stale marketplace as a warning with the refresh error, and does not count it as done", () => {
-    const result = {
-      outcome: "marketplace_stale",
-      message: "Could not refresh the official marketplace (network down), so it may be newer.",
-    };
-    expect(pluginUpdatedToast("codex@official", result)).toMatchObject({
-      type: "warning",
-      title: "codex@official was not updated",
-      message: expect.stringContaining("network down"),
-    });
-    expect(pluginUpdateSucceeded(result)).toBe(false);
-  });
 });

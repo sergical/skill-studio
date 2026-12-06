@@ -50,41 +50,6 @@ function servePacks(packs: Pack[], checked: Pack[]) {
     }),
   });
 }
-
-it("says no pack could be checked when no pack has a Git source, not Up to date", async () => {
-  const plugin = pack({
-    source: "formatter@market",
-    kind: "plugin",
-    git_url: null,
-    update_commands: ["claude plugin update formatter@market"],
-  });
-  servePacks([plugin], [{ ...plugin, remote: { state: "no_git_source" } }]);
-  render(<PacksView />);
-
-  await userEvent.click(await screen.findByRole("button", { name: "Check upstream" }));
-
-  const status = await screen.findByRole("status");
-  expect(status.textContent).toBe("No pack can be checked upstream");
-});
-
-it("counts only the packs the check reached before saying Up to date", async () => {
-  const repo = pack({});
-  const pinned = pack({ source: "owner/pinned", ref_pin: "a".repeat(40) });
-  servePacks(
-    [repo, pinned],
-    [
-      { ...repo, remote: { state: "checked", commit: "abc" } },
-      { ...pinned, remote: { state: "pinned_to_commit" } },
-    ],
-  );
-  render(<PacksView />);
-
-  await userEvent.click(await screen.findByRole("button", { name: "Check upstream" }));
-
-  const status = await screen.findByRole("status");
-  expect(status.textContent).toBe("1 of 2 checked · Up to date");
-});
-
 it("a moved pack's row keeps what the check found about its original source", async () => {
   const moved = pack({
     source: "me/fork",

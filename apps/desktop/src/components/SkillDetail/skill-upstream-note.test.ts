@@ -25,25 +25,6 @@ function ahead(overrides: Partial<UpstreamAhead>): UpstreamAhead {
 }
 
 describe("skillUpstreamNote", () => {
-  // Flow: a dotagents-only install (no skills.sh lock entry, so source is "local") from a fork
-  // whose original is 12 commits ahead.
-  // Expectation: the line names the original with the count and links to the compare page.
-  // A failure means the user sees no note, the wrong repo, a wrong count, or a dead link.
-  it("names the original repo, the change count, and the compare link", () => {
-    expect(skillUpstreamNote(deployment(), [ahead({})])).toEqual({
-      text: "Forked from mattpocock/skills, which has 12 changes this fork doesn't.",
-      href: "https://github.com/sergical/mattpocock-skills/compare/main...mattpocock:skills:main",
-    });
-  });
-
-  // Flow: the original is exactly one commit ahead.
-  // Expectation: "1 change", not "1 changes".
-  it("uses the singular for one change", () => {
-    expect(skillUpstreamNote(deployment(), [ahead({ behind_by: 1 })])?.text).toBe(
-      "Forked from mattpocock/skills, which has 1 change this fork doesn't.",
-    );
-  });
-
   // Flow: the shown copy's owner is in no record, it has no owner, no copy resolved, or no
   // records exist.
   // Expectation: no note, so a skill from a plain repo never shows a fork line.

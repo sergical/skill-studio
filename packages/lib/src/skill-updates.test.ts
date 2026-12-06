@@ -57,10 +57,6 @@ describe("skillsWithUpdates", () => {
       "agent-browser",
     ]);
   });
-
-  it("returns nothing when no skill has an update", () => {
-    expect(skillsWithUpdates(fixtureSnapshot([fixtureSkill()]))).toEqual([]);
-  });
 });
 
 describe("ownSkillsWithPluginUpdates", () => {

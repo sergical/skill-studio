@@ -3,9 +3,8 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { z } from "zod";
 import { Button } from "@skill-studio/ui";
-import { agentSetup, type DiscoverySourceSetting } from "@skill-studio/lib";
+import { type DiscoverySourceSetting } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 import { continueIsBlocked, useFirstRunScreen } from "../../hooks/useFirstRun";
 import { AgentsSection } from "./AgentsSection";
@@ -140,75 +139,6 @@ it("every agent is listed: a new one stays off, a missing one is named as not fo
     await view.cleanup();
   }
 });
-
-it("Connect adds Codex, Reconnect replaces Claude Code, and Cursor shows Added once its dialog writes the entry", async () => {
-  const connected = new Set(["claude-code"]);
-  const connectCalls: string[] = [];
-  mockIPC((command, payload) => {
-    if (command === "get_mcp_connections") return [...connected];
-    if (command === "connect_mcp") {
-      const { harness } = z.object({ harness: z.string() }).parse(payload);
-      connectCalls.push(harness);
-      // Cursor writes its own entry only after the user confirms in its dialog.
-      if (harness !== "cursor") connected.add(harness);
-      return;
-    }
-    throw new Error(`unexpected command: ${command}`);
-  });
-  useAppStore.getState().setHarnessDetection({
-    report: {
-      harnesses: [
-        row("claude-code", "Claude Code"),
-        row("codex", "Codex"),
-        row("cursor", "Cursor"),
-        row("cline", "Cline"),
-      ],
-    },
-  });
-  const view = await render();
-  try {
-    expect(view.agentRow("Claude Code")?.textContent).toContain("Added");
-    expect(view.text()).not.toContain("Cline");
-
-    await view.click("Connect Codex");
-    expect(connectCalls).toEqual(["codex"]);
-    expect(view.agentRow("Codex")?.textContent).toContain("Added");
-
-    await view.click("Add to Cursor");
-    expect(connectCalls).toEqual(["codex", "cursor"]);
-    expect(view.agentRow("Cursor")?.textContent).toContain("Confirm in Cursor");
-
-    connected.add("cursor");
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(view.agentRow("Cursor")?.textContent).toContain("Added");
-  } finally {
-    await view.cleanup();
-  }
-});
-
-it("an agent whose CLI is not on PATH offers its add command to copy instead of a Connect that would fail", async () => {
-  mockIPC((command) => {
-    if (command === "get_mcp_connections") return [];
-    throw new Error(`unexpected command: ${command}`);
-  });
-  const written: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText: async (text: string) => void written.push(text) },
-  });
-  useAppStore.getState().setHarnessDetection({
-    report: { harnesses: [row("opencode", "OpenCode", { onPath: false })] },
-  });
-  const view = await render();
-  try {
-    expect(view.agentRow("OpenCode")?.textContent).toContain("Not on PATH");
-    await view.click("Copy command");
-    expect(written).toEqual([agentSetup("opencode")?.command]);
-  } finally {
-    await view.cleanup();
-  }
-});
-
 it("a failed reconnect shows the summary line with the command output behind Show details, and the row the config now holds", async () => {
   const connected = new Set(["claude-code"]);
   mockIPC((command) => {

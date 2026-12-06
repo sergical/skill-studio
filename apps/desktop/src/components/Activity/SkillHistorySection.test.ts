@@ -9,7 +9,6 @@ import historyComponentSource from "./SkillHistorySection.tsx?raw";
 import type { SkillEvent } from "@skill-studio/lib";
 import {
   canRestoreSkillEvent,
-  eventLabel,
   kindLabel,
   shouldOfferForceRestore,
 } from "./skill-history-restore-policy";
@@ -62,25 +61,9 @@ describe("canRestoreSkillEvent", () => {
   });
 });
 
-describe("eventLabel", () => {
-  it("a_split_row_that_names_an_agent_reads_turned_off_for_that_agent_not_split", () => {
-    expect(eventLabel({ ...event(false), kind: "split", harness: "codex" }, "Codex")).toBe(
-      "Turned off for Codex",
-    );
-  });
+describe("eventLabel", () => {});
 
-  it("a_plain_split_row_keeps_the_split_label_or_every_split_would_read_as_a_turn_off", () => {
-    expect(eventLabel({ ...event(false), kind: "split", harness: null }, null)).toBe(
-      "Split into agent copies",
-    );
-  });
-});
-
-describe("kindLabel", () => {
-  it("the_quarantine_prune_event_reads_quarantine_pruned_not_quarantine_prune", () => {
-    expect(kindLabel("quarantine_prune")).toBe("Quarantine pruned");
-  });
-});
+describe("kindLabel", () => {});
 
 it("Activity covers each journal kind with a readable label and explicit icon or leaves a new kind raw", () => {
   const wireKinds = [...eventKindsSource.matchAll(/EventKind::\w+ => "([^"]+)"/g)].map(

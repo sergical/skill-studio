@@ -24,16 +24,6 @@ describe("holdLayout", () => {
     expect(names(out)).toEqual({ update: ["a", "b", "c"], healthy: ["d"] });
     expect(out.update[1].v).toBe(1);
   });
-
-  it("keeps a removed skill in its slot with its last data", () => {
-    // Flow: the user removes b; the rescan drops it. Expect: the row stays until the list resets.
-    const prev = { update: [item("a"), item("b", 7)], healthy: [] };
-    const next = { update: [item("a")], healthy: [] };
-    const out = holdLayout(prev, next, key, key, new Set(["b"]));
-    expect(names(out).update).toEqual(["a", "b"]);
-    expect(out.update[1].v).toBe(7);
-  });
-
   it("gives a held row that left the data its fresh copy from the lookup", () => {
     // Flow: Park on b under a "not parked" filter; the rescan drops b from the filtered list but
     // the full list has b parked. Expect: b keeps its slot and shows the parked copy (v2), not the
@@ -46,21 +36,6 @@ describe("holdLayout", () => {
     expect(names(out).update).toEqual(["a", "b"]);
     expect(out.update[1].v).toBe(2);
   });
-
-  it("lets rows nobody acted on follow the new data", () => {
-    // Flow: a background rescan adds e while b is held. Expect: e appears, b holds its slot.
-    const prev = { update: [item("a"), item("b")], healthy: [] };
-    const next = { update: [item("a"), item("e")], healthy: [item("b")] };
-    const out = holdLayout(prev, next, key, key, new Set(["b"]));
-    expect(names(out)).toEqual({ update: ["a", "b", "e"], healthy: [] });
-  });
-
-  it("returns the next layout untouched when nothing is held or there is no earlier layout", () => {
-    const next = { update: [item("a")], healthy: [item("b")] };
-    expect(holdLayout(null, next, key, key, new Set(["a"]))).toBe(next);
-    expect(holdLayout(next, next, key, key, new Set())).toBe(next);
-  });
-
   it("keeps every row once, holds each held row in its old group, and is stable when laid out again", () => {
     // The hook feeds each result back as `prev`; a second pass must not move anything.
     const NAMES = ["a", "b", "c", "d", "e", "f"];

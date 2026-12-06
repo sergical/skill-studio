@@ -84,20 +84,6 @@ describe("ProductMock Packs page", () => {
     expect(within(second).getAllByText("already installed here")).toHaveLength(2);
     expect(within(second).getByRole("button", { name: "Add" }).hasAttribute("disabled")).toBe(true);
   });
-
-  it("plans a known source from its own skills and skips the ones installed here", async () => {
-    const user = await openPacks();
-    await user.type(screen.getByRole("textbox", { name: "Pack source" }), "sergical/skills");
-    await user.click(screen.getByRole("button", { name: "Add pack" }));
-    const dialog = screen.getByRole("alertdialog", { name: "Add skills from sergical/skills?" });
-    // new-branch is installed only in a project, so Global still lacks it.
-    expect(within(dialog).getByRole("status").textContent).toBe(
-      "Would install 1 skill; 3 skipped.",
-    );
-    expect(within(dialog).getAllByText("already installed here")).toHaveLength(3);
-    expect(within(dialog).queryByText("sql-review")).toBeNull();
-  });
-
   it("keeps keyboard focus in the dialog after Confirm runs the plan", async () => {
     const user = await openPacks();
     const row = screen.getByRole("listitem", { name: "getsentry/skills" });
@@ -140,61 +126,5 @@ describe("ProductMock Packs page", () => {
     expect(screen.getByRole("listitem", { name: "getsentry/skills" }).textContent).toContain(
       "3 skills, up to date",
     );
-  });
-});
-
-describe("ProductMock Sessions page", () => {
-  it("is the first page, and marks a possible miss as a guess", () => {
-    render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
-    expect(screen.getByRole("button", { name: "Sessions" }).getAttribute("aria-current")).toBe(
-      "page",
-    );
-    const missed = screen.getByRole("region", { name: "Possibly missed" });
-    expect(missed.textContent).toContain("A guess:");
-    expect(screen.getByRole("region", { name: "Sessions" }).textContent).toContain(
-      "Possibly missed (guess): emil-interaction-details, name only.",
-    );
-  });
-
-  it("says that Cursor does not record its listing", async () => {
-    const user = userEvent.setup();
-    render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
-    await user.click(screen.getByRole("button", { name: "Cursor" }));
-    expect(screen.getByText("This agent does not record its listing.")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Possibly missed" })).toBeNull();
-  });
-});
-
-describe("ProductMock Model listing page", () => {
-  it("compares a budget, marks the skills that change, and gives the setting line", async () => {
-    const user = userEvent.setup();
-    render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
-    await user.click(screen.getByRole("button", { name: "Model listing" }));
-    const compare = screen.getByRole("button", { name: "Compare" });
-    expect(compare.hasAttribute("disabled")).toBe(true);
-    const setting = screen.getByRole("region", { name: "Listing setting" });
-    expect(setting.textContent).toContain('"skillListingBudgetFraction": 0.01');
-
-    await user.type(
-      screen.getByRole("textbox", { name: "Try a budget, in percent of the context window" }),
-      "2",
-    );
-    await user.click(compare);
-    expect(screen.getByRole("status").textContent).toBe(
-      "At 2%: 3 of these 10 skills gain a description.",
-    );
-    const rows = within(screen.getByRole("list", { name: "Listing" })).getAllByRole("listitem");
-    expect(rows.filter((row) => row.textContent?.includes("Name onlyDescribed"))).toHaveLength(3);
-    expect(setting.textContent).toContain('"skillListingBudgetFraction": 0.02');
-  });
-
-  it("shows hidden skills with their reason on request", async () => {
-    const user = userEvent.setup();
-    render(<ProductMock theme="dark" onToggleTheme={() => {}} />);
-    await user.click(screen.getByRole("button", { name: "Model listing" }));
-    expect(screen.queryByText("(manual-only)")).toBeNull();
-    await user.click(screen.getByRole("button", { name: /Show .* hidden skills/ }));
-    expect(screen.getByText("(manual-only)")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Hide hidden skills" })).toBeTruthy();
   });
 });

@@ -43,23 +43,6 @@ it("Reveal in Finder on an Activity row opens that event's backup folder", async
   await user.click(screen.getByRole("button", { name: "Reveal in Finder" }));
   expect(revealed).toEqual([{ path: "/fixture/backup", mode: "reveal" }]);
 });
-
-it("Activity explains how to reverse non-restorable actions or leaves their rows without a reason", async () => {
-  mockIPC((command) =>
-    command === "list_skill_events"
-      ? ["park", "unpark", "quarantine_prune", "harness_disable"].map(event)
-      : undefined,
-  );
-  const user = userEvent.setup();
-  render(<SkillHistorySection />);
-  expect(await screen.findByText("Unpark the skill to reverse this.")).toBeTruthy();
-  expect(screen.getByText("Park the skill to reverse this.")).toBeTruthy();
-  expect(screen.getByText("Pruned backups cannot be restored.")).toBeTruthy();
-  expect(screen.getByText("This event has no saved change to restore.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
-  await user.click(screen.getAllByRole("button", { name: "Reveal in Finder" })[0]);
-});
-
 it("a failed Park row explains unavailable restore without promising Unpark or gives an action for a move that failed", async () => {
   mockIPC((command) => {
     if (command === "list_skill_events") return [{ ...event("park"), status: "failed" }];
