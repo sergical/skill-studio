@@ -102,7 +102,10 @@ pub(crate) enum Step {
         only: Option<DeploymentId>,
     },
     /// Repair what `fix_skill` can repair in a skill.
-    Fix { skill: SkillName },
+    Fix {
+        skill: SkillName,
+        only: Option<DeploymentId>,
+    },
     /// Give each agent in `agents` its own copy of the shared `copy`.
     Split {
         copy: DeploymentId,
@@ -119,6 +122,8 @@ pub(crate) enum Step {
 pub(crate) enum Plan {
     Steps(Vec<(Step, Change)>),
     Unchanged(String),
+    /// Nothing to run; the skill goes in `left` with this reason.
+    Left(String),
 }
 
 /// The scan and each target's skill, and the copy when the target was a
@@ -132,6 +137,17 @@ pub(crate) fn resolve_targets(
     rt: &Runtime,
     ctx: &OpContext,
     targets: &[String],
+) -> Result<Targets, CoreError> {
+    resolve_targets_or(rt, ctx, targets, |_| false)
+}
+
+/// [`resolve_targets`], also taking a name that is not installed when
+/// `known` says the write can still act on it.
+pub(crate) fn resolve_targets_or(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &[String],
+    known: impl Fn(&str) -> bool,
 ) -> Result<Targets, CoreError> {
     if targets.is_empty() {
         return Err(CoreError::new(
@@ -174,6 +190,8 @@ pub(crate) fn resolve_targets(
         } else if is_copy(target) {
             let (skill, copy) = crate::agent::copy_ref::resolve_copy(&inventory, target)?;
             items.push((skill.name.clone(), Some(copy.id.clone())));
+        } else if known(target) {
+            items.push((SkillName(target.to_owned()), None));
         } else {
             return Err(inventory.missing_target(format_args!("skill named {target}")));
         }
@@ -227,13 +245,17 @@ fn loaded<'a>(
 }
 
 /// The folder whose files `copy` is: a link's target, or the copy itself.
-fn physical(copy: &DeploymentDto) -> &std::path::Path {
+pub(crate) fn physical(copy: &DeploymentDto) -> &std::path::Path {
     copy.resolved_path.as_deref().unwrap_or(&copy.path)
 }
 
 /// Whether the agent of `facts` loads the files of `copy`, directly or
 /// through a link, with no setting of its own turning it off there.
-fn loads_files_of(skill: &InstalledSkillDto, copy: &DeploymentDto, facts: &HarnessFacts) -> bool {
+pub(crate) fn loads_files_of(
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+    facts: &HarnessFacts,
+) -> bool {
     skill.deployments.iter().any(|other| {
         other.root.kind != RootKind::Parked
             && physical(other) == physical(copy)
@@ -647,7 +669,9 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 .event_ids,
             )
         },
-        Step::Fix { skill } => crate::agent::skill_writes::run_fix(rt, ctx, targets, skill)?.into(),
+        Step::Fix { skill, only } => {
+            crate::agent::skill_writes::run_fix(rt, ctx, targets, skill, only.as_ref())?.into()
+        }
         Step::Split { copy, agents } => {
             crate::agent::skill_writes::run_split(rt, ctx, targets, copy, agents)?.into()
         }
@@ -699,7 +723,7 @@ fn most_changes(inventory: &Inventory, step: &Step) -> usize {
         Step::Mode {
             skill, only: None, ..
         }
-        | Step::Fix { skill } => skill_in(inventory, skill).map_or(1, |skill| {
+        | Step::Fix { skill, only: None } => skill_in(inventory, skill).map_or(1, |skill| {
             skill
                 .deployments
                 .iter()
@@ -725,7 +749,7 @@ pub(crate) fn apply(
         .iter()
         .flat_map(|plan| match plan {
             Plan::Steps(steps) => steps.as_slice(),
-            Plan::Unchanged(_) => &[],
+            Plan::Unchanged(_) | Plan::Left(_) => &[],
         })
         .map(|(step, _)| most_changes(&targets.inventory, step))
         .sum::<usize>();
@@ -750,13 +774,20 @@ pub(crate) fn apply(
                 });
                 continue;
             }
+            Plan::Left(why) => {
+                answer.left.push(Left {
+                    skill: name.0.clone(),
+                    why,
+                });
+                continue;
+            }
             Plan::Steps(steps) => steps,
         };
         for (step, change) in steps {
             match run(rt, ctx, targets, &step) {
                 Ok(ran) => {
                     for left in ran.left {
-                        if !answer.left.iter().any(|seen| seen.why == left.why) {
+                        if !answer.left.contains(&left) {
                             answer.left.push(left);
                         }
                     }

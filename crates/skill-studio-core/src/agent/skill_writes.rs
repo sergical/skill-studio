@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::agent_writes::{
-    apply, is_shared_folder_copy, resolve_targets, skill_in, Plan, Step, StepRows, Targets,
+    apply, is_shared_folder_copy, loads_files_of, physical, resolve_targets, resolve_targets_or,
+    skill_in, Plan, Step, StepRows, Targets,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Left, WriteAnswer};
@@ -83,10 +84,14 @@ pub fn fix(rt: &Runtime, ctx: &OpContext, req: &FixRequest) -> Result<WriteAnswe
     let plans = targets
         .items
         .iter()
-        .map(|(skill, _)| {
+        .map(|(skill, only)| {
+            if skill_in(&targets.inventory, skill).is_err() {
+                return Plan::Left(crate::agent::skill_facts::NO_FOLDER.to_owned());
+            }
             Plan::Steps(vec![(
                 Step::Fix {
                     skill: skill.clone(),
+                    only: only.clone(),
                 },
                 Change {
                     skill: skill.0.clone(),
@@ -99,7 +104,8 @@ pub fn fix(rt: &Runtime, ctx: &OpContext, req: &FixRequest) -> Result<WriteAnswe
     apply(rt, ctx, &targets, plans, req.detail)
 }
 
-/// The skills `overview` and `skills` call Broken or Warning, at most 100.
+/// The skills `overview` and `skills` call Broken or Warning, at most 100:
+/// installed skills with a problem, and lock entries with no folder.
 fn every_skill_with_problems(rt: &Runtime, ctx: &OpContext) -> Result<Targets, CoreError> {
     let inventory = ops::scan(
         rt,
@@ -109,17 +115,20 @@ fn every_skill_with_problems(rt: &Runtime, ctx: &OpContext) -> Result<Targets, C
             ..Default::default()
         },
     )?;
-    let items = inventory
-        .skills
-        .iter()
-        .filter(|skill| {
-            !crate::skill_health::skill_health(skill, &rt.ports.catalog)
+    let linked = crate::skill_health::linked_root_problems(&inventory.skills);
+    let installed = inventory.skills.iter().filter(|skill| {
+        linked.contains_key(skill.name.0.as_str())
+            || !crate::skill_health::skill_health(skill, &rt.ports.catalog)
                 .problems
                 .is_empty()
-        })
-        .take(MAX_BATCH_ITEMS)
-        .map(|skill| (skill.name.clone(), None))
-        .collect();
+    });
+    let mut items: Vec<_> = installed.map(|skill| (skill.name.clone(), None)).collect();
+    for entry in &inventory.lock_only {
+        if !items.iter().any(|(name, _)| *name == entry.name) {
+            items.push((entry.name.clone(), None));
+        }
+    }
+    items.truncate(MAX_BATCH_ITEMS);
     Ok(Targets { inventory, items })
 }
 
@@ -128,12 +137,14 @@ pub(crate) fn run_fix(
     ctx: &OpContext,
     targets: &Targets,
     skill: &SkillName,
+    only: Option<&DeploymentId>,
 ) -> Result<StepRows, CoreError> {
     let outcome = ops::fix_skill(
         rt,
         ctx,
         &FixSkillRequest {
             skill: skill.clone(),
+            deployment_id: only.cloned(),
         },
     )?;
     let names = ProjectNames::for_inventory(&targets.inventory);
@@ -161,6 +172,10 @@ pub(crate) fn run_fix(
             ..Change::default()
         });
     }
+    // A root link is a warning `skills` shows that no repair can change.
+    let linked = crate::skill_health::linked_root_problems(&targets.inventory.skills)
+        .remove(skill.0.as_str())
+        .unwrap_or_default();
     let left = outcome
         .unrepaired
         .iter()
@@ -170,6 +185,11 @@ pub(crate) fn run_fix(
                 .conflicts
                 .iter()
                 .map(|conflict| conflict.message.clone()),
+        )
+        .chain(
+            linked
+                .iter()
+                .map(crate::agent::skill_facts::problem_message),
         )
         .map(|why| Left {
             skill: skill.0.clone(),
@@ -204,9 +224,34 @@ pub fn split(
                 .filter(|copy| {
                     is_shared_folder_copy(copy) && only.as_ref().is_none_or(|id| *id == copy.id)
                 })
-                .filter_map(|copy| {
-                    let agents = crate::ops_agent_off::readers(rt, skill, copy);
-                    (!agents.is_empty()).then(|| {
+                .map(|copy| {
+                    // A link from another place to this folder would lose its files.
+                    if let Some(link) = skill.deployments.iter().find(|other| {
+                        other.root.scope != copy.root.scope
+                            && other.root.kind != RootKind::Parked
+                            && physical(other) == physical(copy)
+                    }) {
+                        return Err(CoreError::new(
+                            ErrorCode::Unsupported,
+                            format!(
+                                "{}: {} links to the copy at {}; splitting it would remove the skill there.",
+                                name.0,
+                                names.copy_label(link),
+                                names.copy_label(copy)
+                            ),
+                        ));
+                    }
+                    // An agent with the skill off in its own settings gets no copy.
+                    let agents: Vec<_> = crate::ops_agent_off::readers(rt, skill, copy)
+                        .into_iter()
+                        .filter(|agent| {
+                            rt.ports
+                                .catalog
+                                .get(agent)
+                                .is_some_and(|facts| loads_files_of(skill, copy, facts))
+                        })
+                        .collect();
+                    Ok((!agents.is_empty()).then(|| {
                         (
                             Step::Split {
                                 copy: copy.id.clone(),
@@ -218,9 +263,10 @@ pub fn split(
                                 ..Change::default()
                             },
                         )
-                    })
+                    }))
                 })
-                .collect();
+                .filter_map(Result::transpose)
+                .collect::<Result<_, CoreError>>()?;
             Ok(if steps.is_empty() {
                 Plan::Unchanged("no shared copy an agent reads".to_owned())
             } else {
@@ -294,7 +340,13 @@ pub fn set_review(
             ))
         }
     };
-    let targets = resolve_targets(rt, ctx, &req.skills)?;
+    // A removed skill's saved date can still be cleared.
+    let saved = if date.is_none() {
+        crate::review::saved_names(rt)?
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let targets = resolve_targets_or(rt, ctx, &req.skills, |name| saved.contains(name))?;
     let mut seen = std::collections::BTreeSet::new();
     let plans = targets
         .items

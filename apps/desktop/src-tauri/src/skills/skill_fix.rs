@@ -31,6 +31,7 @@ pub async fn fix_skill(
             &ctx,
             &FixSkillRequest {
                 skill: SkillName(skill),
+                deployment_id: None,
             },
         );
         super::core_runtime::finish_core_command(Operation::FixSkill, &rt, &ctx, result)
@@ -126,6 +127,7 @@ mod tests {
             &ctx(),
             &FixSkillRequest {
                 skill: SkillName("bad-yaml".to_string()),
+                deployment_id: None,
             },
         )
         .expect("fix_skill");

@@ -3996,6 +3996,13 @@ fn fix_skill_body(
         let NextAction::PreviewRepair { deployment_id } = &issue.next_action else {
             continue;
         };
+        if req
+            .deployment_id
+            .as_ref()
+            .is_some_and(|only| only != deployment_id)
+        {
+            continue;
+        }
         let preview = preview_frontmatter_repair(
             rt,
             ctx,
@@ -4070,11 +4077,11 @@ fn fix_skill_body(
     // `BrokenLink` issues are named by `check_link_resolves_in_root`
     // (invariant 1) below instead of here, so a dangling link is reported
     // once, not once per source.
-    for issue in diagnosis
-        .issues
-        .iter()
-        .filter(|issue| issue.skill == req.skill && issue.kind != IssueKind::BrokenLink)
-    {
+    for issue in diagnosis.issues.iter().filter(|issue| {
+        issue.skill == req.skill
+            && issue.kind != IssueKind::BrokenLink
+            && (req.deployment_id.is_none() || issue.deployment_id == req.deployment_id)
+    }) {
         if issue.kind == IssueKind::RepairableFrontmatter
             && issue
                 .deployment_id

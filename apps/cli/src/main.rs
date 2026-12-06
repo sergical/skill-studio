@@ -2000,6 +2000,7 @@ fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let req = skill_studio_core::dto::FixSkillRequest {
         skill: SkillName(skill.to_string()),
+        deployment_id: None,
     };
     let result = ops::fix_skill(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::FixSkill, &rt.scope, &ctx, result);

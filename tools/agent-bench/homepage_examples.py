@@ -113,7 +113,7 @@ def record(revision):
                  ("unpark", "unpark", {"skills": ["release-notes"]}),
                  ("listing", "listing", {}),
                  ("diagnose", "diagnose", {"skills": ["motion"]}),
-                 ("fix", "fix", {"skill": "motion"}),
+                 ("fix", "fix", {"skills": ["motion"]}),
                  ("recheck", "diagnose", {"skills": ["motion"]})]
         for key, tool, arguments in calls:
             raw = answer_contracts.mcp_call(BIN / "skill-studio-mcp", home, tool, arguments)

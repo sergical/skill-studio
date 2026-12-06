@@ -1,5 +1,5 @@
 {
-  "label": "pr3",
+  "label": "pr3r1",
   "skills_cli": "skills@1.8.1",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
@@ -53,7 +53,7 @@
     "cli.unpark.journal_events": 1,
     "cli.unpark.answer_bytes": 3568,
     "mcp.connect.tools": 53,
-    "mcp.connect.tools_list_bytes": 146019,
+    "mcp.connect.tools_list_bytes": 144984,
     "mcp.connect.instructions_bytes": 893,
     "mcp.library.npx_calls": 0,
     "mcp.library.journal_events": 0,

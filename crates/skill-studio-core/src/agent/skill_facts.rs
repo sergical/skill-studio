@@ -239,7 +239,10 @@ pub fn one_skill_facts<'a>(
 
 /// What a problem is, for an agent: the header violation as scanned, or a
 /// sentence for the other codes.
-fn problem_message(problem: &HealthProblem) -> String {
+/// What `skills`, `skill` and `fix` say about a lock entry with no folder.
+pub(crate) const NO_FOLDER: &str = "A lock file lists it, but its folder is missing.";
+
+pub(crate) fn problem_message(problem: &HealthProblem) -> String {
     match problem.code {
         ProblemCode::BrokenLink => "A link whose target is missing.".to_owned(),
         ProblemCode::CopiesDiffer => "This copy's content differs from the library copy.".to_owned(),
@@ -250,7 +253,7 @@ fn problem_message(problem: &HealthProblem) -> String {
             "The agent reads the Universal folder through a root link at {}, so its skills cannot be turned off one at a time.",
             problem.message
         ),
-        ProblemCode::NoFolder => "A lock file lists it, but its folder is missing.".to_owned(),
+        ProblemCode::NoFolder => NO_FOLDER.to_owned(),
         ProblemCode::NoDescription | ProblemCode::UnreadableHeader | ProblemCode::HeaderWarning => {
             problem.message.clone()
         }

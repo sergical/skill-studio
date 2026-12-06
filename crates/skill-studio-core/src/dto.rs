@@ -499,6 +499,9 @@ pub enum RepairOutcome {
 pub struct FixSkillRequest {
     /// Skill to run the doctor checks and repairs for.
     pub skill: SkillName,
+    /// Only this copy's header is repaired; every copy's when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_id: Option<DeploymentId>,
 }
 
 /// One repair `fix_skill` applied.
