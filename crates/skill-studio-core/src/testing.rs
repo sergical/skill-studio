@@ -1845,12 +1845,6 @@ pub mod fixtures {
             ("oversize_skill_md", oversize_skill_md()),
         ]
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::collections::BTreeSet;
-    }
 }
 
 /// Scaffolding shared by the crate's golden-snapshot and agreement tests
@@ -2141,22 +2135,6 @@ impl ScopeFs for CrashFs {
     }
     fn fsops_bind_root(&self, _root: &Path) -> std::io::Result<Option<Box<dyn ScopeFs + '_>>> {
         Ok(None)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    /// A directory under `std::env::temp_dir()` this test process alone will
-    /// use, so parallel test runs (and parallel invocations of this test
-    /// across the crate) never collide.
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!(
-            "skill-studio-core-{label}-{}-{n}",
-            std::process::id()
-        ))
     }
 }
 

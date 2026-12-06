@@ -2097,7 +2097,6 @@ fn read_transcript_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::opencode_db::OPENCODE_DATA_ROOT;
     use skill_studio_core::skill_uses::SkillTrigger;
     use std::collections::BTreeSet as StdBTreeSet;
     use std::time::Duration;

@@ -24,7 +24,7 @@ use std::time::Duration;
 #[test]
 fn mcp_subcommand_answers_initialize_and_tools_list_over_stdio() {
     let home = tempfile::tempdir().unwrap();
-    let mut child = test_home::command(undo_fixtures::cli_binary(), home.path())
+    let mut child = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
         .arg("mcp")
         .env("HOME", home.path())
         .env("SKILL_STUDIO_HOME", home.path())
@@ -100,9 +100,6 @@ fn mcp_subcommand_answers_initialize_and_tools_list_over_stdio() {
     }
 }
 
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
-
 struct UndoMcp {
     child: std::process::Child,
     input: std::process::ChildStdin,
@@ -112,10 +109,6 @@ struct UndoMcp {
 }
 
 impl UndoMcp {
-    fn new(home: &std::path::Path) -> Self {
-        Self::start(home, test_home::command(undo_fixtures::cli_binary(), home))
-    }
-
     fn start(home: &std::path::Path, command: std::process::Command) -> Self {
         let mut session = Self::uninitialized(home, command);
         session.rpc("initialize",&serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"undo-test","version":"0"}}));
@@ -180,14 +173,6 @@ impl UndoMcp {
             }
         }
     }
-
-    fn call(&mut self, name: &str, arguments: &serde_json::Value) -> serde_json::Value {
-        let result = self.rpc(
-            "tools/call",
-            &serde_json::json!({"name":name,"arguments":arguments}),
-        );
-        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
-    }
 }
 
 impl Drop for UndoMcp {
@@ -202,7 +187,7 @@ fn stopping_mcp_before_initialize_exits_while_the_client_keeps_stdin_open() {
     let home = tempfile::tempdir().unwrap();
     let mut server = UndoMcp::uninitialized(
         home.path(),
-        test_home::command(undo_fixtures::cli_binary(), home.path()),
+        test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path()),
     );
     // A pre-initialize ping proves the server has entered the handshake and installed its handlers.
     server.rpc("ping", &serde_json::json!({}));
@@ -251,7 +236,7 @@ fn stopping_mcp_reaps_the_running_update_check_with_stdin_still_open() {
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut command = test_home::command(undo_fixtures::cli_binary(), home.path());
+    let mut command = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path());
     command.env("PATH", home.path());
     let mut server = UndoMcp::start(home.path(), command);
     writeln!(server.input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"outdated","arguments":{}}})).unwrap();

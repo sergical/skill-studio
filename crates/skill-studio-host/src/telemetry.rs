@@ -1400,20 +1400,6 @@ mod tests {
         }
     }
 
-    fn zero_nested_op(operation: Operation, depth: usize) -> NestedOp {
-        NestedOp {
-            operation,
-            outcome: OpOutcome::Ok,
-            timing: OpTiming {
-                op: "op".to_string(),
-                elapsed_ms: 1,
-                steps: Vec::new(),
-            },
-            depth,
-            offset_ms: 0,
-        }
-    }
-
     /// guards: every nested op parented on the root instead of on the op
     /// that actually called it - `doctor` calls `diagnose` (depth 1), whose
     /// own body calls `scan` (depth 2), so `Scan`'s `skill.op` span must

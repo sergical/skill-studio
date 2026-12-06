@@ -115,38 +115,3 @@ fn doctor_live_home_reports_old_orphan_fork_and_preserves_active_base_or_skips_d
         "{envelope}"
     );
 }
-
-fn complete_tree(
-    root: &std::path::Path,
-) -> std::collections::BTreeMap<std::path::PathBuf, (u64, Vec<u8>)> {
-    fn walk(
-        root: &std::path::Path,
-        path: &std::path::Path,
-        out: &mut std::collections::BTreeMap<std::path::PathBuf, (u64, Vec<u8>)>,
-    ) {
-        let facts = std::fs::symlink_metadata(path).unwrap();
-        let bytes = if facts.is_file() {
-            std::fs::read(path).unwrap()
-        } else if facts.file_type().is_symlink() {
-            std::fs::read_link(path)
-                .unwrap()
-                .as_os_str()
-                .as_encoded_bytes()
-                .to_vec()
-        } else {
-            Vec::new()
-        };
-        out.insert(
-            path.strip_prefix(root).unwrap().to_path_buf(),
-            (facts.len(), bytes),
-        );
-        if facts.is_dir() {
-            for entry in std::fs::read_dir(path).unwrap() {
-                walk(root, &entry.unwrap().path(), out);
-            }
-        }
-    }
-    let mut out = std::collections::BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}

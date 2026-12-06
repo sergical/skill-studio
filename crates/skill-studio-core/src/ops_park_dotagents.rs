@@ -1782,12 +1782,6 @@ mod tests {
         assert!(is_recorded(doc.as_table(), &recorded(Some("."))));
         assert!(is_recorded(doc.as_table(), &recorded(None)));
     }
-
-    fn exclude_after_add(text: &str) -> String {
-        let mut doc = table(text);
-        add_exclude(doc.as_table_mut(), "foo");
-        doc.to_string()
-    }
 }
 
 #[cfg(test)]

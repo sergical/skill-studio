@@ -35,8 +35,3 @@ impl Clock for SystemClock {
         self.start.elapsed()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-}
