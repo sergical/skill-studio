@@ -17,6 +17,7 @@ pub mod event_store;
 pub(crate) mod executable_path;
 pub mod frontmatter;
 pub mod gh_cli;
+pub mod github_lookup;
 pub mod github_skill_listing;
 pub mod harness_first_run;
 pub mod served_skills;

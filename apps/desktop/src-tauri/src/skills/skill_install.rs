@@ -35,6 +35,7 @@ use skill_studio_core::ops::{self, Operation};
 use skill_studio_core::ports::{OpContext, Runtime};
 
 use super::agents::AgentId;
+use super::github_lookup::CommitLookup;
 use super::github_skill_listing::GithubSkillEntry;
 use super::skill_deployment::SkillDestination;
 use super::skill_dto::{
@@ -47,7 +48,6 @@ use super::skill_trust_policy::{
     normalize_dotagents_source_identity, UNTRUSTED_DOTAGENTS_SOURCE_MESSAGE,
     UNTRUSTED_DOTAGENTS_SOURCE_PREFIX,
 };
-use super::skill_update_check::CommitLookup;
 
 /// `AddMethod` (the desktop's own request enum) -> `InstallMethod` (the
 /// op's). Same three cases, by name - `ops_install_cli.rs` and CLI's own
@@ -730,13 +730,13 @@ pub(crate) fn resolve_fetch_and_lookup(app: &tauri::AppHandle) -> Result<GithubT
         .app_data_dir()
         .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
     Ok(
-        if let Some(gh_bin) = super::skill_update_check::resolve_gh_binary() {
+        if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
             (
                 Box::new(super::skill_fork::RealUpstreamFetch {
                     gh_bin: gh_bin.clone(),
                     cache_dir: app_data.join("skill-studio").join("cache"),
                 }),
-                Box::new(super::skill_update_check::GhCommitLookup { gh_bin }),
+                Box::new(super::github_lookup::GhCommitLookup { gh_bin }),
             )
         } else {
             let message = "Run Check for updates first".to_string();

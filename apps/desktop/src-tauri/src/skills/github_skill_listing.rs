@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::gh_cli::run_gh;
-use super::skill_update_check;
+use super::github_lookup;
 
 const GITHUB_API: &str = "https://api.github.com";
 const USER_AGENT: &str = concat!("SkillStudio/", env!("CARGO_PKG_VERSION"));
@@ -149,7 +149,7 @@ fn request_error(error: &reqwest::Error) -> String {
 /// failure here is never surfaced, since an unauthenticated request still
 /// works for public repos.
 fn gh_token() -> Option<String> {
-    let gh_bin = skill_update_check::resolve_gh_binary()?;
+    let gh_bin = github_lookup::resolve_gh_binary()?;
     let stdout = run_gh(&gh_bin, &["auth", "token"], None).ok()?;
     let token = String::from_utf8(stdout).ok()?.trim().to_string();
     if token.is_empty() {
