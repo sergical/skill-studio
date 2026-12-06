@@ -602,7 +602,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it. Refuses before changing anything when a change cannot be undone.",
+        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = output_schema::<WriteAnswer>()

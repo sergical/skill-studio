@@ -155,6 +155,11 @@ pub struct Failed {
 pub const CUT_ROWS_NOTE: &str =
     "Some rows were cut to fit the size limit. history lists every change; detail: \"full\" shows more.";
 
+/// The note an undo's answer carries when some of what it reversed cannot
+/// be redone.
+pub const NO_REDO_NOTE: &str =
+    "Some of these changes cannot be redone: their undo recorded no way back. `undo` covers the rest.";
+
 /// Room kept for `untrusted` and the cut note when fitting rows.
 const RESERVE_BYTES: usize = 512;
 
@@ -165,14 +170,15 @@ impl WriteAnswer {
         self
     }
 
-    /// The answer, or the failure as the call's error when nothing changed:
-    /// a call that did nothing reads as a failed call, not as a success.
+    /// The answer, or the failure as the call's error when no item
+    /// finished: a call that did nothing reads as a failed call, not as a
+    /// success. The message keeps what the failed item says it did.
     fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
                 return Err(CoreError::new(
                     failed.code,
-                    format!("{}: {} Nothing changed.", failed.skill, failed.message),
+                    format!("{}: {}", failed.skill, failed.message),
                 ));
             }
         }
@@ -655,16 +661,19 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
             }
         }
     }
-    let redo = redoable(rt, redo)?;
-    answer.finish(&redo, req.detail)
+    let kept = redoable(rt, &redo)?;
+    if kept.len() < redo.len() {
+        answer.notes.push(NO_REDO_NOTE.to_owned());
+    }
+    answer.finish(&kept, req.detail)
 }
 
 /// The changes an undo wrote that `undo` can reverse in turn. Some undos,
 /// such as the undo of an independent copy, record a change with no undo
 /// of its own; a redo handle that named it would be refused whole.
-fn redoable(rt: &Runtime, ids: Vec<EventId>) -> Result<Vec<EventId>, CoreError> {
+fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
     if ids.is_empty() {
-        return Ok(ids);
+        return Ok(Vec::new());
     }
     let Some(store) = rt
         .ports
@@ -675,9 +684,9 @@ fn redoable(rt: &Runtime, ids: Vec<EventId>) -> Result<Vec<EventId>, CoreError> 
     };
     let mut kept = Vec::new();
     for id in ids {
-        let Some(row) = store.get(&id)? else { continue };
+        let Some(row) = store.get(id)? else { continue };
         if reverse_of(&row, &later_changes(store.as_ref(), &row)?).is_ok() {
-            kept.push(id);
+            kept.push(id.clone());
         }
     }
     Ok(kept)

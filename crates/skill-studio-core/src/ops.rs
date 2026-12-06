@@ -7538,14 +7538,8 @@ pub(crate) fn resolve_batch_targets(
                             let Some((id, name)) = DeploymentId::parse(target)
                                 .ok()
                                 .and_then(|id| id.skill_name().map(|name| (id, name)))
-                                .filter(|(_, name)| {
-                                    inventory.skills.iter().any(|skill| {
-                                        skill.name == *name
-                                            && skill
-                                                .deployments
-                                                .iter()
-                                                .any(|copy| copy.root.kind == RootKind::Parked)
-                                    })
+                                .filter(|(id, name)| {
+                                    parked_from(rt, &inventory, name, id).unwrap_or(false)
                                 })
                             else {
                                 return Err(error);
@@ -7580,6 +7574,36 @@ pub(crate) fn resolve_batch_targets(
         return Ok((inventory, found));
     }
     Err(batch_error(rt, errors, targets.len()))
+}
+
+/// Whether a parked copy of `name` came from the copy `id`: its park row,
+/// still active, records that id.
+fn parked_from(
+    rt: &Runtime,
+    inventory: &Inventory,
+    name: &SkillName,
+    id: &DeploymentId,
+) -> Result<bool, CoreError> {
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(false);
+    };
+    for copy in inventory
+        .skills
+        .iter()
+        .filter(|skill| skill.name == *name)
+        .flat_map(|skill| &skill.deployments)
+        .filter(|copy| copy.root.kind == RootKind::Parked)
+    {
+        let row = find_active_park_row(store.as_ref(), name, &copy.path, rt.ports.fs.as_ref())?;
+        if row.is_some_and(|row| row.payload["deployment_id"].as_str() == Some(id.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// One error for every item a batch refused, each message led by the item.
