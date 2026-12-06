@@ -182,7 +182,7 @@ impl WriteAnswer {
     /// Cuts `unchanged`, then `changed`, then `warnings` and `not_tried`,
     /// from the end until the answer fits `detail`. The outcome, `failed`,
     /// `undo` and the count of changes always stay.
-    pub fn fit(mut self, detail: AnswerDetail) -> Self {
+    fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
         if size(&self) <= budget {
