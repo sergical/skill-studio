@@ -12,13 +12,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP agents can call `skill_lists` to see which skills each agent's skill list shortens or leaves out, `usage` for uses by skill, agent or project, `history` for recent changes with their undo handles, `packs` for installed packs and `check_updates` to ask each skill's and pack's source for a newer version. `overview` now counts the skills each agent's list cuts. `history` pages by position, so a change made between two pages no longer stales the cursor. MCP `extras` answers in the same lean form; CLI `extras` is unchanged.
 - A read over MCP that meets a running change waits 2 s, then answers what it read with a note, instead of failing with `scope_busy`.
 - MCP `park` and `unpark` take up to 100 skill names or copy refs and answer what moved, from where to where, what was already parked, and one `undo` handle for the whole call. The new `undo` tool takes that handle, or a `history` handle, and reverses every change the call made, newest first.
+- MCP `turn_off` turns skills off for one agent in one call and answers which agents keep them; `turn_on` brings that agent's copy back, and `set_mode` sets skills to `manual` or `auto` for every agent or one. Each answers with one `undo` handle.
 
 ### Changed
 
 - MCP `park` and `unpark` no longer take `deployment_id`; pass the id or the copy's ref in `skills`. An argument a tool does not take is refused with a call that would work.
+- MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.
 
 ### Fixed
 
+- OpenCode and Grok Build now count as reading the Claude Code skills folder, as they do, in skill lists, links and per-agent counts. Before, only Cursor's extra folders counted, so a skill OpenCode read from `~/.claude/skills` looked missing for it.
 - Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
 

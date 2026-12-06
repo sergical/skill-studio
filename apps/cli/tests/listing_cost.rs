@@ -83,10 +83,12 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
         .as_str()
         .unwrap()
         .ends_with(".claude/settings.json"));
-    for harness in ["opencode", "pi"] {
+    // OpenCode also reads the Claude Code folder, so it lists `large` too.
+    for (harness, listed) in [("opencode", 1), ("pi", 0)] {
         assert_eq!(
             rows.iter().find(|r| r["harness"] == harness).unwrap()["listed_skills"],
-            0
+            listed,
+            "{harness}"
         );
     }
     let codex = rows.iter().find(|r| r["harness"] == "codex").unwrap();

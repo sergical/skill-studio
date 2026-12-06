@@ -1127,26 +1127,34 @@ esac
         }
         "Turn off for one agent" => {
             let id = f.deployment("universal");
-            let check = f.call(
-                &["turn-off", "--id", &id, "--agent", "codex", "--check"],
-                "turn_off_check",
-                "turn_off_for_agent",
-                &json!({"deployment_id":id,"agent":"codex"}),
-            );
-            assert!(check["data"]["refusal"].is_null(), "{check}");
-            let result = f.call(
-                &["turn-off", "--id", &id, "--agent", "codex", "--confirm"],
-                "turn_off_for_agent",
-                "turn_off_for_agent",
-                &json!({"deployment_id":id,"agent":"codex","confirmed":true}),
-            );
-            assert_eq!(result["data"]["agent"], "codex");
-            assert!(!f.path("gamma").exists());
-            assert!(
+            let parked = if matches!(f.surface, Surface::Cli) {
+                let check = f.call(
+                    &["turn-off", "--id", &id, "--agent", "codex", "--check"],
+                    "",
+                    "turn_off_for_agent",
+                    &json!({}),
+                );
+                assert!(check["data"]["refusal"].is_null(), "{check}");
+                let result = f.call(
+                    &["turn-off", "--id", &id, "--agent", "codex", "--confirm"],
+                    "",
+                    "turn_off_for_agent",
+                    &json!({}),
+                );
+                assert_eq!(result["data"]["agent"], "codex");
                 PathBuf::from(result["data"]["parked_path"].as_str().unwrap())
-                    .join("SKILL.md")
-                    .exists()
-            );
+            } else {
+                let result = f.write(
+                    &[],
+                    "turn_off",
+                    "turn_off_for_agent",
+                    &json!({"skills":["gamma"],"agent":"codex"}),
+                );
+                assert_eq!(result["changed"][0]["to"], "parked/codex", "{result}");
+                f.home.path().join(".agents/skills-parked/codex/gamma")
+            };
+            assert!(!f.path("gamma").exists());
+            assert!(parked.join("SKILL.md").exists());
             assert!(f.home.path().join(".cursor/skills/gamma/SKILL.md").exists());
         }
         "Split" => {

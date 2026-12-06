@@ -38,7 +38,7 @@ this index, then use the matching feature file as the recipe.
 | [undo.md](undo.md)                                   | Undo one change                    | `restore --event-id`, `undo`, Activity                                |
 | [park-unpark.md](park-unpark.md)                     | Turn skills off and on             | `park`, `unpark`, selection bar Park / Unpark                         |
 | [remove.md](remove.md)                               | Remove a skill                     | `remove`, MCP `remove`, skill page Remove                             |
-| [turn-off.md](turn-off.md)                           | Turn a skill off for one agent     | `turn-off`, MCP `turn_off_for_agent`, skill page agent switch         |
+| [turn-off.md](turn-off.md)                           | Turn a skill off for one agent     | `turn-off`, MCP `turn_off`, skill page agent switch                   |
 | [split.md](split.md)                                 | Split a shared skill per agent     | `split`, MCP `split`, skill page Split                                |
 | [fix.md](fix.md)                                     | Repair a skill                     | `fix`, MCP `fix`, row and skill page Fix                              |
 | [invocation.md](invocation.md)                       | Set how agents load a skill        | `invocation`, MCP `invocation`, skill page invocation control         |

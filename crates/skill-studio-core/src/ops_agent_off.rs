@@ -399,6 +399,15 @@ pub(crate) fn validate_split_under_lease(
     Ok(())
 }
 
+/// The refusal `turn_off_for_agent` would give, read from `inventory`.
+pub(crate) fn refusal_in(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+) -> Result<Option<AgentOffRefusal>, CoreError> {
+    Ok(plan_from_inventory(rt, inventory, req)?.err())
+}
+
 fn plan_from_inventory(
     rt: &Runtime,
     inventory: &Inventory,

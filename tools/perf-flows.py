@@ -61,7 +61,9 @@ STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
 # machine (macOS and Linux temporary folders differ in length).
 HOME_PATH_CHARS = 64
 # Steps that only move folders and write history: one `npx` call is a bug.
-NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo"}
+NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo",
+                "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.turn_on", "mcp.set_mode",
+                "mcp.set_mode_undo"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -300,11 +302,19 @@ class Run:
         self.mcp(server, "diagnose_counts", "diagnose", {"limit": 0, "count_by": "kind"})
         out = self.mcp(server, "remove", "remove", {"deployment_id": self.deployment(a)})
         self.mcp(server, "remove_restore", "restore_event", {"event_id": event_ids(out)[0]})
-        dep = self.deployment(b)
-        self.mcp(server, "turn_off_check", "turn_off_check", {"deployment_id": dep, "agent": "codex"})
-        out = self.mcp(server, "turn_off_confirm", "turn_off_for_agent",
-                       {"deployment_id": dep, "agent": "codex", "confirmed": True})
-        self.mcp(server, "turn_off_restore", "restore_event", {"event_id": event_ids(out)[0]})
+        if "turn_off" in self.tool_names:
+            out = self.mcp(server, "turn_off_confirm", "turn_off", {"skills": [b], "agent": "codex"})
+            self.mcp(server, "turn_off_restore", "undo", {"handle": out["undo"]})
+            # Turning it back on is the other way back; set it up unmeasured.
+            server.request("tools/call", {"name": "turn_off", "arguments": {"skills": [b], "agent": "codex"}})
+            self.mcp(server, "turn_on", "turn_on", {"skills": [b], "agent": "codex"})
+        else:
+            # Before schema 2 `turn_off`: a check, a confirmed call, restore_event.
+            dep = self.deployment(b)
+            self.mcp(server, "turn_off_check", "turn_off_check", {"deployment_id": dep, "agent": "codex"})
+            out = self.mcp(server, "turn_off_confirm", "turn_off_for_agent",
+                           {"deployment_id": dep, "agent": "codex", "confirmed": True})
+            self.mcp(server, "turn_off_restore", "restore_event", {"event_id": event_ids(out)[0]})
         out = self.mcp(server, "split", "split", {"deployment_id": self.deployment(c),
                                                   "harnesses": ["claude-code", "codex"]})
         self.mcp(server, "split_restore", "restore_event", {"event_id": event_ids(out)[0]})
@@ -312,6 +322,9 @@ class Run:
         self.mcp(server, "invocation_check", "invocation", {"skill": d})
         out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
         self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})
+        if "set_mode" in self.tool_names:
+            out = self.mcp(server, "set_mode", "set_mode", {"skills": [d], "mode": "manual"})
+            self.mcp(server, "set_mode_undo", "undo", {"handle": out["undo"]})
         # Before schema 2 `undo`, unpark was the way to undo a park.
         self.mcp(server, "park", "park", {"skills": [a]})
         out = self.mcp(server, "unpark", "unpark", {"skills": [a]})

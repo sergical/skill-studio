@@ -17,61 +17,54 @@ fn shared(home: &std::path::Path) {
 }
 
 #[test]
-fn turn_off_requires_confirmation_then_parks_only_codex_or_names_the_surface() {
+fn turn_off_parks_only_codex_or_names_the_surface() {
     for surface in ["cli", "mcp"] {
         let home = tempfile::tempdir().unwrap();
         shared(home.path());
-        let scan = cli(home.path(), &["scan"]);
-        let deployment = &scan["data"]["skills"][0]["deployments"][0]["id"];
-        let id = deployment.as_str().unwrap();
-        let call = |confirmed| {
-            if surface == "cli" {
-                let mut args = vec!["turn-off", "--id", id, "--agent", "codex"];
-                if confirmed {
-                    args.push("--confirm");
-                }
-                cli(home.path(), &args)
-            } else {
-                mcp(
-                    home.path(),
-                    "turn_off_for_agent",
-                    &json!({"deployment_id":id,"agent":"codex","confirmed":confirmed}),
-                )["result"]["structuredContent"]
-                    .clone()
-            }
-        };
-        let preview = if surface == "cli" {
-            cli(
+        if surface == "cli" {
+            // The CLI shows the refusal and git state, then needs --confirm.
+            let scan = cli(home.path(), &["scan"]);
+            let id = scan["data"]["skills"][0]["deployments"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let preview = cli(
                 home.path(),
-                &["turn-off", "--id", id, "--agent", "codex", "--check"],
-            )
+                &["turn-off", "--id", &id, "--agent", "codex", "--check"],
+            );
+            assert_eq!(preview["status"], "ok", "{preview}");
+            assert!(preview["data"]["refusal"].is_null(), "{preview}");
+            let refused = cli(home.path(), &["turn-off", "--id", &id, "--agent", "codex"]);
+            assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
+            assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
+            let result = cli(
+                home.path(),
+                &["turn-off", "--id", &id, "--agent", "codex", "--confirm"],
+            );
+            assert_eq!(result["data"]["agent"], "codex", "{result}");
         } else {
-            mcp(
+            // MCP applies at once (rule 5) and answers what moved.
+            let result = mcp(
                 home.path(),
-                "turn_off_check",
-                &json!({"deployment_id":id,"agent":"codex"}),
+                "turn_off",
+                &json!({"skills":["gamma"],"agent":"codex"}),
             )["result"]["structuredContent"]
-                .clone()
-        };
-        assert_eq!(preview["status"], "ok", "{surface}: {preview}");
-        assert!(preview["data"]["refusal"].is_null(), "{preview}");
-        let refused = call(false);
-        assert_eq!(
-            refused["errors"][0]["code"], "invalid_request",
-            "{surface}: {refused}"
+                .clone();
+            assert!(result.get("error").is_none(), "{result}");
+            assert_eq!(result["changed"][0]["to"], "parked/codex", "{result}");
+            assert!(result["undo"].is_string(), "{result}");
+        }
+        assert!(
+            !home.path().join(".codex/skills/gamma").exists(),
+            "{surface}"
         );
-        assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
-        let result = call(true);
-        assert_eq!(result["data"]["agent"], "codex", "{surface}: {result}");
-        assert!(!home.path().join(".codex/skills/gamma").exists());
         for path in [
             ".config/opencode/skills/gamma/SKILL.md",
             ".cursor/skills/gamma/SKILL.md",
+            ".agents/skills-parked/codex/gamma/SKILL.md",
         ] {
             assert!(home.path().join(path).exists(), "{surface}: missing {path}");
         }
-        let parked = result["data"]["parked_path"].as_str().unwrap();
-        assert!(std::path::Path::new(parked).join("SKILL.md").exists());
         assert!(!home.path().join(".codex/config.toml").exists());
         assert!(!home.path().join(".claude/settings.json").exists());
     }
@@ -173,48 +166,42 @@ fn assert_linked_agent_roots_refused(surface: &str) {
     let id = scan["data"]["skills"][0]["deployments"][0]["id"]
         .as_str()
         .unwrap();
-    let (preview, result) = if surface == "cli" {
-        (
-            cli(
-                home.path(),
-                &["turn-off", "--id", id, "--agent", "codex", "--check"],
-            ),
-            cli(
-                home.path(),
-                &["turn-off", "--id", id, "--agent", "codex", "--confirm"],
-            ),
-        )
-    } else {
-        (
-            mcp(
-                home.path(),
-                "turn_off_check",
-                &json!({"deployment_id":id,"agent":"codex"}),
-            )["result"]["structuredContent"]
-                .clone(),
-            mcp(
-                home.path(),
-                "turn_off_for_agent",
-                &json!({"deployment_id":id,"agent":"codex","confirmed":true}),
-            )["result"]["structuredContent"]
-                .clone(),
-        )
-    };
-    assert!(path.exists(), "{surface}: shared skill lost: {result}");
-    assert_eq!(std::fs::read(path).unwrap(), before);
-    for name in ["Codex", "Cursor"] {
-        assert!(
-            preview["data"]["refusal"]["reason"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{surface}: missing linked-folder refusal: {preview}"))
-                .contains(name),
-            "{surface}: {preview}"
+    if surface == "cli" {
+        let preview = cli(
+            home.path(),
+            &["turn-off", "--id", id, "--agent", "codex", "--check"],
         );
+        let result = cli(
+            home.path(),
+            &["turn-off", "--id", id, "--agent", "codex", "--confirm"],
+        );
+        for name in ["Codex", "Cursor"] {
+            assert!(
+                preview["data"]["refusal"]["reason"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("missing linked-folder refusal: {preview}"))
+                    .contains(name),
+                "{preview}"
+            );
+        }
+        assert_eq!(result["errors"][0]["code"], "unsupported", "{result}");
+    } else {
+        let result = mcp(
+            home.path(),
+            "turn_off",
+            &json!({"skills":["gamma"],"agent":"codex"}),
+        )["result"]["structuredContent"]
+            .clone();
+        assert_eq!(result["error"]["code"], "unsupported", "{result}");
+        for name in ["Codex", "Cursor"] {
+            assert!(
+                result["error"]["message"].as_str().unwrap().contains(name),
+                "{result}"
+            );
+        }
     }
-    assert_eq!(
-        result["errors"][0]["code"], "unsupported",
-        "{surface}: {result}"
-    );
+    assert!(path.exists(), "{surface}: shared skill lost");
+    assert_eq!(std::fs::read(path).unwrap(), before);
     assert!(!home
         .path()
         .join(".agents/skills-parked/codex/gamma")

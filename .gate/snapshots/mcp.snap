@@ -2346,6 +2346,65 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "agent": {
+          "description": "Only the copy this agent reads. Omit for every copy.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "mode": {
+          "description": "`manual` or `auto`.",
+          "oneOf": [
+            {
+              "const": "manual",
+              "description": "Only when the person or another skill names it.",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "description": "The model may also start it on its own.",
+              "type": "string"
+            }
+          ]
+        },
+        "skills": {
+          "description": "Skill names, or copy refs from `skill`, up to 100.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "name": "set_mode"
+  },
+  {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
         "cursor": {
           "default": null,
           "description": "Continue the copies with the `next` of the `page`.",
@@ -2920,49 +2979,84 @@
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "agent": {
-          "description": "The agent that loses the skill. Must read the shared folder.",
+          "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
           "type": "string"
         },
-        "deployment_id": {
-          "description": "The live Universal (shared folder) copy, at global or project scope.",
-          "type": "string"
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "skills": {
+          "description": "Skill names, or copy refs from `skill`, up to 100. Every one is\nchecked before anything changes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "deployment_id",
+        "skills",
         "agent"
       ],
       "type": "object"
     },
-    "name": "turn_off_check"
+    "name": "turn_off"
   },
   {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "agent": {
-          "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+          "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
           "type": "string"
         },
-        "confirmed": {
-          "default": false,
-          "description": "Confirm splitting the shared skill and stopping source updates for its copies.",
-          "type": "boolean"
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
         },
-        "deployment_id": {
-          "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
-          "type": "string"
+        "skills": {
+          "description": "Skill names, or copy refs from `skill`, up to 100. Every one is\nchecked before anything changes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "deployment_id",
+        "skills",
         "agent"
       ],
       "type": "object"
     },
-    "name": "turn_off_for_agent"
+    "name": "turn_on"
   },
   {
     "inputSchema": {

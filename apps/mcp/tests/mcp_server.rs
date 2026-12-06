@@ -1054,6 +1054,202 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
     client.cancel().await.ok();
 }
 
+/// Flow: an agent turns a shared skill off for Codex and back on, sets
+/// skills to manual for every agent and for one, and undoes each call; it
+/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder.
+/// Expectation: each answer is exactly the one below (B39); only the named
+/// agent's copy moves or changes, the other agents keep theirs, and a skill
+/// that cannot change for one agent alone is refused with the agents that
+/// share it.
+/// A failure means an agent cannot turn a skill off for one agent, or back
+/// on, without losing it for the others.
+#[tokio::test]
+async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
+    let (_home_dir, home) = live_home();
+    let delta = |root: &str| home.join(root).join("delta/SKILL.md");
+    for root in [".pi/agent/skills", ".config/opencode/skills"] {
+        std::fs::create_dir_all(delta(root).parent().unwrap()).unwrap();
+        std::fs::write(
+            delta(root),
+            "---\nname: delta\ndescription: One copy per agent.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let shared = home.join(".agents/skills/gamma/SKILL.md");
+    let parked = home.join(".agents/skills-parked/codex/gamma/SKILL.md");
+    let codex_own = home.join(".codex/skills/gamma/SKILL.md");
+    let others = [
+        ".claude/skills/gamma/SKILL.md",
+        ".cursor/skills/gamma/SKILL.md",
+        ".config/opencode/skills/gamma/SKILL.md",
+    ]
+    .map(|path| home.join(path));
+    let codex = serde_json::json!({"skills": ["gamma"], "agent": "codex"});
+    let turned_off = serde_json::json!({
+        "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "warnings"],
+        "changed": [{
+            "skill": "gamma",
+            "from": "global",
+            "to": "parked/codex",
+            "kept_by": ["claude-code", "opencode", "pi", "cursor", "grok-build"],
+        }],
+        "undo": "<undo>",
+    });
+    // The update note is copy; that there is one is what an agent needs.
+    let without_warning = |mut answer: serde_json::Value| {
+        let warnings = answer.as_object_mut().unwrap().remove("warnings");
+        assert_eq!(warnings.map(|w| w.as_array().unwrap().len()), Some(1));
+        answer
+    };
+
+    let (off, handle) = write_answer(&client, "turn_off", codex.clone()).await;
+    assert_eq!(without_warning(off), turned_off);
+    assert!(!shared.exists() && parked.is_file());
+    assert!(
+        others.iter().all(|path| path.is_file()),
+        "a reader lost gamma"
+    );
+
+    let (again, _) = write_answer(&client, "turn_off", codex.clone()).await;
+    assert_eq!(
+        again,
+        serde_json::json!({
+            "untrusted": ["unchanged[].skill"],
+            "changed": [],
+            "unchanged": [{"skill": "gamma", "why": "already off for codex"}],
+        })
+    );
+
+    let (undone, _) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert_eq!(
+        undone,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].where", "changed[].undid"],
+            "changed": [{"skill": "gamma", "where": "global", "undid": "turn_off"}],
+            "undo": "<undo>",
+        })
+    );
+    assert!(shared.is_file() && !parked.exists());
+    assert!(home.join(".claude/skills/gamma").is_symlink());
+
+    let (off, _) = write_answer(&client, "turn_off", codex.clone()).await;
+    assert_eq!(without_warning(off), turned_off);
+    let (on, handle) = write_answer(&client, "turn_on", codex.clone()).await;
+    assert_eq!(
+        on,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].from", "changed[].to"],
+            "changed": [{"skill": "gamma", "from": "parked/codex", "to": "global/codex"}],
+            "undo": "<undo>",
+        })
+    );
+    assert!(codex_own.is_file() && !parked.exists());
+    let (again, _) = write_answer(&client, "turn_on", codex.clone()).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "gamma", "why": "already on for codex"}])
+    );
+    let (undone, _) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert_eq!(
+        undone["changed"],
+        serde_json::json!([{"skill": "gamma", "from": "global/codex", "to": "parked/codex", "undid": "unpark"}])
+    );
+    assert!(!codex_own.exists() && parked.is_file());
+
+    let manual = home.join(".claude/skills/manual-only/SKILL.md");
+    let before = std::fs::read_to_string(&manual).unwrap();
+    let mode = serde_json::json!({"skills": ["manual-only"], "mode": "manual"});
+    let (set, handle) = write_answer(&client, "set_mode", mode.clone()).await;
+    assert_eq!(
+        set,
+        serde_json::json!({
+            "untrusted": ["changed[].skill"],
+            "changed": [{"skill": "manual-only", "mode": "manual"}],
+            "undo": "<undo>",
+        })
+    );
+    assert!(std::fs::read_to_string(&manual)
+        .unwrap()
+        .contains("disable-model-invocation: true"));
+    let (again, _) = write_answer(&client, "set_mode", mode).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "manual-only", "why": "already manual"}])
+    );
+    let (undone, _) = write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert_eq!(
+        undone["changed"],
+        serde_json::json!([{"skill": "manual-only", "undid": "invocation_change"}])
+    );
+    assert_eq!(std::fs::read_to_string(&manual).unwrap(), before);
+
+    let manual_for_pi = serde_json::json!({"skills": ["delta"], "mode": "manual", "agent": "pi"});
+    let (set, handle) = write_answer(&client, "set_mode", manual_for_pi).await;
+    assert_eq!(
+        set["changed"],
+        serde_json::json!([{"skill": "delta", "where": "global/pi", "mode": "manual"}])
+    );
+    let manual_only = |root: &str| {
+        std::fs::read_to_string(delta(root))
+            .unwrap()
+            .contains("disable-model-invocation: true")
+    };
+    assert!(manual_only(".pi/agent/skills") && !manual_only(".config/opencode/skills"));
+    write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert!(!manual_only(".pi/agent/skills"));
+
+    let (shared_folder, _) = write_answer(
+        &client,
+        "turn_off",
+        serde_json::json!({"skills": ["manual-only"], "agent": "opencode"}),
+    )
+    .await;
+    assert_eq!(
+        shared_folder["error"]["code"], "unsupported",
+        "{shared_folder}"
+    );
+    for agent in ["Claude Code", "Cursor", "Grok Build"] {
+        assert!(
+            shared_folder["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(agent),
+            "{shared_folder}"
+        );
+    }
+    assert!(manual.is_file());
+
+    let (missing, _) = write_answer(
+        &client,
+        "turn_on",
+        serde_json::json!({"skills": ["manual-only"], "agent": "codex"}),
+    )
+    .await;
+    assert_eq!(missing["error"]["code"], "not_found", "{missing}");
+    client.cancel().await.ok();
+}
+
 #[tokio::test]
 async fn quarantine_sweep_removes_an_expired_copy_and_keeps_the_installed_skill() {
     let (_dir, home) = live_home();
@@ -1123,7 +1319,6 @@ const READ_TOOLS: &[&str] = &[
     "skill_links",
     "skill_sessions",
     "doctor",
-    "turn_off_check",
     "scan",
     "diagnose",
     "skill_usage",
@@ -1151,7 +1346,9 @@ const WRITE_TOOLS: &[&str] = &[
     "remove",
     "add",
     "park",
-    "turn_off_for_agent",
+    "turn_off",
+    "turn_on",
+    "set_mode",
     "split",
     "unpark",
     "undo",
@@ -1249,6 +1446,9 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                         | "unfork"
                         | "park"
                         | "unpark"
+                        | "turn_off"
+                        | "turn_on"
+                        | "set_mode"
                         | "undo"
                 )),
                 "{name}'s destructive hint"
@@ -2810,7 +3010,6 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         .map(|tool| tool.name.to_string())
         .collect();
     assert!(read_only.len() >= READ_TOOLS.len(), "{read_only:?}");
-    let gamma = deployment_id_in_root(&home, "gamma", "universal");
     // A hand-made skill whose header the repair preview can fix.
     let broken = home.join(".agents/skills/broken");
     std::fs::create_dir_all(&broken).unwrap();
@@ -2825,7 +3024,6 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         let args = match name.as_str() {
             "skill" => serde_json::json!({"name": "gamma"}),
             "skill_links" => serde_json::json!({"skill": "gamma"}),
-            "turn_off_check" => serde_json::json!({"deployment_id": gamma, "agent": "codex"}),
             "preview_frontmatter_repair" => serde_json::json!({"deployment_id": broken}),
             "pack_show" => serde_json::json!({"source": "owner/gamma"}),
             _ => serde_json::json!({}),
