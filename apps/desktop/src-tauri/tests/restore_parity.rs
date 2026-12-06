@@ -10,8 +10,9 @@
 //! (`crates/skill-studio-host/src/history.rs`).
 //!
 //! Each test starts from an identical materialized tree, then runs one copy
-//! of it ("Run A") entirely through the desktop's `EventStore` and another
-//! copy ("Run B") entirely through the core's ops. Both runs are asserted to
+//! of it ("Run A") the desktop's way - the repair recorded by its
+//! `EventStore`, Undo through its Undo command - and another copy ("Run B")
+//! entirely through the core's ops. Both runs are asserted to
 //! leave byte-identical trees (file contents, symlink targets, which paths
 //! exist) and to agree on the fields `EventDto` exposes on the wire.
 //!
@@ -477,149 +478,6 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
 }
 
 // ---------------------------------------------------------------------
-// (b) A backup whose path did not exist restores by removing whatever now
-// sits there, rather than recreating it.
-// ---------------------------------------------------------------------
-
-#[test]
-fn restore_of_an_absent_path_backup_removes_it_on_both() {
-    let home_a = temp_home("absent_a");
-    let home_b = temp_home("absent_b");
-    fs::create_dir_all(&home_a).unwrap();
-    fs::create_dir_all(&home_b).unwrap();
-    let missing_a = home_a.join(".agents/skills/never-existed.txt");
-    let missing_b = home_b.join(".agents/skills/never-existed.txt");
-
-    // Run A: desktop.
-    let store_a = desktop_store(&home_a);
-    let id_a = allocate_id();
-    store_a
-        .backup_paths(&id_a, std::slice::from_ref(&missing_a))
-        .unwrap();
-    store_a
-        .record(
-            &id_a,
-            &DesktopEventDraft {
-                kind: "repair_skill_frontmatter".to_string(),
-                skill: "never-existed".to_string(),
-                harness: None,
-                scope: None,
-                project_path: None,
-                payload: serde_json::json!({}),
-                inverse: Some(
-                    serde_json::to_value(InverseOp::RestoreBackup {
-                        path: missing_a.clone(),
-                        pre_fingerprint: "absent".to_string(),
-                        post_fingerprint: Some("absent".to_string()),
-                    })
-                    .unwrap(),
-                ),
-                backup_dir: Some(format!("backups/{id_a}")),
-                restorable: true,
-            },
-        )
-        .unwrap();
-    store_a.finish(&id_a, EventStatus::Done).unwrap();
-
-    // Run B: core, hand-built the same way
-    // `crates/skill-studio-core/tests/repair_and_restore.rs`'s
-    // `a_backup_of_an_absent_path_round_trips_and_restores_by_removing_it`
-    // does, since the same `pub(crate)` boundary applies here.
-    let rt_b = core_runtime_for(&home_b);
-    let id_b = {
-        let mut store = rt_b
-            .ports
-            .history
-            .open(
-                &rt_b.scope,
-                skill_studio_core::ports::HistoryAccess::ReadWrite,
-            )
-            .unwrap()
-            .unwrap();
-        let guard =
-            skill_studio_core::ports::acquire_exclusive(rt_b.ports.leases.as_ref(), &rt_b.scope)
-                .unwrap();
-        let id = rt_b.ports.ids.next_event_id();
-        store
-            .backup_paths(&guard, &id, std::slice::from_ref(&missing_b))
-            .unwrap();
-        let inverse = serde_json::json!({
-            "op": "restore_backup",
-            "path": missing_b,
-            "pre_fingerprint": "absent",
-            "post_fingerprint": "absent",
-        });
-        store
-            .record(
-                &guard,
-                &id,
-                &skill_studio_core::events::EventDraft {
-                    kind: skill_studio_core::events::EventKind::RepairSkillFrontmatter,
-                    skill: skill_studio_core::identity::SkillName("never-existed".into()),
-                    harness: None,
-                    scope: None,
-                    project_path: None,
-                    payload: serde_json::json!({}),
-                    inverse: Some(inverse),
-                    backup_dir: Some(format!("backups/{}", id.0)),
-                },
-            )
-            .unwrap();
-        store
-            .finish(
-                &guard,
-                &id,
-                skill_studio_core::events::EventStatus::Done,
-                None,
-            )
-            .unwrap();
-        id
-    };
-
-    // Something now exists where each event's backup recorded "absent".
-    fs::create_dir_all(missing_a.parent().unwrap()).unwrap();
-    fs::write(&missing_a, b"created after the fact\n").unwrap();
-    fs::create_dir_all(missing_b.parent().unwrap()).unwrap();
-    fs::write(&missing_b, b"created after the fact\n").unwrap();
-    assert_eq!(
-        snapshot_materialized_tree(&home_a),
-        snapshot_materialized_tree(&home_b)
-    );
-
-    // Something now exists where the backup recorded "absent", so both
-    // implementations see drift and need force to proceed.
-    desktop_restore(&store_a, &home_a, &id_a, true).unwrap();
-    let outcome_b = ops::restore_event(
-        &rt_b,
-        &ctx(),
-        &RestoreRequest {
-            event_id: id_b,
-            force: true,
-        },
-    )
-    .unwrap();
-    assert!(!missing_a.exists());
-    assert_eq!(outcome_b.restored_paths, vec![missing_b.clone()]);
-    assert!(!missing_b.exists());
-    let restore_a = store_a.get(&id_a).unwrap().unwrap().reverted_by.unwrap();
-    assert_eq!(
-        retained_tree(
-            &home_a,
-            ".agents/skills/never-existed.txt",
-            &[(&restore_a, b"created after the fact\n")]
-        ),
-        retained_tree(
-            &home_b,
-            ".agents/skills/never-existed.txt",
-            &[(&outcome_b.restore_event_id.0, b"created after the fact\n")]
-        )
-    );
-
-    fs::remove_dir_all(&home_a).ok();
-    fs::remove_dir_all(&home_b).ok();
-}
-
-// ---------------------------------------------------------------------
 // (c) A restore is refused when the file drifted after the event, unless
 // forced; force proceeds and preserves the drifted bytes in its own
 // backup.
@@ -757,8 +615,12 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
     let app_data = home_cross.join("app_data");
     let rt_cross = core_runtime_at(
         &home_cross,
-        SqliteHistoryOpener::new(history_db_path(&app_data))
-            .with_backup_roots(vec![app_data.join("backups")]),
+        // `with_desktop_backups_for` resolves the app-data folder from the
+        // platform data folder, then calls this.
+        SqliteHistoryOpener::new(history_db_path(&app_data)).with_desktop_app_data(
+            skill_studio_core::ops::Operation::RestoreEvent,
+            Some(app_data.clone()),
+        ),
     );
     let events = ops::list_events(&rt_cross, &ctx(), &ListEventsRequest::default()).unwrap();
     let row = events

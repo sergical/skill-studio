@@ -733,30 +733,10 @@ pub enum InverseOp {
         pre_fingerprint: String,
         post_fingerprint: Option<String>,
     },
-    /// Undo of a rename: move `from` back to `to`.
-    MoveBack {
-        from: PathBuf,
-        to: PathBuf,
-        pre_fingerprint: String,
-        post_fingerprint: Option<String>,
-    },
     /// Undo of any mutation that backed up the destination first: copy its
     /// bytes back out of the original event's backup dir.
     RestoreBackup {
         path: PathBuf,
-        pre_fingerprint: String,
-        post_fingerprint: Option<String>,
-    },
-    /// The inverse that pre-release desktop builds wrote for
-    /// `distribute_from_shared`: `shared_dir` came from the event's backup,
-    /// `copies` were the real folders it made, and `symlinks` the links it
-    /// removed. No released build undoes it; the shape stays so old rows
-    /// still parse and list in Activity.
-    UndistributeFromShared {
-        shared_dir: PathBuf,
-        copies: Vec<PathBuf>,
-        copy_fingerprints: Vec<String>,
-        symlinks: Vec<(PathBuf, PathBuf)>,
         pre_fingerprint: String,
         post_fingerprint: Option<String>,
     },
@@ -766,25 +746,12 @@ impl InverseOp {
     fn destination(&self) -> &Path {
         match self {
             InverseOp::RecreateSymlink { link, .. } | InverseOp::RemoveSymlink { link, .. } => link,
-            InverseOp::MoveBack { to, .. } => to,
             InverseOp::RestoreBackup { path, .. } => path,
-            InverseOp::UndistributeFromShared { shared_dir, .. } => shared_dir,
         }
     }
 
     fn touched_paths(&self) -> Vec<&Path> {
-        let mut paths = vec![self.destination()];
-        match self {
-            Self::MoveBack { from, .. } => paths.push(from),
-            Self::UndistributeFromShared {
-                copies, symlinks, ..
-            } => {
-                paths.extend(copies.iter().map(PathBuf::as_path));
-                paths.extend(symlinks.iter().map(|(link, _)| link.as_path()));
-            }
-            _ => {}
-        }
-        paths
+        vec![self.destination()]
     }
 }
 

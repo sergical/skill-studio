@@ -515,12 +515,14 @@ fn a_move_aside_row_from_a_pre_release_build_lists_without_undo() {
 
     let store = desktop_store(&home, &data_root);
     let id = allocate_id();
-    let inverse = InverseOp::MoveBack {
-        from: moved_aside.clone(),
-        to: original.clone(),
-        pre_fingerprint: fingerprint_path(&original),
-        post_fingerprint: Some("absent".into()),
-    };
+    // The `move_back` inverse pre-release builds wrote.
+    let inverse = serde_json::json!({
+        "op": "move_back",
+        "from": moved_aside,
+        "to": original,
+        "pre_fingerprint": fingerprint_path(&original),
+        "post_fingerprint": "absent",
+    });
     store
         .record(
             &id,
@@ -531,7 +533,7 @@ fn a_move_aside_row_from_a_pre_release_build_lists_without_undo() {
                 scope: None,
                 project_path: None,
                 payload: serde_json::json!({ "from": moved_aside, "to": original }),
-                inverse: Some(serde_json::to_value(&inverse).unwrap()),
+                inverse: Some(inverse),
                 backup_dir: None,
                 restorable: true,
             },

@@ -131,16 +131,18 @@ fn is_agent_config_event(store: &dyn HistoryStore, row: &EventRecord) -> bool {
         .unwrap_or(true)
 }
 
-/// `runtime` reading and writing history with the desktop's app-data
-/// `backups` folder as a backup root: frontmatter repairs the desktop
-/// applies still keep their backup there, and the core restores it from
-/// there, as the CLI and MCP do.
+/// `runtime` undoing with the desktop's app-data folder opened the way the
+/// CLI and MCP open it (`with_desktop_backups_for`): frontmatter repairs the
+/// desktop applies keep their backup there, bound to the folder they edited.
 fn with_desktop_backups(mut runtime: Runtime, data_root: &Path, app_data: &Path) -> Runtime {
     runtime.ports.history = std::sync::Arc::new(
         skill_studio_host::SqliteHistoryOpener::new(super::core_runtime::history_db_path(
             data_root,
         ))
-        .with_backup_roots(vec![app_data.join("backups")]),
+        .with_desktop_app_data(
+            skill_studio_core::ops::Operation::RestoreEvent,
+            Some(app_data.to_path_buf()),
+        ),
     );
     runtime
 }
@@ -154,11 +156,9 @@ pub fn activity_at(
     limit: usize,
     skill: Option<&str>,
 ) -> Result<Vec<SkillEventDto>, String> {
-    let rt = with_desktop_backups(
-        super::core_runtime::build_runtime_write_at_with_search_dirs(home, data_root, Vec::new())?,
-        data_root,
-        app_data,
-    );
+    // Reading history needs no projects; only some rows need the full
+    // runtime, so it is built at most once, on first use.
+    let rt = super::core_runtime::build_runtime_for_projects_at(home, data_root, Vec::new(), &[])?;
     let Some(store) = rt
         .ports
         .history
@@ -167,6 +167,7 @@ pub fn activity_at(
     else {
         return Ok(Vec::new());
     };
+    let full = std::cell::OnceCell::new();
     let rows = store
         .list(&EventFilter {
             skill: skill.map(|name| SkillName(name.to_owned())),
@@ -176,17 +177,29 @@ pub fn activity_at(
         .map_err(|e| e.message)?;
     Ok(rows
         .into_iter()
-        .map(|row| project_event(&rt, store.as_ref(), data_root, app_data, row))
+        .map(|row| project_event(&full, store.as_ref(), home, data_root, app_data, row))
         .collect())
 }
 
 fn project_event(
-    rt: &Runtime,
+    full: &std::cell::OnceCell<Result<Runtime, String>>,
     store: &dyn HistoryStore,
+    home: &Path,
     data_root: &Path,
     app_data: &Path,
     row: EventRecord,
 ) -> SkillEventDto {
+    let core = || {
+        full.get_or_init(|| {
+            super::core_runtime::build_runtime_write_at_with_search_dirs(
+                home,
+                data_root,
+                Vec::new(),
+            )
+        })
+        .as_ref()
+        .ok()
+    };
     let capability = row.restore_capability();
     let restorable = capability == RestoreCapability::Yes && !is_agent_config_event(store, &row);
     let backup_path = row.backup_dir.as_ref().map(|dir| {
@@ -197,13 +210,17 @@ fn project_event(
     });
     let force_restorable = restorable
         && row.kind != "make_independent_copy"
-        && (row.kind != "explode_shared_dir" || conversion_undo_allowed(rt, &row.id.0));
+        && (row.kind != "explode_shared_dir"
+            || core().is_some_and(|rt| conversion_undo_allowed(rt, &row.id.0)));
     let drift = row
         .inverse
         .as_ref()
         .filter(|i| restorable && i["invocation_files"] == true)
         .map(|inverse| {
-            skill_studio_core::ops_invocation::invocation_file_drift(rt, inverse)
+            core()
+                .and_then(|rt| {
+                    skill_studio_core::ops_invocation::invocation_file_drift(rt, inverse).ok()
+                })
                 .unwrap_or(skill_studio_core::dto::DriftState::Unchecked)
         });
     SkillEventDto {
