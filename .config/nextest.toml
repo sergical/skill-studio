@@ -1,0 +1,4 @@
+# Pin no retries so CI never masks flakes. CONTRIBUTING.md and AGENTS.md both
+# forbid retry-until-green; this makes the rule structural.
+[profile.default]
+retries = 0

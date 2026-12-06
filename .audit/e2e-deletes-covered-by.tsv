@@ -1,0 +1,279 @@
+apps/desktop/e2e/command-palette.e2e.ts	closing the palette with Escape keeps the page scroll where it was, even when the focused row is out of view	apps/desktop/e2e/command-palette.e2e.ts::pressing ⌘K while a Skills row has focus moves focus into the palette, and Escape returns it to that row
+apps/desktop/e2e/destructive-contrast.e2e.ts	the destructive Keep live button text reaches 4.5:1 at rest and on hover in dark mode	docs/flows.md::Discard parked copy
+apps/desktop/e2e/destructive-contrast.e2e.ts	a destructive menu item reaches 4.5:1 under the pointer and under keyboard focus in dark mode	apps/desktop/e2e/remove-restore.e2e.ts::Remove on the skill page asks first, Cancel keeps the skill, and Remove takes it off the Skills list
+apps/desktop/e2e/destructive-contrast.e2e.ts	the destructive Keep live button text reaches 4.5:1 at rest and on hover in light mode	docs/flows.md::Discard parked copy
+apps/desktop/e2e/destructive-contrast.e2e.ts	a destructive menu item reaches 4.5:1 under the pointer and under keyboard focus in light mode	apps/desktop/e2e/remove-restore.e2e.ts::Remove on the skill page asks first, Cancel keeps the skill, and Remove takes it off the Skills list
+apps/desktop/e2e/home-glance.e2e.ts	with Cursor turned off, an unused skill's row shows no uses Cursor made	apps/desktop/e2e/home-glance.e2e.ts::with Cursor turned off, its history adds nothing to Home's unused count, the prompt or the Skills list
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Three skills, no history yet	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Twelve skills, all used, all fit	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for 250 skills, ten used	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Thirty skills, eight broken	apps/desktop/e2e/home-glance.e2e.ts::Copy prompt copies the prompt the preview shows, one line per thing that needs the user
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Forty skills, 25 updates	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Codex only, descriptions cut	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Every agent, the default estate	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Most skills come from plugins	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Skills, but no readable history	apps/desktop/e2e/home-glance.e2e.ts::with no readable history Home says so, and calls nothing unused
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Thirty skills used hundreds of times	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Most skills set to You run it	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Claude Code fits almost nothing	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Sixty skills, five used, all fit	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Claude Code history, one skill only Cursor reads	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Cursor only, no limit to estimate	apps/desktop/e2e/listing.e2e.ts::a Cursor-only setup can follow a scanned skill from Home and back
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Claude Code and Codex, medium estate	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Broken, outdated and over the limit	apps/desktop/e2e/home-glance.e2e.ts::Copy prompt copies the prompt the preview shows, one line per thing that needs the user
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for pi only	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for One broken skill, otherwise fine	apps/desktop/e2e/home-glance.e2e.ts::Copy prompt copies the prompt the preview shows, one line per thing that needs the user
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for 150 skills, generous space, all used	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for One skill does nearly all the work	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Used last week, nothing this week	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Two steady weeks on three agents	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for All six agents, use spread over them	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Grok Build only	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for OpenCode alone, used every day	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Four agents with very different history	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Three agents share skills, one copy broken	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for Five agents, long skill names	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/personas.e2e.ts	Home puts the right thing first for A quiet week, then a busy one	apps/desktop/e2e/home-glance.e2e.ts
+apps/desktop/e2e/row-act.e2e.ts	Update on a Skills row spins in place, then the row stays in its slot and says Updated	apps/desktop/e2e/update-all.e2e.ts::Update on a row updates a skill a wildcard dotagents entry installed, and Home counts one fewer
+apps/desktop/e2e/row-act.e2e.ts	a row with no fix of its own spins in its fix cell while a selection-bar Park runs on it	apps/desktop/e2e/row-act.e2e.ts::Park from the selection bar keeps the row in its slot as Parked, and Undo unparks it
+apps/desktop/e2e/row-act.e2e.ts	updating every Updates row from the selection bar keeps each row in its slot and marks it Updated	apps/desktop/e2e/update-all.e2e.ts::Update all on Skills filtered to Updates updates every row, and Home then counts no updates
+apps/desktop/e2e/screen-states.e2e.ts	empty at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	empty at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	empty at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	first-week at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	first-week at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	first-week at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	tidy at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	tidy at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	tidy at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	hoarder at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	hoarder at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	hoarder at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	broken-heavy at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	broken-heavy at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	broken-heavy at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	update-backlog at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	update-backlog at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	update-backlog at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	codex-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	codex-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	codex-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	six-agents at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	six-agents at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	six-agents at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	plugin-heavy at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	plugin-heavy at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	plugin-heavy at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	no-history at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	no-history at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	no-history at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	heavy-user at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	heavy-user at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	heavy-user at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	you-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	you-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	you-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	names-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	names-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	names-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	unused-pile at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	unused-pile at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	unused-pile at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	claude-history-cursor-skill at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	claude-history-cursor-skill at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	claude-history-cursor-skill at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	cursor-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	cursor-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	cursor-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-agents at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-agents at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-agents at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	everything-wrong at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	everything-wrong at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	everything-wrong at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	pi-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	pi-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	pi-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	single-broken at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	single-broken at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	single-broken at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	big-tidy at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	big-tidy at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	big-tidy at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-dominant at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-dominant at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-dominant at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	quiet-this-week at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	quiet-this-week at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	quiet-this-week at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-weeks-steady at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-weeks-steady at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	two-weeks-steady at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	all-six-spread at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	all-six-spread at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	all-six-spread at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	grok-only at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	grok-only at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	grok-only at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	opencode-active at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	opencode-active at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	opencode-active at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	mixed-history at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	mixed-history at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	mixed-history at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-broken-copy at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-broken-copy at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	one-broken-copy at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	long-names at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	long-names at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	long-names at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	comeback at min	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	comeback at default	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states.e2e.ts	comeback at wide	apps/desktop/e2e/personas.e2e.ts::Home puts the right thing first for Brand new: no skills
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	empty at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	empty at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	empty at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	first-week at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	first-week at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	first-week at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	tidy at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	tidy at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	tidy at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	hoarder at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	hoarder at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	hoarder at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	broken-heavy at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	broken-heavy at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	broken-heavy at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	update-backlog at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	update-backlog at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	update-backlog at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	codex-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	codex-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	codex-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	six-agents at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	six-agents at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	six-agents at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	plugin-heavy at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	plugin-heavy at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	plugin-heavy at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	no-history at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	no-history at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	no-history at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	heavy-user at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	heavy-user at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	heavy-user at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	you-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	you-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	you-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	names-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	names-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	names-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	unused-pile at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	unused-pile at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	unused-pile at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	claude-history-cursor-skill at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	claude-history-cursor-skill at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	claude-history-cursor-skill at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	cursor-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	cursor-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	cursor-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-agents at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-agents at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-agents at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	everything-wrong at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	everything-wrong at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	everything-wrong at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	pi-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	pi-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	pi-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	single-broken at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	single-broken at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	single-broken at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	big-tidy at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	big-tidy at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	big-tidy at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-dominant at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-dominant at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-dominant at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	quiet-this-week at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	quiet-this-week at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	quiet-this-week at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-weeks-steady at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-weeks-steady at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	two-weeks-steady at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	all-six-spread at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	all-six-spread at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	all-six-spread at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	grok-only at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	grok-only at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	grok-only at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	opencode-active at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	opencode-active at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	opencode-active at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	mixed-history at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	mixed-history at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	mixed-history at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-broken-copy at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-broken-copy at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	one-broken-copy at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	long-names at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	long-names at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	long-names at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	comeback at min	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	comeback at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	comeback at wide	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case commit at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case commit at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case release-notes at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case release-notes at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case readme-audit at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case readme-audit at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case commit-message-lint at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case commit-message-lint at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case docker-multistage at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case docker-multistage at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case log-triage at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case log-triage at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case git-worktree-helper at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case git-worktree-helper at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case sdk-migration at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case sdk-migration at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case api-client-codegen at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case api-client-codegen at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case incident-postmortem at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case incident-postmortem at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case worktree-cleanup at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case worktree-cleanup at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case dependency-upgrade-plan at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case dependency-upgrade-plan at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case sql-explain at default	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-skill-detail.e2e.ts	case sql-explain at tall	apps/desktop/e2e/skill-page-sections.e2e.ts::the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked plugin-heavy at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked plugin-heavy at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked six-agents at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	checked six-agents at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-one harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-one harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-skipped harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-skipped harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-all harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-all harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-all plugin-heavy at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-all plugin-heavy at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-done harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	update-done harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	remove harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	remove harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	add-new harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	add-new harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	export harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	export harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	export-done harness at min	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/screen-states-packs.e2e.ts	export-done harness at default	apps/desktop/e2e/packs.e2e.ts::updating a pack shows the plan first, and Confirm runs it and shows what each step did
+apps/desktop/e2e/settings-editor.e2e.ts	moving through the editor choices with arrow keys shows a focus outline on the focused row	docs/flows.md::Editor choice
+apps/desktop/e2e/skill-page.e2e.ts	the SKILL.md header keeps its size and Edit keeps its place while the file loads and while it is edited	apps/desktop/e2e/skill-md-editor.e2e.ts::Save writes the edited SKILL.md, and the page shows it after leaving and coming back
+apps/desktop/e2e/update-all.e2e.ts	Update on a selection leaves alone the skill edited again while the edits dialog was open, and updates the other	apps/desktop/e2e/update-all.e2e.ts::Update all leaves alone a skill edited again while the edits dialog was open, and updates the rest
+apps/desktop/e2e/update-all.e2e.ts	Update selected reports each copy and the reason when one of two owners fails	apps/desktop/e2e/update-all.e2e.ts::Update all reports each copy and the reason when one of two owners fails
