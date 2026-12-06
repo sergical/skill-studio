@@ -113,9 +113,10 @@ function App() {
   // A save a program made through a file Skill Studio had moved aside is not in the live
   // SKILL.md. Named once per start, and on every start until the file is moved.
   useEffect(() => {
+    let mounted = true;
     keptEditorSaves()
       .then((files) => {
-        if (files.length === 0) return;
+        if (!mounted || files.length === 0) return;
         addToast({
           type: "warning",
           title:
@@ -127,6 +128,9 @@ function App() {
         });
       })
       .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
   }, [addToast]);
 
   useEffect(() => {
