@@ -96,8 +96,11 @@ impl Default for UpdateCheckStore {
     }
 }
 
+/// Version 3: a dotagents copy is compared on its wildcard's `ref`, and a
+/// pin that already contains the newest commit is current. Owner results
+/// saved by version 2 used the old rule and are dropped on read.
 fn update_store_version() -> u32 {
-    2
+    3
 }
 
 /// A source repo that is a fork whose original repo has commits the fork
@@ -165,9 +168,10 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     };
     match serde_json::from_str::<UpdateCheckStore>(&content) {
         Ok(mut store) => {
-            if store.version == 1 {
-                store.version = update_store_version();
+            if store.version == 2 {
+                store.owners.clear();
             }
+            store.version = store.version.max(update_store_version());
             store
         }
         Err(e) => {
@@ -1334,18 +1338,34 @@ pub fn clear_owner_after_update(
     owner_id: &str,
     current_owner_ids: &[String],
 ) -> Result<(), String> {
+    clear_owners_after_update(app_data, &[owner_id.to_string()], current_owner_ids)
+}
+
+/// [`clear_owner_after_update`] for every owner one update rewrote, in one
+/// store write.
+pub fn clear_owners_after_update(
+    app_data: &Path,
+    owner_ids: &[String],
+    current_owner_ids: &[String],
+) -> Result<(), String> {
     let _edit = lock_store_edits();
     let path = update_check_path(app_data);
     let mut store = read_update_check_store_at(&path);
-    let existing = store.owners.remove(owner_id).or_else(|| {
-        legacy_fallback_name(owner_id, current_owner_ids)
-            .and_then(|name| store.legacy_skills.remove(&name))
-    });
-    if let Some(mut state) = existing {
-        state.installed_commit.clone_from(&state.latest_commit);
-        state.checked_at = Utc::now().to_rfc3339();
-        state.error = None;
-        store.owners.insert(owner_id.to_string(), state);
+    let mut changed = false;
+    for owner_id in owner_ids {
+        let existing = store.owners.remove(owner_id).or_else(|| {
+            legacy_fallback_name(owner_id, current_owner_ids)
+                .and_then(|name| store.legacy_skills.remove(&name))
+        });
+        if let Some(mut state) = existing {
+            state.installed_commit.clone_from(&state.latest_commit);
+            state.checked_at = Utc::now().to_rfc3339();
+            state.error = None;
+            store.owners.insert(owner_id.clone(), state);
+            changed = true;
+        }
+    }
+    if changed {
         write_store(app_data, &store)?;
     }
     Ok(())
@@ -1426,7 +1446,12 @@ mod tests {
     }
 
     impl CoreCommitLookup for Commits {
-        fn latest_commit(&self, _repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
+        fn latest_commit(
+            &self,
+            _repo: &str,
+            _path: &str,
+            _at: Option<&str>,
+        ) -> Result<Option<CommitInfo>, CoreError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.answer
                 .clone()
@@ -1898,7 +1923,12 @@ mod tests {
             app_data: &'a Path,
         }
         impl CoreCommitLookup for UpdateWhileWaiting<'_> {
-            fn latest_commit(&self, _: &str, _: &str) -> Result<Option<CommitInfo>, CoreError> {
+            fn latest_commit(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+            ) -> Result<Option<CommitInfo>, CoreError> {
                 write_agents_lock(self.home, "alpha", "org/alpha", "skills/alpha", "b");
                 clear_owner_after_update(self.app_data, "owner:v1/global/alpha", &[]).unwrap();
                 Ok(Some(CommitInfo {
@@ -2068,7 +2098,7 @@ mod tests {
             .is_none());
         let persisted: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(persisted["version"], 2);
+        assert_eq!(persisted["version"], 3);
         assert!(persisted.get("skills").is_none());
     }
 
@@ -3241,6 +3271,25 @@ mod tests {
     fn a_fork_tsv_line_with_an_empty_parent_yields_no_parent() {
         assert_eq!(parse_repo_fork_info("true\tmain\t\t\n").parent, None);
         assert_eq!(parse_repo_fork_info("true\tmain\n").parent, None);
+    }
+
+    /// Flow: the desktop upgrades over a store an older build saved, where a
+    /// wildcard pinned to a tag showed an update from the default branch.
+    /// Expectation: that owner result is gone until the next check, so Home
+    /// does not offer an Update that would change nothing.
+    #[test]
+    fn owner_results_saved_by_the_old_rule_are_dropped_on_upgrade() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = update_check_path(tmp.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            r#"{"version":2,"checked_at":"t","gh_status":{"kind":"ok"},"owners":{"owner:v1/global/alpha":{"installed_commit":"aaa","latest_commit":"bbb","latest_commit_at":null,"checked_at":"t","error":null}}}"#,
+        )
+        .unwrap();
+        let store = read_update_check_store(tmp.path());
+        assert!(store.owners.is_empty(), "{:?}", store.owners);
+        assert_eq!(store.checked_at.as_deref(), Some("t"));
     }
 
     #[test]

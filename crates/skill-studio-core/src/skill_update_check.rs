@@ -98,7 +98,8 @@ pub struct OutdatedRecord {
     #[schemars(extend("x-untrusted" = true))]
     pub latest_commit: Option<String>,
     /// The newest commit's date, dotagents only - `None` for skills.sh
-    /// (tree SHAs carry no date) and whenever `latest_commit` is `None`.
+    /// (tree SHAs carry no date), whenever `latest_commit` is `None`, and when
+    /// the installed commit already contains the newest one.
     #[schemars(extend("x-untrusted" = true))]
     pub latest_commit_at: Option<String>,
     /// Why the lookup could not confirm currency, when `currency` is
@@ -165,8 +166,23 @@ pub trait SourceTreeLookup: Send + Sync {
 /// Looks up the newest commit that touched `path` in `repo` - the dotagents
 /// currency check shares this result across installs of that path.
 pub trait CommitLookup: Send + Sync {
-    /// `Ok(None)` when `path` has no commits (yet), not an error.
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError>;
+    /// The newest commit reachable from `at` (a branch, tag or commit; the
+    /// default branch when `None`) that touched `path`. `Ok(None)` when
+    /// `path` has no commits (yet), not an error.
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError>;
+
+    /// Whether `commit` is `ancestor` or has it in its history. The default
+    /// answers `false`, so a pin that differs from the newest commit reads as
+    /// behind it.
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        let _ = (repo, commit, ancestor);
+        Ok(false)
+    }
 }
 
 /// Looks up a plugin's current version from its marketplace manifest -
@@ -297,13 +313,24 @@ pub(crate) fn currency_per_target(
             tree_lookup.tree_shas_at_head(repo).map_err(|e| e.message)
         })
     };
-    let commits = |repo: &str, path: &str, installed: &str| {
+    let commits = |repo: &str, path: &str, at: Option<&str>, installed: &str| {
         repositories
-            .commit(repo, path, Some(installed), || {
-                commit_lookup
-                    .latest_commit(repo, path)
-                    .map_err(|e| e.message)
-            })?
+            .commit(
+                repo,
+                path,
+                at,
+                Some(installed),
+                || {
+                    commit_lookup
+                        .latest_commit(repo, path, at)
+                        .map_err(|e| e.message)
+                },
+                |latest| {
+                    commit_lookup
+                        .contains(repo, installed, latest)
+                        .map_err(|e| e.message)
+                },
+            )?
             .ok_or_else(|| format!("no commits for {path} in {repo}"))
     };
     let plugins = |marketplace: &str, plugin: &str| {
@@ -344,9 +371,10 @@ pub(crate) fn currency_per_target(
                         let trees = |repo: &str, path: &str, installed: &str| {
                             note(trees(repo, path, installed))
                         };
-                        let commits = |repo: &str, path: &str, installed: &str| {
-                            note(commits(repo, path, installed))
-                        };
+                        let commits =
+                            |repo: &str, path: &str, at: Option<&str>, installed: &str| {
+                                note(commits(repo, path, at, installed))
+                            };
                         let record = match target.source_kind {
                             SourceKind::SkillsSh => skills_sh_currency(
                                 fs,
@@ -438,12 +466,17 @@ pub(crate) fn source_precedence(kind: SourceKind) -> (bool, SourceKind) {
     (kind != SourceKind::Fork, kind)
 }
 
+/// Repository, path, and the ref a commit lookup read from.
+type CommitKey = (String, String, Option<String>);
+
 /// The remote revisions observed during one update check. Owners sharing a source
 /// reuse its result, even when their installed revisions differ.
 #[derive(Default)]
 pub struct RepositoryCheck {
     trees: LookupCache<String, Result<Arc<HashMap<String, String>>, String>>,
-    commits: LookupCache<(String, String), Result<Option<CommitInfo>, String>>,
+    commits: LookupCache<CommitKey, Result<Option<CommitInfo>, String>>,
+    /// Keyed by repository, pin and newest commit: the answer is the same for every path.
+    contains: LookupCache<(String, String, String), Result<bool, String>>,
 }
 
 impl RepositoryCheck {
@@ -477,19 +510,49 @@ impl RepositoryCheck {
         ))
     }
 
-    /// Compares this owner's pin with the latest commit for its source path.
-    /// A successful lookup with no commits returns `Ok(None)`.
+    /// Compares this owner's pin with the latest commit for its source path
+    /// on `at` (the default branch when `None`). A successful lookup with no
+    /// commits returns `Ok(None)`.
+    ///
+    /// dotagents records the repository's HEAD, which is often newer than the
+    /// last commit that touched `path`. When the two differ, `contains` asks
+    /// whether the pin already has that commit; if it does, the copy is current
+    /// and the record reports the pin as the newest side, with no date. The
+    /// answer is shared by every path whose newest commit is the same.
     pub fn commit(
         &self,
         repo: &str,
         path: &str,
+        at: Option<&str>,
         installed: Option<&str>,
         fetch: impl FnOnce() -> Result<Option<CommitInfo>, String>,
+        contains: impl FnOnce(&str) -> Result<bool, String>,
     ) -> Result<Option<OutdatedRecord>, String> {
-        let latest = self
-            .commits
-            .get((normalize_repo_key(repo), path.to_owned()), fetch)?;
-        Ok(latest.map(|latest| compare_revision(installed, latest)))
+        let repo = normalize_repo_key(repo);
+        let Some(latest) = self.commits.get(
+            (repo.clone(), path.to_owned(), at.map(str::to_owned)),
+            fetch,
+        )?
+        else {
+            return Ok(None);
+        };
+        if let Some(pin) = installed.filter(|pin| *pin != latest.sha) {
+            let current = self
+                .contains
+                .get((repo, pin.to_owned(), latest.sha.clone()), || {
+                    contains(&latest.sha)
+                })?;
+            if current {
+                return Ok(Some(compare_revision(
+                    installed,
+                    CommitInfo {
+                        sha: pin.to_owned(),
+                        committed_at: None,
+                    },
+                )));
+            }
+        }
+        Ok(Some(compare_revision(installed, latest)))
     }
 }
 
@@ -555,7 +618,7 @@ fn skills_sh_currency(
 fn dotagents_currency(
     name: &str,
     ledger: &[DotagentsSkill],
-    commit_lookup: &impl Fn(&str, &str, &str) -> Result<OutdatedRecord, String>,
+    commit_lookup: &impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String>,
 ) -> OutdatedRecord {
     let Some(entry) = ledger.iter().find(|skill| skill.name == name) else {
         return OutdatedRecord::bare(Currency::Unknown);
@@ -566,7 +629,13 @@ fn dotagents_currency(
     let (Some(repo), Some(installed)) = (&entry.github_repo, &entry.installed_commit) else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    commit_lookup(repo, &entry.path, installed).unwrap_or_else(|message| {
+    // `dotagents install` fetches a wildcard member from its wildcard's `ref`.
+    // A named entry updates by pinning its own `ref` to the newest
+    // default-branch commit, so it is compared with the default branch.
+    let at = (!entry.has_manifest_row)
+        .then_some(entry.declared_ref.as_deref())
+        .flatten();
+    commit_lookup(repo, &entry.path, at, installed).unwrap_or_else(|message| {
         OutdatedRecord::unknown_with_error(Some(installed.clone()), message)
     })
 }
@@ -581,7 +650,7 @@ fn dotagents_currency(
 fn fork_currency(
     name: &str,
     home_registry: &Result<crate::ownership::HomeRegistry, CoreError>,
-    commit_lookup: &impl Fn(&str, &str, &str) -> Result<OutdatedRecord, String>,
+    commit_lookup: &impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String>,
 ) -> OutdatedRecord {
     let home_registry = match home_registry {
         Ok(registry) => registry,
@@ -593,7 +662,7 @@ fn fork_currency(
     if record.repo.is_empty() || record.path.is_empty() || record.base_commit.is_empty() {
         return OutdatedRecord::bare(Currency::NotTracked);
     }
-    commit_lookup(&record.repo, &record.path, &record.base_commit).unwrap_or_else(|message| {
+    commit_lookup(&record.repo, &record.path, None, &record.base_commit).unwrap_or_else(|message| {
         OutdatedRecord::unknown_with_error(Some(record.base_commit.clone()), message)
     })
 }
@@ -681,7 +750,12 @@ mod tests {
 
     struct NoCommits;
     impl CommitLookup for NoCommits {
-        fn latest_commit(&self, _repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
+        fn latest_commit(
+            &self,
+            _repo: &str,
+            _path: &str,
+            _at: Option<&str>,
+        ) -> Result<Option<CommitInfo>, CoreError> {
             Ok(None)
         }
     }
@@ -753,6 +827,91 @@ mod tests {
             .all(|record| record.currency == Currency::UpdateAvailable));
     }
 
+    /// Flow: `agents.toml` has `name = "*"` with `ref = "main"`, and
+    /// `agents.lock` records main's HEAD, as `dotagents install` writes it.
+    /// Expectation: a newer change to the skill on main shows as an update,
+    /// whatever the default branch holds; after the install records a newer
+    /// HEAD that already contains that change, no update shows.
+    #[test]
+    fn a_wildcard_that_follows_a_branch_shows_its_update_and_none_after_install() {
+        struct Branch;
+        impl CommitLookup for Branch {
+            fn latest_commit(
+                &self,
+                repo: &str,
+                path: &str,
+                at: Option<&str>,
+            ) -> Result<Option<CommitInfo>, CoreError> {
+                assert_eq!((repo, path), ("o/r", "skills/alpha"));
+                // The newest commit that touched skills/alpha, read from `at`.
+                let sha = match at {
+                    None => "default-branch-change",
+                    Some("main") => "alpha-change-2",
+                    Some(other) => panic!("unexpected ref {other}"),
+                };
+                Ok(Some(CommitInfo {
+                    sha: sha.into(),
+                    committed_at: Some("2026-02-01T00:00:00Z".into()),
+                }))
+            }
+            fn contains(
+                &self,
+                _repo: &str,
+                commit: &str,
+                ancestor: &str,
+            ) -> Result<bool, CoreError> {
+                // main: alpha-change-1, head-1, alpha-change-2, head-2.
+                Ok(match commit {
+                    "head-1" => ancestor == "alpha-change-1",
+                    "head-2" => true,
+                    other => panic!("unexpected pin {other}"),
+                })
+            }
+        }
+        let check = |head: &str| {
+            let fs = FixtureBuilder::new()
+                .dir("/home/.agents")
+                .file(
+                    "/home/.agents/agents.toml",
+                    b"[[skills]]\nname = \"*\"\nsource = \"o/r\"\nref = \"main\"\npath = \"skills\"\n",
+                )
+                .file(
+                    "/home/.agents/agents.lock",
+                    format!(
+                        "[skills.alpha]\nsource = \"o/r\"\nresolved_path = \"skills/alpha\"\nresolved_commit = \"{head}\"\n"
+                    )
+                    .as_bytes(),
+                )
+                .build_fs();
+            let target = OutdatedTarget {
+                name: "alpha".into(),
+                source_kind: SourceKind::Dotagents,
+                plugins: Vec::new(),
+                project_path: None,
+            };
+            outdated(
+                &fs,
+                Path::new("/home"),
+                &[target],
+                &FakeTreeLookup::default(),
+                &Branch,
+                &NoPlugins,
+            )
+            .remove("alpha")
+            .unwrap()
+        };
+
+        let before = check("head-1");
+        assert_eq!(before.currency, Currency::UpdateAvailable, "{before:?}");
+        assert_eq!(before.latest_commit.as_deref(), Some("alpha-change-2"));
+
+        let after = check("head-2");
+        assert_eq!(after.currency, Currency::UpToDate, "{after:?}");
+        assert_eq!(after.latest_commit, after.installed_commit);
+        // The date belongs to alpha-change-2, not to the installed commit.
+        assert_eq!(after.latest_commit_at, None);
+    }
+
     #[test]
     fn outdated_reuses_identical_commit_and_plugin_lookups_instead_of_repeating_calls() {
         #[derive(Default)]
@@ -765,6 +924,7 @@ mod tests {
                 &self,
                 _repo: &str,
                 _path: &str,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 *self.commits.lock().unwrap() += 1;
                 Ok(Some(CommitInfo {
@@ -1241,6 +1401,7 @@ resolved_commit = "new"
                 &self,
                 _repo: &str,
                 _path: &str,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 Ok(Some(CommitInfo {
                     sha: "new-sha".to_string(),
@@ -1342,6 +1503,7 @@ resolved_commit = "old-sha"
                 &self,
                 _repo: &str,
                 _path: &str,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 Err(CoreError::new(
                     crate::error::ErrorCode::Unsupported,
@@ -1399,6 +1561,7 @@ resolved_commit = "old-sha"
                 &self,
                 _repo: &str,
                 _path: &str,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 Ok(Some(CommitInfo {
                     sha: "new-sha".to_string(),

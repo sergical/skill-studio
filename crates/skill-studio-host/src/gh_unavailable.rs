@@ -18,6 +18,7 @@ impl skill_studio_core::skill_update_check::CommitLookup for NoGhLookup {
         &self,
         _repo: &str,
         _path: &str,
+        _at: Option<&str>,
     ) -> Result<
         Option<skill_studio_core::skill_update_check::CommitInfo>,
         skill_studio_core::CoreError,

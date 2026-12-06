@@ -39,7 +39,12 @@ fn skill_md(name: &str) -> Vec<u8> {
 struct FixedCommitLookup(CommitInfo);
 
 impl CommitLookup for FixedCommitLookup {
-    fn latest_commit(&self, _repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
+    fn latest_commit(
+        &self,
+        _repo: &str,
+        _path: &str,
+        _at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
         Ok(Some(self.0.clone()))
     }
 }

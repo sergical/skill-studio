@@ -4415,7 +4415,7 @@ mod tests {
         let update_check_path = skill_update_check::update_check_path(&app_data);
         fs::create_dir_all(update_check_path.parent().unwrap()).unwrap();
         let store = serde_json::json!({
-            "version": 2,
+            "version": 3,
             "checked_at": Utc::now().to_rfc3339(),
             "gh_status": { "kind": "ok" },
             "owners": {
@@ -4543,6 +4543,7 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
+                _: Option<&str>,
             ) -> Result<
                 Option<skill_studio_core::skill_update_check::CommitInfo>,
                 skill_studio_core::CoreError,
@@ -4704,7 +4705,7 @@ mod tests {
         fs::write(
             &update_check_path,
             serde_json::json!({
-                "version": 2, "checked_at": Utc::now().to_rfc3339(),
+                "version": 3, "checked_at": Utc::now().to_rfc3339(),
                 "gh_status": { "kind": "ok" }, "owners": owners
             })
             .to_string(),
@@ -5077,6 +5078,7 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
+                _: Option<&str>,
             ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
                 Err(skill_studio_core::CoreError::new(
                     skill_studio_core::ErrorCode::Unsupported,

@@ -335,29 +335,78 @@ impl GhCommitLookup {
 }
 
 impl CommitLookup for GhCommitLookup {
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        read_commit(repo, path, |args| run_gh(self.runner.as_ref(), args))
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
+        read_commit(repo, path, at, |args| run_gh(self.runner.as_ref(), args))
+    }
+
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        read_contains(repo, commit, ancestor, |args| {
+            run_gh(self.runner.as_ref(), args)
+        })
     }
 }
 
 impl CommitLookup for GhUpdateLookup<'_> {
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        read_commit(repo, path, |args| {
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
+        read_commit(repo, path, at, |args| {
+            self.query(args, std::time::Duration::MAX)
+                .map(String::into_bytes)
+        })
+    }
+
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        read_contains(repo, commit, ancestor, |args| {
             self.query(args, std::time::Duration::MAX)
                 .map(String::into_bytes)
         })
     }
 }
 
+/// `gh api repos/<repo>/compare/<ancestor>...<commit>`: GitHub reports
+/// `ahead` when `ancestor` is in `commit`'s history, `identical` when they
+/// are the same commit, and `behind` or `diverged` otherwise.
+fn read_contains(
+    repo: &str,
+    commit: &str,
+    ancestor: &str,
+    fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
+) -> Result<bool, CoreError> {
+    let encode =
+        |value| percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC);
+    let api_path = format!(
+        "repos/{repo}/compare/{}...{}?per_page=1",
+        encode(ancestor),
+        encode(commit)
+    );
+    let stdout = fetch(&["api", &api_path, "--jq", ".status"])?;
+    Ok(matches!(
+        String::from_utf8_lossy(&stdout).trim(),
+        "ahead" | "identical"
+    ))
+}
+
 fn read_commit(
     repo: &str,
     path: &str,
+    at: Option<&str>,
     fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
 ) -> Result<Option<CommitInfo>, CoreError> {
-    let api_path = format!(
-        "repos/{repo}/commits?path={}&per_page=1",
-        percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC)
-    );
+    let encode =
+        |value| percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC);
+    let sha = at
+        .map(|at| format!("&sha={}", encode(at)))
+        .unwrap_or_default();
+    let api_path = format!("repos/{repo}/commits?path={}&per_page=1{sha}", encode(path));
     // `@tsv` over `[.sha, .commit.committer.date]`, the same query the
     // desktop's own `GhCommitLookup` used before this ported it: one
     // call gets both the sha and the date, rather than a second lookup
@@ -485,7 +534,7 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "\t\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap();
         assert_eq!(result, None);
     }
@@ -506,7 +555,7 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "\t2026-02-01T00:00:00Z\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap();
         assert_eq!(result, None);
     }
@@ -522,11 +571,33 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "abc123\t2026-02-01T00:00:00Z\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap()
             .unwrap();
         assert_eq!(result.sha, "abc123");
         assert_eq!(result.committed_at.as_deref(), Some("2026-02-01T00:00:00Z"));
+    }
+
+    /// Flow: a wildcard follows `feature/x`, and its lock commit differs
+    /// from the newest commit for the skill.
+    /// Expectation: the commit lookup reads that branch, and the compare
+    /// answer `ahead` means the lock commit already has the newest one.
+    #[test]
+    fn a_branch_lookup_reads_the_branch_and_compare_answers_containment() {
+        let runner = Arc::new(ScriptedGhRunner::new(vec![
+            output(0, "new\t2026-02-01T00:00:00Z\n", ""),
+            output(0, "ahead\n", ""),
+            output(0, "diverged\n", ""),
+        ]));
+        let lookup = GhCommitLookup::with_runner(runner.clone());
+        lookup
+            .latest_commit("o/r", "skills/x", Some("feature/x"))
+            .unwrap();
+        assert!(lookup.contains("o/r", "head", "new").unwrap());
+        assert!(!lookup.contains("o/r", "old", "new").unwrap());
+        let calls = runner.calls.lock().unwrap();
+        assert!(calls[0][1].contains("sha=feature%2Fx"), "{:?}", calls[0]);
+        assert!(calls[1][1].contains("compare/new...head"), "{:?}", calls[1]);
     }
 
     /// Flow: the tree endpoint's real JSON shape, `tree[]` entries plus a
