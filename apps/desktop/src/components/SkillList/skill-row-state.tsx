@@ -9,11 +9,10 @@ import {
   ATTENTION_LABEL,
   ATTENTION_ORDER,
   attentionCategoryOf,
+  copiesThatDiffer,
   describeSpecViolations,
-  driftingCopies,
   headerProblemMessages,
   isUnquotedColonYaml,
-  locationSummary,
 } from "@skill-studio/lib";
 import type {
   AgentId,
@@ -102,7 +101,7 @@ export function rowState(skill: InstalledSkill): RowState | null {
     };
   }
   if (rollup.level === "warning") {
-    const hasDrift = driftingCopies(locationSummary(skill)).length > 0;
+    const hasDrift = copiesThatDiffer(skill).drifting.length > 0;
     return {
       kind: "rollup",
       level: "warning",

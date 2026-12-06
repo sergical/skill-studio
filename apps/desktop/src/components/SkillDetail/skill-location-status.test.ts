@@ -197,11 +197,15 @@ describe("buildScopeGroups", () => {
 
   it("treats a whole-root link as a plain link row with no agent switch", () => {
     const shared = fixtureDeployment();
-    const claude = wholeFolderDeployment({
-      agent: "Claude Code",
-      path: "/home/.claude/skills/find-bugs",
-      universalPath: "/home/.agents/skills/find-bugs",
-    });
+    // Read through the root link, so the same files as the Universal copy.
+    const claude = wholeFolderDeployment(
+      {
+        agent: "Claude Code",
+        path: "/home/.claude/skills/find-bugs",
+        universalPath: "/home/.agents/skills/find-bugs",
+      },
+      { content_hash: shared.content_hash },
+    );
     const skill = fixtureSkill({ deployments: [shared, claude] });
     const [global] = buildScopeGroups(skill);
     const row = global.rows.find((r) => r.harness === "claude-code");
@@ -364,6 +368,28 @@ describe("buildScopeGroups", () => {
     const groups = buildScopeGroups(fixtureSkill({ deployments: [projectLive, parked] }));
     expect(groups.find((g) => g.isGlobal)?.parked ?? []).toEqual([]);
     expect(groups.find((g) => g.projectPath === "/repo")?.parked).toHaveLength(1);
+  });
+
+  // Flow: one agent's copy is a link to a checkout with other contents. Failure caught: the skill
+  // page says "Copies differ" while Home's Warnings, which follow the core rule, leave it out.
+  it("does not call a linked copy different, as Home's Warnings do not", () => {
+    const shared = fixtureDeployment();
+    const linked = fixtureDeployment({
+      agent: "Codex",
+      path: "/home/.codex/skills/find-bugs",
+      is_symlink: true,
+      symlink_target: "/home/src/find-bugs",
+      resolved_path: "/home/src/find-bugs",
+      content_hash: "other",
+    });
+    const skill = fixtureSkill({ deployments: [shared, linked] });
+    const groups = buildScopeGroups(skill);
+    const statuses = groups.flatMap((g) =>
+      g.rows.flatMap((r) => r.conditions.map((c) => c.status)),
+    );
+
+    expect(statuses).not.toContain("Copies differ");
+    expect(skill.health?.problems ?? []).toEqual([]);
   });
 
   // Flow: a hand `mv` or install put a live folder back beside the parked one. Failure caught:

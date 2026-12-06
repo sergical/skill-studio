@@ -95,7 +95,11 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
         more: sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
       };
     case "lock-only":
-      return { text: "Only in the lock file", more: [] };
+      return {
+        text:
+          skill.deployments.length === 0 ? "Only in the lock file" : "Folder missing from a lock",
+        more: [],
+      };
   }
 }
 

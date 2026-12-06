@@ -4622,7 +4622,9 @@ fn duplicate_issues(skill: &InstalledSkillDto) -> Vec<Issue> {
         .filter(|group| group.len() > 1)
         .map(|group| Issue {
             kind: IssueKind::Duplicate,
-            severity: Severity::Warning,
+            // Same-content copies stop no agent; copies that differ are
+            // reported as Drift, the warning Home counts.
+            severity: Severity::Off,
             skill: skill.name.clone(),
             deployment_id: None,
             message: format!(

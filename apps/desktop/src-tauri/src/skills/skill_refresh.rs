@@ -1155,6 +1155,7 @@ fn reconcile_skill_names_at(
         return Ok(());
     }
     let core_skills = scan.skills;
+    let lock_only = scan.lock_only;
 
     // `targeted_paths` still needs every root/holding-dir path the names
     // could be at, even for a name the core scan found nothing at (a
@@ -1191,7 +1192,8 @@ fn reconcile_skill_names_at(
         state.mark_skills_dirty();
         format!("Targeted skill reconciliation could not read lifecycle registry: {error}")
     })?;
-    let mut replacements = skill_assembly::assemble_installed_skills(&core_skills, &lock);
+    let mut replacements =
+        skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let current_owner_ids: Vec<String> = current
         .skills
         .iter()
@@ -2521,6 +2523,8 @@ pub(crate) struct CoreScanResult {
     /// `CODEX_HOME`, or the `OpenCode` config root counts as unread, since
     /// nothing was scanned at all.
     pub unread_roots: Vec<PathBuf>,
+    /// Lock entries in any scope whose folder is gone - see `Inventory::lock_only`.
+    pub lock_only: Vec<skill_studio_core::dto::LockOnlySkill>,
 }
 
 /// Lease provider for a scan whose thread already holds the write lease:
@@ -2652,6 +2656,7 @@ fn core_scan_with_watcher(
             completeness: inventory.completeness,
             observations: inventory.observations,
             unread_roots: inventory.unread_roots,
+            lock_only: inventory.lock_only,
         },
         Err(e) => {
             eprintln!("skill refresh: core scan failed: {e}");
@@ -2680,6 +2685,7 @@ fn core_scan_with_watcher(
                     message: e.to_string(),
                 }],
                 unread_roots,
+                lock_only: Vec::new(),
             }
         }
     }
@@ -2834,6 +2840,7 @@ fn build_snapshot_releasing(
     }
     let core_skills = core_result.skills;
     let unread_roots = core_result.unread_roots;
+    let lock_only = core_result.lock_only;
 
     let lock_fs = skill_studio_host::RealFs::new();
     let lock = lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home))
@@ -2841,7 +2848,7 @@ fn build_snapshot_releasing(
     let fork_registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Skill refresh could not read lifecycle registry: {error}"))?;
     let assembly_start = Instant::now();
-    let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock);
+    let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let assembly_ms = assembly_start.elapsed().as_millis();
 
     let update_store = skill_update_check::read_update_check_store_at(update_check_path);
@@ -5612,9 +5619,9 @@ resolved_commit = "old"
         );
     }
 
-    /// Flow: on Home the user repairs a broken link; the command patches the
-    /// snapshot in memory and the full rescan comes later. Expectation: the
-    /// skill leaves Broken at once, as it did when Home read the link itself.
+    /// Flow: a write fixes a broken link and patches the snapshot in memory;
+    /// the full rescan comes later. Expectation: the skill leaves Broken at
+    /// once, as it did when Home read the link itself.
     /// A failure means the core health in the snapshot outlived the copy it
     /// described.
     #[test]
@@ -7177,7 +7184,8 @@ resolved_commit = "old"
         )
         .unwrap();
         let mut good = fixture_snapshot(&home.join("unused"));
-        good.skills = skill_assembly::assemble_installed_skills(&full.skills, &lock);
+        good.skills =
+            skill_assembly::assemble_installed_skills(&full.skills, &lock, &full.lock_only);
         good.projects = full
             .projects
             .iter()
@@ -7186,7 +7194,8 @@ resolved_commit = "old"
         let state = fixture_state();
         let before = store_skill_snapshot(&state, good).unwrap();
         let mut candidate = before.clone();
-        candidate.skills = skill_assembly::assemble_installed_skills(&partial.skills, &lock);
+        candidate.skills =
+            skill_assembly::assemble_installed_skills(&partial.skills, &lock, &partial.lock_only);
         candidate.scan_partial = true;
         candidate.unread_roots = partial.unread_roots;
         candidate.scan_observations = partial

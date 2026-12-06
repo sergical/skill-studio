@@ -12,14 +12,12 @@ import {
   AGENTS_READING_SHARED_ROOT,
   describeSpecViolations,
   deploymentLabelFromAgentId,
+  copiesThatDiffer,
   deploymentLinkKind,
-  driftReference,
-  driftingCopies,
   leftBehindPairs,
   homeRelativePath,
   isBlockingSpecViolation,
   specViolationSeverity,
-  locationSummary,
   parentDirectory,
 } from "@skill-studio/lib";
 import type {
@@ -595,8 +593,8 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     byKey.set(key, list);
   }
 
-  const summary = locationSummary(skill);
-  const driftSet = new Set(driftingCopies(summary));
+  const drift = copiesThatDiffer(skill);
+  const driftSet = new Set(drift.drifting);
   const leftBehind = leftBehindPairs(skill);
   const liveInPair = (d: Deployment) =>
     leftBehind.some((p) => p.live === d) ? { leftBehindLive: true as const } : {};
@@ -610,7 +608,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     const isGlobal = key === "";
     const sharedDeployment =
       deployments.find((d) => deploymentLinkKind(d) === "shared-root") ?? null;
-    const ctx: GroupContext = { scopeKey: key, driftReference: driftReference(summary), driftSet };
+    const ctx: GroupContext = { scopeKey: key, driftReference: drift.reference, driftSet };
 
     const shared: LocationRow | null = sharedDeployment
       ? (() => {

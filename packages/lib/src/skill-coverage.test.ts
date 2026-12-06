@@ -9,7 +9,6 @@ import {
   agentMatrix,
   agentIdFromDeploymentLabel,
   deploymentLabelFromAgentId,
-  driftingCopies,
   locationSummary,
   pickCompareDefaults,
   resolveCompareSelection,
@@ -192,37 +191,6 @@ describe("locationSummary", () => {
     const summary = locationSummary(skill);
     expect(summary.links.map((d) => d.agent)).toEqual(["Claude Code"]);
     expect(summary.copies).toEqual([]);
-  });
-});
-
-describe("driftingCopies", () => {
-  it("finds no drift when copies share the truth's content hash", () => {
-    const truth = fixtureDeployment({ agent: "shared", content_hash: "abc" });
-    const copy = fixtureDeployment({ agent: "Codex", content_hash: "abc" });
-    expect(driftingCopies({ truth, links: [], copies: [copy], broken: [] })).toEqual([]);
-  });
-
-  it("keeps the global Universal folder as truth and compares a project one as a copy", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({
-          agent: "shared",
-          scope: "project",
-          project_path: "/src/web",
-          content_hash: "bbb",
-        }),
-        fixtureDeployment({ agent: "shared", scope: "global", content_hash: "aaa" }),
-      ],
-    });
-    const summary = locationSummary(skill);
-    expect(summary.truth?.scope).toBe("global");
-    expect(driftingCopies(summary).map((d) => d.scope)).toEqual(["project"]);
-  });
-
-  it("flags a copy whose content hash differs from the truth's", () => {
-    const truth = fixtureDeployment({ agent: "shared", content_hash: "abc" });
-    const copy = fixtureDeployment({ agent: "Codex", content_hash: "xyz" });
-    expect(driftingCopies({ truth, links: [], copies: [copy], broken: [] })).toEqual([copy]);
   });
 });
 

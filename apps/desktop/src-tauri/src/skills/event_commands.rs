@@ -950,11 +950,11 @@ pub async fn repair_skill_link(
         }
         let skill_name = skill_name.to_string();
         let harness = deployment.agent.clone();
+        let project_path = deployment.project_path.clone();
 
         let guard = locked_store(&event_store)?;
         let store = guard.as_ref().ok_or("Event store is unavailable")?;
 
-        let mut relinked_target: Option<String> = None;
         match action.as_str() {
             "remove" => skill_materialize::repair_remove_link(store, &link, &skill_name, &harness)?,
             "relink" => {
@@ -977,57 +977,23 @@ pub async fn repair_skill_link(
                     &skill_name,
                     &harness,
                 )?;
-                relinked_target = Some(resolved_target.to_string_lossy().into_owned());
             }
             other => return Err(format!("Unknown repair action: {other}")),
         }
         store.retain_backups(retention_guard.as_exclusive_guard());
         drop(guard);
 
-        let normalized_link = normalize_link_path(&link);
-        match action.as_str() {
-            "remove" => {
-                if let Err(e) =
-                    skill_refresh::patch_snapshot_and_emit(&app, &refresh_state, |snapshot| {
-                        let Some(skill) = snapshot.skills.iter_mut().find(|s| s.name == skill_name)
-                        else {
-                            return;
-                        };
-                        skill.deployments.retain(|d| {
-                            normalize_link_path(Path::new(&d.path)).as_deref()
-                                != normalized_link.as_deref()
-                        });
-                        if skill.deployments.is_empty() {
-                            snapshot.skills.retain(|s| s.name != skill_name);
-                        }
-                    })
-                {
-                    eprintln!("[repair_skill_link] snapshot patch failed: {e}");
-                }
-            }
-            "relink" => {
-                let new_target = relinked_target;
-                if let Err(e) =
-                    skill_refresh::patch_snapshot_and_emit(&app, &refresh_state, |snapshot| {
-                        let Some(skill) = snapshot.skills.iter_mut().find(|s| s.name == skill_name)
-                        else {
-                            return;
-                        };
-                        let Some(deployment) = skill.deployments.iter_mut().find(|d| {
-                            normalize_link_path(Path::new(&d.path)).as_deref()
-                                == normalized_link.as_deref()
-                        }) else {
-                            return;
-                        };
-                        deployment.symlink_target = new_target;
-                        deployment.symlink_is_broken = false;
-                        deployment.symlink_error = None;
-                    })
-                {
-                    eprintln!("[repair_skill_link] snapshot patch failed: {e}");
-                }
-            }
-            _ => unreachable!("validated above"),
+        // A targeted rescan, not an in-memory patch: the skill's core health
+        // (Broken, and the agents that load it, for Unused) comes from the scan.
+        let affected_projects: Vec<PathBuf> = project_path.iter().map(PathBuf::from).collect();
+        if let Err(error) = skill_refresh::reconcile_skill_names_and_emit(
+            &app,
+            &refresh_state,
+            [skill_name],
+            &affected_projects,
+        ) {
+            eprintln!("[repair_skill_link] targeted snapshot reconciliation failed: {error}");
+            refresh_state.mark_skills_dirty();
         }
         Ok(())
     })

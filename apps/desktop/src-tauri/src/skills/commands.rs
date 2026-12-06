@@ -493,8 +493,11 @@ mod tests {
             version: 3,
             skills: Default::default(),
         };
-        let skills =
-            super::super::skill_assembly::assemble_installed_skills(&core_skills.skills, &lock);
+        let skills = super::super::skill_assembly::assemble_installed_skills(
+            &core_skills.skills,
+            &lock,
+            &core_skills.lock_only,
+        );
         let mut snapshot = fixture_snapshot(home, None);
         snapshot.skills = skills;
         snapshot

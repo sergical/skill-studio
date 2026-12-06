@@ -150,12 +150,10 @@ export function deploymentLabel(deployment: Deployment): string {
 /** What reading a skill's health needs: its copies and the scan's health. */
 type HealthView = Pick<InstalledSkill, "deployments"> & Partial<Pick<InstalledSkill, "health">>;
 
-/** The copy with id `id`, if the skill still has it. */
 function copyById(skill: HealthView, id: string | null | undefined): Deployment | undefined {
   return id ? skill.deployments.find((deployment) => deployment.id === id) : undefined;
 }
 
-/** Problems of the skill with one of `codes`. */
 function problemsWith(skill: HealthView, codes: readonly HealthProblem["code"][]) {
   return (skill.health?.problems ?? []).filter((problem) => codes.includes(problem.code));
 }
@@ -247,6 +245,15 @@ export function deploymentWithSpecViolations(
   );
 }
 
+/** The copies the core rule finds differing from the reference copy, and that reference. */
+export function copiesThatDiffer(skill: HealthView) {
+  const problems = problemsWith(skill, ["copies_differ"]);
+  return {
+    drifting: problems.flatMap((problem) => copyById(skill, problem.copy) ?? []),
+    reference: copyById(skill, problems[0]?.other_copy) ?? null,
+  };
+}
+
 /** A live copy and a parked copy of one skill at the same origin. */
 export interface LeftBehindPair {
   live: Deployment;
@@ -330,7 +337,9 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
   add(
     "lock-only",
     problemsWith(skill, ["no_folder"]),
-    "In the lock file but not deployed anywhere",
+    skill.deployments.length === 0
+      ? "In the lock file but not deployed anywhere"
+      : "A lock file lists it, but its folder there is missing",
   );
   return issues;
 }
