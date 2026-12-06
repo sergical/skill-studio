@@ -51,7 +51,8 @@ use skill_studio_lib::skills::event_store::{
 };
 use skill_studio_lib::skills::skill_park::park_with_runtime;
 use skill_studio_lib::skills::test_support::{
-    record_legacy_conversion_and_turn_off, record_legacy_link_removal as repair_remove_link,
+    record_legacy_conversion_and_turn_off, record_legacy_independent_copy,
+    record_legacy_link_removal as repair_remove_link,
 };
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
@@ -955,6 +956,55 @@ fn cli_undoes_a_conversion_and_turn_off_the_desktop_wrote() {
     assert_eq!(
         std::fs::read_link(&root).unwrap(),
         PathBuf::from("../.agents/skills")
+    );
+}
+
+/// An independent copy an older desktop made, in the row shape it wrote
+/// (harness as its display label): the CLI undoes it, so the agent reads
+/// the shared skill through its link again and the copy's ownership entry
+/// is gone. Before the core owned these rows, the CLI refused the Undo.
+#[test]
+fn cli_undoes_an_independent_copy_the_desktop_wrote() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let data = home.join(".local/share");
+    let skill = "nu-copy";
+    write_manual_universal_skill(&home, skill);
+    let claude_dir = home.join(CLAUDE_ROOT_RELATIVE);
+    std::fs::create_dir_all(&claude_dir).unwrap();
+    let link = claude_dir.join(skill);
+    std::os::unix::fs::symlink("../../.agents/skills/nu-copy", &link).unwrap();
+    let store = open_event_store_at(&home.join("app_data"), &data.join("skill-studio")).unwrap();
+    let event_id =
+        record_legacy_independent_copy(&store, &home, &link, skill, "Claude Code", "claude-code")
+            .unwrap();
+    drop(store);
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_dir());
+
+    let answer = std::process::Command::new(cli_binary::cli_binary_path())
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", &data)
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .current_dir(&home)
+        .args(["restore", "--event-id", &event_id, "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        answer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answer.stdout)
+    );
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        PathBuf::from("../../.agents/skills/nu-copy")
+    );
+    let registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join(".agents/skill-studio.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        registry["copies"].as_object().map(serde_json::Map::len),
+        Some(0)
     );
 }
 

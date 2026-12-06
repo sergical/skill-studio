@@ -387,25 +387,6 @@ impl EventStore {
             .map_err(|e| format!("Failed to read event row: {e}"))
     }
 
-    /// Lists every interrupted Make event and restore event that startup must
-    /// retry. Recovery handlers discard restores that do not target Make.
-    pub fn interrupted_independent_copy_events(&self) -> Result<Vec<EventRow>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT * FROM events
-                 WHERE status = 'interrupted'
-                   AND kind IN ('make_independent_copy', 'restore')
-                 ORDER BY rowid ASC",
-            )
-            .map_err(|e| format!("Failed to prepare independent-copy recovery query: {e}"))?;
-        let rows = stmt
-            .query_map([], row_from)
-            .map_err(|e| format!("Failed to query interrupted independent-copy events: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Failed to read interrupted independent-copy event: {e}"))
-    }
-
     /// Interrupted deterministic frontmatter repairs that startup can finish
     /// from their backend-generated, fingerprint-bound intent. Both the
     /// desktop's `apply_skill_frontmatter_repair` and the core's
@@ -694,20 +675,6 @@ impl EventStore {
         Ok(())
     }
 
-    /// Replaces an already-recorded inverse. Whole-root independent copies
-    /// record intent before the per-skill link exists, then fill `RecreateSymlink`.
-    pub(crate) fn patch_event_inverse(&self, id: &str, inverse: &Value) -> Result<(), String> {
-        let json = serde_json::to_string(inverse)
-            .map_err(|e| format!("Failed to serialize inverse for {id}: {e}"))?;
-        self.conn
-            .execute(
-                "UPDATE events SET inverse = ?1 WHERE id = ?2",
-                params![json, id],
-            )
-            .map_err(|e| format!("Failed to patch inverse for {id}: {e}"))?;
-        Ok(())
-    }
-
     /// Claims `target_id` for restore event `restore_id`. Zero rows means
     /// another restore already claimed it.
     pub(crate) fn claim_event_restore(
@@ -774,9 +741,9 @@ impl EventStore {
 
     /// Patches an already-recorded event's `inverse.post_fingerprint` once
     /// the state its mutation left behind is known - the same pattern
-    /// `apply_restore` uses for its own restore row. Exposed to
-    /// `skill_materialize` so multi-step mutations (record pending, mutate,
-    /// then learn the post-fingerprint) outside this module can do the same.
+    /// `apply_restore` uses for its own restore row. Exposed so multi-step
+    /// mutations (record pending, mutate, then learn the post-fingerprint)
+    /// outside this module can do the same.
     pub(crate) fn patch_inverse_post_fingerprint(
         &self,
         id: &str,
@@ -971,22 +938,6 @@ impl EventStore {
                 ],
             )
             .map_err(|e| format!("Failed to register converted folder link: {e}"))?;
-        Ok(())
-    }
-
-    pub fn unregister_materialized_root(&self, root: &Path) -> Result<(), String> {
-        self.conn
-            .execute(
-                "DELETE FROM materialized_disabled WHERE root_path = ?1",
-                params![root.to_string_lossy()],
-            )
-            .map_err(|e| format!("Failed to clear converted-folder switches: {e}"))?;
-        self.conn
-            .execute(
-                "DELETE FROM materialized_roots WHERE root_path = ?1",
-                params![root.to_string_lossy()],
-            )
-            .map_err(|e| format!("Failed to unregister converted folder link: {e}"))?;
         Ok(())
     }
 
@@ -1339,7 +1290,7 @@ pub enum InverseOp {
         pre_fingerprint: String,
         post_fingerprint: Option<String>,
     },
-    /// Undo of `skill_materialize::distribute_from_shared`: put `shared_dir`
+    /// Undo of an older desktop's `distribute_from_shared`: put `shared_dir`
     /// back from the event's backup, delete every path in `copies` (real
     /// directories the operation created), and recreate every `(link,
     /// target)` in `symlinks` (the per-skill symlinks it removed to make

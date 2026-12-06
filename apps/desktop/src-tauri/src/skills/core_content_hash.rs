@@ -2,7 +2,7 @@
 // Skills Module - core_content_hash
 // Thin desktop wrappers over `skill_studio_core::ops::skill_content_hash`,
 // the recompute-the-live-hash-outside-a-scan entry point mutation guards
-// (`skill_add`, `skill_harness_disable`, `skill_independent_copy`,
+// (`skill_add`, `skill_harness_disable`,
 // `skill_lifecycle`) call before writing over an existing deployment. Owns
 // the mapping from `CoreError` to the plain `String` those callers expect,
 // and the cancellation bridge from `AddOperationControl` to core's

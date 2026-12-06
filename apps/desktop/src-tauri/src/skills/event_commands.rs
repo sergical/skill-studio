@@ -276,9 +276,9 @@ pub async fn list_skill_events(
 
 /// Legacy desktop rows with no `backup_dir`, whose inverse only the
 /// desktop's own `EventStore::restore` can apply: `MoveBack` and
-/// `UndistributeFromShared`, and `make_independent_copy` with its own
-/// restore path below. Link rows (`recreate_symlink`, `remove_symlink`)
-/// undo through the core (`ops_materialize`).
+/// `UndistributeFromShared`. Link rows (`recreate_symlink`,
+/// `remove_symlink`) undo through the core (`ops_materialize`), and
+/// independent copies through `ops_independent_copy`.
 ///
 /// Kinds that *do* carry a `backup_dir` (e.g. `repair_skill_frontmatter`,
 /// which both the desktop's `apply_skill_frontmatter_repair` and the core's
@@ -287,7 +287,6 @@ pub async fn list_skill_events(
 /// by which root actually has the row's backup manifest (`backup_root_for`
 /// in `restore_event_with_runtime`), not by this list.
 const DESKTOP_OWNED_KINDS: &[&str] = &[
-    "make_independent_copy",
     "distribute_from_shared",
     "move_aside_disable",
     "move_aside_restore",
@@ -431,18 +430,6 @@ fn restore_desktop_event(
             skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON,
         ));
     }
-    if target.kind == "make_independent_copy" {
-        if force {
-            return Err(crate::timing_log::CommandError::with_code(
-                skill_studio_core::error::ErrorCode::Unsupported,
-                "An independent copy cannot be force-restored because that could delete local edits",
-            ));
-        }
-        super::skill_independent_copy::restore_independent_copy(store, home, &target, mutation)?;
-        store.retain_backups(mutation.as_exclusive_guard());
-        return Ok(DesktopRestore::Changed);
-    }
-
     // A row with a `backup_dir` is dispatched by which root actually has its
     // manifest (see `backup_root_for`'s doc comment): the kind string alone
     // cannot tell a desktop-written `repair_skill_frontmatter` row from a
@@ -771,10 +758,6 @@ pub async fn make_skill_independent_copy(
         "make_skill_independent_copy",
         move || {
             let refresh_state = app.state::<SkillRefreshState>();
-            let event_store = app.state::<EventStoreState>();
-            let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let write_lease = super::write_lease::WriteLease::default();
-            let write_guard = write_lease.try_acquire(&home)?;
             let deployment_id = target
                 .deployment_id
                 .as_deref()
@@ -825,45 +808,34 @@ pub async fn make_skill_independent_copy(
             {
                 return Err("The selected copy identity no longer matches its path".to_string());
             }
-            let scope = match deployment.scope.as_str() {
-                "global" => super::skill_dto::InstallScope::Global,
-                "project" => super::skill_dto::InstallScope::Project,
+            let project_path = deployment.project_path.clone();
+            let scope = match (deployment.scope.as_str(), &project_path) {
+                ("global", _) => skill_studio_core::identity::RootScope::Global,
+                ("project", Some(project)) => skill_studio_core::identity::RootScope::Project(
+                    skill_studio_core::identity::ProjectRef(PathBuf::from(project)),
+                ),
                 _ => {
                     return Err(
                         "Make independent copy supports global or project copies".to_string()
                     )
                 }
             };
-            let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let link = PathBuf::from(&deployment.path);
-            let expected_source = PathBuf::from(&universal.path);
-            let harness = deployment.agent.clone();
             let skill = installed_skill.name.clone();
-            let project_path = deployment.project_path.clone();
-            let whole_root = deployment.shared_via_whole_dir_link;
-            if link.parent().is_none() {
-                return Err(format!("{} has no skills root", link.display()));
-            }
-
-            let guard = locked_store(&event_store)?;
-            let store = guard.as_ref().ok_or("Event store is unavailable")?;
-            super::skill_independent_copy::make_skill_independent_copy(
-                store,
-                super::skill_independent_copy::IndependentCopyRequest {
-                    home: &home,
-                    skill: &skill,
-                    link: &link,
-                    expected_source: &expected_source,
-                    harness: &harness,
+            let rt = core_write_runtime(project_path.as_deref())?;
+            skill_studio_core::ops_independent_copy::make_independent_copy(
+                &rt,
+                &core_ctx(),
+                &skill_studio_core::ops_independent_copy::IndependentCopyRequest {
+                    link: PathBuf::from(&deployment.path),
+                    expected_source: PathBuf::from(&universal.path),
+                    skill: skill_studio_core::identity::SkillName(skill.clone()),
+                    harness: core_agent(&deployment.agent)?,
                     scope,
-                    project_path: project_path.as_deref(),
-                    slot: &parsed.slot,
-                    convert_whole_root: whole_root,
+                    slot: parsed.slot.clone(),
+                    convert_whole_root: deployment.shared_via_whole_dir_link,
                 },
-                &write_guard,
-            )?;
-            store.retain_backups(write_guard.as_exclusive_guard());
-            drop(guard);
+            )
+            .map_err(core_rejection)?;
             let affected_projects: Vec<PathBuf> = project_path.iter().map(PathBuf::from).collect();
             if let Err(error) = skill_refresh::reconcile_skill_names_and_emit(
                 &app,
@@ -1709,21 +1681,14 @@ mod tests {
         assert!(!is_unresolved(deployment));
     }
 
-    /// Regression for the launch BLOCKER: undoing a *done* "Make independent
-    /// copy" row is this command's other nested-lease path -
-    /// `restore_event_with_runtime` takes `home`'s `WriteLease` itself before
-    /// dispatching to `skill_independent_copy::restore_independent_copy`,
-    /// which used to record the removed Copy ownership through the unlocked
-    /// `write_fork_registry` (a second, conflicting `try_acquire` on the
-    /// lease `restore_event_with_runtime` already holds). Drives undo through
-    /// the same seam the real `restore_skill_event` command calls, so a
-    /// revert of the guard-threading fix in `restore_independent_copy`
-    /// reintroduces the "another process holds the lease" failure here.
+    /// Undo of a done "Make independent copy" row from the desktop goes to
+    /// the core, which owns these rows: the link comes back, copy ownership
+    /// goes, and a second Undo returns the first receipt.
     #[test]
     fn undo_of_a_done_make_independent_copy_row_restores_the_link_and_removes_copy_ownership() {
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("home");
-        let data_root = temp.path().join("data-root");
+        let home = std::fs::canonicalize(temp.path()).unwrap().join("home");
+        let data_root = home.join(".skill-studio");
         let source = home.join(".agents/skills/find-bugs");
         let link = home.join(".claude/skills/find-bugs");
         fs::create_dir_all(source.join("assets")).unwrap();
@@ -1734,28 +1699,28 @@ mod tests {
         .unwrap();
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink("../../.agents/skills/find-bugs", &link).unwrap();
-        let store = EventStore::open(&temp.path().join("app-data")).unwrap();
+        let rt = super::super::core_runtime::build_runtime_write_at(&home, &data_root).unwrap();
+        let store = EventStore::open_with_db(
+            &temp.path().join("app-data"),
+            &super::super::core_runtime::history_db_path(&data_root),
+        )
+        .unwrap();
 
-        let event_id = {
-            let write_lease = super::super::write_lease::WriteLease::default();
-            let guard = write_lease.try_acquire(&home).unwrap();
-            super::super::skill_independent_copy::make_skill_independent_copy(
-                &store,
-                super::super::skill_independent_copy::IndependentCopyRequest {
-                    home: &home,
-                    skill: "find-bugs",
-                    link: &link,
-                    expected_source: &source,
-                    harness: "Claude Code",
-                    scope: super::super::skill_dto::InstallScope::Global,
-                    project_path: None,
-                    slot: "claude-code",
-                    convert_whole_root: false,
-                },
-                &guard,
-            )
-            .unwrap()
-        };
+        let event_id = skill_studio_core::ops_independent_copy::make_independent_copy(
+            &rt,
+            &core_ctx(),
+            &skill_studio_core::ops_independent_copy::IndependentCopyRequest {
+                link: link.clone(),
+                expected_source: source.clone(),
+                skill: skill_studio_core::identity::SkillName("find-bugs".into()),
+                harness: core_agent("Claude Code").unwrap(),
+                scope: skill_studio_core::identity::RootScope::Global,
+                slot: "claude-code".into(),
+                convert_whole_root: false,
+            },
+        )
+        .unwrap()
+        .0;
         assert!(
             !super::super::skill_fork_registry::read_fork_registry(&home)
                 .unwrap()

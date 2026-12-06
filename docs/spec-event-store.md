@@ -293,6 +293,39 @@ does not bypass any of these. Undo of
 `unlink_harness` puts the link back and clears its `materialized_disabled`
 entry, so the conversion can then be undone.
 
+## Make independent copy
+
+Owner: the core (`crates/skill-studio-core/src/ops_independent_copy.rs`).
+The desktop's Make independent copy command calls `make_independent_copy`,
+which replaces one agent's link to a shared skill with a real copy at the
+same path. A whole-folder link is first converted (Case B above) under the
+conversion id the row reserves in `materialize_event_id`.
+
+- The `make_independent_copy` row is recorded before the first write. The
+  copy is built at `.skill-studio-independent-<id>` beside the link and
+  must fingerprint the same as its source. Then the link is renamed to
+  `.skill-studio-linked-<id>`, the copy renamed into place, and the
+  `copies` entry written to `skill-studio.json`. The inverse is
+  `recreate_symlink` with the copy's fingerprint as `post_fingerprint`.
+- Undo runs in the core `restore_event` for the desktop, CLI and MCP. It
+  refuses while the copy differs from that fingerprint, and `force` never
+  bypasses it, so Undo never deletes local edits. It refuses unless the
+  agent folder is still the real folder the copy was made in (path, device
+  and inode). The `restore` row repeats the copy's paths and names
+  `.skill-studio-restore-<restore id>`, where the link is staged before the
+  copy is removed; the link is then renamed into place without replacing
+  anything. Undo has no Redo: make the copy again.
+- Every core write and desktop startup finish or roll back an interrupted
+  copy after interrupted conversions: a copy in place with the link saved
+  aside is kept and its ownership recorded; otherwise the link comes back,
+  and a conversion made for the copy is undone unless its folder changed
+  since. An interrupted Undo is resumed: recovery releases its claim like
+  any other, then this pass claims again and finishes only after the link
+  is back, or gives the claim back. Rows older desktops wrote use the same
+  payload keys and recover and undo the same way.
+- The copy holds only the skill folder. A file #908's frontmatter repair
+  kept beside the skill folder is never inside it.
+
 ### Frontend model
 
 The deployment DTO gains `shared_via_whole_dir_link: bool` (backend

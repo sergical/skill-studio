@@ -94,38 +94,10 @@ fn reconcile_event_store_at_startup(
                     row.id, row.kind, row.status
                 );
             }
-            let recovery_rows =
-                store
-                    .interrupted_independent_copy_events()
-                    .unwrap_or_else(|error| {
-                        eprintln!(
-                            "[event_store] failed to list independent-copy recovery rows: {error}"
-                        );
-                        Vec::new()
-                    });
-            for row in &recovery_rows {
-                let recovery = dirs::home_dir()
-                    .ok_or_else(|| "Could not find home directory".to_string())
-                    .and_then(|home| {
-                        if row.kind == "make_independent_copy" {
-                            skills::skill_independent_copy::reconcile_interrupted_independent_copy(
-                                store, &home, row, guard,
-                            )
-                        } else {
-                            skills::skill_independent_copy::reconcile_interrupted_independent_copy_restore(
-                                store, &home, row, guard,
-                            )
-                        }
-                    });
-                if let Err(error) = recovery {
-                    eprintln!(
-                        "[event_store] independent-copy recovery for {} preserved ambiguous filesystem state: {error}",
-                        row.id
-                    );
-                }
-            }
             if let Err(error) = recover_interrupted_conversions(home, guard) {
-                eprintln!("[event_store] folder conversion recovery did not run: {error}");
+                eprintln!(
+                    "[event_store] folder conversion and independent copy recovery did not run: {error}"
+                );
             }
             let repair_rows = store
                 .interrupted_frontmatter_repair_events()
@@ -182,7 +154,7 @@ fn recover_interrupted_conversions(
     );
     for (id, error) in left {
         eprintln!(
-            "[event_store] folder conversion recovery for {} preserved ambiguous filesystem state: {error}",
+            "[event_store] recovery for {} preserved ambiguous filesystem state: {error}",
             id.0
         );
     }
