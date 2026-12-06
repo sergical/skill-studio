@@ -295,7 +295,15 @@ fn make(
     let Err(error) = result else {
         return Ok(id);
     };
-    if is_crash(&error) {
+    let real_folder_at = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir)
+    };
+    // The copy replaced the link and could not be moved back: leave the
+    // row for recovery, which records the copy.
+    let copy_in_place =
+        is_absent(fs, &staging) && real_folder_at(&parent) && real_folder_at(&req.link);
+    if is_crash(&error) || copy_in_place {
         return Err(error);
     }
     if !is_absent(fs, &staging) {
@@ -442,6 +450,7 @@ impl Steps<'_> {
         }
         let _ = writer.fsops_fsync_dir(self.parent);
         let mut registry_written = false;
+        let mut link_dropped = false;
         let swapped = (|| {
             phase("replaced")?;
             write_registry_document(guard, fs, home, registry)?;
@@ -452,15 +461,16 @@ impl Steps<'_> {
             writer
                 .fsops_remove_file(&saved_entry)
                 .map_err(|e| CoreError::io(self.saved_link, e))?;
+            link_dropped = true;
             phase("link_dropped")?;
             store.finish(guard, self.id, EventStatus::Done, None)
         })();
         if let Err(error) = swapped {
-            if !is_crash(&error) {
+            // Once the saved link is gone the copy stays: recovery finishes
+            // the row.
+            if !is_crash(&error) && !link_dropped {
                 let _ = writer.fsops_rename_new(&link_entry, &staging);
-                if writer.fsops_rename_new(&saved_entry, &link_entry).is_err() {
-                    let _ = writer.fsops_symlink(&literal, &link_entry);
-                }
+                let _ = writer.fsops_rename_new(&saved_entry, &link_entry);
                 if registry_written {
                     let _ = put_ownership(guard, fs, home, self.copy_id, previous);
                 }
