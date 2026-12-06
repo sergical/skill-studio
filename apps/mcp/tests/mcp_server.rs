@@ -814,6 +814,7 @@ async fn write_answer(
 ) -> (serde_json::Value, Option<String>) {
     let result = call_tool_result(client, tool, arguments).await;
     let mut answer = schema_2_answer(&result);
+    assert_fields_published(client, tool, &answer).await;
     let handle = answer
         .get("undo")
         .and_then(serde_json::Value::as_str)
@@ -825,6 +826,30 @@ async fn write_answer(
         error.as_object_mut().unwrap().remove("correlation_id");
     }
     (answer, handle)
+}
+
+/// Each write tool publishes only the fields it answers; this checks that
+/// every field in `answer`, and in its `changed` rows, is one of them.
+async fn assert_fields_published(
+    client: &RunningService<RoleClient, CountingClient>,
+    tool: &str,
+    answer: &serde_json::Value,
+) {
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = tools.iter().find(|t| t.name == tool).unwrap();
+    let schema = serde_json::Value::Object((**schema.output_schema.as_ref().unwrap()).clone());
+    let fields = |object: &serde_json::Value, properties: &serde_json::Value| {
+        for name in object.as_object().unwrap().keys() {
+            assert!(
+                properties.get(name).is_some(),
+                "{tool} answers `{name}`, which its outputSchema does not name"
+            );
+        }
+    };
+    fields(answer, &schema["properties"]);
+    for row in answer["changed"].as_array().into_iter().flatten() {
+        fields(row, &schema["properties"]["changed"]["items"]["properties"]);
+    }
 }
 
 /// Flow: an agent tidies up with the schema 2 writes: parks two unused
