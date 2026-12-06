@@ -479,7 +479,7 @@ fn run_operation_body(
     operation_id: &str,
     build_runtime: impl FnOnce() -> Result<Runtime, String>,
     fetch: &dyn super::skill_fork::UpstreamFetch,
-    lookup: &dyn super::skill_update_check::CommitLookup,
+    lookup: &dyn super::github_lookup::CommitLookup,
 ) {
     let Ok(kind) = state.kind(operation_id) else {
         return;
@@ -995,10 +995,10 @@ pub async fn confirm_add_skill_trust(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skills::github_lookup::CommitLookup;
     use crate::skills::skill_deployment::SkillDestination;
     use crate::skills::skill_dto::{InstallScope, ParsedSkillSource, ParsedSkillSourceKind};
     use crate::skills::skill_fork::{RepoSnapshot, UpstreamFetch};
-    use crate::skills::skill_update_check::CommitLookup;
     use skill_studio_core::harness::HarnessCatalog;
     use skill_studio_core::ports::Ports;
     use skill_studio_core::RuntimeScope;

@@ -127,29 +127,50 @@ pub fn build_runtime_write_at_with_search_dirs(
     build_runtime_for_project_at(home, data_root, search_dirs, None)
 }
 
+/// [`build_runtime_write_at_with_search_dirs`] over exactly `projects` (plus
+/// global), so a scan sees the same projects as Home instead of discovering
+/// its own.
+pub fn build_runtime_for_projects_at(
+    home: &Path,
+    data_root: &Path,
+    search_dirs: Vec<PathBuf>,
+    projects: &[PathBuf],
+) -> Result<Runtime, String> {
+    build_runtime_for_project_at(home, data_root, search_dirs, Some(projects))
+}
+
+/// [`build_runtime_for_projects_at`] for this user, with the login-shell tool path.
+pub(super) fn build_runtime_for_projects(projects: &[PathBuf]) -> Result<Runtime, String> {
+    let home = dirs::home_dir().ok_or("Could not find home directory")?;
+    let dirs = skill_studio_host::LoginShellToolLookup::new()
+        .dirs()
+        .to_vec();
+    build_runtime_for_projects_at(&home, &data_root(), dirs, projects)
+}
+
 /// An explicitly selected folder may belong to a teammate who has never opened it in an agent.
 pub(super) fn build_runtime_write_in_project(project: &Path) -> Result<Runtime, String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
     let dirs = skill_studio_host::LoginShellToolLookup::new()
         .dirs()
         .to_vec();
-    build_runtime_for_project_at(&home, &data_root(), dirs, Some(project))
+    build_runtime_for_project_at(&home, &data_root(), dirs, Some(&[project.to_owned()]))
 }
 
 fn build_runtime_for_project_at(
     home: &Path,
     data_root: &Path,
     search_dirs: Vec<PathBuf>,
-    project: Option<&Path>,
+    projects: Option<&[PathBuf]>,
 ) -> Result<Runtime, String> {
     let history_root = data_root.join("history");
     let codex_home = skill_studio_host::codex_home(home);
     let mut scope = skill_studio_host::resolve_agent_homes(
         RuntimeScope::live(home.to_path_buf(), history_root).with_codex_home(codex_home),
     );
-    if let Some(project) = project {
+    if let Some(projects) = projects {
         scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
-            paths: vec![project.to_owned()],
+            paths: projects.to_vec(),
         };
     }
     scope.opencode_config_root = Some(skill_studio_host::opencode_config_dir(home));

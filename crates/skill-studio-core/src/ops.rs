@@ -4241,10 +4241,14 @@ fn outdated_body(
         .skills
         .iter()
         .flat_map(|skill| {
-            outdated_targets(skill, |deployment| {
-                crate::plugin_release::installed_targets(rt, deployment, &installs)
-            })
+            outdated_targets(
+                skill,
+                Some(&|deployment: &DeploymentDto| {
+                    crate::plugin_release::installed_targets(rt, deployment, &installs)
+                }),
+            )
         })
+        .map(|(target, _)| target)
         .collect();
     let mut result = crate::skill_update_check::outdated_with_cancel(
         ctx.cancel.as_ref(),
@@ -4271,14 +4275,110 @@ fn outdated_body(
     Ok(result)
 }
 
+/// One lifecycle owner's currency: the copy of a skill one skills.sh lock,
+/// dotagents ledger or fork record installed in one scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerCurrency {
+    /// The install method whose rule produced `record`.
+    pub source_kind: SourceKind,
+    /// The same record [`outdated`] reports for this copy.
+    pub record: crate::skill_update_check::OutdatedRecord,
+    /// GitHub could not be asked, so `record` says nothing about the newest
+    /// revision. A caller that keeps earlier results may keep its last answer
+    /// for the same installed revision.
+    pub lookup_failed: bool,
+}
+
+/// [`outdated`] per installed copy instead of per name, keyed by lifecycle
+/// owner. Same scan, targets and rules; [`outdated`] reports the most urgent
+/// of these per name. Plugin copies have no lifecycle owner and are left out.
+pub fn outdated_by_owner(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ScanRequest,
+    tree_lookup: &dyn crate::skill_update_check::SourceTreeLookup,
+    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
+) -> Result<BTreeMap<OwnerId, OwnerCurrency>, CoreError> {
+    rt.run(Operation::Outdated, ctx, || {
+        let inventory = scan(rt, ctx, req)?;
+        let (targets, owners): (Vec<_>, Vec<_>) = inventory
+            .skills
+            .iter()
+            .flat_map(|skill| outdated_targets(skill, None))
+            .filter_map(|(target, owner)| {
+                let tracked = matches!(
+                    target.source_kind,
+                    SourceKind::SkillsSh | SourceKind::Dotagents | SourceKind::Fork
+                );
+                Some((target, owner.filter(|_| tracked)?))
+            })
+            .unzip();
+        let records = crate::skill_update_check::currency_per_target(
+            ctx.cancel.as_ref(),
+            rt.ports.fs.as_ref(),
+            &rt.scope.home.lexical,
+            &targets,
+            tree_lookup,
+            commit_lookup,
+            &OwnersHaveNoPlugins,
+        );
+        ctx.checkpoint()?;
+        Ok(targets
+            .into_iter()
+            .zip(owners)
+            .zip(records)
+            .filter_map(|((target, owner), checked)| {
+                let checked = checked?;
+                Some((
+                    owner,
+                    OwnerCurrency {
+                        source_kind: target.source_kind,
+                        record: checked.record,
+                        lookup_failed: checked.lookup_failed,
+                    },
+                ))
+            })
+            .collect())
+    })
+}
+
+/// [`outdated_by_owner`] keeps only lifecycle owners, so no plugin is looked up.
+struct OwnersHaveNoPlugins;
+
+impl crate::skill_update_check::PluginManifestLookup for OwnersHaveNoPlugins {
+    fn marketplace_version(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+}
+
+/// The install method that answers for `deployment`'s updates, and its
+/// lifecycle owner. The scan gives an unedited global per-agent copy split
+/// from the skills.sh lock row's own source that row's owner, the same rule
+/// `update_split_copies` applies before it updates one, so it is checked as
+/// that skills.sh install.
+fn update_owner(deployment: &DeploymentDto) -> (SourceKind, Option<OwnerId>) {
+    match (deployment.owner_kind, &deployment.owner_id) {
+        (LifecycleOwnerKind::Copy, Some(owner)) => (SourceKind::SkillsSh, Some(owner.clone())),
+        _ => (deployment.source_kind, deployment.owner_id.clone()),
+    }
+}
+
 /// Ownership precedence applies within a scope. A fork supersedes its old ledger
 /// or links there, while a different project's copy still needs its own check.
+/// The installed releases of one plugin copy, for `outdated`'s plugin check.
+type PluginTargets<'a> = &'a dyn Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>;
+
+/// Each target comes with the lifecycle owner of the copy it checks, if any.
+/// Without `plugin_targets`, plugin copies are skipped, so a same-named
+/// plugin cannot take a scope's place from a skills.sh or dotagents copy.
 fn outdated_targets(
     skill: &InstalledSkillDto,
-    plugin_targets: impl Fn(&DeploymentDto) -> Vec<crate::plugin_release::InstalledPlugin>,
-) -> Vec<crate::skill_update_check::OutdatedTarget> {
+    plugin_targets: Option<PluginTargets<'_>>,
+) -> Vec<(crate::skill_update_check::OutdatedTarget, Option<OwnerId>)> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
-    for deployment in &skill.deployments {
+    for deployment in skill.deployments.iter().filter(|deployment| {
+        plugin_targets.is_some() || deployment.source_kind != SourceKind::Plugin
+    }) {
         scopes
             .entry(&deployment.root.scope)
             .or_default()
@@ -4289,13 +4389,16 @@ fn outdated_targets(
         .filter_map(|(scope, deployments)| {
             let kind = deployments
                 .iter()
-                .map(|deployment| deployment.source_kind)
+                .map(|deployment| update_owner(deployment).0)
                 .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
             let plugins = if kind == SourceKind::Plugin {
                 deployments
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .filter(|deployment| deployment.source_kind == SourceKind::Plugin)
-                    .flat_map(&plugin_targets)
+                    .flat_map(|deployment| {
+                        plugin_targets.map(|f| f(deployment)).unwrap_or_default()
+                    })
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
                     .collect()
@@ -4308,12 +4411,20 @@ fn outdated_targets(
                 }
                 _ => None,
             };
-            Some(crate::skill_update_check::OutdatedTarget {
-                name: skill.name.0.clone(),
-                source_kind: kind,
-                plugins,
-                project_path,
-            })
+            let owner = deployments
+                .iter()
+                .map(|deployment| update_owner(deployment))
+                .filter(|(owned_kind, _)| *owned_kind == kind)
+                .find_map(|(_, owner)| owner);
+            Some((
+                crate::skill_update_check::OutdatedTarget {
+                    name: skill.name.0.clone(),
+                    source_kind: kind,
+                    plugins,
+                    project_path,
+                },
+                owner,
+            ))
         })
         .collect()
 }
@@ -9153,11 +9264,44 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let targets = outdated_targets(&skill, |_| Vec::new());
-        let [target] = targets.as_slice() else {
+        let targets = outdated_targets(&skill, Some(&|_| Vec::new()));
+        let [(target, _)] = targets.as_slice() else {
             panic!("expected one global owner")
         };
         assert_eq!(target.source_kind, SourceKind::Dotagents);
+    }
+
+    /// Flow: the same skill name is installed with skills.sh and also comes
+    /// from a Claude Code plugin. `outdated` reports the plugin for the name,
+    /// but Home's per-copy check must still check the skills.sh copy, or its
+    /// update never shows.
+    #[test]
+    fn a_same_named_plugin_does_not_hide_a_skills_sh_copy_from_the_per_copy_check() {
+        let owner = owner_id("global", None, "pdf");
+        let skill = InstalledSkillDto {
+            source: "manual".into(),
+            name: SkillName("pdf".to_string()),
+            description: None,
+            deployments: vec![
+                minimal_deployment(SourceKind::Plugin, None),
+                DeploymentDto {
+                    owner_kind: LifecycleOwnerKind::SkillsSh,
+                    owner_id: Some(owner.clone()),
+                    ..minimal_deployment(SourceKind::SkillsSh, None)
+                },
+            ],
+        };
+        let per_name = outdated_targets(&skill, Some(&|_| Vec::new()));
+        assert_eq!(per_name[0].0.source_kind, SourceKind::Plugin);
+        let per_copy = outdated_targets(&skill, None);
+        let [(target, Some(found))] = per_copy.as_slice() else {
+            panic!(
+                "expected one skills.sh owner, got {} targets",
+                per_copy.len()
+            )
+        };
+        assert_eq!(target.source_kind, SourceKind::SkillsSh);
+        assert_eq!(found, &owner);
     }
 
     /// A canonical deployment whose `owner_kind` cannot be repointed (here

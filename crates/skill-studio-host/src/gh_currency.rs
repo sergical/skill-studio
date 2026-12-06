@@ -97,14 +97,34 @@ pub fn check_for_updates(
             &local,
         );
     };
-    let remote = GhUpdateLookup {
-        binary: &binary,
-        rt,
-        ctx,
-        deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
-    };
+    let remote = GhUpdateLookup::new(&binary, rt, ctx);
     let published = PublishedPlugins::new(rt, &remote);
     skill_studio_core::ops::outdated(rt, ctx, req, &remote, &remote, &published)
+}
+
+/// [`check_for_updates`] for each installed copy, keyed by lifecycle owner, so
+/// two same-name copies in different scopes keep their own answers. `None`
+/// when `gh` is not on the runtime's tool path.
+pub fn check_owner_updates(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &skill_studio_core::dto::ScanRequest,
+) -> Option<
+    Result<
+        BTreeMap<skill_studio_core::identity::OwnerId, skill_studio_core::ops::OwnerCurrency>,
+        CoreError,
+    >,
+> {
+    let binary = rt.ports.tools.as_ref()?.find_binary("gh")?;
+    let remote = GhUpdateLookup::new(&binary, rt, ctx);
+    Some(skill_studio_core::ops::outdated_by_owner(
+        rt, ctx, req, &remote, &remote,
+    ))
+}
+
+/// True when `gh` says it has no login; every later call would fail the same way.
+pub fn is_gh_signed_out(message: &str) -> bool {
+    message.contains("gh auth login")
 }
 
 /// The same cancellable process runner serves every source in one update check.
@@ -113,9 +133,21 @@ struct GhUpdateLookup<'a> {
     rt: &'a Runtime,
     ctx: &'a OpContext,
     deadline: std::time::Instant,
+    /// The first "not logged in" answer. Later lookups return it without running `gh`.
+    signed_out: std::sync::OnceLock<String>,
 }
 
-impl GhUpdateLookup<'_> {
+impl<'a> GhUpdateLookup<'a> {
+    fn new(binary: &'a std::path::Path, rt: &'a Runtime, ctx: &'a OpContext) -> Self {
+        Self {
+            binary,
+            rt,
+            ctx,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            signed_out: std::sync::OnceLock::new(),
+        }
+    }
+
     fn plugin_query(&self, path: &str, field: &str) -> Result<String, String> {
         let left = self
             .deadline
@@ -131,6 +163,19 @@ impl GhUpdateLookup<'_> {
     }
 
     fn query(&self, args: &[&str], timeout: std::time::Duration) -> Result<String, CoreError> {
+        if let Some(message) = self.signed_out.get() {
+            return Err(CoreError::new(ErrorCode::Unsupported, message.clone()));
+        }
+        let result = self.run_query(args, timeout);
+        if let Err(error) = &result {
+            if is_gh_signed_out(&error.message) {
+                let _ = self.signed_out.set(error.message.clone());
+            }
+        }
+        result
+    }
+
+    fn run_query(&self, args: &[&str], timeout: std::time::Duration) -> Result<String, CoreError> {
         self.ctx.checkpoint()?;
         let process =
             self.rt.ports.spawner.as_ref().ok_or_else(|| {

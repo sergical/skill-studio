@@ -1,7 +1,7 @@
 // ============================================================================
 // Skills Module - gh_cli
 // One place that spawns the `gh` CLI and classifies its failures. Every
-// caller (`skill_update_check`'s commit lookup, `skill_fork`'s tarball
+// caller (`github_lookup`'s commit lookup, `skill_fork`'s tarball
 // fetch) shells out through
 // `run_gh` instead of building its own `Command`, so "not logged in" is
 // detected the same way everywhere: `gh`'s own error text tells the user to
@@ -36,11 +36,9 @@ impl GhError {
     }
 }
 
-/// True when a `gh` error message indicates the user isn't logged in - the
-/// same stderr substring `skill_update_check::is_not_logged_in` already
-/// checked before this module existed.
+/// True when a `gh` error message indicates the user isn't logged in.
 fn is_not_logged_in(message: &str) -> bool {
-    message.contains("gh auth login")
+    skill_studio_host::is_gh_signed_out(message)
 }
 
 /// Runs `gh_bin <args>`, optionally piping `stdin` to it, and returns raw
