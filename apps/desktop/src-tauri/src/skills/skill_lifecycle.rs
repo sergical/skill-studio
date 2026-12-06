@@ -339,12 +339,22 @@ pub fn update_refusal(
 }
 
 fn require_mutable_target(deployment: &Deployment, action: &str) -> Result<(), ErrorEntry> {
-    let allowed = if action == "Update" {
-        require_update_target(deployment)
-    } else {
-        require_direct_deployment_mutable(deployment, action)
-    };
-    allowed.map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))
+    if action != "Update" {
+        return require_direct_deployment_mutable(deployment, action)
+            .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message));
+    }
+    // A refreshed scan also classifies a locked name as wildcard when its manifest cannot be read.
+    if deployment.owner_kind == LifecycleOwnerKind::WildcardDotagents {
+        let home = dirs::home_dir().ok_or_else(|| {
+            ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
+        })?;
+        super::skill_ownership::read_dotagents_skills(
+            &home,
+            deployment.project_path.as_deref().map(Path::new),
+        )?;
+    }
+    require_update_target(deployment)
+        .map_err(|message| ErrorEntry::new(ErrorCode::Unsupported, message))
 }
 
 /// Every deployment sharing `owner_id` in the current snapshot, including
