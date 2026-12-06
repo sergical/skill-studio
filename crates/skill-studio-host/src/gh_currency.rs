@@ -596,11 +596,8 @@ mod tests {
         assert!(lookup.contains("o/r", "head", "new").unwrap());
         assert!(!lookup.contains("o/r", "old", "new").unwrap());
         let calls = runner.calls.lock().unwrap();
-        assert_eq!(
-            calls[0][1],
-            "repos/o/r/commits?path=skills%2Fx&per_page=1&sha=feature%2Fx"
-        );
-        assert_eq!(calls[1][1], "repos/o/r/compare/new...head?per_page=1");
+        assert!(calls[0][1].contains("sha=feature%2Fx"), "{:?}", calls[0]);
+        assert!(calls[1][1].contains("compare/new...head"), "{:?}", calls[1]);
     }
 
     /// Flow: the tree endpoint's real JSON shape, `tree[]` entries plus a

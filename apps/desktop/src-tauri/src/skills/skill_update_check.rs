@@ -1338,18 +1338,34 @@ pub fn clear_owner_after_update(
     owner_id: &str,
     current_owner_ids: &[String],
 ) -> Result<(), String> {
+    clear_owners_after_update(app_data, &[owner_id.to_string()], current_owner_ids)
+}
+
+/// [`clear_owner_after_update`] for every owner one update rewrote, in one
+/// store write.
+pub fn clear_owners_after_update(
+    app_data: &Path,
+    owner_ids: &[String],
+    current_owner_ids: &[String],
+) -> Result<(), String> {
     let _edit = lock_store_edits();
     let path = update_check_path(app_data);
     let mut store = read_update_check_store_at(&path);
-    let existing = store.owners.remove(owner_id).or_else(|| {
-        legacy_fallback_name(owner_id, current_owner_ids)
-            .and_then(|name| store.legacy_skills.remove(&name))
-    });
-    if let Some(mut state) = existing {
-        state.installed_commit.clone_from(&state.latest_commit);
-        state.checked_at = Utc::now().to_rfc3339();
-        state.error = None;
-        store.owners.insert(owner_id.to_string(), state);
+    let mut changed = false;
+    for owner_id in owner_ids {
+        let existing = store.owners.remove(owner_id).or_else(|| {
+            legacy_fallback_name(owner_id, current_owner_ids)
+                .and_then(|name| store.legacy_skills.remove(&name))
+        });
+        if let Some(mut state) = existing {
+            state.installed_commit.clone_from(&state.latest_commit);
+            state.checked_at = Utc::now().to_rfc3339();
+            state.error = None;
+            store.owners.insert(owner_id.clone(), state);
+            changed = true;
+        }
+    }
+    if changed {
         write_store(app_data, &store)?;
     }
     Ok(())

@@ -851,7 +851,7 @@ mod tests {
                 };
                 Ok(Some(CommitInfo {
                     sha: sha.into(),
-                    committed_at: None,
+                    committed_at: Some("2026-02-01T00:00:00Z".into()),
                 }))
             }
             fn contains(
@@ -908,6 +908,8 @@ mod tests {
         let after = check("head-2");
         assert_eq!(after.currency, Currency::UpToDate, "{after:?}");
         assert_eq!(after.latest_commit, after.installed_commit);
+        // The date belongs to alpha-change-2, not to the installed commit.
+        assert_eq!(after.latest_commit_at, None);
     }
 
     #[test]
