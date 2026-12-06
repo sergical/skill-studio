@@ -125,10 +125,13 @@ medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
 the reads an agent starts a tidy-up with (`library`, `diagnose`, and
 `diagnose` with `limit 0` and `count_by kind`), Remove, Turn off for one
-agent (check and confirm), Split, Fix on a header with an unquoted `: `, and
-Set invocation (check and set). Each step that changes files except Fix is
-followed by its Undo (`restore` in the CLI, `restore_event` in MCP), and the
-Undo is measured as its own step. The run stops if Fix repairs nothing. It
+agent (check and confirm), Split, Fix on a header with an unquoted `: `,
+Set invocation (check and set), and Park then Unpark. Each step that changes
+files except Fix and Park is followed by its Undo (`restore` in the CLI,
+`restore_event` in MCP), and the Undo is measured as its own step; Unpark
+undoes Park, and in MCP `undo` then reverses the Unpark with its handle. The
+run stops if Fix repairs nothing, and if Park, Unpark or `undo` runs `npx`
+even once. It
 drives the built CLI and one `skill-studio mcp` process per run (kept open,
 as an agent keeps it), with the real `npx skills@1.8.1` and the local pack,
 `npx` wrapper and clean environment of `tools/perf-writes.py`.

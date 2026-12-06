@@ -24,48 +24,6 @@
 //! test needs to call a tool handler directly (as opposed to spawning the
 //! binary and talking stdio) lives here instead.
 
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SkillSelectionRequest {
-    /// One copy to change. Cannot be used with skills.
-    deployment_id: Option<skill_studio_core::identity::DeploymentId>,
-    /// Up to 100 names to change together. All names are checked before any move.
-    skills: Option<Vec<skill_studio_core::identity::SkillName>>,
-}
-
-impl SkillSelectionRequest {
-    fn single_id(
-        self,
-        rt: &Runtime,
-        ctx: &OpContext,
-        unpark: bool,
-    ) -> Result<skill_studio_core::identity::DeploymentId, skill_studio_core::CoreError> {
-        if let Some(skills) = self.skills {
-            if self.deployment_id.is_some() {
-                return Err(CoreError::new(
-                    skill_studio_core::ErrorCode::InvalidRequest,
-                    "Pass deployment_id or skills, not both.",
-                ));
-            }
-            return ops::resolve_batch_names(rt, ctx, &skills, unpark)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| {
-                    CoreError::new(
-                        skill_studio_core::ErrorCode::InvalidRequest,
-                        "Pass at least one skill name.",
-                    )
-                });
-        }
-        self.deployment_id.ok_or_else(|| {
-            skill_studio_core::CoreError::new(
-                skill_studio_core::ErrorCode::InvalidRequest,
-                "Pass deployment_id or skills.",
-            )
-        })
-    }
-}
-
 mod agent_tools;
 pub mod scope;
 
@@ -87,7 +45,7 @@ use skill_studio_core::dto::{
     CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, FixSkillRequest, HarnessesRequest,
     InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest,
     RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, SweepQuarantineRequest,
-    UnparkRequest, UpdateAllRequest, UpdateRequest,
+    UpdateAllRequest, UpdateRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::CorrelationId;
@@ -1353,37 +1311,6 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Turn skills off for every agent. Pass up to 100 skills or one deployment_id. All names are checked first. Moves return event_id. Repeats return already_parked and parked_path. Undo with unpark.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn park(
-        &self,
-        Parameters(req): Parameters<SkillSelectionRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        if let Some(skills) = req.skills.clone().filter(|names| names.len() != 1) {
-            return run_op(Operation::Park, true, &context, |rt, ctx| {
-                if req.deployment_id.is_some() {
-                    return Err(skill_studio_core::CoreError::new(
-                        skill_studio_core::ErrorCode::InvalidRequest,
-                        "Pass deployment_id or skills, not both.",
-                    ));
-                }
-                ops::park_batch(
-                    rt,
-                    ctx,
-                    &skill_studio_core::dto::BatchParkRequest { skills },
-                )
-            })
-            .await;
-        }
-        run_op(Operation::Park, true, &context, |rt, ctx| {
-            ops::park_with_git_warning(rt, ctx, || req.single_id(rt, ctx, false))
-        })
-        .await
-    }
-
-    #[tool(
         description = "Preview turning a shared skill off for one agent. Reports refusals and git status. Review this before confirming turn_off_for_agent; the split stops source updates for all copies. Writes nothing.",
         annotations(read_only_hint = true)
     )]
@@ -1429,41 +1356,6 @@ impl SkillStudioServer {
     ) -> CallToolResult {
         run_op(Operation::Split, true, &context, |rt, ctx| {
             ops::split(rt, ctx, &req)
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Turn parked skills back on for every agent. Pass skills as a list of up to 100 names, or deployment_id for one copy. All names are checked before any move. Undo with park.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn unpark(
-        &self,
-        Parameters(req): Parameters<SkillSelectionRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        if let Some(skills) = req.skills.clone().filter(|names| names.len() != 1) {
-            return run_op(Operation::Unpark, true, &context, |rt, ctx| {
-                if req.deployment_id.is_some() {
-                    return Err(skill_studio_core::CoreError::new(
-                        skill_studio_core::ErrorCode::InvalidRequest,
-                        "Pass deployment_id or skills, not both.",
-                    ));
-                }
-                ops::unpark_batch(
-                    rt,
-                    ctx,
-                    &skill_studio_core::dto::BatchParkRequest { skills },
-                )
-            })
-            .await;
-        }
-        run_op(Operation::Unpark, true, &context, |rt, ctx| {
-            ops::unpark_with_request(rt, ctx, || {
-                Ok(UnparkRequest {
-                    deployment_id: req.single_id(rt, ctx, true)?,
-                })
-            })
         })
         .await
     }
@@ -1675,8 +1567,8 @@ impl ServerHandler for SkillStudioServer {
                  overview: counts, what needs attention, and the candidates to act on. To tidy up: \
                  call library for per-skill counts, uses, agents, modes, sources and copies, \
                  and diagnose to find broken and duplicate skills. Then park the skills you do not need, or remove a \
-                 duplicate copy. Each change returns an event_id. restore_event undoes \
-                 a change, and unpark undoes park.",
+                 duplicate copy. park and unpark return an undo handle for undo; other changes return an \
+                 event_id for restore_event.",
             ))
     }
 }

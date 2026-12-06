@@ -33,10 +33,10 @@ For an older change, run `npx -y skill-studio@latest events`. Pass the matching 
 
 ## MCP
 
-Use `diagnose`, then `preview_frontmatter_repair` with the deployment ID. After review, pass the unchanged `data` object as `preview` and choose an allowed `mode` in `apply_frontmatter_repair`. Use `park` or `unpark` with `{"skills":["fixture-greeting"]}`. Use `remove` with the deployment ID. Find the event in `list_events` and pass its ID as `event_id` to `restore_event`.
+Use `diagnose`, then `preview_frontmatter_repair` with the deployment ID. After review, pass the unchanged `data` object as `preview` and choose an allowed `mode` in `apply_frontmatter_repair`. Use `park` or `unpark` with `{"skills":["fixture-greeting"]}`, and pass the answer's `undo` handle to `undo` to reverse the whole call. Use `remove` with the deployment ID. Find the event in `list_events` and pass its ID as `event_id` to `restore_event`.
 
 ## Check the result
 
 Run the scan again. A repair should clear its finding. A parked skill should be shown as parked. A removed skill should leave the installed list, then reappear after restore. In the fixture run, unpark printed `Turned on again.` followed by the restored path.
 
-If a name matches multiple copies, take the ID from `scan` and pass `--id` to park or unpark, or `deployment_id` to the MCP tool. History restore can refuse if later edits changed the target or if its backup expired. Skill Studio keeps the newest 20 completed backups per target and backups younger than 30 days.
+If a name matches multiple copies, take the ID from `scan` and pass `--id` to park or unpark, or the copy's `ref` (from MCP `skill`) in `skills` to the MCP tool. History restore can refuse if later edits changed the target or if its backup expired. Skill Studio keeps the newest 20 completed backups per target and backups younger than 30 days.

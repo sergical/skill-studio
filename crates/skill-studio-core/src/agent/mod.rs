@@ -25,6 +25,8 @@
 //!   [`check_updates`]: the builders behind the other reads, over the
 //!   listing estimate, extras, the use index, the event store, local packs
 //!   and the update check.
+//! - [`writes`]: the writes that apply at once (`park`, `unpark`) and
+//!   `undo`, with the answer and the undo handle every write shares.
 
 pub mod agent_answer;
 pub mod check_updates;
@@ -40,6 +42,7 @@ pub mod skills_list;
 pub mod untrusted_paths;
 pub mod usage;
 pub mod where_label;
+pub mod writes;
 
 pub use agent_answer::{AgentAnswer, AnswerDetail, AnswerMeta, AnswerPayload};
 pub use copy_ref::{copy_ref, resolve_copy};
