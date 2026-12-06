@@ -20,6 +20,43 @@ use skill_studio_core::view::ViewRequest;
 use skill_studio_host::{SkillUsageRow, UsageReport};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The status a shell shows for a process that SIGPIPE ended: 128 + 13.
+const CLOSED_PIPE_EXIT_STATUS: i32 = 141;
+
+/// `EX_IOERR` from `sysexits.h`: any other failed write to stdout or stderr.
+const WRITE_FAILED_EXIT_STATUS: i32 = 74;
+
+/// Where the crate's `print!` family writes.
+#[derive(Clone, Copy)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Writes for the crate's `print!` family (see `main.rs`). When the reader
+/// has closed the pipe, the process exits at once with
+/// [`CLOSED_PIPE_EXIT_STATUS`], the way a Unix tool that SIGPIPE ends does,
+/// and no panic or crash report happens. Any other write error (a full disk,
+/// say) is not a bug in Skill Studio either: it exits with `EX_IOERR` after a
+/// best-effort note on stderr.
+pub fn print_to(stream: Stream, args: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let (result, name) = match stream {
+        Stream::Stdout => (std::io::stdout().lock().write_fmt(args), "stdout"),
+        Stream::Stderr => (std::io::stderr().lock().write_fmt(args), "stderr"),
+    };
+    match result {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            std::process::exit(CLOSED_PIPE_EXIT_STATUS)
+        }
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "failed printing to {name}: {error}");
+            std::process::exit(WRITE_FAILED_EXIT_STATUS)
+        }
+    }
+}
+
 /// Prints one envelope, with `view` applied, as a single JSON document with
 /// a trailing newline, and returns its exit status. `timings` is kept only
 /// for `--time`. The document is compact, so a golden diff or a scripted
