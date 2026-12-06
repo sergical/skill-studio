@@ -5,13 +5,11 @@
 // and conflicting invocation keys.
 // ============================================================================
 
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tauri::Manager;
 
 use super::event_commands::EventStoreState;
@@ -76,37 +74,22 @@ struct FrontmatterRepairIntent {
 }
 
 fn content_fingerprint(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    // One `write!` per byte into a pre-sized `String`, rather than collecting
-    // a `Vec<String>` of two-char fragments.
-    let hex = digest
-        .iter()
-        .fold(String::with_capacity(digest.len() * 2), |mut acc, byte| {
-            let _ = write!(acc, "{byte:02x}");
-            acc
-        });
-    format!("sha256:{hex}")
+    skill_studio_core::identity::Fingerprint::of_bytes(bytes)
+        .as_str()
+        .to_owned()
 }
 
 fn proposal_id(deployment: &Deployment, fingerprint: &str, proposed: &str) -> String {
-    let identity = format!(
-        "{}\0{}\0{}\0{:?}\0{}\0{}",
-        deployment.id,
-        deployment.path,
-        deployment.owner_id.as_deref().unwrap_or(""),
-        deployment.owner_kind,
+    skill_studio_core::frontmatter_repair::selected_repair_id(
+        &deployment.id,
+        Path::new(&deployment.path),
+        deployment.owner_id.as_deref(),
+        &format!("{:?}", deployment.owner_kind),
         fingerprint,
-        proposed
-    );
-    content_fingerprint(identity.as_bytes())
+        proposed,
+    )
 }
 
-// `propose_colon_scalar_repair` now lives in `skill_studio_core::
-// frontmatter_repair`, ported byte-for-byte from what was here; this module
-// is a thin adapter that re-imports it below rather than keeping its own
-// copy. The apply-mode/fork/journaling machinery below it (`FixInstalledCopy`
-// and `ForkAndFix`) stays desktop-only: core's own `preview_frontmatter_repair`
-// doc comment says it supports only `ApplyFix` today.
 pub use skill_studio_core::frontmatter_repair::propose_colon_scalar_repair;
 
 fn apply_modes(deployment: &Deployment) -> Vec<FrontmatterRepairApplyMode> {
@@ -188,27 +171,13 @@ fn refuse_name_fix_with_differently_named_peer(
     };
     let content = fs::read_to_string(Path::new(&deployment.path).join("SKILL.md"))
         .map_err(|error| format!("Failed to read SKILL.md: {error}"))?;
-    let current_name = match skill_studio_core::frontmatter::parse_frontmatter(&content) {
-        skill_studio_core::frontmatter::FrontmatterParseResult::Valid(parsed) => parsed.name,
-        _ => None,
-    };
-    let Some(current_name) = current_name else {
-        return Ok(());
-    };
-    for other in peer_paths {
-        let same_real = fs::canonicalize(other).is_ok_and(|resolved| resolved == real);
-        if same_real
-            && other
-                .file_name()
-                .is_some_and(|name| name == current_name.as_str())
-        {
-            return Err(format!(
-                "Another copy at {} reaches this SKILL.md under a different folder name, so fixing the name here would break it. Rename or remove that link first.",
-                other.display()
-            ));
-        }
-    }
-    Ok(())
+    skill_studio_core::frontmatter_repair::check_repair_name_peers(
+        &real,
+        &content,
+        peer_paths.iter().map(PathBuf::as_path),
+        |p| fs::canonicalize(p),
+    )
+    .map_err(|e| e.message)
 }
 
 fn preview_from_deployment(
@@ -502,6 +471,42 @@ fn reconcile_interrupted_frontmatter_repair_with(
     )
 }
 
+fn apply_selected_fix(
+    rt: &skill_studio_core::Runtime,
+    deployment: &Deployment,
+    request: &ApplyFrontmatterRepairRequest,
+) -> Result<(), String> {
+    use skill_studio_core::dto::RepairApplyMode;
+    use skill_studio_core::identity::{CorrelationId, DeploymentId, Fingerprint};
+    let mode = match request.mode {
+        FrontmatterRepairApplyMode::ApplyFix => RepairApplyMode::ApplyFix,
+        FrontmatterRepairApplyMode::FixInstalledCopy => RepairApplyMode::FixInstalledCopy,
+        FrontmatterRepairApplyMode::ForkAndFix => {
+            return Err("Fork and fix requires a fork".to_owned())
+        }
+    };
+    let ctx = skill_studio_core::OpContext::uncancellable(CorrelationId(
+        ulid::Ulid::generate().to_string(),
+    ));
+    let id = DeploymentId::parse(&deployment.id).map_err(|e| e.message)?;
+    let fingerprint =
+        Fingerprint::parse(&request.expected_content_fingerprint).map_err(|e| e.message)?;
+    skill_studio_core::ops::apply_selected_frontmatter_repair(
+        rt,
+        &ctx,
+        &skill_studio_core::ops::SelectedFrontmatterRepair {
+            deployment_id: &id,
+            proposal_id: &request.proposal_id,
+            expected_fingerprint: &fingerprint,
+            mode,
+            kind: request.kind,
+            choice: request.choice,
+        },
+    )
+    .map(|_| ())
+    .map_err(|error| crate::timing_log::CommandError::from(error).into_ipc_rejection())
+}
+
 #[tauri::command]
 pub async fn apply_skill_frontmatter_repair(
     trace: crate::timing_log::IpcTrace,
@@ -515,6 +520,34 @@ pub async fn apply_skill_frontmatter_repair(
         "apply_skill_frontmatter_repair",
         move || {
             let refresh_state = app.state::<SkillRefreshState>();
+            if request.mode != FrontmatterRepairApplyMode::ForkAndFix {
+                return with_cached_repair_target(
+                    &refresh_state,
+                    &request.target,
+                    |deployment, _| {
+                        let project = deployment.project_path.as_deref().map(Path::new);
+                        // A name repair also checks differently named links in other projects.
+                        let rt = match (request.kind, project) {
+                            (FrontmatterRepairKind::NameFormat | FrontmatterRepairKind::NameMismatch, _) | (_, None) =>
+                                super::core_runtime::build_runtime_write()?,
+                            (_, Some(path)) => super::core_runtime::build_runtime_write_in_project(path)?,
+                        };
+                        apply_selected_fix(&rt, &deployment, &request)?;
+                        let name = super::skill_deployment::parse_deployment_id(&deployment.id)
+                            .ok_or("Could not identify the skill copy to repair")?
+                            .name;
+                        let projects = project.map(Path::to_owned).into_iter().collect::<Vec<_>>();
+                        skill_refresh::reconcile_skill_names_and_emit(
+                            &app,
+                            &refresh_state,
+                            [name],
+                            &projects,
+                        )?;
+                        skill_refresh::request_snapshot_rebuild(&app);
+                        Ok(())
+                    },
+                );
+            }
             let event_store = app.state::<EventStoreState>();
             let ApplyFrontmatterRepairRequest {
                 target,
@@ -563,14 +596,8 @@ pub async fn apply_skill_frontmatter_repair(
                 ),
                 proposed_content: preview.proposed_content.clone(),
                 mode,
-                managed_update_warning: mode == FrontmatterRepairApplyMode::FixInstalledCopy,
-                fork_registry_before: if mode == FrontmatterRepairApplyMode::ForkAndFix {
-                    Some(super::skill_fork_registry::read_fork_registry(
-                        &dirs::home_dir().ok_or("Could not find home directory")?,
-                    )?)
-                } else {
-                    None
-                },
+                managed_update_warning: false,
+                fork_registry_before: Some(super::skill_fork_registry::read_fork_registry(&home)?),
             };
             store.backup_paths(&event_id, std::slice::from_ref(&skill_md))?;
             store.record(
@@ -596,43 +623,22 @@ pub async fn apply_skill_frontmatter_repair(
                 },
             )?;
 
-            if mode == FrontmatterRepairApplyMode::ForkAndFix {
-                let fork = super::skill_fork::fork_for_repair(&write_guard, &deployment.id);
-                if let Err(error) = fork {
-                    store.finish(&event_id, EventStatus::Failed)?;
-                    return Err(error);
-                }
-                let live = transaction.read(&skill_md).map_err(|error| {
-                    format!("Fork completed, but the repair needs recovery: {error}")
-                })?;
-                if content_fingerprint(&live) != expected_content_fingerprint {
-                    return Err(
-                "Fork completed, but SKILL.md changed before repair; Activity recovery is required"
-                    .to_string(),
-            );
-                }
+            if let Err(error) = super::skill_fork::fork_for_repair(&write_guard, &deployment.id) {
+                store.finish(&event_id, EventStatus::Failed)?;
+                return Err(error);
             }
-            let result = if mode == FrontmatterRepairApplyMode::ForkAndFix {
-                // Keep durable intent pending if the write fails. Startup can safely
-                // finish it because the exact fork record and source fingerprint bind it.
-                transaction
-                    .replace_bytes(&skill_md, preview.proposed_content.as_bytes())
-                    .and_then(|()| {
-                        store.patch_inverse_post_fingerprint(
-                            &event_id,
-                            &fingerprint_path(&skill_md),
-                        )?;
-                        store.finish(&event_id, EventStatus::Done)
-                    })
-            } else {
-                finish_repair_write(
-                    store,
-                    &event_id,
-                    &skill_md,
-                    preview.proposed_content.as_bytes(),
-                    |path, bytes| transaction.replace_bytes(path, bytes),
-                )
-            };
+            let live = transaction.read(&skill_md).map_err(|error| {
+                format!("Fork completed, but the repair needs recovery: {error}")
+            })?;
+            if content_fingerprint(&live) != expected_content_fingerprint {
+                return Err("Fork completed, but SKILL.md changed before repair; Activity recovery is required".to_string());
+            }
+            // Leave the fork intent pending on failure so startup can finish its bound proposal.
+            let result = transaction.replace_bytes(&skill_md, preview.proposed_content.as_bytes())
+                .and_then(|()| {
+                    store.patch_inverse_post_fingerprint(&event_id, &fingerprint_path(&skill_md))?;
+                    store.finish(&event_id, EventStatus::Done)
+                });
             if result.is_ok() {
                 store.retain_backups(write_guard.as_exclusive_guard());
             }
@@ -1036,38 +1042,140 @@ mod tests {
         ]
     }
 
-    /// Flow: apply each new repair kind through the bound transaction. Expect:
-    /// the file holds exactly the proposed bytes. Failure: a kind or choice is
-    /// dropped between preview and apply, so the wrong bytes are written.
+    /// The desktop proposal can be applied and undone from the shared Activity store.
     #[test]
     fn apply_writes_the_exact_proposal_for_each_new_kind() {
+        use skill_studio_core::events::EventFilter;
+        use skill_studio_core::identity::CorrelationId;
+        use skill_studio_core::ports::HistoryAccess;
         for (kind, choice, original, expected) in sample_kinds() {
             let temp = tempfile::tempdir().unwrap();
-            let skill = temp.path().join("sample");
+            let home = temp.path().canonicalize().unwrap();
+            let skill = home.join(".agents/skills/sample");
             fs::create_dir_all(&skill).unwrap();
-            fs::write(skill.join("SKILL.md"), original).unwrap();
-            let deployment = deployment(&skill, LifecycleOwnerKind::Manual);
-            let preview = preview_from_deployment(&deployment, kind, choice).unwrap();
-
-            let lease = home_guard(temp.path());
-            let (transaction, validated) = begin_bound_frontmatter_repair_transaction(
-                &lease,
-                &deployment,
-                &[],
-                &preview.expected_content_fingerprint,
-                &preview.proposal_id,
-                kind,
-                choice,
+            let file = skill.join("SKILL.md");
+            fs::write(&file, original).unwrap();
+            let _fixture = super::super::test_support::OpencodeHomeGuard::new(&home);
+            let mode = if choice == Some(InvocationConflictChoice::ModelOnly) {
+                fs::write(
+                    home.join(".agents/agents.lock"),
+                    "[skills.sample]\nsource = \"owner/sample\"\n",
+                )
+                .unwrap();
+                fs::write(
+                    home.join(".agents/agents.toml"),
+                    "[[skills]]\nname = \"sample\"\n",
+                )
+                .unwrap();
+                FrontmatterRepairApplyMode::FixInstalledCopy
+            } else {
+                FrontmatterRepairApplyMode::ApplyFix
+            };
+            let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+                &home,
+                &home.join("data"),
+                vec![],
             )
             .unwrap();
-            transaction
-                .replace_text(&skill.join("SKILL.md"), &validated.proposed_content)
+            let ctx = skill_studio_core::OpContext::uncancellable(CorrelationId(
+                "desktop-repair".to_owned(),
+            ));
+            let split = choice == Some(InvocationConflictChoice::UserOnly);
+            let skill = if split {
+                fs::write(home.join(".agents/.skill-lock.json"),serde_json::json!({
+                    "version":3, "skills":{"sample":{"source":"owner/sample","sourceUrl":"https://github.com/owner/sample","sourceType":"github","skillPath":"skills/sample/SKILL.md","skillFolderHash":"abc","installedAt":"2026-01-01","updatedAt":"2026-01-01"}}
+                }).to_string()).unwrap();
+                let scan = skill_studio_core::ops::scan(&rt, &ctx, &Default::default()).unwrap();
+                let copy = scan
+                    .skills
+                    .iter()
+                    .flat_map(|s| &s.deployments)
+                    .find(|d| d.path == skill)
+                    .unwrap();
+                let result = skill_studio_core::ops::split(
+                    &rt,
+                    &ctx,
+                    &skill_studio_core::dto::SplitRequest {
+                        deployment_id: copy.id.clone(),
+                        harnesses: ["claude-code", "pi"]
+                            .iter()
+                            .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
+                            .collect(),
+                    },
+                )
                 .unwrap();
-
+                result.copies[0].path.clone()
+            } else {
+                skill
+            };
+            let file = skill.join("SKILL.md");
+            let (snapshot, _) = skill_refresh::build_snapshot(
+                &home,
+                &mut skill_studio_host::SkillInvocationIndex::default(),
+                skill_refresh::BuildPaths::new(
+                    &home.join("cache.json"),
+                    &home.join("updates.json"),
+                ),
+                chrono::Utc::now(),
+            )
+            .unwrap();
+            let selected = snapshot
+                .skills
+                .iter()
+                .flat_map(|row| &row.deployments)
+                .find(|copy| Path::new(&copy.path) == skill)
+                .unwrap();
+            if split {
+                assert_eq!(selected.owner_id.as_deref(), Some("owner:v1/global/sample"));
+            }
+            let preview = preview_from_deployment(selected, kind, choice).unwrap();
+            apply_selected_fix(
+                &rt,
+                selected,
+                &ApplyFrontmatterRepairRequest {
+                    target: target_for(selected),
+                    proposal_id: preview.proposal_id,
+                    expected_content_fingerprint: preview.expected_content_fingerprint,
+                    mode,
+                    kind,
+                    choice,
+                },
+            )
+            .unwrap();
             assert_eq!(
-                fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+                fs::read_to_string(&file).unwrap(),
                 expected,
                 "{kind:?} {choice:?}"
+            );
+            let store = rt
+                .ports
+                .history
+                .open(&rt.scope, HistoryAccess::ReadIfExists)
+                .unwrap()
+                .unwrap();
+            let rows = store
+                .list(&EventFilter {
+                    limit: 2,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(rows.len(), if split { 2 } else { 1 });
+            assert_eq!(rows[0].kind, "repair_skill_frontmatter");
+            let event = rows[0].id.clone();
+            drop(store);
+            skill_studio_core::ops::restore_event(
+                &rt,
+                &ctx,
+                &skill_studio_core::dto::RestoreRequest {
+                    event_id: event,
+                    force: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                original,
+                "Undo {kind:?} {choice:?}"
             );
         }
     }
@@ -1411,7 +1519,9 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         let guard = home_guard(&home);
         reconcile_interrupted_frontmatter_repair_with(&store, &home, &rows[0], &guard, |_| {
             assert!(exclusive_lease_is_held(
@@ -1443,7 +1553,9 @@ mod tests {
             FrontmatterRepairApplyMode::ForkAndFix,
         );
         write_fork_registry(&home, &mut ForkRegistry::default()).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
         assert!(reconcile_interrupted_frontmatter_repair(
             &store,
             &home,
@@ -1505,7 +1617,9 @@ mod tests {
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
-        let rows = store.reconcile_at_startup().unwrap();
+        let rows = store
+            .reconcile_at_startup(|_| Ok(skill_studio_core::events::PendingRepair::Unknown))
+            .unwrap();
 
         let write_lease = super::super::write_lease::WriteLease::default();
         let guard = write_lease.try_acquire(&home).unwrap();

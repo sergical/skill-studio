@@ -763,6 +763,43 @@ fn skill_studio_undo_reverses_an_apply_repair_or_names_the_change_it_left() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+#[test]
+fn redo_after_an_interrupted_forced_repair_undo_restores_the_original_absence() {
+    let home = undoable_live_home();
+    let skill = home.join(".claude/skills/zeta-bad/SKILL.md");
+    let path = home.to_str().unwrap();
+    let before = std::fs::read(&skill).unwrap();
+    apply_zeta_repair(&home);
+    std::fs::remove_file(&skill).unwrap();
+    let events = run(&["events", "--home", path, "--json"]);
+    let repair = events.json["data"][0]["id"].as_str().unwrap();
+    let restore = |id: &str, force: bool| {
+        let mut args = vec!["restore", "--home", path, "--json", "--event-id", id];
+        if force {
+            args.push("--force");
+        }
+        let answer = run(&args);
+        assert_eq!(answer.json["status"], "ok", "{}", answer.json);
+        answer.json["data"]["restore_event_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = restore(repair, true);
+    assert_eq!(std::fs::read(&skill).unwrap(), before);
+    // Simulate the crash after exclusive publication and before its SQLite receipt.
+    let db = rusqlite::Connection::open(home.join(".skill-studio/history/events.sqlite3")).unwrap();
+    assert_eq!(db.execute("UPDATE events SET status='pending', payload=json_remove(payload,'$.repair_published') WHERE id=?1", [&first]).unwrap(), 1);
+    drop(db);
+    let retry = restore(repair, true);
+    restore(&retry, false);
+    assert!(
+        !skill.exists(),
+        "Redo should put back the deletion that preceded forced Undo"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// A live home with one universal `gamma` skill, linked from Claude Code -
 /// the shape `park` looks for - plus a second `manual-only` skill that no
 /// install ledger claims. `gamma` is listed in `.agents/.skill-lock.json`,

@@ -2226,13 +2226,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
     {
         let registry = super::skill_fork_registry::read_fork_registry_or_default(home);
         for skill in skills.iter_mut() {
-            let Some(lock_source) = global
-                .lock
-                .skills
-                .get(&skill.name)
-                .filter(|entry| entry.source_type == "github" && entry.skill_path.is_some())
-                .map(|entry| entry.source.as_str())
-            else {
+            let Some(entry) = global.lock.skills.get(&skill.name) else {
                 continue;
             };
             for deployment in skill.deployments.iter_mut().filter(|deployment| {
@@ -2241,11 +2235,15 @@ pub(crate) fn apply_skill_snapshot_overlays(
                     && deployment.scope == "global"
                     && deployment.destination
                         == super::skill_deployment::SkillDestination::PerHarness
-                    && registry
-                        .copies
-                        .get(&deployment.id)
-                        .and_then(|record| record.split_source.as_deref())
-                        == Some(lock_source)
+                    && skill_studio_core::identity::tracks_split_copy(
+                        &entry.source,
+                        &entry.source_type,
+                        entry.skill_path.is_some(),
+                        registry
+                            .copies
+                            .get(&deployment.id)
+                            .and_then(|record| record.split_source.as_deref()),
+                    )
             }) {
                 deployment.owner_id = Some(format!("owner:v1/global/{}", skill.name));
             }
