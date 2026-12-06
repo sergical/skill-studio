@@ -780,6 +780,27 @@ pub struct HeldRestoreClaim {
     pub target_kind: String,
 }
 
+/// An agent skills folder that once linked the whole shared skills folder
+/// and was converted into a real folder of one link per skill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertedRoot {
+    /// The agent skills folder.
+    pub root: PathBuf,
+    /// The agent that reads it.
+    pub harness: String,
+    /// The shared skills folder its links point into.
+    pub shared_root: PathBuf,
+    /// The conversion event that created this record.
+    pub created_by: Option<String>,
+}
+
+fn converted_root_unsupported() -> CoreError {
+    CoreError::new(
+        ErrorCode::Unsupported,
+        "The selected history store cannot record converted agent folders",
+    )
+}
+
 /// One bounded doctor history page entry.
 pub struct DoctorHistoryRow {
     /// `SQLite` traversal key, independent of event time.
@@ -919,6 +940,55 @@ pub trait HistoryStore: Send {
         _patch: serde_json::Value,
     ) -> Result<(), CoreError> {
         Ok(())
+    }
+    /// Rows of these kinds left `interrupted`, oldest first, that recovery
+    /// retries on every write.
+    fn interrupted_of_kinds(
+        &self,
+        _kinds: &[crate::events::EventKind],
+    ) -> Result<Vec<EventRecord>, CoreError> {
+        Ok(Vec::new())
+    }
+    /// Rows of `kind` not undone and not failed, newest first.
+    fn active_of_kind(
+        &self,
+        _kind: crate::events::EventKind,
+    ) -> Result<Vec<EventRecord>, CoreError> {
+        Ok(Vec::new())
+    }
+    /// The converted-folder record for `root`, if any.
+    fn converted_root(&self, _root: &Path) -> Result<Option<ConvertedRoot>, CoreError> {
+        Ok(None)
+    }
+    /// Records (or replaces) the converted-folder record for `root`.
+    fn register_converted_root(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        _record: &ConvertedRoot,
+    ) -> Result<(), CoreError> {
+        Err(converted_root_unsupported())
+    }
+    /// Drops the converted-folder record for `root` and its turned-off skills.
+    fn unregister_converted_root(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        _root: &Path,
+    ) -> Result<(), CoreError> {
+        Err(converted_root_unsupported())
+    }
+    /// Marks one skill turned off (or on) inside a converted folder.
+    fn set_converted_skill_off(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        _root: &Path,
+        _skill: &str,
+        _off: bool,
+    ) -> Result<(), CoreError> {
+        Err(converted_root_unsupported())
+    }
+    /// The skills turned off inside the converted folder `root`.
+    fn converted_skills_off(&self, _root: &Path) -> Result<Vec<String>, CoreError> {
+        Ok(Vec::new())
     }
     /// [`Self::patch_payload`] for the event's inverse: an op records its
     /// inverse before the first write (journal first) and fills in what only
@@ -1832,6 +1902,22 @@ impl MutationSession {
         rt: &Runtime,
         ctx: &OpContext,
         skills: &[crate::identity::SkillName],
+        hold: WriteHold,
+    ) -> Result<Self, CoreError> {
+        Self::begin_inner(rt, ctx, Some(skills), hold)
+    }
+
+    /// Takes the lease and recovers like [`Self::begin`] but scans nothing.
+    /// For a write that checks its own paths on disk; `fresh` is empty and
+    /// marked partial, so nothing can resolve a target against it.
+    pub(crate) fn begin_without_scan(rt: &Runtime, ctx: &OpContext) -> Result<Self, CoreError> {
+        Self::begin_inner(rt, ctx, None, WriteHold::take(rt, ctx)?)
+    }
+
+    fn begin_inner(
+        rt: &Runtime,
+        ctx: &OpContext,
+        skills: Option<&[crate::identity::SkillName]>,
         mut hold: WriteHold,
     ) -> Result<Self, CoreError> {
         let recovery = crate::events::recover_interrupted(
@@ -1841,17 +1927,39 @@ impl MutationSession {
             &rt.scope,
             rt.ports.sink.as_ref(),
         )?;
+        let (converted, _left) = crate::ops_materialize::recover_interrupted_conversions(
+            rt,
+            &hold.guard,
+            hold.store.as_mut(),
+        );
         let reconciliation = crate::journal::reconcile_scope_journal(rt, &hold.guard)?;
         hold.store.retain_backups(
             &hold.guard,
             rt.ports.clock.now(),
             crate::backup_retention::BackupRetentionScope::All,
         )?;
-        let repaired = !recovery.interrupted.is_empty()
+        let repaired = converted
+            || !recovery.interrupted.is_empty()
             || !recovery.completed.is_empty()
             || !reconciliation.reversed.is_empty()
             || !reconciliation.interrupted.is_empty()
             || !reconciliation.resolved_without_steps.is_empty();
+        let Some(skills) = skills else {
+            return Ok(MutationSession {
+                guard: hold.guard,
+                store: hold.store,
+                fresh: Inventory {
+                    lock_only: Vec::new(),
+                    skills: Vec::new(),
+                    projects: Vec::new(),
+                    completeness: crate::dto::Completeness::Partial,
+                    observations: Vec::new(),
+                    unread_roots: Vec::new(),
+                    timings: Vec::new(),
+                },
+                _folder_guard: hold.folder_guard,
+            });
+        };
         let scanned_skills = if repaired {
             Vec::new()
         } else {

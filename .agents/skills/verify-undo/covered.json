@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "c69314ef594b2ce42c9ac8cd4c8bace89308777a",
+  "accepted_on_top_of": "50bd39e9312ebe0b9e22b92465a8ef0c862771b8",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -34,7 +34,23 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "737f84f3a996cfd5f68b65f928a5c71b8a4ec41d589ddb2877bf1b310daace4a"
+      "sha256": "286bbc025c2bb28b1da2b38099420fb720491f91fe28b836461328fa1a309ef4"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops_materialize.rs",
+      "function": "undo_link",
+      "mirrors": [
+        "CoreRecordsRestoreRow",
+        "CoreClaims",
+        "CoreWritesAtOnce",
+        "CoreStartsWrite",
+        "CoreEndsWrite",
+        "CoreWriteFails",
+        "CoreReleasesAfterFailure",
+        "CoreFinishesFailed",
+        "CoreFinishesDone"
+      ],
+      "sha256": "de2d776e9fb7e8838ebdf9152e1b1ba9efce8fdedbaab02bc673912b2f4fa585"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -88,7 +104,7 @@
       "file": "crates/skill-studio-core/src/ports.rs",
       "function": "begin_with_hold",
       "mirrors": ["YouAskCoreToUndo", "AnotherWriteStarts", "RecoveryEnds"],
-      "sha256": "d646a31af313fc4cf362903b5a5c98b2305a6fbf74c81354769574a86fd695ce"
+      "sha256": "5d63b593d4f240c1da3c6d82ce6cdde2ec6746bcfe8e9693dfa52721d3248e89"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
@@ -281,7 +297,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "restore_desktop_event",
       "mirrors": ["YouAskDesktopToUndo", "YouAskCoreToUndo"],
-      "sha256": "cc72e9e6e625418e0e4ab6cf021ac2775db6b553672f0f033b16fd89a9a51e4c"
+      "sha256": "9a856ce49836ac22bdfd4865f60702b77b891f1e02b53cf59d1c9dc2c83773a1"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
@@ -293,7 +309,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "f5399214104a9a3636a761a897dd61f6191ba52c83162a550aa4e8857db71991"
+      "sha256": "3233bc8607bfb5c60cc297b7d852d41ba44d8b32c7d7ab149ba879418f4947bd"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

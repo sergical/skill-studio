@@ -65,6 +65,7 @@ pub mod ops_fork;
 mod ops_install;
 mod ops_install_cli;
 pub mod ops_invocation;
+pub mod ops_materialize;
 mod ops_park_dotagents;
 pub mod ops_recovery;
 mod ops_remove;
