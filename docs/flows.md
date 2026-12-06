@@ -5,8 +5,9 @@ the lowest seam that proves its file effects. CLI and MCP parity comes from
 the flow_parity.rs table, not from new tests per adapter.
 The CLI and MCP columns name shared core calls. Gap rows are known missing
 adapters or desktop integrations, not claims of feature parity. The flow_parity
-integration test requires named CLI and MCP tests for each supported
-flow. Those tests check result envelopes and file effects. It rejects missing coverage.
+integration test fails when a supported flow has no named CLI and MCP
+scenario, or when a Gap row still lists a command. Those tests check result
+envelopes and file effects.
 Coverage test names below are in apps/cli/tests/flow_parity.rs. Agent ids use opencode;
 open-code remains an accepted input alias for compatibility.
 

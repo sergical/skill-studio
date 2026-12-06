@@ -9,8 +9,12 @@ const PORT = Number(process.env.E2E_PORT ?? 1440);
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.e2e.ts",
+  // Contact sheets for verify-screen-states. Always skip in CI unless SCREEN_STATES is set;
+  // keep them out of the default suite so skipped junk does not pad the run.
+  testIgnore: ["**/screen-states*.e2e.ts"],
   globalSetup: "./e2e/warm-up.ts",
   forbidOnly: !!process.env.CI,
+  retries: 0,
   // Each test opens its own page on its own harness state, so tests in one file can run at the
   // same time, and CI shards split by test, not by file. CI uses one worker per core.
   fullyParallel: true,

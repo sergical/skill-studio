@@ -4,8 +4,8 @@ import tailwindcss from "@tailwindcss/vite";
 import stylex from "@stylexjs/unplugin";
 import { playwright } from "@vitest/browser-playwright";
 
-// Layout tests: happy-dom does no layout, so a Tailwind class that loses to another
-// one (and so changes a width) only shows up in a real browser.
+// Browser tests for focus and hit targets users can operate. happy-dom is not
+// enough for those; do not use this suite for CSS class or layout assertions.
 export default defineConfig({
   publicDir: "../../packages/marketing/public",
   plugins: [stylex.vite({ useCSSLayers: true }), react(), tailwindcss()],
