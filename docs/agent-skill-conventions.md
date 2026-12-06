@@ -281,9 +281,9 @@ for the CLI, MCP and the desktop alike. A dotagents skill compares the commit
 pinned in `agents.lock` with the newest commit `gh api` reports for its path:
 on the default branch for a named entry, and on the wildcard's `ref` for a
 skill a `name = "*"` entry installed. `agents.lock` records the repository's
-HEAD, so when the two differ a second lookup reads the newest commit for the
-path inside the pinned commit; when that is the same commit, the copy is
-current. A
+HEAD, so when the two differ Skill Studio asks GitHub whether the pinned commit
+already contains the newest one (`compare`, once per pair of commits for all
+skills that share it); when it does, the copy is current. A
 skills.sh skill compares the lock entry's `skillFolderHash` with the source
 repository's tree SHA for that folder, one tree lookup per repository. A fork
 compares its recorded base commit with its upstream path. The CLI and MCP

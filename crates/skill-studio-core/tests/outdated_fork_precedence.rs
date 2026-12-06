@@ -43,16 +43,9 @@ impl CommitLookup for FixedCommitLookup {
         &self,
         _repo: &str,
         _path: &str,
-        at: Option<&str>,
+        _at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError> {
-        // Inside a pin, the newest change to the path is the pin itself.
-        Ok(Some(at.map_or_else(
-            || self.0.clone(),
-            |pin| CommitInfo {
-                sha: pin.to_owned(),
-                committed_at: None,
-            },
-        )))
+        Ok(Some(self.0.clone()))
     }
 }
 

@@ -343,6 +343,12 @@ impl CommitLookup for GhCommitLookup {
     ) -> Result<Option<CommitInfo>, CoreError> {
         read_commit(repo, path, at, |args| run_gh(self.runner.as_ref(), args))
     }
+
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        read_contains(repo, commit, ancestor, |args| {
+            run_gh(self.runner.as_ref(), args)
+        })
+    }
 }
 
 impl CommitLookup for GhUpdateLookup<'_> {
@@ -357,6 +363,36 @@ impl CommitLookup for GhUpdateLookup<'_> {
                 .map(String::into_bytes)
         })
     }
+
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        read_contains(repo, commit, ancestor, |args| {
+            self.query(args, std::time::Duration::MAX)
+                .map(String::into_bytes)
+        })
+    }
+}
+
+/// `gh api repos/<repo>/compare/<ancestor>...<commit>`: GitHub reports
+/// `ahead` when `ancestor` is in `commit`'s history, `identical` when they
+/// are the same commit, and `behind` or `diverged` otherwise.
+fn read_contains(
+    repo: &str,
+    commit: &str,
+    ancestor: &str,
+    fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
+) -> Result<bool, CoreError> {
+    let encode =
+        |value| percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC);
+    let api_path = format!(
+        "repos/{repo}/compare/{}...{}?per_page=1",
+        encode(ancestor),
+        encode(commit)
+    );
+    let stdout = fetch(&["api", &api_path, "--jq", ".status"])?;
+    Ok(matches!(
+        String::from_utf8_lossy(&stdout).trim(),
+        "ahead" | "identical"
+    ))
 }
 
 fn read_commit(

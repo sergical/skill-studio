@@ -117,11 +117,11 @@ impl CommitLookup for NewerCommitLookup {
         &self,
         repo: &str,
         path: &str,
-        at: Option<&str>,
+        _at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError> {
         assert_eq!((repo, path), ("o/r", "skills/alpha"));
         Ok(Some(CommitInfo {
-            sha: at.unwrap_or("new").to_string(),
+            sha: "new".to_string(),
             committed_at: None,
         }))
     }

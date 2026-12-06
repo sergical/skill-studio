@@ -174,6 +174,14 @@ pub trait CommitLookup: Send + Sync {
         path: &str,
         at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError>;
+
+    /// Whether `commit` is `ancestor` or has it in its history. The default
+    /// answers `false`, so a pin that differs from the newest commit reads as
+    /// behind it.
+    fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
+        let _ = (repo, commit, ancestor);
+        Ok(false)
+    }
 }
 
 /// Looks up a plugin's current version from its marketplace manifest -
@@ -306,11 +314,22 @@ pub(crate) fn currency_per_target(
     };
     let commits = |repo: &str, path: &str, at: Option<&str>, installed: &str| {
         repositories
-            .commit(repo, path, at, Some(installed), |at| {
-                commit_lookup
-                    .latest_commit(repo, path, at)
-                    .map_err(|e| e.message)
-            })?
+            .commit(
+                repo,
+                path,
+                at,
+                Some(installed),
+                || {
+                    commit_lookup
+                        .latest_commit(repo, path, at)
+                        .map_err(|e| e.message)
+                },
+                |latest| {
+                    commit_lookup
+                        .contains(repo, installed, latest)
+                        .map_err(|e| e.message)
+                },
+            )?
             .ok_or_else(|| format!("no commits for {path} in {repo}"))
     };
     let plugins = |marketplace: &str, plugin: &str| {
@@ -452,6 +471,8 @@ pub(crate) fn source_precedence(kind: SourceKind) -> (bool, SourceKind) {
 pub struct RepositoryCheck {
     trees: LookupCache<String, Result<Arc<HashMap<String, String>>, String>>,
     commits: LookupCache<(String, String, Option<String>), Result<Option<CommitInfo>, String>>,
+    /// Keyed by repository, pin and newest commit: the answer is the same for every path.
+    contains: LookupCache<(String, String, String), Result<bool, String>>,
 }
 
 impl RepositoryCheck {
@@ -490,33 +511,34 @@ impl RepositoryCheck {
     /// commits returns `Ok(None)`.
     ///
     /// dotagents records the repository's HEAD, which is often newer than the
-    /// last commit that touched `path`. When the two differ, a second lookup
-    /// reads the last commit for `path` inside the pinned commit: if it is the
-    /// same one, the copy already has the newest change, and the record
-    /// reports the pin as the newest side.
+    /// last commit that touched `path`. When the two differ, `contains` asks
+    /// whether the pin already has that commit; if it does, the copy is current
+    /// and the record reports the pin as the newest side. The answer is shared
+    /// by every path whose newest commit is the same.
     pub fn commit(
         &self,
         repo: &str,
         path: &str,
         at: Option<&str>,
         installed: Option<&str>,
-        fetch: impl Fn(Option<&str>) -> Result<Option<CommitInfo>, String>,
+        fetch: impl FnOnce() -> Result<Option<CommitInfo>, String>,
+        contains: impl FnOnce(&str) -> Result<bool, String>,
     ) -> Result<Option<OutdatedRecord>, String> {
-        let lookup = |at: Option<&str>| {
-            self.commits.get(
-                (
-                    normalize_repo_key(repo),
-                    path.to_owned(),
-                    at.map(str::to_owned),
-                ),
-                || fetch(at),
-            )
-        };
-        let Some(latest) = lookup(at)? else {
+        let repo = normalize_repo_key(repo);
+        let Some(latest) = self.commits.get(
+            (repo.clone(), path.to_owned(), at.map(str::to_owned)),
+            fetch,
+        )?
+        else {
             return Ok(None);
         };
         if let Some(pin) = installed.filter(|pin| *pin != latest.sha) {
-            if lookup(Some(pin))?.is_some_and(|in_pin| in_pin.sha == latest.sha) {
+            let current = self
+                .contains
+                .get((repo, pin.to_owned(), latest.sha.clone()), || {
+                    contains(&latest.sha)
+                })?;
+            if current {
                 return Ok(Some(compare_revision(
                     installed,
                     CommitInfo {
@@ -820,14 +842,26 @@ mod tests {
                 // The newest commit that touched skills/alpha, read from `at`.
                 let sha = match at {
                     None => "default-branch-change",
-                    Some("main" | "head-2") => "alpha-change-2",
-                    Some("head-1") => "alpha-change-1",
+                    Some("main") => "alpha-change-2",
                     Some(other) => panic!("unexpected ref {other}"),
                 };
                 Ok(Some(CommitInfo {
                     sha: sha.into(),
                     committed_at: None,
                 }))
+            }
+            fn contains(
+                &self,
+                _repo: &str,
+                commit: &str,
+                ancestor: &str,
+            ) -> Result<bool, CoreError> {
+                // main: alpha-change-1, head-1, alpha-change-2, head-2.
+                Ok(match commit {
+                    "head-1" => ancestor == "alpha-change-1",
+                    "head-2" => true,
+                    other => panic!("unexpected pin {other}"),
+                })
             }
         }
         let check = |head: &str| {
@@ -884,11 +918,11 @@ mod tests {
                 &self,
                 _repo: &str,
                 _path: &str,
-                at: Option<&str>,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 *self.commits.lock().unwrap() += 1;
                 Ok(Some(CommitInfo {
-                    sha: at.unwrap_or("new").into(),
+                    sha: "new".into(),
                     committed_at: None,
                 }))
             }
@@ -958,8 +992,7 @@ resolved_commit = "new"
             &lookup,
             &lookup,
         );
-        // One default-branch lookup for both copies, plus one inside the older pin.
-        assert_eq!(*lookup.commits.lock().unwrap(), 2);
+        assert_eq!(*lookup.commits.lock().unwrap(), 1);
         assert_eq!(*lookup.plugins.lock().unwrap(), 1);
         assert_eq!(results["first"].currency, Currency::UpdateAvailable);
         assert_eq!(results["first"].installed_commit.as_deref(), Some("old"));
@@ -1362,10 +1395,10 @@ resolved_commit = "new"
                 &self,
                 _repo: &str,
                 _path: &str,
-                at: Option<&str>,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 Ok(Some(CommitInfo {
-                    sha: at.unwrap_or("new-sha").to_string(),
+                    sha: "new-sha".to_string(),
                     committed_at: Some("2026-02-01T00:00:00Z".to_string()),
                 }))
             }
@@ -1522,10 +1555,10 @@ resolved_commit = "old-sha"
                 &self,
                 _repo: &str,
                 _path: &str,
-                at: Option<&str>,
+                _at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
                 Ok(Some(CommitInfo {
-                    sha: at.unwrap_or("new-sha").to_string(),
+                    sha: "new-sha".to_string(),
                     committed_at: Some("2026-02-01T00:00:00Z".to_string()),
                 }))
             }
