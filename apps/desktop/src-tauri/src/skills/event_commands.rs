@@ -1,8 +1,8 @@
 // ============================================================================
 // Skills Module - event_commands
 // Tauri IPC surface for the event store (docs/spec-event-store.md): listing
-// History rows, restoring an event, and the Locations card's per-harness
-// disable entry point for shared-folder skills (`skill_materialize`).
+// History rows, restoring an event, and the Locations card's whole-folder
+// conversion and link repair, which run as core ops (`ops_materialize`).
 // `EventStoreState` wraps an `Option` rather than the bare `EventStore`
 // because opening the database can fail (e.g. a locked or corrupt file) and
 // the app should still start - every command surfaces that as an ordinary
@@ -15,7 +15,6 @@ use std::sync::Mutex;
 use super::agents::AgentId;
 use super::event_store::{EventRow, EventStore};
 use super::skill_dto::{Deployment, LifecycleTarget, SkillEventDto};
-use super::skill_materialize;
 use super::skill_path_validation::validate_skill_dir_name;
 use super::skill_refresh::{self, SkillRefreshState, SkillSnapshot};
 use super::write_lease::{WriteLease, WriteLeaseGuard};
@@ -169,25 +168,28 @@ fn project_event(
             .to_string_lossy()
             .into_owned()
     });
+    let core = || {
+        runtime
+            .get_or_init(|| {
+                super::core_runtime::build_runtime_write_at_with_search_dirs(
+                    home,
+                    data_root,
+                    Vec::new(),
+                )
+            })
+            .as_ref()
+            .ok()
+    };
     let force_restorable = restorable
         && row.kind != "make_independent_copy"
         && (row.kind != "explode_shared_dir"
-            || skill_materialize::restore_guard_for_explode(store, &row, home).is_ok());
+            || core().is_some_and(|rt| conversion_undo_allowed(rt, &row.id)));
     let drift = row
         .inverse
         .as_ref()
         .filter(|i| restorable && i["invocation_files"] == true)
         .map(|inverse| {
-            runtime
-                .get_or_init(|| {
-                    super::core_runtime::build_runtime_write_at_with_search_dirs(
-                        home,
-                        data_root,
-                        Vec::new(),
-                    )
-                })
-                .as_ref()
-                .ok()
+            core()
                 .and_then(|rt| {
                     skill_studio_core::ops_invocation::invocation_file_drift(rt, inverse).ok()
                 })
@@ -223,6 +225,30 @@ fn project_event(
     }
 }
 
+/// Whether the core lets Undo of this folder conversion run now.
+fn conversion_undo_allowed(rt: &skill_studio_core::ports::Runtime, id: &str) -> bool {
+    let read = || -> Result<bool, skill_studio_core::CoreError> {
+        let Some(store) = rt.ports.history.open(
+            &rt.scope,
+            skill_studio_core::ports::HistoryAccess::ReadIfExists,
+        )?
+        else {
+            return Ok(false);
+        };
+        let Some(event) = store.get(&skill_studio_core::identity::EventId(id.to_owned()))? else {
+            return Ok(false);
+        };
+        Ok(skill_studio_core::ops_materialize::conversion_undo_refusal(
+            store.as_ref(),
+            rt.ports.fs.as_ref(),
+            &rt.scope.home.lexical,
+            &event,
+        )?
+        .is_none())
+    };
+    read().unwrap_or(false)
+}
+
 /// Lists events newest-first, for the Activity view's History section.
 #[tauri::command]
 pub async fn list_skill_events(
@@ -249,11 +275,10 @@ pub async fn list_skill_events(
 }
 
 /// Legacy desktop rows with no `backup_dir`, whose inverse only the
-/// desktop's own `EventStore::restore` can apply: their
-/// `InverseOp::RecreateSymlink`/`RemoveSymlink`/`MoveBack` uses the field
-/// name `"link"`, which the core's restore does not recognize, and `make_independent_copy` has its own
-/// bespoke restore path below. Old distribution and move-aside rows still
-/// need this decoder. Core writes new move-aside restore events without an inverse.
+/// desktop's own `EventStore::restore` can apply: `MoveBack` and
+/// `UndistributeFromShared`, and `make_independent_copy` with its own
+/// restore path below. Link rows (`recreate_symlink`, `remove_symlink`)
+/// undo through the core (`ops_materialize`).
 ///
 /// Kinds that *do* carry a `backup_dir` (e.g. `repair_skill_frontmatter`,
 /// which both the desktop's `apply_skill_frontmatter_repair` and the core's
@@ -262,13 +287,6 @@ pub async fn list_skill_events(
 /// by which root actually has the row's backup manifest (`backup_root_for`
 /// in `restore_event_with_runtime`), not by this list.
 const DESKTOP_OWNED_KINDS: &[&str] = &[
-    "unlink_harness",
-    "relink_harness",
-    "explode_shared_dir",
-    "materialize_then_disable",
-    "reconcile_remove_stale_link",
-    "repair_remove_link",
-    "repair_relink_link",
     "make_independent_copy",
     "distribute_from_shared",
     "move_aside_disable",
@@ -342,10 +360,9 @@ fn core_restore_event_at(
 /// (`owning_restore_kind`): desktop-written kinds go through
 /// `EventStore::restore` under the desktop's own write lease; every other
 /// kind goes through the core's `ops::restore_event`, which manages its own
-/// lease and must not be called while the desktop holds one. Refuses an
-/// `explode_shared_dir` restore while any of its skills are individually
-/// disabled (`restore_guard_for_explode`), and unregisters the materialized
-/// root once such a restore succeeds.
+/// lease and must not be called while the desktop holds one. Link changes,
+/// including converting an agent folder, undo in the core
+/// (`ops_materialize::undo_link`).
 ///
 /// The desktop lease is taken before the row is read, and held until the
 /// restore event is finished and the backup retention has run, so no read
@@ -406,7 +423,7 @@ fn restore_desktop_event(
         .get(event_id)?
         .ok_or_else(|| skill_studio_core::error::CoreError::missing_event(event_id))?;
     if store.completed_restore(&target)?.is_some() {
-        return finish_conversion_undo(store, &target, mutation).map_err(Into::into);
+        return Ok(DesktopRestore::Unchanged);
     }
     if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
         return Err(crate::timing_log::CommandError::with_code(
@@ -414,7 +431,6 @@ fn restore_desktop_event(
             skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON,
         ));
     }
-    skill_materialize::restore_guard_for_explode(store, &target, home)?;
     if target.kind == "make_independent_copy" {
         if force {
             return Err(crate::timing_log::CommandError::with_code(
@@ -445,35 +461,7 @@ fn restore_desktop_event(
 
     store.restore_command(mutation, home, event_id, force)?;
     store.retain_backups(mutation.as_exclusive_guard());
-    finish_conversion_undo(store, &target, mutation)?;
     Ok(DesktopRestore::Changed)
-}
-
-fn finish_conversion_undo(
-    store: &EventStore,
-    target: &EventRow,
-    _mutation: &WriteLeaseGuard,
-) -> Result<DesktopRestore, String> {
-    if target.kind == "explode_shared_dir" {
-        if let Some(root) = target
-            .payload
-            .get("root")
-            .and_then(|v| v.as_str())
-            .map(Path::new)
-        {
-            // A later conversion can have registered the same folder since this Undo.
-            if store
-                .materialized_root(root)?
-                .and_then(|row| row.created_by)
-                .as_deref()
-                == Some(target.id.as_str())
-            {
-                store.unregister_materialized_root(root)?;
-                return Ok(DesktopRestore::Changed);
-            }
-        }
-    }
-    Ok(DesktopRestore::Unchanged)
 }
 
 fn restore_event_with_state(
@@ -614,34 +602,20 @@ pub async fn materialize_harness_root(
         "materialize_harness_root",
         move || {
             let refresh_state = app.state::<SkillRefreshState>();
-            let event_store = app.state::<EventStoreState>();
-            let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let write_lease = super::write_lease::WriteLease::default();
-            let retention_guard = write_lease.try_acquire(&home)?;
             let root_path = PathBuf::from(&root);
-            skill_materialize::validate_materialize_root(&root_path)?;
-
             let snapshot =
                 super::skill_lifecycle::rebuild_fresh_lifecycle_snapshot(&app, &refresh_state)?;
-            let universal_root = validate_materialize_request(&snapshot, &target, &harness, &root)?;
-            let resolved_harness_root = std::fs::canonicalize(&root_path)
-                .map_err(|error| format!("Failed to resolve {root}: {error}"))?;
-            let resolved_universal_root =
-                std::fs::canonicalize(&universal_root).map_err(|error| {
-                    format!(
-                        "Failed to resolve selected Universal root {}: {error}",
-                        universal_root.display()
-                    )
-                })?;
-            if resolved_harness_root != resolved_universal_root {
-                return Err(format!(
-                    "{root} does not point to the selected copy's exact scoped Universal root {}",
-                    universal_root.display()
-                ));
-            }
-
-            materialize_root_under_lease(&event_store, &root_path, &harness, &retention_guard)?;
-
+            let (_, project) = validate_materialize_target(&snapshot, &target, &harness, &root)?;
+            let rt = core_write_runtime(project_path.as_deref())?;
+            skill_studio_core::ops_materialize::convert_root(
+                &rt,
+                &core_ctx(),
+                &skill_studio_core::ops_materialize::ConvertRootRequest {
+                    root: root_path,
+                    harness: core_agent(&harness)?,
+                },
+            )
+            .map_err(core_rejection)?;
             skill_refresh::request_snapshot_rebuild(&app);
             Ok(())
         },
@@ -649,17 +623,57 @@ pub async fn materialize_harness_root(
     .await
 }
 
-fn materialize_root_under_lease(
-    state: &EventStoreState,
-    root: &Path,
+/// The selected copy's scoped Universal root and project, after checking
+/// that `root` is the copy's agent folder and links exactly that root.
+fn validate_materialize_target(
+    snapshot: &SkillSnapshot,
+    target: &LifecycleTarget,
     harness: &str,
-    lease: &WriteLeaseGuard,
-) -> Result<(), String> {
-    let guard = locked_store(state)?;
-    let store = guard.as_ref().ok_or("Event store is unavailable")?;
-    skill_materialize::explode_shared_dir(store, root, harness)?;
-    store.retain_backups(lease.as_exclusive_guard());
-    Ok(())
+    root: &str,
+) -> Result<(PathBuf, Option<String>), String> {
+    let universal_root = validate_materialize_request(snapshot, target, harness, root)?;
+    let resolved_harness_root = std::fs::canonicalize(root)
+        .map_err(|error| format!("Failed to resolve {root}: {error}"))?;
+    let resolved_universal_root = std::fs::canonicalize(&universal_root).map_err(|error| {
+        format!(
+            "Failed to resolve selected Universal root {}: {error}",
+            universal_root.display()
+        )
+    })?;
+    if resolved_harness_root != resolved_universal_root {
+        return Err(format!(
+            "{root} does not point to the selected copy's exact scoped Universal root {}",
+            universal_root.display()
+        ));
+    }
+    let deployment_id = target
+        .deployment_id
+        .as_deref()
+        .ok_or("Conversion needs one copy id")?;
+    let (_, deployment) = super::skill_lifecycle::find_deployment(snapshot, deployment_id)?;
+    Ok((universal_root, deployment.project_path.clone()))
+}
+
+/// A core write runtime for a home copy, or for the project that holds one.
+fn core_write_runtime(project: Option<&str>) -> Result<skill_studio_core::ports::Runtime, String> {
+    match project {
+        Some(project) => super::core_runtime::build_runtime_write_in_project(Path::new(project)),
+        None => super::core_runtime::build_runtime_write(),
+    }
+}
+
+fn core_ctx() -> skill_studio_core::ports::OpContext {
+    skill_studio_core::ports::OpContext::uncancellable(skill_studio_core::identity::CorrelationId(
+        ulid::Ulid::generate().to_string(),
+    ))
+}
+
+fn core_agent(harness: &str) -> Result<skill_studio_core::identity::AgentId, String> {
+    skill_studio_core::identity::AgentId::parse(harness).map_err(core_rejection)
+}
+
+fn core_rejection(error: skill_studio_core::CoreError) -> String {
+    crate::timing_log::CommandError::from(error).into_ipc_rejection()
 }
 
 /// Converts a whole harness root and turns off the exact selected deployment as one durable operation.
@@ -678,10 +692,6 @@ pub async fn materialize_harness_root_then_disable(
         "materialize_harness_root_then_disable",
         move || {
             let refresh_state = app.state::<SkillRefreshState>();
-            let event_store = app.state::<EventStoreState>();
-            let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            let write_lease = super::write_lease::WriteLease::default();
-            let retention_guard = write_lease.try_acquire(&home)?;
             let deployment_id = target
                 .deployment_id
                 .as_deref()
@@ -692,10 +702,10 @@ pub async fn materialize_harness_root_then_disable(
                 );
             }
             let root_path = PathBuf::from(&root);
-            skill_materialize::validate_materialize_root(&root_path)?;
             let snapshot =
                 super::skill_lifecycle::rebuild_fresh_lifecycle_snapshot(&app, &refresh_state)?;
-            let universal_root = validate_materialize_request(&snapshot, &target, &harness, &root)?;
+            let (universal_root, project) =
+                validate_materialize_target(&snapshot, &target, &harness, &root)?;
             let (installed_skill, deployment) =
                 super::skill_lifecycle::find_deployment(&snapshot, deployment_id)?;
             let parsed = super::skill_deployment::parse_deployment_id(deployment_id)
@@ -712,41 +722,22 @@ pub async fn materialize_harness_root_then_disable(
                 );
             }
             validate_skill_dir_name(&installed_skill.name)?;
-            let resolved_harness_root = std::fs::canonicalize(&root_path)
-                .map_err(|error| format!("Failed to resolve {root}: {error}"))?;
-            let resolved_universal_root =
-                std::fs::canonicalize(&universal_root).map_err(|error| {
-                    format!(
-                        "Failed to resolve selected Universal root {}: {error}",
-                        universal_root.display()
-                    )
-                })?;
-            if resolved_harness_root != resolved_universal_root {
-                return Err(format!(
-                    "{root} does not point to the selected copy's exact scoped Universal root {}",
-                    universal_root.display()
-                ));
-            }
-
-            let guard = locked_store(&event_store)?;
-            let store = guard.as_ref().ok_or("Event store is unavailable")?;
-            skill_materialize::convert_root_then_disable(
-                store,
-                skill_materialize::ConvertThenDisableRequest {
-                    home: &home,
-                    root: &root_path,
-                    shared_root: &universal_root,
-                    skill: &installed_skill.name,
-                    harness: &harness,
-                    deployment_id,
-                    deployment_path: &deployment_path,
-                    scope: &deployment.scope,
-                    project_path: deployment.project_path.as_deref(),
+            let rt = core_write_runtime(project_path.as_deref())?;
+            skill_studio_core::ops_materialize::convert_root_then_turn_off(
+                &rt,
+                &core_ctx(),
+                &skill_studio_core::ops_materialize::ConvertThenTurnOffRequest {
+                    root: root_path,
+                    shared_root: universal_root,
+                    skill: skill_studio_core::identity::SkillName(installed_skill.name.clone()),
+                    harness: core_agent(&harness)?,
+                    deployment_id: deployment_id.to_owned(),
+                    deployment_path,
+                    scope: deployment.scope.clone(),
+                    project_path: deployment.project_path.as_deref().map(PathBuf::from),
                 },
-                &retention_guard,
-            )?;
-            store.retain_backups(retention_guard.as_exclusive_guard());
-            drop(guard);
+            )
+            .map_err(core_rejection)?;
             skill_refresh::request_snapshot_rebuild(&app);
             Ok(())
         },
@@ -934,10 +925,6 @@ pub async fn repair_skill_link(
     let timing_app = app.clone();
     crate::timing_log::time_command_blocking(&timing_app, trace, "repair_skill_link", move || {
         let refresh_state = app.state::<SkillRefreshState>();
-        let event_store = app.state::<EventStoreState>();
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let write_lease = super::write_lease::WriteLease::default();
-        let retention_guard = write_lease.try_acquire(&home)?;
         let link = PathBuf::from(&path);
 
         let snapshot =
@@ -952,11 +939,8 @@ pub async fn repair_skill_link(
         let harness = deployment.agent.clone();
         let project_path = deployment.project_path.clone();
 
-        let guard = locked_store(&event_store)?;
-        let store = guard.as_ref().ok_or("Event store is unavailable")?;
-
-        match action.as_str() {
-            "remove" => skill_materialize::repair_remove_link(store, &link, &skill_name, &harness)?,
+        let action_request = match action.as_str() {
+            "remove" => skill_studio_core::ops_materialize::RepairLinkAction::Remove,
             "relink" => {
                 let target = target.ok_or("relink requires a target")?;
                 let target_path = PathBuf::from(&target);
@@ -970,18 +954,24 @@ pub async fn repair_skill_link(
                 }
                 let resolved_target = std::fs::canonicalize(&target_path)
                     .map_err(|e| format!("Failed to resolve {target}: {e}"))?;
-                skill_materialize::repair_relink_link(
-                    store,
-                    &link,
-                    &resolved_target,
-                    &skill_name,
-                    &harness,
-                )?;
+                skill_studio_core::ops_materialize::RepairLinkAction::Relink {
+                    target: resolved_target,
+                }
             }
             other => return Err(format!("Unknown repair action: {other}")),
-        }
-        store.retain_backups(retention_guard.as_exclusive_guard());
-        drop(guard);
+        };
+        let rt = core_write_runtime(project_path.as_deref())?;
+        skill_studio_core::ops_materialize::repair_link(
+            &rt,
+            &core_ctx(),
+            &skill_studio_core::ops_materialize::RepairLinkRequest {
+                link: link.clone(),
+                skill: skill_studio_core::identity::SkillName(skill_name.clone()),
+                harness: core_agent(&harness)?,
+                action: action_request,
+            },
+        )
+        .map_err(core_rejection)?;
 
         // A targeted rescan, not an in-memory patch: the skill's core health
         // (Broken, and the agents that load it, for Unused) comes from the scan.
@@ -1061,22 +1051,41 @@ mod tests {
     }
 
     #[test]
-    fn undo_waits_for_materialize_and_holds_the_lease_through_history() {
+    fn a_desktop_undo_waits_for_another_writer_and_holds_the_lease_through_history() {
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path();
         let data_root = home.join("data");
         let lease_root = data_root.join("leases");
         let mut store = EventStore::open(&home.join("app-data")).unwrap();
-        let shared = home.join(".agents/skills");
-        fs::create_dir_all(&shared).unwrap();
-        fs::create_dir_all(home.join(".claude")).unwrap();
-        let root = home.join(".claude/skills");
-        symlink(&shared, &root).unwrap();
-        fs::create_dir_all(home.join(".codex/skills")).unwrap();
-        let removed_link = home.join(".codex/skills/broken-link");
-        symlink(home.join("missing"), &removed_link).unwrap();
-        skill_materialize::repair_remove_link(&store, &removed_link, "fixture", "codex").unwrap();
-        let event_id = store.list(1, None).unwrap()[0].id.clone();
+        // A folder an older desktop moved aside: a desktop-owned Undo.
+        let original = home.join(".codex/skills/fixture");
+        let aside = home.join(".codex/skills/.skill-studio-disabled/fixture");
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join("SKILL.md"), "---\nname: fixture\n---\n").unwrap();
+        let event_id = allocate_id();
+        store
+            .record(
+                &event_id,
+                &EventDraft {
+                    kind: "move_aside_disable".to_string(),
+                    skill: "fixture".to_string(),
+                    harness: Some("codex".to_string()),
+                    scope: Some("global".to_string()),
+                    project_path: None,
+                    payload: serde_json::json!({}),
+                    inverse: Some(serde_json::json!({
+                        "op": "move_back",
+                        "from": aside,
+                        "to": original,
+                        "pre_fingerprint": "absent",
+                        "post_fingerprint": "absent",
+                    })),
+                    backup_dir: None,
+                    restorable: true,
+                },
+            )
+            .unwrap();
+        store.finish(&event_id, EventStatus::Done).unwrap();
         let (observed, history) = std::sync::mpsc::channel();
         let (probe_root, probe_home) = (lease_root.clone(), home.to_path_buf());
         store.observe_history = Some(Box::new(move |phase| {
@@ -1095,7 +1104,7 @@ mod tests {
         let state = EventStoreState::with_recovery(Some(store), |_| Ok(())).unwrap();
         state.recovery_ready().wait();
 
-        let materialize_lease = WriteLease::with_lease_root(lease_root)
+        let other_writer = WriteLease::with_lease_root(lease_root)
             .try_acquire(home)
             .unwrap();
         let (waiting, undo_at_lease) = std::sync::mpsc::channel();
@@ -1111,12 +1120,11 @@ mod tests {
                 })
                 .unwrap();
             undo_at_lease.recv().unwrap();
-            materialize_root_under_lease(state, &root, "claude-code", &materialize_lease).unwrap();
-            drop(materialize_lease);
+            drop(other_writer);
             assert!(undo
                 .join()
                 .unwrap()
-                .expect("Undo must finish after materialize"));
+                .expect("Undo must finish after the other writer"));
         });
 
         assert!(
@@ -1129,7 +1137,7 @@ mod tests {
         let phases: Vec<_> = history.try_iter().collect();
         assert_eq!(phases.first().map(String::as_str), Some("read"));
         assert_eq!(phases.last().map(String::as_str), Some("finish"));
-        assert!(fs::symlink_metadata(removed_link).unwrap().is_symlink());
+        assert!(original.join("SKILL.md").exists());
         let guard = locked_store(&state).unwrap();
         let rows = guard.as_ref().unwrap().list(50, Some("fixture")).unwrap();
         assert!(rows
@@ -1159,8 +1167,13 @@ mod tests {
                 let removed_link = links.join("broken-link");
                 symlink(home.join("missing"), &removed_link).unwrap();
                 let mut store = crate::open_event_store_at(&app_data, &data_root).unwrap();
-                skill_materialize::repair_remove_link(&store, &removed_link, "fixture", "codex")
-                    .unwrap();
+                super::super::test_support::record_legacy_link_removal(
+                    &store,
+                    &removed_link,
+                    "fixture",
+                    "codex",
+                )
+                .unwrap();
                 let event_id = store.list(1, None).unwrap()[0].id.clone();
                 if write_fails {
                     fs::set_permissions(&links, fs::Permissions::from_mode(0o555)).unwrap();
@@ -1255,8 +1268,13 @@ mod tests {
             let removed_link = links.join("broken-link");
             symlink(home.join("missing"), &removed_link).unwrap();
             let store = crate::open_event_store_at(&app_data, &data_root).unwrap();
-            skill_materialize::repair_remove_link(&store, &removed_link, "fixture", "codex")
-                .unwrap();
+            super::super::test_support::record_legacy_link_removal(
+                &store,
+                &removed_link,
+                "fixture",
+                "codex",
+            )
+            .unwrap();
             let event_id = store.list(1, None).unwrap()[0].id.clone();
             let stranded = allocate_id();
             if holder == "failed" {

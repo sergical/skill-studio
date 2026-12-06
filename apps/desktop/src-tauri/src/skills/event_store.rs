@@ -320,9 +320,8 @@ impl EventStore {
         }
     }
 
-    /// Looks up one event row by id - used by callers (e.g.
-    /// `restore_guard_for_explode`) that need to inspect an event before
-    /// deciding whether to restore it.
+    /// Looks up one event row by id, for callers that inspect an event
+    /// before they restore it.
     pub fn get(&self, id: &str) -> Result<Option<EventRow>, String> {
         self.get_event(id)
     }
@@ -388,25 +387,6 @@ impl EventStore {
             .map_err(|e| format!("Failed to read event row: {e}"))
     }
 
-    /// Lists active events of one kind for dependency guards. Failed and
-    /// already-restored events cannot own live filesystem state.
-    pub(crate) fn active_events_of_kind(&self, kind: &str) -> Result<Vec<EventRow>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT * FROM events
-                 WHERE kind = ?1 AND reverted_by IS NULL
-                   AND status IN ('pending', 'done', 'interrupted')
-                 ORDER BY rowid DESC",
-            )
-            .map_err(|e| format!("Failed to prepare active event query: {e}"))?;
-        let rows = stmt
-            .query_map(params![kind], row_from)
-            .map_err(|e| format!("Failed to query active {kind} events: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Failed to read active {kind} event: {e}"))
-    }
-
     /// Lists every interrupted Make event and restore event that startup must
     /// retry. Recovery handlers discard restores that do not target Make.
     pub fn interrupted_independent_copy_events(&self) -> Result<Vec<EventRow>, String> {
@@ -424,23 +404,6 @@ impl EventStore {
             .map_err(|e| format!("Failed to query interrupted independent-copy events: {e}"))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("Failed to read interrupted independent-copy event: {e}"))
-    }
-
-    /// Lists interrupted whole-root convert-and-disable intents in creation order.
-    pub fn interrupted_convert_then_disable_events(&self) -> Result<Vec<EventRow>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT * FROM events
-                 WHERE status = 'interrupted' AND kind = 'materialize_then_disable'
-                 ORDER BY rowid ASC",
-            )
-            .map_err(|e| format!("Failed to prepare convert-and-disable recovery query: {e}"))?;
-        let rows = stmt
-            .query_map([], row_from)
-            .map_err(|e| format!("Failed to query interrupted convert-and-disable events: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Failed to read interrupted convert-and-disable event: {e}"))
     }
 
     /// Interrupted deterministic frontmatter repairs that startup can finish

@@ -1,0 +1,1087 @@
+//! Agent skills folders that link the whole shared skills folder.
+//!
+//! An agent such as Claude Code can read `~/.claude/skills`, a link to
+//! `~/.agents/skills`. One skill cannot be turned off for that agent alone
+//! until the link becomes a real folder of one link per skill: a
+//! conversion (`explode_shared_dir`). After it, removing one skill's link
+//! (`unlink_harness`) turns that skill off for that agent only. Repairing a
+//! broken skill link removes it or points it at a healthy copy.
+//!
+//! Each change records its Activity row before its first write. The links
+//! inside a converted folder are written relative to the folder, the way
+//! `npx skills` writes them, and the folder is built under a temporary name
+//! beside the link it replaces, so the link targets are right before the
+//! folder is published. Undo of a link change and recovery of an
+//! interrupted conversion also live here, so the desktop, CLI and MCP undo
+//! these rows the same way.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::dto::RestoreOutcome;
+use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
+use crate::fsops::Root;
+use crate::identity::{AgentId, EventId, SkillName};
+use crate::ports::{
+    ConvertedRoot, ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, Runtime,
+    ScopeFs,
+};
+use crate::scope::NormalizedScope;
+use crate::{CoreError, ErrorCode};
+
+const STAGING_PREFIX: &str = ".skill-studio-materialize-";
+const ABSENT: &str = "absent";
+/// A crash test's hook error with this prefix stops the op where it is,
+/// with no cleanup, the way a killed process would.
+pub const INJECTED_CRASH: &str = "injected crash";
+
+type Phase<'a> = &'a dyn Fn(&str) -> Result<(), CoreError>;
+
+/// Convert one agent folder that links the whole shared skills folder.
+#[derive(Debug, Clone)]
+pub struct ConvertRootRequest {
+    /// The agent skills folder, currently a link.
+    pub root: PathBuf,
+    /// The agent that reads it.
+    pub harness: AgentId,
+}
+
+/// Convert an agent folder, then turn off one skill in it.
+#[derive(Debug, Clone)]
+pub struct ConvertThenTurnOffRequest {
+    /// The agent skills folder, currently a link.
+    pub root: PathBuf,
+    /// The shared skills folder the link points at.
+    pub shared_root: PathBuf,
+    /// The skill to turn off.
+    pub skill: SkillName,
+    /// The agent that reads the folder.
+    pub harness: AgentId,
+    /// The selected copy's id.
+    pub deployment_id: String,
+    /// The selected copy's path: `root/skill`.
+    pub deployment_path: PathBuf,
+    /// `global` or `project`.
+    pub scope: String,
+    /// The project, for a project copy.
+    pub project_path: Option<PathBuf>,
+}
+
+/// What to do with a broken skill link.
+#[derive(Debug, Clone)]
+pub enum RepairLinkAction {
+    /// Remove the link.
+    Remove,
+    /// Point the link at this healthy copy.
+    Relink {
+        /// The copy's folder.
+        target: PathBuf,
+    },
+}
+
+/// Repair one broken skill link.
+#[derive(Debug, Clone)]
+pub struct RepairLinkRequest {
+    /// The link.
+    pub link: PathBuf,
+    /// The skill it belongs to.
+    pub skill: SkillName,
+    /// The agent that reads it.
+    pub harness: AgentId,
+    /// Remove or point elsewhere.
+    pub action: RepairLinkAction,
+}
+
+/// Converts `req.root` into a folder of one link per skill.
+pub fn convert_root(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ConvertRootRequest,
+) -> Result<EventId, CoreError> {
+    let mut session = MutationSession::begin_without_scan(rt, ctx)?;
+    let id = rt.ports.ids.next_event_id();
+    convert(
+        rt,
+        &session.guard,
+        session.store.as_mut(),
+        &req.root,
+        &req.harness,
+        &id,
+        &|_| Ok(()),
+    )?;
+    session.finish(rt, ctx);
+    Ok(id)
+}
+
+/// Records the combined intent, converts the root, then removes only the
+/// selected skill's link. A failed turn-off rolls the conversion back.
+pub fn convert_root_then_turn_off(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ConvertThenTurnOffRequest,
+) -> Result<EventId, CoreError> {
+    convert_root_then_turn_off_with_phases(rt, ctx, req, &|_| Ok(()))
+}
+
+/// [`convert_root_then_turn_off`] that calls `phase` between its steps, for
+/// crash tests. A hook error starting with [`INJECTED_CRASH`] stops there.
+#[doc(hidden)]
+pub fn convert_root_then_turn_off_with_phases(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &ConvertThenTurnOffRequest,
+    phase: Phase<'_>,
+) -> Result<EventId, CoreError> {
+    if req.deployment_path != req.root.join(&req.skill.0) {
+        return Err(
+            invalid("The selected copy is not in this agent folder").at(&req.deployment_path)
+        );
+    }
+    let mut session = MutationSession::begin_without_scan(rt, ctx)?;
+    let fs = rt.ports.fs.as_ref();
+    let resolved = fs
+        .canonicalize(&req.root)
+        .map_err(|e| CoreError::io(&req.root, e))?;
+    let shared = fs
+        .canonicalize(&req.shared_root)
+        .map_err(|e| CoreError::io(&req.shared_root, e))?;
+    if resolved != shared {
+        return Err(CoreError::new(
+            ErrorCode::StaleProposal,
+            format!(
+                "{} no longer points at {}",
+                req.root.display(),
+                req.shared_root.display()
+            ),
+        )
+        .at(&req.root));
+    }
+    let intent = rt.ports.ids.next_event_id();
+    let conversion = rt.ports.ids.next_event_id();
+    let store = session.store.as_mut();
+    let guard = &session.guard;
+    store.record(
+        guard,
+        &intent,
+        &EventDraft {
+            kind: EventKind::MaterializeThenDisable,
+            skill: req.skill.clone(),
+            harness: Some(req.harness.clone()),
+            scope: Some(req.scope.clone()),
+            project_path: req.project_path.clone(),
+            payload: json!({
+                "root": req.root,
+                "shared_root": req.shared_root,
+                "skill": req.skill.0,
+                "harness": req.harness.as_str(),
+                "deployment_id": req.deployment_id,
+                "deployment_path": req.deployment_path,
+                "materialize_event_id": conversion.0,
+            }),
+            inverse: None,
+            backup_dir: None,
+        },
+    )?;
+    phase("intent_recorded")?;
+    if let Err(error) = convert(
+        rt,
+        guard,
+        store,
+        &req.root,
+        &req.harness,
+        &conversion,
+        phase,
+    ) {
+        if !is_crash(&error) {
+            store.finish(guard, &intent, EventStatus::Failed, None)?;
+        }
+        return Err(error);
+    }
+    phase("conversion_completed")?;
+    phase("before_disable")?;
+    match turn_off_link(rt, guard, store, &req.root, &req.skill, &req.harness) {
+        Ok(_) => {
+            phase("disable_completed")?;
+            store.finish(guard, &intent, EventStatus::Done, None)?;
+        }
+        Err(error) => {
+            return match undo_unchanged_conversion(rt, guard, store, &req.root, &conversion) {
+                Ok(true) => {
+                    store.finish(guard, &intent, EventStatus::Failed, None)?;
+                    Err(CoreError::new(
+                        error.code,
+                        format!(
+                            "Could not turn off {} after the conversion, so the conversion was undone: {}",
+                            req.skill, error.message
+                        ),
+                    ))
+                }
+                Ok(false) | Err(_) => Err(CoreError::new(
+                    error.code,
+                    format!(
+                        "The folder was converted, but turning off {} did not finish. The next change finishes it: {}",
+                        req.skill, error.message
+                    ),
+                )),
+            };
+        }
+    }
+    session.finish(rt, ctx);
+    Ok(intent)
+}
+
+/// Removes or repoints one broken skill link.
+pub fn repair_link(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &RepairLinkRequest,
+) -> Result<EventId, CoreError> {
+    let mut session = MutationSession::begin_without_scan(rt, ctx)?;
+    let fs = rt.ports.fs.as_ref();
+    let link = &req.link;
+    let literal = read_link_entry(fs, link)?;
+    let pre = fingerprint(fs, link)?;
+    let (kind, payload) = match &req.action {
+        RepairLinkAction::Remove => (EventKind::RepairRemoveLink, json!({ "link": link })),
+        RepairLinkAction::Relink { target } => {
+            // The new link may only point at a copy inside the scope.
+            crate::ports::confine(&rt.scope, fs, target)?;
+            (
+                EventKind::RepairRelinkLink,
+                json!({ "link": link, "target": target }),
+            )
+        }
+    };
+    let id = rt.ports.ids.next_event_id();
+    let draft = EventDraft {
+        kind,
+        skill: req.skill.clone(),
+        harness: Some(req.harness.clone()),
+        scope: None,
+        project_path: None,
+        payload,
+        inverse: Some(recreate_inverse(link, &literal, &pre)),
+        backup_dir: None,
+    };
+    session.store.record(&session.guard, &id, &draft)?;
+    let (handle, entry) = bind(fs, &rt.scope, link)?;
+    let written = (|| {
+        handle
+            .writer()
+            .fsops_remove_file(&entry)
+            .map_err(|e| CoreError::io(link, e))?;
+        if let RepairLinkAction::Relink { target } = &req.action {
+            handle
+                .writer()
+                .fsops_symlink(target, &entry)
+                .map_err(|e| CoreError::io(link, e))?;
+        }
+        Ok(())
+    })();
+    finish_link_event(
+        fs,
+        &session.guard,
+        session.store.as_mut(),
+        &id,
+        link,
+        written,
+    )?;
+    session.finish(rt, ctx);
+    Ok(id)
+}
+
+/// Why Undo of conversion `event` must wait, or `None` when it may run.
+/// `force` never bypasses these: undoing would drop a turned-off skill or an
+/// independent copy that lives in the converted folder.
+pub fn conversion_undo_refusal(
+    store: &dyn HistoryStore,
+    fs: &dyn ScopeFs,
+    home: &Path,
+    event: &EventRecord,
+) -> Result<Option<String>, CoreError> {
+    if event.kind() != Some(EventKind::ExplodeSharedDir) {
+        return Ok(None);
+    }
+    let root = payload_path(event, "root")?;
+    let off = store.converted_skills_off(&root)?;
+    if !off.is_empty() {
+        return Ok(Some(format!(
+            "Cannot undo the folder conversion while these skills are turned off in it: {}. Turn them back on first.",
+            off.join(", ")
+        )));
+    }
+    let root_text = root.to_string_lossy();
+    for copy in store.active_of_kind(EventKind::MakeIndependentCopy)? {
+        if copy.payload["materialize_event_id"].as_str() == Some(event.id.0.as_str())
+            || copy.payload["expected_root"].as_str() == Some(root_text.as_ref())
+        {
+            return Ok(Some(independent_copy_refusal(&copy.skill.0)));
+        }
+    }
+    let registry = crate::registry::read_skill_registry(fs, home)?;
+    let copies = registry.get("copies").and_then(Value::as_object);
+    for record in copies.into_iter().flat_map(|copies| copies.values()) {
+        let path = record["path"].as_str().map(Path::new);
+        if record["disabled"] != true && path.and_then(Path::parent) == Some(root.as_path()) {
+            let name = record["name"].as_str().unwrap_or_default();
+            return Ok(Some(independent_copy_refusal(name)));
+        }
+    }
+    Ok(None)
+}
+
+fn independent_copy_refusal(skill: &str) -> String {
+    format!(
+        "Cannot undo the folder conversion while {skill} has an independent copy in it. Undo the independent copy first."
+    )
+}
+
+/// Whether `inverse` is a link inverse this module undoes.
+pub(crate) fn is_link_inverse(inverse: &Value) -> bool {
+    matches!(
+        inverse["op"].as_str(),
+        Some("recreate_symlink" | "remove_symlink")
+    )
+}
+
+/// Undoes a link change for `restore_event`: recreates the removed link or
+/// removes the created one, and records the `restore` row before it writes.
+pub(crate) fn restore_link_event(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    target: &EventRecord,
+    inverse: &Value,
+    force: bool,
+) -> Result<RestoreOutcome, CoreError> {
+    undo_link(
+        rt,
+        &session.guard,
+        session.store.as_mut(),
+        target,
+        inverse,
+        force,
+    )
+}
+
+/// Finishes or rolls back conversions a crash left `interrupted`. Content
+/// the record cannot account for stays as it is, and its row stays
+/// interrupted. Returns whether anything changed, and each row it left.
+pub fn recover_interrupted_conversions(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+) -> (bool, Vec<(EventId, CoreError)>) {
+    let rows = match store.interrupted_of_kinds(&[
+        EventKind::ExplodeSharedDir,
+        EventKind::MaterializeThenDisable,
+    ]) {
+        Ok(rows) => rows,
+        Err(error) => return (false, vec![(EventId(String::new()), error)]),
+    };
+    let mut left = Vec::new();
+    for row in &rows {
+        let result = if row.kind() == Some(EventKind::ExplodeSharedDir) {
+            recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
+        } else {
+            recover_turn_off(rt, guard, store, row)
+        };
+        if let Err(error) = result {
+            left.push((row.id.clone(), error));
+        }
+    }
+    (rows.len() > left.len(), left)
+}
+
+/// [`recover_interrupted_conversions`] for one conversion row, with a hook
+/// that runs just before a staged folder is published. For crash tests.
+#[doc(hidden)]
+pub fn recover_conversion_with_hook(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    id: &EventId,
+    before_publish: &dyn Fn() -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    recover_conversion(rt, guard, store, id, before_publish)
+}
+
+fn convert(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    root: &Path,
+    harness: &AgentId,
+    id: &EventId,
+    phase: Phase<'_>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let literal = read_link_entry(fs, root)?;
+    let shared_root = fs.canonicalize(root).map_err(|e| CoreError::io(root, e))?;
+    if !shared_root.ends_with(".agents/skills") {
+        return Err(invalid(format!(
+            "{} does not point into a .agents/skills folder",
+            root.display()
+        ))
+        .at(root));
+    }
+    let parent = root
+        .parent()
+        .ok_or_else(|| invalid("The agent folder has no parent folder").at(root))?;
+    let staging = parent.join(format!("{STAGING_PREFIX}{}", id.0));
+    let pre = fingerprint(fs, root)?;
+    let (stage_root, stage_entry) = bind(fs, &rt.scope, &staging)?;
+    build_link_folder(fs, stage_root.writer(), &stage_entry, &shared_root)?;
+    let staged = fingerprint(fs, &staging)?;
+    store
+        .record(
+            guard,
+            id,
+            &EventDraft {
+                kind: EventKind::ExplodeSharedDir,
+                skill: SkillName(String::new()),
+                harness: Some(harness.clone()),
+                scope: None,
+                project_path: None,
+                payload: json!({
+                    "root": root,
+                    "shared_root": shared_root,
+                    "staging": staging,
+                    "literal_root_target": literal,
+                    "staged_fingerprint": staged,
+                }),
+                inverse: Some(recreate_inverse(root, &literal, &pre)),
+                backup_dir: None,
+            },
+        )
+        .inspect_err(|_| {
+            let _ = remove_link_folder(fs, stage_root.writer(), &stage_entry);
+        })?;
+    phase("materialize_staged")?;
+    let (root_handle, root_entry) = bind(fs, &rt.scope, root)?;
+    let published = (|| {
+        // Check the link again right before it goes, so a change since the
+        // caller's check is not replaced.
+        if fs.canonicalize(root).map_err(|e| CoreError::io(root, e))? != shared_root
+            || read_link_entry(fs, root)? != literal
+        {
+            return Err(CoreError::new(
+                ErrorCode::DriftConflict,
+                format!("{} changed since it was checked", root.display()),
+            )
+            .at(root));
+        }
+        root_handle
+            .writer()
+            .fsops_remove_file(&root_entry)
+            .map_err(|e| CoreError::io(root, e))?;
+        phase("materialize_root_removed")?;
+        root_handle
+            .writer()
+            .fsops_rename_new(&stage_entry, &root_entry)
+            .map_err(|e| CoreError::io(root, e))?;
+        let _ = root_handle.writer().fsops_fsync_dir(parent);
+        phase("materialize_published")
+    })();
+    if let Err(error) = published {
+        if is_crash(&error) {
+            return Err(error);
+        }
+        if is_absent(fs, root) {
+            let _ = root_handle.writer().fsops_symlink(&literal, &root_entry);
+        }
+        let _ = remove_link_folder(fs, stage_root.writer(), &stage_entry);
+        store.finish(guard, id, EventStatus::Failed, None)?;
+        return Err(error);
+    }
+    let finished = finish_conversion(fs, guard, store, id, root, harness.as_str(), &shared_root);
+    if let Err(error) = finished {
+        let _ = remove_link_folder(fs, root_handle.writer(), &root_entry);
+        let _ = root_handle.writer().fsops_symlink(&literal, &root_entry);
+        let _ = store.unregister_converted_root(guard, root);
+        let _ = store.finish(guard, id, EventStatus::Failed, None);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn finish_conversion(
+    fs: &dyn ScopeFs,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    id: &EventId,
+    root: &Path,
+    harness: &str,
+    shared_root: &Path,
+) -> Result<(), CoreError> {
+    let post = fingerprint(fs, root)?;
+    store.patch_inverse(guard, id, json!({ "post_fingerprint": post }))?;
+    store.register_converted_root(
+        guard,
+        &ConvertedRoot {
+            root: root.to_path_buf(),
+            harness: harness.to_owned(),
+            shared_root: shared_root.to_path_buf(),
+            created_by: Some(id.0.clone()),
+        },
+    )?;
+    store.finish(guard, id, EventStatus::Done, None)
+}
+
+/// Removes `root/skill`, which must be a link, and records it turned off.
+fn turn_off_link(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    root: &Path,
+    skill: &SkillName,
+    harness: &AgentId,
+) -> Result<EventId, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let link = root.join(&skill.0);
+    let literal = read_link_entry(fs, &link)?;
+    let pre = fingerprint(fs, &link)?;
+    let id = rt.ports.ids.next_event_id();
+    store.record(
+        guard,
+        &id,
+        &EventDraft {
+            kind: EventKind::UnlinkHarness,
+            skill: skill.clone(),
+            harness: Some(harness.clone()),
+            scope: None,
+            project_path: None,
+            payload: json!({ "root": root }),
+            inverse: Some(recreate_inverse(&link, &literal, &pre)),
+            backup_dir: None,
+        },
+    )?;
+    let (handle, entry) = bind(fs, &rt.scope, &link)?;
+    let removed = handle
+        .writer()
+        .fsops_remove_file(&entry)
+        .map_err(|e| CoreError::io(&link, e));
+    finish_link_event(fs, guard, store, &id, &link, removed)?;
+    if store.converted_root(root)?.is_some() {
+        store.set_converted_skill_off(guard, root, &skill.0, true)?;
+    }
+    Ok(id)
+}
+
+fn finish_link_event(
+    fs: &dyn ScopeFs,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    id: &EventId,
+    link: &Path,
+    result: Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    match result {
+        Ok(()) => {
+            let post = fingerprint(fs, link)?;
+            store.patch_inverse(guard, id, json!({ "post_fingerprint": post }))?;
+            store.finish(guard, id, EventStatus::Done, None)
+        }
+        Err(error) => {
+            let _ = store.finish(guard, id, EventStatus::Failed, None);
+            Err(error)
+        }
+    }
+}
+
+/// Undoes a just-finished conversion whose folder nothing has changed since.
+fn undo_unchanged_conversion(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    root: &Path,
+    conversion: &EventId,
+) -> Result<bool, CoreError> {
+    let Some(event) = store.get(conversion)? else {
+        return Ok(false);
+    };
+    let Some(inverse) = event.inverse.clone() else {
+        return Ok(false);
+    };
+    if event.status != EventStatus::Done
+        || inverse["post_fingerprint"].as_str()
+            != Some(fingerprint(rt.ports.fs.as_ref(), root)?.as_str())
+    {
+        return Ok(false);
+    }
+    undo_link(rt, guard, store, &event, &inverse, false)?;
+    Ok(true)
+}
+
+fn undo_link(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    target: &EventRecord,
+    inverse: &Value,
+    force: bool,
+) -> Result<RestoreOutcome, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let link = inverse["link"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| CoreError::new(ErrorCode::Internal, "The link Undo names no link"))?;
+    let conversion = target.kind() == Some(EventKind::ExplodeSharedDir);
+    if let Some(reason) = conversion_undo_refusal(store, fs, &rt.scope.home.lexical, target)? {
+        return Err(CoreError::new(ErrorCode::Unsupported, reason).at(&link));
+    }
+    let live = fingerprint(fs, &link)?;
+    if let Some(expected) = inverse["post_fingerprint"].as_str() {
+        if live != expected && !force {
+            return Err(CoreError::restore_conflict(
+                "the link changed since this change; pass force to restore anyway",
+            )
+            .at(&link));
+        }
+    }
+    let recreate = inverse["op"] == "recreate_symlink";
+    let link_target = if recreate {
+        Some(
+            inverse["target"]
+                .as_str()
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    CoreError::new(ErrorCode::Internal, "The link Undo names no target")
+                })?,
+        )
+    } else {
+        None
+    };
+    // Whatever stands at the path now must be a link, or for a conversion a
+    // folder of only links: a real file or folder there is never replaced.
+    let present = fs.symlink_metadata(&link).ok().map(|facts| facts.kind);
+    match present {
+        None | Some(FileKind::Symlink) => {}
+        Some(FileKind::Dir) if conversion && only_links(fs, &link)? => {}
+        Some(_) => {
+            return Err(CoreError::new(
+                ErrorCode::DriftConflict,
+                format!(
+                    "{} now holds a real file or folder. Move it aside, then undo again.",
+                    link.display()
+                ),
+            )
+            .at(&link))
+        }
+    }
+    let displaced = match present {
+        Some(FileKind::Symlink) => Some(fs.read_link(&link).map_err(|e| CoreError::io(&link, e))?),
+        _ => None,
+    };
+    // Redo puts back what this Undo displaced. Undo of a conversion has no
+    // Redo: run Convert again.
+    let mirror = if conversion {
+        None
+    } else if recreate {
+        Some(
+            json!({ "op": "remove_symlink", "link": link, "pre_fingerprint": live, "post_fingerprint": Value::Null }),
+        )
+    } else {
+        displaced
+            .as_ref()
+            .map(|old| recreate_inverse(&link, old, &live))
+    };
+    let restore_id = rt.ports.ids.next_event_id();
+    store.record(
+        guard,
+        &restore_id,
+        &EventDraft {
+            kind: EventKind::Restore,
+            skill: target.skill.clone(),
+            harness: target.harness.clone(),
+            scope: target.scope.clone(),
+            project_path: target.project_path.clone(),
+            payload: json!({ "target_event": target.id.0 }),
+            inverse: mirror.clone(),
+            backup_dir: None,
+        },
+    )?;
+    if !store.claim_revert(guard, &target.id, &restore_id)? {
+        store.finish(guard, &restore_id, EventStatus::Failed, None)?;
+        return Err(CoreError::new(
+            ErrorCode::AlreadyReverted,
+            "this event was already reverted",
+        ));
+    }
+    let (handle, entry) = bind(fs, &rt.scope, &link)?;
+    let written = (|| {
+        match present {
+            Some(FileKind::Symlink) => handle
+                .writer()
+                .fsops_remove_file(&entry)
+                .map_err(|e| CoreError::io(&link, e))?,
+            Some(FileKind::Dir) => remove_link_folder(fs, handle.writer(), &entry)?,
+            _ => {}
+        }
+        if let Some(link_target) = &link_target {
+            handle
+                .writer()
+                .fsops_symlink(link_target, &entry)
+                .map_err(|e| CoreError::io(&link, e))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = written {
+        store.release_revert(guard, &target.id, &restore_id)?;
+        store.finish(guard, &restore_id, EventStatus::Failed, None)?;
+        return Err(error);
+    }
+    if mirror.is_some() {
+        let post = fingerprint(fs, &link)?;
+        store.patch_inverse(guard, &restore_id, json!({ "post_fingerprint": post }))?;
+    }
+    store.finish(guard, &restore_id, EventStatus::Done, None)?;
+    if conversion {
+        if let Some(record) = store.converted_root(&link)? {
+            // A later conversion of the same folder keeps its own record.
+            if record.created_by.as_deref() == Some(target.id.0.as_str()) {
+                store.unregister_converted_root(guard, &link)?;
+            }
+        }
+    } else if let (Some(root), Some(name)) = (link.parent(), link.file_name()) {
+        // A skill link put back inside a converted folder is on again.
+        if store.converted_root(root)?.is_some() {
+            store.set_converted_skill_off(guard, root, &name.to_string_lossy(), !recreate)?;
+        }
+    }
+    Ok(RestoreOutcome {
+        pinned_commit: None,
+        already_restored: false,
+        restore_event_id: restore_id,
+        reverted_event_id: target.id.clone(),
+        restored_paths: vec![link],
+    })
+}
+
+fn recover_conversion(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    id: &EventId,
+    before_publish: &dyn Fn() -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    let Some(event) = store.get(id)? else {
+        return Ok(());
+    };
+    if event.kind() != Some(EventKind::ExplodeSharedDir) || event.status != EventStatus::Interrupted
+    {
+        return Ok(());
+    }
+    let fs = rt.ports.fs.as_ref();
+    let root = payload_path(&event, "root")?;
+    let shared_root = payload_path(&event, "shared_root")?;
+    let staging = payload_path(&event, "staging")?;
+    let literal = payload_path(&event, "literal_root_target")?;
+    let staged = event.payload["staged_fingerprint"]
+        .as_str()
+        .ok_or_else(|| ambiguous("has no staged fingerprint"))?;
+    if Some(staging.as_path())
+        != root
+            .parent()
+            .map(|parent| parent.join(format!("{STAGING_PREFIX}{}", event.id.0)))
+            .as_deref()
+    {
+        return Err(ambiguous("names an unexpected staging folder"));
+    }
+    let staging_kind = fs.symlink_metadata(&staging).ok().map(|facts| facts.kind);
+    let staging_exact = staging_kind == Some(FileKind::Dir) && fingerprint(fs, &staging)? == staged;
+    let staging_absent = is_absent(fs, &staging);
+    let harness = event
+        .harness
+        .as_ref()
+        .map_or("", AgentId::as_str)
+        .to_owned();
+    match fs.symlink_metadata(&root).map(|facts| facts.kind) {
+        Ok(FileKind::Symlink) if read_link_entry(fs, &root)? == literal => {
+            if staging_exact {
+                let (handle, entry) = bind(fs, &rt.scope, &staging)?;
+                remove_link_folder(fs, handle.writer(), &entry)?;
+            } else if !staging_absent {
+                return Err(ambiguous("found changed content in its staging folder"));
+            }
+            store.finish(guard, &event.id, EventStatus::Failed, None)
+        }
+        Ok(FileKind::Dir) => {
+            if !staging_absent || fingerprint(fs, &root)? != staged {
+                return Err(ambiguous("found unknown content in the agent folder"));
+            }
+            finish_conversion(fs, guard, store, &event.id, &root, &harness, &shared_root)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let (handle, entry) = bind(fs, &rt.scope, &root)?;
+            if staging_exact {
+                before_publish()?;
+                let (_, stage_entry) = bind(fs, &rt.scope, &staging)?;
+                handle
+                    .writer()
+                    .fsops_rename_new(&stage_entry, &entry)
+                    .map_err(|e| CoreError::io(&root, e))?;
+                finish_conversion(fs, guard, store, &event.id, &root, &harness, &shared_root)
+            } else if staging_absent {
+                handle
+                    .writer()
+                    .fsops_symlink(&literal, &entry)
+                    .map_err(|e| CoreError::io(&root, e))?;
+                store.finish(guard, &event.id, EventStatus::Failed, None)
+            } else {
+                Err(ambiguous("found changed content in its staging folder"))
+            }
+        }
+        Ok(_) => Err(ambiguous("found unknown content in the agent folder")),
+        Err(error) => Err(CoreError::io(&root, error)),
+    }
+}
+
+fn recover_turn_off(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    event: &EventRecord,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let root = payload_path(event, "root")?;
+    let shared_root = payload_path(event, "shared_root")?;
+    let deployment_path = payload_path(event, "deployment_path")?;
+    let field = |key: &str| {
+        event.payload[key]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| ambiguous("is missing a field"))
+    };
+    let skill = SkillName(field("skill")?);
+    let harness = AgentId::parse(&field("harness")?)?;
+    let conversion = EventId(field("materialize_event_id")?);
+    if deployment_path != root.join(&skill.0) {
+        return Err(ambiguous("names a copy outside its agent folder"));
+    }
+    let root_is_original_link = || {
+        fs.symlink_metadata(&root)
+            .is_ok_and(|facts| facts.kind == FileKind::Symlink)
+            && fs.canonicalize(&root).ok() == fs.canonicalize(&shared_root).ok()
+    };
+    let Some(mut converted) = store.get(&conversion)? else {
+        if root_is_original_link() {
+            return store.finish(guard, &event.id, EventStatus::Failed, None);
+        }
+        return Err(ambiguous(
+            "lost its conversion row and the original link is gone",
+        ));
+    };
+    if converted.status == EventStatus::Interrupted {
+        recover_conversion(rt, guard, store, &conversion, &|| Ok(()))?;
+        converted = store
+            .get(&conversion)?
+            .ok_or_else(|| ambiguous("lost its conversion row"))?;
+    }
+    if fs
+        .symlink_metadata(&root)
+        .is_ok_and(|facts| facts.kind == FileKind::Symlink)
+    {
+        if root_is_original_link() {
+            return store.finish(guard, &event.id, EventStatus::Failed, None);
+        }
+        return Err(ambiguous("found a different agent folder link"));
+    }
+    if converted.status != EventStatus::Done {
+        return Err(ambiguous("has no finished conversion"));
+    }
+    match fs
+        .symlink_metadata(&deployment_path)
+        .map(|facts| facts.kind)
+    {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            store.set_converted_skill_off(guard, &root, &skill.0, true)?;
+            store.finish(guard, &event.id, EventStatus::Done, None)
+        }
+        Ok(FileKind::Symlink) => {
+            if fs.canonicalize(&deployment_path).ok()
+                != fs.canonicalize(&shared_root.join(&skill.0)).ok()
+            {
+                return Err(ambiguous("found a changed link for the selected copy"));
+            }
+            match turn_off_link(rt, guard, store, &root, &skill, &harness) {
+                Ok(_) => store.finish(guard, &event.id, EventStatus::Done, None),
+                Err(error) => {
+                    if undo_unchanged_conversion(rt, guard, store, &root, &conversion)? {
+                        store.finish(guard, &event.id, EventStatus::Failed, None)
+                    } else {
+                        Err(error)
+                    }
+                }
+            }
+        }
+        Ok(_) => Err(ambiguous("found changed content for the selected copy")),
+        Err(error) => Err(CoreError::io(&deployment_path, error)),
+    }
+}
+
+/// Fills `folder` with one link per folder in `shared_root`, each written
+/// relative to `folder`.
+fn build_link_folder(
+    fs: &dyn ScopeFs,
+    writer: &dyn ScopeFs,
+    folder: &Path,
+    shared_root: &Path,
+) -> Result<(), CoreError> {
+    writer
+        .fsops_create_dir(folder)
+        .map_err(|e| CoreError::io(folder, e))?;
+    let built = (|| {
+        for entry in fs
+            .read_dir(shared_root)
+            .map_err(|e| CoreError::io(shared_root, e))?
+        {
+            if entry.kind != FileKind::Dir {
+                continue;
+            }
+            let target = relative_link_target(fs, folder, &shared_root.join(&entry.name));
+            let link = folder.join(&entry.name);
+            writer
+                .fsops_symlink(&target, &link)
+                .map_err(|e| CoreError::io(&link, e))?;
+        }
+        writer
+            .fsops_fsync_dir(folder)
+            .map_err(|e| CoreError::io(folder, e))
+    })();
+    if built.is_err() {
+        let _ = remove_link_folder(fs, writer, folder);
+    }
+    built
+}
+
+/// Removes a folder that holds only links. Leaves anything else in place.
+fn remove_link_folder(
+    fs: &dyn ScopeFs,
+    writer: &dyn ScopeFs,
+    folder: &Path,
+) -> Result<(), CoreError> {
+    if !only_links(fs, folder)? {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            format!("{} holds more than skill links", folder.display()),
+        )
+        .at(folder));
+    }
+    for entry in fs.read_dir(folder).map_err(|e| CoreError::io(folder, e))? {
+        let path = folder.join(&entry.name);
+        writer
+            .fsops_remove_file(&path)
+            .map_err(|e| CoreError::io(&path, e))?;
+    }
+    writer
+        .fsops_remove_dir(folder)
+        .map_err(|e| CoreError::io(folder, e))
+}
+
+fn only_links(fs: &dyn ScopeFs, folder: &Path) -> Result<bool, CoreError> {
+    Ok(fs
+        .read_dir(folder)
+        .map_err(|e| CoreError::io(folder, e))?
+        .iter()
+        .all(|entry| entry.kind == FileKind::Symlink))
+}
+
+/// `target` written relative to `link_dir`, or as given when the two share
+/// nothing but the filesystem root (another volume).
+fn relative_link_target(fs: &dyn ScopeFs, link_dir: &Path, target: &Path) -> PathBuf {
+    let resolve = |dir: &Path| fs.canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let (Some(target_parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return target.to_path_buf();
+    };
+    if !link_dir.is_absolute() || !target.is_absolute() {
+        return target.to_path_buf();
+    }
+    // The staging folder may not exist yet; resolve its parent.
+    let from = match (link_dir.parent(), link_dir.file_name()) {
+        (Some(parent), Some(leaf)) => resolve(parent).join(leaf),
+        _ => resolve(link_dir),
+    };
+    let to = resolve(target_parent).join(name);
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if shared < 2 {
+        return target.to_path_buf();
+    }
+    let mut relative = PathBuf::new();
+    for _ in shared..from.len() {
+        relative.push("..");
+    }
+    for component in &to[shared..] {
+        relative.push(component);
+    }
+    relative
+}
+
+fn recreate_inverse(link: &Path, target: &Path, pre: &str) -> Value {
+    json!({
+        "op": "recreate_symlink",
+        "link": link,
+        "target": target,
+        "pre_fingerprint": pre,
+        "post_fingerprint": Value::Null,
+    })
+}
+
+/// Binds `path` inside the scope root that holds it, for writes.
+fn bind<'a>(
+    fs: &'a dyn ScopeFs,
+    scope: &NormalizedScope,
+    path: &Path,
+) -> Result<(Root<'a>, PathBuf), CoreError> {
+    let scoped = crate::ports::confine(scope, fs, path)?;
+    let root = Root::open(fs, scoped.root().to_owned())
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(path))?;
+    let entry = root
+        .confine(scoped.in_root())
+        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(path))?;
+    Ok((root, entry))
+}
+
+fn read_link_entry(fs: &dyn ScopeFs, path: &Path) -> Result<PathBuf, CoreError> {
+    let facts = fs
+        .symlink_metadata(path)
+        .map_err(|e| CoreError::io(path, e))?;
+    if facts.kind != FileKind::Symlink {
+        return Err(invalid(format!("{} is not a link", path.display())).at(path));
+    }
+    fs.read_link(path).map_err(|e| CoreError::io(path, e))
+}
+
+fn fingerprint(fs: &dyn ScopeFs, path: &Path) -> Result<String, CoreError> {
+    Ok(crate::events::fingerprint_path(fs, path)?
+        .map_or_else(|| ABSENT.to_owned(), |f| f.bare_hex().to_owned()))
+}
+
+fn is_absent(fs: &dyn ScopeFs, path: &Path) -> bool {
+    fs.symlink_metadata(path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn payload_path(event: &EventRecord, key: &str) -> Result<PathBuf, CoreError> {
+    event.payload[key]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| ambiguous(&format!("has no {key}")))
+}
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorCode::InvalidRequest, message)
+}
+
+fn ambiguous(what: &str) -> CoreError {
+    CoreError::new(
+        ErrorCode::DriftConflict,
+        format!("The interrupted folder conversion {what}; its files were left as they are"),
+    )
+}
+
+fn is_crash(error: &CoreError) -> bool {
+    error.message.starts_with(INJECTED_CRASH)
+}

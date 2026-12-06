@@ -49,8 +49,8 @@ use skill_studio_lib::skills::event_commands::{dto_from_row, restore_event_with_
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
 };
-use skill_studio_lib::skills::skill_materialize::repair_remove_link;
 use skill_studio_lib::skills::skill_park::park_with_runtime;
+use skill_studio_lib::skills::test_support::record_legacy_link_removal as repair_remove_link;
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
 const CLAUDE_ROOT_RELATIVE: &str = ".claude/skills";

@@ -1514,12 +1514,6 @@ mod tests {
         )
         .unwrap();
 
-        let explode = store.get(&explode_id).unwrap().unwrap();
-        let ordering_error =
-            super::super::skill_materialize::restore_guard_for_explode(&store, &explode, &home)
-                .unwrap_err();
-        assert!(ordering_error.contains("undo independent copies first"));
-
         store.restore(&guard, &home, &explode_id, true).unwrap();
         let copy = store.get(&copy_id).unwrap().unwrap();
         let error = validate_independent_copy_restore(&copy).unwrap_err();

@@ -1,0 +1,282 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! Real-disk tests for converting an agent folder that links the whole
+//! shared skills folder, turning one skill off in it, repairing a broken
+//! link, and undoing each through the shared `restore_event` the CLI, MCP
+//! and desktop all call.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreRequest};
+use skill_studio_core::events::{EventDraft, EventKind};
+use skill_studio_core::harness::HarnessCatalog;
+use skill_studio_core::identity::{AgentId, EventId, SkillName};
+use skill_studio_core::ops;
+use skill_studio_core::ops_materialize::{
+    convert_root_then_turn_off, convert_root_then_turn_off_with_phases, repair_link,
+    ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
+};
+use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
+use skill_studio_core::scope::RuntimeScope;
+use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
+use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+use skill_studio_core::{CoreError, ErrorCode};
+use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+
+fn runtime(home: &Path) -> Runtime {
+    let ports = Ports {
+        fs: Arc::new(RealFs::new()),
+        clock: Arc::new(FakeClock::at(0)),
+        ids: Arc::new(FakeIds::default()),
+        leases: Arc::new(FileLease::new(home.join(".leases"))),
+        history: Arc::new(SqliteHistoryOpener::new(history_db(home))),
+        sink: Arc::new(RecordingSink::default()),
+        spawner: None,
+        discovery: None,
+        tools: None,
+        catalog: Arc::new(HarnessCatalog::builtin()),
+        telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
+        scan_memo: None,
+    };
+    Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
+}
+
+fn history_db(home: &Path) -> PathBuf {
+    home.join(".history").join("events.sqlite3")
+}
+
+/// A home whose `~/.claude/skills` links the shared folder, as `npx skills`
+/// leaves it, with two shared skills.
+fn linked_home() -> PathBuf {
+    let home = unique_temp_dir("materialize");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    for name in ["alpha", "beta"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    home
+}
+
+fn turn_off_request(home: &Path, skill: &str) -> ConvertThenTurnOffRequest {
+    let root = home.join(".claude/skills");
+    ConvertThenTurnOffRequest {
+        deployment_path: root.join(skill),
+        root,
+        shared_root: home.join(".agents/skills"),
+        skill: SkillName(skill.into()),
+        harness: AgentId::parse("claude-code").unwrap(),
+        deployment_id: format!("test:{skill}"),
+        scope: "global".into(),
+        project_path: None,
+    }
+}
+
+fn events(rt: &Runtime) -> Vec<EventDto> {
+    ops::list_events(
+        rt,
+        &ctx(),
+        &ListEventsRequest {
+            skill: None,
+            limit: 0,
+            after: None,
+            check_drift: false,
+        },
+    )
+    .unwrap()
+}
+
+fn event_of(rt: &Runtime, kind: &str) -> EventDto {
+    events(rt)
+        .into_iter()
+        .find(|event| event.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind} row"))
+}
+
+fn undo(rt: &Runtime, id: &EventId) -> Result<EventId, CoreError> {
+    ops::restore_event(
+        rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: id.clone(),
+            force: false,
+        },
+    )
+    .map(|outcome| outcome.restore_event_id)
+}
+
+fn link_text(path: &Path) -> Option<PathBuf> {
+    std::fs::read_link(path).ok()
+}
+
+/// Turning one skill off in a whole-folder link converts the folder into
+/// one relative link per skill and removes only that skill's link. Undo of
+/// the turn-off puts the link back, and only then can the conversion be
+/// undone, leaving the original whole-folder link.
+#[test]
+fn turning_off_one_skill_converts_the_folder_and_both_steps_undo() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    assert!(std::fs::symlink_metadata(&root).unwrap().is_dir());
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+    assert_eq!(
+        link_text(&root.join("beta")),
+        Some(PathBuf::from("../../.agents/skills/beta")),
+        "links are relative, the way npx skills writes them"
+    );
+    let intent = event_of(&rt, "materialize_then_disable");
+    assert_eq!(intent.status, "done");
+
+    let conversion = event_of(&rt, "explode_shared_dir");
+    let refused = undo(&rt, &conversion.id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unsupported);
+    assert!(refused.message.contains("alpha"), "{}", refused.message);
+
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(root.join("alpha")).unwrap(),
+        home.join(".agents/skills/alpha")
+    );
+
+    undo(&rt, &conversion.id).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
+}
+
+/// A link row written by an older desktop (the same kind and inverse
+/// shape) undoes through the shared Undo, and the Undo redoes.
+#[test]
+fn a_desktop_link_row_undoes_and_redoes_through_the_shared_undo() {
+    let home = linked_home();
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+    let link = home.join(".claude/skills/alpha");
+    let rt = runtime(&home);
+    let id = EventId("01JDESKTOPUNLINK0000000000".into());
+    let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+    let mut store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadWrite)
+        .unwrap()
+        .unwrap();
+    store
+        .record(
+            &guard,
+            &id,
+            &EventDraft {
+                kind: EventKind::UnlinkHarness,
+                skill: SkillName("alpha".into()),
+                harness: Some(AgentId::parse("claude-code").unwrap()),
+                scope: None,
+                project_path: None,
+                payload: serde_json::json!({ "root": home.join(".claude/skills") }),
+                inverse: Some(serde_json::json!({
+                    "op": "recreate_symlink",
+                    "link": link,
+                    "target": "../../.agents/skills/alpha",
+                    "pre_fingerprint": "unused",
+                    "post_fingerprint": "absent",
+                })),
+                backup_dir: None,
+            },
+        )
+        .unwrap();
+    store
+        .finish(
+            &guard,
+            &id,
+            skill_studio_core::events::EventStatus::Done,
+            None,
+        )
+        .unwrap();
+    drop(store);
+    drop(guard);
+
+    let restore = undo(&rt, &id).unwrap();
+    assert_eq!(
+        link_text(&link),
+        Some(PathBuf::from("../../.agents/skills/alpha"))
+    );
+
+    undo(&rt, &restore).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "Redo removes the link again"
+    );
+}
+
+/// Repointing a broken link records the old target; Undo puts the broken
+/// link back exactly, and a change made since needs force.
+#[test]
+fn repairing_a_broken_link_undoes_to_the_exact_old_link() {
+    let home = linked_home();
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+    let link = home.join(".claude/skills/alpha");
+    std::os::unix::fs::symlink("/gone/alpha", &link).unwrap();
+    let rt = runtime(&home);
+
+    let id = repair_link(
+        &rt,
+        &ctx(),
+        &RepairLinkRequest {
+            link: link.clone(),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            action: RepairLinkAction::Relink {
+                target: home.join(".agents/skills/alpha"),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(link_text(&link), Some(home.join(".agents/skills/alpha")));
+
+    undo(&rt, &id).unwrap();
+    assert_eq!(link_text(&link), Some(PathBuf::from("/gone/alpha")));
+}
+
+/// A crash after the old whole-folder link is removed leaves no folder at
+/// all for the agent. The next write anywhere publishes the staged folder
+/// and finishes the turn-off.
+#[test]
+fn a_crash_mid_conversion_is_finished_by_the_next_write() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+
+    let crashed = convert_root_then_turn_off_with_phases(
+        &rt,
+        &ctx(),
+        &turn_off_request(&home, "alpha"),
+        &|phase| {
+            if phase == "materialize_root_removed" {
+                Err(CoreError::new(ErrorCode::Internal, INJECTED_CRASH))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(crashed.is_err());
+    assert!(std::fs::symlink_metadata(&root).is_err());
+
+    // Any write takes the lease and recovers first; this one then fails.
+    let _ = undo(&rt, &EventId("01JNOSUCHEVENT000000000000".into()));
+
+    assert!(std::fs::symlink_metadata(&root).unwrap().is_dir());
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+    assert!(root.join("beta/SKILL.md").exists());
+    assert_eq!(event_of(&rt, "materialize_then_disable").status, "done");
+    assert_eq!(event_of(&rt, "explode_shared_dir").status, "done");
+}
