@@ -13,5 +13,6 @@ void test("the npm launcher exits 69 when the native binary is missing", () => {
     encoding: "utf8",
   });
   assert.equal(result.status, 69, result.stderr);
-  assert.match(result.stderr, /could not find @skill-studio\/cli-/);
+  // macOS has a pinned optional package ("could not find"); Linux has none ("there is no").
+  assert.match(result.stderr, /(could not find|there is no) @skill-studio\/cli-/);
 });

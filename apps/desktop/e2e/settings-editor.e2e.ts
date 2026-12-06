@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
 
-test("picking an editor in Settings keeps the choice and Open in editor uses it", async ({
+test("picking an editor in Settings keeps the choice and Open in editor stays available", async ({
   page,
 }) => {
   await openApp(page);

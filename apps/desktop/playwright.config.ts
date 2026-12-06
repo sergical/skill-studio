@@ -6,12 +6,9 @@ const PORT = Number(process.env.E2E_PORT ?? 1440);
 
 // The whole app on the dev harness (`src/dev/harness`), driven with real key presses. WebKit is
 // the engine the Tauri window uses on macOS; Chromium catches the cases where they differ.
-export default defineConfig({
+const config = defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.e2e.ts",
-  // Contact sheets for verify-screen-states. Always skip in CI unless SCREEN_STATES is set;
-  // keep them out of the default suite so skipped junk does not pad the run.
-  testIgnore: ["**/screen-states*.e2e.ts"],
   globalSetup: "./e2e/warm-up.ts",
   forbidOnly: !!process.env.CI,
   retries: 0,
@@ -40,3 +37,12 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
   },
 });
+
+// Contact sheets for verify-screen-states. Keep them out of the default suite so skipped junk
+// does not pad the run; when SCREEN_STATES is set, discover them so the skill can pass the
+// file path on the command line.
+if (!process.env.SCREEN_STATES) {
+  config.testIgnore = ["**/screen-states*.e2e.ts"];
+}
+
+export default config;
