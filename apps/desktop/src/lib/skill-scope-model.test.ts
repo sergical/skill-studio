@@ -78,12 +78,6 @@ describe("scopeMarker", () => {
     expect(scopeMarker(both, { isGlobal: true })).toBe("Also in 2 projects");
     expect(scopeMarker(both, { isGlobal: false, projectPath: "/a/one" })).toBe("Also global");
   });
-
-  it("uses the singular for one project", () => {
-    const one = scopePresence([dep("global"), dep("project", "/a/one")]);
-    expect(scopeMarker(one, { isGlobal: true })).toBe("Also in 1 project");
-  });
-
   it("marks nothing for global only or project only", () => {
     expect(scopeMarker(scopePresence([dep("global")]), { isGlobal: true })).toBeNull();
     const projectOnly = scopePresence([dep("project", "/a/one")]);

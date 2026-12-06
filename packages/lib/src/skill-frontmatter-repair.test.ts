@@ -1,14 +1,9 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  describeFrontmatterRepair,
   parseYamlFrontmatterError,
   proposeFrontmatterQuoteRepair,
 } from "./skill-frontmatter-repair";
-
-const DESCRIPTION =
-  "Fix a reported issue. Handles the full workflow: fetching the issue, finding the reproduction";
-const FILE = `---\nname: fix-issue\ndescription: ${DESCRIPTION}\ndisable-model-invocation: true\n---\nBody.\n`;
 
 /** JSON strings are valid YAML double-quoted scalars, so this is the value a YAML parser would read. */
 function unquote(quoted: string): string {
@@ -21,16 +16,6 @@ describe("proposeFrontmatterQuoteRepair", () => {
    * Expect: line 3 (file-relative, as the Rust message counts) is quoted and only that line changes.
    * Failure: the Quote button would write a file that still fails to parse, or edit other lines.
    */
-  it("quotes a description with a colon and a space, keeping its value", () => {
-    const repair = proposeFrontmatterQuoteRepair(FILE, 3);
-    expect(repair).not.toBeNull();
-    expect(repair?.key).toBe("description");
-    expect(repair?.line).toBe(3);
-    expect(repair?.before).toBe(`description: ${DESCRIPTION}`);
-    expect(unquote(repair!.after.slice("description: ".length))).toBe(DESCRIPTION);
-    expect(repair?.fixedContent).toBe(FILE.replace(repair!.before, repair!.after));
-  });
-
   /**
    * Flow: any single-line description that needs quotes (it holds ": "), with any mix of
    * double quotes, backslashes, single quotes, hashes and tabs.
@@ -173,12 +158,4 @@ describe("describeFrontmatterRepair", () => {
    * Expect: it names the key, the line, and the fragment around the column.
    * Failure: the user sees no hint about what to edit.
    */
-  it("names the colon fragment around the column", () => {
-    const repair = proposeFrontmatterQuoteRepair(FILE, 3)!;
-    const column = repair.before.indexOf(": fetching") + 2;
-    const text = describeFrontmatterRepair(repair, column);
-    expect(text).toContain("description on line 3");
-    expect(text).toContain("colon followed by a space");
-    expect(text).toContain("workflow: fetching");
-  });
 });

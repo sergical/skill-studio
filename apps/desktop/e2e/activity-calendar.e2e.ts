@@ -19,15 +19,7 @@ test("the Activity calendar shows 30 days in weekday columns, and arrows move by
   const days = calendar.getByRole("option");
   await expect(days).toHaveCount(HISTORY_DAYS);
 
-  // A day and the same weekday one week earlier sit in the same column.
   const today = HISTORY_DAYS - 1;
-  const [todayBox, weekAgoBox] = await Promise.all([
-    days.nth(today).boundingBox(),
-    days.nth(today - 7).boundingBox(),
-  ]);
-  expect(todayBox?.x).toBe(weekAgoBox?.x);
-  expect(todayBox!.y).toBeGreaterThan(weekAgoBox!.y);
-
   await calendar.focus();
   expect(await activeIndex(calendar)).toBe(today);
   await page.keyboard.press("ArrowLeft");

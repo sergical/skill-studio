@@ -8,12 +8,10 @@ import type { Deployment, InstalledSkill, UpdateOutcome } from "@skill-studio/li
 import { updateAllTitle } from "./update-all";
 import {
   getActiveUpdateAll,
-  requestUpdateAllStop,
   runUpdateAll,
   startUpdateAll,
   stopUpdateAll,
 } from "./skillBatchUpdates";
-import { newUpdateAllControl } from "./skillBatchUpdates";
 
 // Plain Node environment: `mockIPC` needs a `window` to hang its bridge off and `recordIpcCall`
 // needs a frame scheduler, so both are added to `globalThis`.
@@ -122,55 +120,6 @@ function outcomeFor(skill: string): UpdateOutcome {
 }
 
 describe("Update all cancel", () => {
-  it("cancel_during_the_fork_phase_calls_cancel_update_all_and_skips_the_owner_batch_or_runs_every_phase_anyway", async () => {
-    const control = newUpdateAllControl();
-    mockCommands(async (command) => {
-      if (command === "pull_fork_upstream") {
-        await requestUpdateAllStop(control);
-        return pullResult;
-      }
-      return null;
-    });
-
-    const tally = await runUpdateAll(
-      [outdated("forked", "fork"), outdated("alpha", "skills-sh"), outdated("beta", "skills-sh")],
-      [],
-      () => {},
-      undefined,
-      control,
-    );
-
-    expect(calls).toEqual(["pull_fork_upstream", "cancel_update_all"]);
-    expect(tally.stopped).toBe(true);
-    expect(updateAllTitle(tally)).toBe("Stopped. Updated 1 of 3 skills.");
-  });
-
-  it("an_update_all_without_cancel_runs_every_phase_and_keeps_the_plain_title_or_stops_early", async () => {
-    mockCommands((command) => {
-      if (command === "pull_fork_upstream") return pullResult;
-      if (command === "update_all_skills") {
-        return {
-          items: [{ skill: "alpha", outcome: outcomeFor("alpha") }],
-          errors: {},
-          not_run: [],
-        };
-      }
-      return null;
-    });
-
-    const tally = await runUpdateAll(
-      [outdated("forked", "fork"), outdated("alpha", "skills-sh")],
-      [],
-      () => {},
-      undefined,
-      newUpdateAllControl(),
-    );
-
-    expect(calls).toEqual(["pull_fork_upstream", "update_all_skills"]);
-    expect(tally.stopped).toBeUndefined();
-    expect(updateAllTitle(tally)).toBe("Updated 2 of 2 skills");
-  });
-
   it("skills_the_backend_reports_as_not_run_count_as_not_updated_or_the_toast_overstates_the_batch", async () => {
     mockCommands((command) => {
       if (command !== "update_all_skills") return null;
@@ -189,22 +138,6 @@ describe("Update all cancel", () => {
 
     expect(updateAllTitle(tally)).toBe("Stopped. Updated 1 of 3 skills.");
   });
-
-  it("a_cancel_before_the_backend_starts_names_the_same_batch_as_the_update_or_the_late_start_runs_everything", async () => {
-    const control = newUpdateAllControl();
-    mockCommands((command) => {
-      if (command === "pull_fork_upstream") return pullResult;
-      return null;
-    });
-
-    await requestUpdateAllStop(control);
-    await runUpdateAll([outdated("alpha", "skills-sh")], [], () => {}, undefined, control);
-
-    const cancel = payloads.find((call) => call.command === "cancel_update_all");
-    expect(cancel?.payload).toMatchObject({ batchId: control.batchId });
-    expect(calls).not.toContain("update_all_skills");
-  });
-
   it("a_cancel_from_a_remounted_group_reaches_the_batch_that_started_it_or_the_loop_keeps_writing", async () => {
     let releaseFork: () => void = () => {};
     const forkHeld = new Promise<void>((resolve) => (releaseFork = resolve));

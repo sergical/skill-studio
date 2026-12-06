@@ -1,0 +1,181 @@
+path	test_name	covered_by
+apps/desktop/src/components/Activity/SkillHistoryRows.test.tsx	Activity explains how to reverse non-restorable actions or leaves their rows without a reason	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/components/Activity/SkillHistorySection.test.ts	a_split_row_that_names_an_agent_reads_turned_off_for_that_agent_not_split	apps/desktop/e2e/skill-locations.e2e.ts::Turn off for Claude Code turns off only its switch
+apps/desktop/src/components/Activity/SkillHistorySection.test.ts	a_plain_split_row_keeps_the_split_label_or_every_split_would_read_as_a_turn_off	
+apps/desktop/src/components/Activity/SkillHistorySection.test.ts	the_quarantine_prune_event_reads_quarantine_pruned_not_quarantine_prune	
+apps/desktop/src/components/AddSkill/AddSkillSheet.test.tsx	Add by source submits a local Copy and shows its error or the pack cleanup breaks normal Add	apps/desktop/e2e/add-skill.e2e.ts
+apps/desktop/src/components/AddSkill/AddSkillSheet.test.tsx	Enter in the Source field adds the skill, as the enabled Add skill button would	apps/desktop/e2e/add-skill.e2e.ts
+apps/desktop/src/components/AddSkill/AddSkillSheet.test.tsx	repository trust can retry with $label or pack cleanup disables normal trust	apps/desktop/e2e/add-skill.e2e.ts
+apps/desktop/src/components/AddSkill/AddSkillSheet.test.tsx	Enter in an empty git Skill name shows its field error	apps/desktop/e2e/add-skill.e2e.ts
+apps/desktop/src/components/Home/home-asks.test.ts	counts unused from the kept agents' history, so Cursor turned off adds no Cursor-only skill	apps/desktop/e2e/home-glance.e2e.ts::with Cursor turned off, its history adds nothing to Home's unused count
+apps/desktop/src/components/Home/home-asks.test.ts	names ten skills, then says how many more	apps/desktop/e2e/home-glance.e2e.ts::Copy prompt copies the prompt the preview shows
+apps/desktop/src/components/Home/home-asks.test.ts	reads as one sentence for one item and as a list for more, each count with its own line	apps/desktop/e2e/home-glance.e2e.ts::Copy prompt copies the prompt the preview shows
+apps/desktop/src/components/Listing/ClientConfiguration.test.tsx	shows a budget-free preview and a saved listing independently	apps/desktop/e2e/listing.e2e.ts::a larger budget marks the skills that gain a description
+apps/desktop/src/components/Listing/ClientConfiguration.test.tsx	counts skills the budget left out in the headline and the bar	apps/desktop/e2e/listing.e2e.ts::a larger budget marks the skills that gain a description
+apps/desktop/src/components/Listing/ListingView.test.tsx	shows each skill's uses by this agent, and no readable history when the agent has none	apps/desktop/e2e/listing.e2e.ts
+apps/desktop/src/components/Listing/ListingView.test.tsx	lists nothing as not fitting when Claude's model window is unknown	apps/desktop/e2e/listing.e2e.ts
+apps/desktop/src/components/Listing/ListingView.test.tsx	Copy agent prompt copies a prompt that names the skills that don't fit	apps/desktop/e2e/listing.e2e.ts
+apps/desktop/src/components/MarketingFocus.browser.test.tsx	component focus rings survive the global fallback in %s theme instead of losing their offset	
+apps/desktop/src/components/MarketingFocus.browser.test.tsx	CLI copy command keeps its component ring in %s theme instead of the global color	
+apps/desktop/src/components/MarketingFocus.browser.test.tsx	the MCP unpark example shows the restored skill and can be replayed by keyboard in %s theme	
+apps/desktop/src/components/MarketingFocus.browser.test.tsx	previews just the selected pack skills and clears copy feedback when the selection changes	
+apps/desktop/src/components/Packs/PackPlanDialog.test.tsx	removing a pack installed in one project names that project before Remove	apps/desktop/e2e/packs.e2e.ts::removing a pack asks first, and Confirm removes its skills and drops the row
+apps/desktop/src/components/Packs/PacksView.test.tsx	says no pack could be checked when no pack has a Git source, not Up to date	
+apps/desktop/src/components/Packs/PacksView.test.tsx	counts only the packs the check reached before saying Up to date	
+apps/desktop/src/components/Sessions/SessionsView.test.tsx	names only the sessions that recorded a skill list when it calls a skill unused	apps/desktop/e2e/sessions.e2e.ts::Unused names the sessions read
+apps/desktop/src/components/Settings/AgentsSection.test.tsx	Connect adds Codex, Reconnect replaces Claude Code, and Cursor shows Added once its dialog writes the entry	
+apps/desktop/src/components/Settings/AgentsSection.test.tsx	an agent whose CLI is not on PATH offers its add command to copy instead of a Connect that would fail	
+apps/desktop/src/components/Sidebar/Sidebar.test.ts	reads 'Never' when there is no timestamp	
+apps/desktop/src/components/Sidebar/Sidebar.test.ts	reads 'Just now' just under the one-minute boundary	
+apps/desktop/src/components/Sidebar/Sidebar.test.ts	reads '1m ago' at the one-minute boundary	
+apps/desktop/src/components/Sidebar/Sidebar.test.ts	shows 'Last sync: Never' when timestamp is missing	
+apps/desktop/src/components/Sidebar/Sidebar.test.ts	shows 'Last sync: Just now' for recent scans	
+apps/desktop/src/components/Sidebar/SidebarTheme.test.tsx	offers to switch to the other theme in %s mode	
+apps/desktop/src/components/SkillDetail/AlertDialogBusy.test.tsx	keeps a busy dialog open on Escape	
+apps/desktop/src/components/SkillDetail/AlertDialogBusy.test.tsx	closes an idle dialog on Escape	
+apps/desktop/src/components/SkillDetail/MixedEditedUpdates.test.tsx	Selection mixed edited Update can fork and $choice others with $keyName or loses the edit choice	apps/desktop/e2e/update-all.e2e.ts::Update all leaves alone a skill edited again while the edits dialog was open
+apps/desktop/src/components/SkillDetail/MixedEditedUpdates.test.tsx	single_copy_update_keeps_edits_on_cancel_and_requires_overwrite_or_fork_loses_them	apps/desktop/e2e/update-all.e2e.ts::Update all leaves alone a skill edited again while the edits dialog was open
+apps/desktop/src/components/SkillDetail/SkillFrontmatterRepairDialog.browser.test.tsx	opening_the_YAML_fix_preview_at_1280px_makes_the_dialog_wider_than_700px_so_a_long_description_line_is_not_squeezed_into_the_384px_base_width	
+apps/desktop/src/components/SkillDetail/SkillLocationsCard.browser.test.tsx	keyboard park restores focus to the moved Locations switch after the snapshot instead of the page body	apps/desktop/e2e/skill-locations.e2e.ts
+apps/desktop/src/components/SkillDetail/SkillLocationsCard.browser.test.tsx	project park confirmation keeps the switch disabled until the snapshot instead of allowing a second park	apps/desktop/e2e/skill-locations.e2e.ts
+apps/desktop/src/components/SkillDetail/SkillLocationsCard.browser.test.tsx	cancelling Turn off for one agent puts the switch back on and enabled instead of leaving it off while the agent still reads the skill	apps/desktop/e2e/skill-locations.e2e.ts
+apps/desktop/src/components/SkillDetail/SkillMarkdown.test.tsx	labels images without alt text	
+apps/desktop/src/components/SkillDetail/SkillMarkdownEditor.browser.test.tsx	opening_the_editor_on_a_broken_wrapped_line_paints_a_visible_red_band_over_every_row_of_that_line_so_the_user_sees_what_is_broken	apps/desktop/e2e/skill-md-editor.e2e.ts::Save writes the edited SKILL.md
+apps/desktop/src/components/SkillDetail/SkillPage.test.tsx	saving over a SKILL.md that changed on disk keeps the draft open, rereads the file and says it changed, instead of overwriting it	apps/desktop/e2e/skill-md-editor.e2e.ts::Save refuses when SKILL.md changed on disk after Edit, keeps the draft, and Cancel shows the file on disk
+apps/desktop/src/components/SkillDetail/SkillPageHeaderActions.test.tsx	renders no header button for %s while the menu is closed	apps/desktop/e2e/skill-page-park.e2e.ts
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	refreshes a cached listing and shows where the current description was cut	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	leads with what the last Codex session showed, not the estimate	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	shows no description for a skill the last session listed by name only	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	explains a Codex cut when the whole list fits but one description is over its fixed cap	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	describes the opened copy when two Codex copies of the skill are listed	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	shows nothing when no agent lists this skill	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SkillVisibility.test.tsx	shows each agent's uses from the 30-day history, and no readable history for an agent with none	apps/desktop/e2e/listing.e2e.ts::read the skill guidance saved for an OpenCode session
+apps/desktop/src/components/SkillDetail/SplitSkillDialog.test.tsx	splitting explains which copies update and how to undo updates or says copies never update	apps/desktop/e2e/skill-locations.e2e.ts::Split from the Universal folder's menu
+apps/desktop/src/components/SkillDetail/TurnOffForAgentDialog.test.tsx	turning off one agent explains manual copies before confirmation or hides the later update limit	apps/desktop/e2e/skill-locations.e2e.ts::Cancel on Turn off for an agent
+apps/desktop/src/components/SkillDetail/TurnOffForAgentDialog.test.tsx	the one-agent confirmation closes with Escape or traps keyboard users	apps/desktop/e2e/skill-locations.e2e.ts::Cancel on Turn off for an agent
+apps/desktop/src/components/SkillDetail/installed-skill-source-ledger-model.test.ts	labels a mutable copy as managed by Skill Studio Copy	
+apps/desktop/src/components/SkillDetail/installed-skill-source-ledger-model.test.ts	uses source URLs and local wording when repository data is absent	
+apps/desktop/src/components/SkillDetail/installed-skill-source-ledger-model.test.ts	uses dotagents as the source fallback for a local ledger source	
+apps/desktop/src/components/SkillDetail/installed-skill-source-ledger-model.test.ts	shows an unknown install date and omits a missing modification date	
+apps/desktop/src/components/SkillDetail/installed-skill-source-ledger-model.test.ts	shows unknown lifecycle and omits metrics when no deployment content is readable	
+apps/desktop/src/components/SkillDetail/skill-agent-off-model.test.ts	success_message_points_to_activity_for_the_undo_or_the_user_cannot_find_how_to_go_back	apps/desktop/e2e/skill-locations.e2e.ts::Turn off for Claude Code
+apps/desktop/src/components/SkillDetail/skill-frontmatter-repair-policy.test.ts	puts_the_name_fix_on_the_yellow_mismatch_line_not_the_red_missing_field_line_or_the_button_opens_a_preview_that_does_not_match_the_line	apps/desktop/e2e/skill-fix.e2e.ts
+apps/desktop/src/components/SkillDetail/skill-frontmatter-repair-policy.test.ts	puts_the_name_format_fix_on_the_grey_note_when_an_error_exists_and_no_mismatch_line_shows_or_the_error_line_steals_it	apps/desktop/e2e/skill-fix.e2e.ts
+apps/desktop/src/components/SkillDetail/skill-frontmatter-repair-policy.test.ts	puts_the_name_format_fix_on_the_mismatch_line_when_both_show_or_the_button_renders_twice	apps/desktop/e2e/skill-fix.e2e.ts
+apps/desktop/src/components/SkillDetail/skill-frontmatter-repair-policy.test.ts	puts_the_yaml_fix_on_the_line_that_shows_the_yaml_error_or_malformed_yaml_loses_its_repair	apps/desktop/e2e/skill-fix.e2e.ts
+apps/desktop/src/components/SkillDetail/skill-location-actions.test.ts	routes an explicit %s conversion with display label %s	
+apps/desktop/src/components/SkillDetail/skill-location-helpers.test.ts	warns that the move shows as deleted files when git tracks the folder	
+apps/desktop/src/components/SkillDetail/skill-location-helpers.test.ts	captions a Codex reader row 'Hidden by Codex setting' and offers 'Open config.toml', or names what the row shows instead	
+apps/desktop/src/components/SkillDetail/skill-location-status.test.ts	reports the %s off mode with its own sentence	
+apps/desktop/src/components/SkillDetail/skill-location-status.test.ts	prefixes every child line with its scope	
+apps/desktop/src/components/SkillDetail/skill-location-status.test.ts	explains the single file's own invocation value	
+apps/desktop/src/components/SkillDetail/skill-location-status.test.ts	points at each-file-sets-its-own with more than one file	
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	appends the F2 editor-open failure message to the conflict toast, or names the dropped message	
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	shows the plain conflict list when the editor opened fine, or names the missing conflict path	
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	shows the already-up-to-date message when there are no conflicts, or names the lost message	
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	counts merged, added, and removed files on a clean pull, or names the miscounted total	
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	park_for_every_agent_parks_the_separate_agent_copy_too_not_only_the_shared_folder	apps/desktop/e2e/skill-page-park.e2e.ts::Park for every agent turns every copy off
+apps/desktop/src/components/SkillDetail/skill-page-actions.test.ts	turn_on_for_every_agent_unparks_every_parked_copy_not_only_the_universal_one	apps/desktop/e2e/skill-page-park.e2e.ts::Park for every agent turns every copy off
+apps/desktop/src/components/SkillDetail/skill-page-remove.test.tsx	header Remove leaves the page before it says Removed, so the success toast is the last step	apps/desktop/e2e/remove-restore.e2e.ts::Remove on the skill page asks first, Cancel keeps the skill, and Remove takes it off the Skills list
+apps/desktop/src/components/SkillDetail/skill-source-line.test.ts	shows the owner/repo, its link, and the abbreviated install count	
+apps/desktop/src/components/SkillDetail/skill-source-line.test.ts	uses the singular for one install	
+apps/desktop/src/components/SkillDetail/skill-upstream-note.test.ts	names the original repo, the change count, and the compare link	
+apps/desktop/src/components/SkillDetail/skill-upstream-note.test.ts	uses the singular for one change	
+apps/desktop/src/components/SkillList/UpdateAllButton.test.tsx	Update all overwrites only the edited skills the user confirmed, not one that arrived while the dialog was open	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/UpdateAllButton.test.tsx	Update all asks again when the skills.sh copy of a skill a plugin also ships gained edits while the dialog was open	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/UpdateAllButton.test.tsx	Update all sends only the copies it checked, not a project copy that gained an update while the dialog was open	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/UpdateAllButton.test.tsx	Update all leaves out a skill edited while the edits dialog was open and runs the rest	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/UpdateAllButton.test.tsx	Update all asks again when a skill still in Updates gained edits while the dialog was open	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	gives a disabled tooltip that names the reasons when nothing applies; fails if an empty plan has no reason or a runnable one has	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	names the count when every skill changed; fails if the title drops the count	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	reports changed of total with the skip reasons on a partial skip; fails if skipped skills are hidden	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	lists the failed skill with its error and downgrades the toast; fails if a failure is reported as success	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	uses the error type when nothing changed; fails if a total failure still looks like a warning	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	names_a_skill_whose_pull_left_conflict_markers_or_the_toast_reports_a_clean_update	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts	warns_and_names_the_conflicted_skills_or_a_conflicted_pull_reads_as_a_clean_success	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/components/SkillList/skill-bulk-run.test.ts	names the count without a per-item position for a batched action	
+apps/desktop/src/components/SkillList/skill-row-click.test.ts	a_click_on_the_row_text_opens_the_skill_or_rows_stop_navigating	apps/desktop/e2e/skill-row.e2e.ts
+apps/desktop/src/components/SkillList/skill-row-click.test.ts	a_click_on_a_row_button_stays_on_home_or_pull_latest_jumps_into_the_skill	apps/desktop/e2e/skill-row.e2e.ts
+apps/desktop/src/components/SkillList/skill-row-click.test.ts	a_click_inside_a_portaled_dialog_stays_on_home_or_confirming_the_update_warning_navigates	apps/desktop/e2e/skill-row.e2e.ts
+apps/desktop/src/components/SkillList/skill-row-state.test.ts	shows the counted rollup as a phrase, or the row note reads 'inside: · …'	
+apps/desktop/src/components/SkillList/skill-row-state.test.ts	names the copy in a drift note, or the row reads '1 differs'	
+apps/desktop/src/components/SkillList/useSkillListAct.test.ts	calls the fixSkill wrapper for a skill whose only issue is invalid YAML, and toasts success once applied	apps/desktop/e2e/skill-fix.e2e.ts::Fix on a Skills row repairs the frontmatter on disk, and the row no longer shows the problem or Fix
+apps/desktop/src/components/SkillStore/InstalledBrowse.test.tsx	an unchanged installed update says already up to date or reports a new installation	
+apps/desktop/src/dev/harness/mock-packs.test.ts	leaves out skills the scan marks manual, as pack_list does	
+apps/desktop/src/dev/harness/mock-packs.test.ts	leaves out a skills.sh install from a local folder, as pack_list does	
+apps/desktop/src/dev/harness/mock-tauri.test.ts	parking commit's global and project copies keeps them apart, and unpark puts each back where it was	apps/desktop/e2e/skill-page-park.e2e.ts
+apps/desktop/src/dev/harness/mock-tauri.test.ts	Update all of a skill installed globally and in a project runs each install and clears both badges	apps/desktop/e2e/skill-page-park.e2e.ts
+apps/desktop/src/dev/harness/mock-tauri.test.ts	Update all runs one command per package manager and scope, by each copy's own owner	apps/desktop/e2e/skill-page-park.e2e.ts
+apps/desktop/src/dev/harness/scanned-deployment.test.ts	real_claude_skills_folder_with_a_per_skill_link_builds_scanner_shapes_or_names_the_field	
+apps/desktop/src/dev/harness/scanned-deployment.test.ts	real_claude_copy_builds_scanner_shapes_or_names_the_field	
+apps/desktop/src/dev/harness/scanned-deployment.test.ts	universal_only_skill_with_no_claude_entry_builds_scanner_shapes_or_names_the_field	
+apps/desktop/src/dev/harness/scanned-deployment.test.ts	whole_folder_link_builds_scanner_shapes_or_names_the_field	
+apps/desktop/src/dev/harness/scanned-deployment.test.ts	dev_harness_snapshot_has_only_scanner_shapes_or_names_the_row	
+apps/desktop/src/hooks/skillBatchUpdates.test.ts	cancel_during_the_fork_phase_calls_cancel_update_all_and_skips_the_owner_batch_or_runs_every_phase_anyway	apps/desktop/e2e/update-all.e2e.ts::Stop while Update all runs lets the running command finish and starts no other
+apps/desktop/src/hooks/skillBatchUpdates.test.ts	an_update_all_without_cancel_runs_every_phase_and_keeps_the_plain_title_or_stops_early	apps/desktop/e2e/update-all.e2e.ts::Update all on Skills filtered to Updates updates every row
+apps/desktop/src/hooks/skillBatchUpdates.test.ts	a_cancel_before_the_backend_starts_names_the_same_batch_as_the_update_or_the_late_start_runs_everything	apps/desktop/e2e/update-all.e2e.ts::Stop while Update all runs
+apps/desktop/src/hooks/update-all.test.ts	update_all_summary_counts_each_failed_owner_or_names_the_overcounted_success	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_reports_every_item_error_and_counts_each_failed_item_or_names_the_lost_reason	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_counts_every_target_failed_and_keeps_the_error_text_when_the_call_rejects_or_drops_the_ipc_error	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_toast_reports_failed_skills_and_the_reason	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_toast_counts_skills_not_copies_so_it_agrees_with_its_title	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_forks_then_pulls_an_edited_skill_and_updates_the_rest_or_overwrites_the_edit	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_names_the_skill_whose_pull_left_conflict_markers_or_the_toast_hides_them	apps/desktop/e2e/update-all.e2e.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_still_updates_the_other_copy_of_a_forked_skill_or_silently_skips_it	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_forks_no_skill_whose_global_copy_left_the_batch_and_only_updates_the_copy_still_in_it	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_holds_an_edited_copy_chosen_for_a_fork_when_a_rescan_makes_it_unforkable_and_still_updates_its_project_copy	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_counts_a_forked_skill_as_failed_when_its_other_copy_fails_or_reports_a_false_success	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_says_the_fork_was_made_when_only_the_pull_fails_or_the_user_thinks_the_edits_are_gone	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_counts_a_forked_skills_other_copy_as_failed_when_the_whole_batch_rejects_or_it_reads_as_updated	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	names the failed copy of a partly updated skill	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_counts_no_skill_as_updated_when_its_plugin_update_fails	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_leaves_the_plugin_of_a_skill_whose_copy_update_failed_alone	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_fails_only_the_skills_of_the_failed_plugin_scope	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_runs_the_plugin_of_a_fork_without_pulling_a_current_fork	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_pulls_the_fork_and_runs_its_plugin_when_both_are_outdated	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_still_updates_the_plugin_of_a_fork_whose_pull_failed	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_still_updates_the_plugin_of_an_existing_fork_whose_pull_failed_while_forking_is_on	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_runs_no_plugin_when_the_fork_is_refused	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_still_runs_the_plugin_when_only_the_new_fork_pull_fails	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_counts_a_skipped_plugin_as_not_updated_and_still_finishes_progress	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/update-all.test.ts	update_all_leaves_a_plugin_alone_when_another_skill_sharing_it_failed_its_copy_update	apps/desktop/src/components/SkillList/skill-bulk-actions.test.ts
+apps/desktop/src/hooks/useFirstRun.test.ts	a successful welcome save opens the app exactly once	apps/desktop/e2e/first-run.e2e.ts::Continue on the first-run screen reaches Home
+apps/desktop/src/lib/held-layout.test.ts	keeps a removed skill in its slot with its last data	apps/desktop/src/lib/held-layout.test.ts::keeps every row once, holds each held row in its old group, and is stable when laid out again
+apps/desktop/src/lib/held-layout.test.ts	lets rows nobody acted on follow the new data	apps/desktop/src/lib/held-layout.test.ts::keeps every row once, holds each held row in its old group, and is stable when laid out again
+apps/desktop/src/lib/held-layout.test.ts	returns the next layout untouched when nothing is held or there is no earlier layout	apps/desktop/src/lib/held-layout.test.ts::keeps every row once, holds each held row in its old group, and is stable when laid out again
+apps/desktop/src/lib/nav-history.test.ts	pushes the location being left, so Back has somewhere to go	apps/desktop/src/lib/nav-history.test.ts::Back then Forward returns to the same place and stacks after any mix of moves, and neither stack passes the cap
+apps/desktop/src/lib/nav-history.test.ts	clears the forward stack on a new navigation after going back	apps/desktop/src/lib/nav-history.test.ts::Back then Forward returns to the same place and stacks after any mix of moves, and neither stack passes the cap
+apps/desktop/src/lib/nav-history.test.ts	keeps only the newest entries past the cap, so memory stays bounded	apps/desktop/src/lib/nav-history.test.ts::Back then Forward returns to the same place and stacks after any mix of moves, and neither stack passes the cap
+apps/desktop/src/lib/perf-marks.test.ts	does not throw for two same-command calls resolving before the next frame	
+apps/desktop/src/lib/skill-api.test.ts	invoke_scanner_reads_every_call_form_or_names_the_form_it_skips	
+apps/desktop/src/lib/skill-api.test.ts	dev_harness_mock_answers_every_command_the_kept_wrappers_call_or_names_the_gap	
+apps/desktop/src/lib/skill-busy-message.test.ts	a_core_lease_refusal_reads_as_plain_words_or_shows_the_lease_path	
+apps/desktop/src/lib/skill-busy-message.test.ts	the_desktop_write_lease_refusal_reads_as_plain_words_or_shows_the_pid	
+apps/desktop/src/lib/skill-busy-message.test.ts	a_refusal_while_update_all_runs_names_update_all_or_blames_nothing	
+apps/desktop/src/lib/skill-busy-message.test.ts	any_other_error_passes_through_unchanged_or_hides_its_cause	
+apps/desktop/src/lib/skill-busy-message.test.ts	the_error_a_caller_catches_names_update_all_while_it_runs_or_shows_the_raw_lease_text	
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	explains that a repository copy is deleted in the repository, not by Skill Studio	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	explains that a folder no ledger owns is deleted by hand, and says how	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	names the skill alone when every copy updated, or names the count that leaked in	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	reports how many copies updated when only some did, or hides the failed ones	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	reports an error with the failure text when no copy updated, or reads as a success	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	labels Remove by scope so a project uninstall never reads as a global one	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	names the repository when an in-repo skill has nothing the app may delete	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	a_failed_pull_after_a_good_fork_says_the_edits_are_kept_or_it_reads_like_a_lost_fork	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	leaves out the kept-folder sentence for a broken link, or the dialog names a folder that does not exist	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	keeps the more-than-one-source message when a plugin and a skills.sh copy both have updates	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	reports a plugin the CLI found current as already up to date, not as updated	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	toasts a skipped plugin failure as a warning and any other as an error	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	shows a warning, not a success, when the CLI skipped the plugin update	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-lifecycle-target.test.ts	shows a stale marketplace as a warning with the refresh error, and does not count it as done	apps/desktop/e2e/remove-restore.e2e.ts
+apps/desktop/src/lib/skill-scope-model.test.ts	uses the singular for one project	
+apps/desktop/src/lib/theme.test.ts	resolves an explicit light preference to light regardless of the OS	apps/desktop/src/lib/initial-theme.test.ts
+apps/desktop/src/lib/theme.test.ts	resolves an explicit dark preference to dark regardless of the OS	apps/desktop/src/lib/initial-theme.test.ts
+apps/desktop/src/lib/theme.test.ts	follows the OS when the preference is system	apps/desktop/src/lib/initial-theme.test.ts
+apps/desktop/src/store/appStore.test.ts	toggleSkillSelection adds an unselected path and removes a selected one	apps/desktop/e2e/skill-row.e2e.ts::X on a focused Skills row selects its skill
+apps/desktop/src/store/appStore.test.ts	selectSkills replaces the selection with the given paths, for shift-click range-select	apps/desktop/e2e/skill-row.e2e.ts::X on a focused Skills row selects its skill
+apps/desktop/src/store/appStore.test.ts	clearSkillSelection empties the selection	apps/desktop/e2e/skill-row.e2e.ts::X on a focused Skills row selects its skill
+apps/desktop/src/store/appStore.test.ts	toggling two paths selects both	apps/desktop/e2e/skill-row.e2e.ts::X on a focused Skills row selects its skill
+apps/desktop/src/store/appStore.test.ts	opening a skill ends selection mode	apps/desktop/e2e/skill-row.e2e.ts::X on a focused Skills row selects its skill
+apps/desktop/src/store/appStore.test.ts	setActiveView, openSkill, and closeSkill each record the place left, so Back can return to it	apps/desktop/src/lib/nav-history.test.ts::Back then Forward returns to the same place and stacks after any mix of moves, and neither stack passes the cap
+apps/desktop/src/store/appStore.test.ts	goBack and goForward add no entries, so stepping back and forth does not grow the stacks	apps/desktop/src/lib/nav-history.test.ts::Back then Forward returns to the same place and stacks after any mix of moves, and neither stack passes the cap

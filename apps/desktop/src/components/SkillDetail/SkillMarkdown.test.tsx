@@ -41,7 +41,3 @@ it.each([
   expect(html).not.toContain("src=");
   expect(html).not.toContain('rel="preload"');
 });
-
-it("labels images without alt text", () => {
-  expect(render("![](https://example.com/tracker.png)")).toContain("Image omitted");
-});

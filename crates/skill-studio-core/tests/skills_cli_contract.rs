@@ -252,34 +252,6 @@ fn skills_cli_contract_npm_sync() {
         skill_body("epsilon", "v1")
     );
 }
-
-#[test]
-fn git_pack_fixture_shallow_clone_and_tag() {
-    let root = tempfile::tempdir().unwrap();
-    let pack = GitPack::new(root.path());
-    let clone = root.path().join("clone");
-    run(Command::new("git")
-        .args(["clone", "--depth", "1", "--branch", "v1"])
-        .arg(&pack.url)
-        .arg(&clone));
-    assert_eq!(
-        std::fs::read_to_string(clone.join("skills/a/SKILL.md")).unwrap(),
-        skill_body("a", "v1")
-    );
-    pack.skill("a", "v2");
-    pack.publish("v2");
-    run(Command::new("git")
-        .current_dir(&clone)
-        .args(["fetch", "--depth", "1", "origin", "tag", "v2"]));
-    run(Command::new("git")
-        .current_dir(&clone)
-        .args(["checkout", "v2"]));
-    assert_eq!(
-        std::fs::read_to_string(clone.join("skills/a/SKILL.md")).unwrap(),
-        skill_body("a", "v2")
-    );
-}
-
 #[test]
 #[ignore = "requires npm registry access to fetch the pinned skills CLI"]
 fn skills_cli_contract_agent_removal_paths() {

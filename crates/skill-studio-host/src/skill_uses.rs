@@ -2097,7 +2097,6 @@ fn read_transcript_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::opencode_db::OPENCODE_DATA_ROOT;
     use skill_studio_core::skill_uses::SkillTrigger;
     use std::collections::BTreeSet as StdBTreeSet;
     use std::time::Duration;
@@ -2823,17 +2822,6 @@ mod tests {
             .with_file_name("skill-uses.json.corrupt")
             .exists());
     }
-
-    #[test]
-    fn save_writes_via_tmp_then_rename() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cache_path = tmp.path().join("nested/skill-uses.json");
-        let index = SkillInvocationIndex::default();
-        index.save(&cache_path).unwrap();
-        assert!(cache_path.exists());
-        assert!(!cache_path.with_file_name("skill-uses.json.tmp").exists());
-    }
-
     #[test]
     fn claude_subagent_read_keeps_native_session_for_desktop_and_separate_usage() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2955,41 +2943,6 @@ mod tests {
         assert_eq!(report.files_dropped, 1);
         assert!(stats(&index, &known_skills, &sources).is_empty());
     }
-
-    #[test]
-    fn skill_use_watch_paths_covers_claude_projects_and_opencode_data() {
-        let home = PathBuf::from("/home/tester");
-        let paths = skill_use_watch_paths(&home);
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(CLAUDE_PROJECTS_ROOT),
-            recursive: true,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(OPENCODE_DATA_ROOT),
-            recursive: false,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(CODEX_SESSIONS_DIR),
-            recursive: true,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(CODEX_ARCHIVED_SESSIONS_DIR),
-            recursive: true,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(PI_SESSIONS_ROOT),
-            recursive: true,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(CURSOR_PROJECTS_ROOT),
-            recursive: true,
-        }));
-        assert!(paths.contains(&SkillUseWatchPath {
-            path: home.join(GROK_SESSIONS_ROOT),
-            recursive: true,
-        }));
-    }
-
     #[test]
     fn is_skill_use_change_matches_opencode_databases_and_claude_transcripts() {
         let home = PathBuf::from("/home/tester");

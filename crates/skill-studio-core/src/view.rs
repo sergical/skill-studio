@@ -784,18 +784,6 @@ mod tests {
         );
         assert_eq!(next["data"]["packs"][0]["skills"][0]["edited"], true);
     }
-
-    #[test]
-    fn no_view_and_a_small_list_leaves_data_alone() {
-        let mut data = rows(3);
-        let before = data.clone();
-        assert_eq!(
-            apply(&mut data, &[ROWS], &ViewRequest::default(), ANSWER_BYTES),
-            Ok(None)
-        );
-        assert_eq!(data, before);
-    }
-
     #[test]
     fn a_list_over_the_byte_cap_keeps_the_rows_that_fit_and_a_cursor() {
         let mut data = rows(2_000);

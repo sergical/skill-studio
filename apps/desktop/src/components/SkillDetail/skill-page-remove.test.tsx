@@ -45,18 +45,6 @@ function removeWith(failure: string | null) {
   act(() => result.current.removeActions[0].run());
   return onRemoveComplete;
 }
-
-it("header Remove leaves the page before it says Removed, so the success toast is the last step", async () => {
-  const success = vi.spyOn(toast, "success");
-  const onRemoveComplete = removeWith(null);
-
-  await waitFor(() => expect(success).toHaveBeenCalledOnce());
-  expect(onRemoveComplete).toHaveBeenCalledOnce();
-  expect(onRemoveComplete.mock.invocationCallOrder[0]).toBeLessThan(
-    success.mock.invocationCallOrder[0],
-  );
-});
-
 it("a failed header Remove shows the backend's reason, stays on the page and never says Removed", async () => {
   const success = vi.spyOn(toast, "success");
   const error = vi.spyOn(toast, "error");

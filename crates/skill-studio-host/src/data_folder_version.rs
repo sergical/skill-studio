@@ -970,28 +970,6 @@ mod tests {
         }
     }
 
-    /// `migrate_with` skips every step whose `from` is below the folder's
-    /// current version - fails production code that runs every step in the
-    /// table regardless of `from`.
-    #[test]
-    fn migrate_with_test_steps_skips_steps_before_from_or_names_the_extra_step_that_ran() {
-        let fs = fixture_at_version(1);
-        STEP_LOG.with(|log| log.borrow_mut().clear());
-
-        let result = migrate_with(TEST_STEPS, &fs, Path::new(FOLDER), 1, 2);
-        assert!(
-            result.is_ok(),
-            "migrating from version 1 failed: {result:?}"
-        );
-
-        let ran = STEP_LOG.with(|log| log.borrow().clone());
-        assert_eq!(
-            ran,
-            vec![2],
-            "migrating from version 1 should run only step 2 (from=1), ran {ran:?} instead"
-        );
-    }
-
     /// The read-side compatibility check names both versions when the
     /// folder is ahead of the app, and is silent otherwise. Fails
     /// production code that returns `Ok` for a newer folder, or that

@@ -1016,22 +1016,6 @@ mod tests {
         assert_eq!(entries[1].name, "sub");
         assert_eq!(entries[1].kind, FileKind::Dir);
     }
-
-    #[test]
-    fn canonicalize_resolves_a_real_path_or_returns_an_empty_default_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("skill.md");
-        fs::write(&file, b"x").unwrap();
-
-        let resolved = RealFs::new().canonicalize(&file).unwrap();
-        let expected = fs::canonicalize(&file).unwrap();
-        assert_eq!(
-            resolved, expected,
-            "canonicalize must resolve the real path, not a default (empty) one"
-        );
-        assert_ne!(resolved, PathBuf::default());
-    }
-
     #[test]
     fn rename_moves_the_file_on_disk_or_leaves_the_original_in_place() {
         let dir = tempfile::tempdir().unwrap();

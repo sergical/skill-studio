@@ -1,0 +1,5 @@
+rust_test_attrs	2216
+rust_files_with_tests	225
+js_it_test_calls	851
+js_test_files	149
+e2e_files	33

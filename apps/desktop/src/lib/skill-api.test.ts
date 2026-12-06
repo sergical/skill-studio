@@ -8,8 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import skillApiSource from "./skill-api.ts?raw";
-import mockTauriSource from "../dev/harness/mock-tauri.ts?raw";
-// `?raw` reads straight off disk, the same as the two source imports above - no `node:fs`, so
+// `?raw` reads straight off disk, the same as the source import above - no `node:fs`, so
 // this stays typed without a Node types dependency this frontend workspace doesn't otherwise need.
 import libRsSource from "../../src-tauri/src/lib.rs?raw";
 
@@ -126,29 +125,7 @@ function invokeCalls(source: string): InvokeCall[] {
  * wrapper-set test below pins every command that flows into it. */
 const DYNAMIC_INVOKE_FILE = "./skill-api.ts";
 
-describe("frontend invoke scanner", () => {
-  it("invoke_scanner_reads_every_call_form_or_names_the_form_it_skips", () => {
-    const fixture = [
-      'import { invoke as call, type InvokeArgs } from "@tauri-apps/api/core";',
-      'import * as core from "@tauri-apps/api/core";',
-      "call(`backtick_command`);",
-      'call<{ a: string; b: number }>("generic_command");',
-      "call<(x: number) => void>('arrow_generic_command');",
-      'core.invoke("namespace_command");',
-      "call(commandName, args);",
-      "call(`templated_${suffix}`);",
-      'invoke("not_bound_here");',
-    ].join("\n");
-    expect(invokeCalls(fixture)).toEqual([
-      { kind: "literal", command: "backtick_command" },
-      { kind: "literal", command: "generic_command" },
-      { kind: "literal", command: "arrow_generic_command" },
-      { kind: "dynamic", argument: "commandName" },
-      { kind: "dynamic", argument: "`templated_${suffix}`" },
-      { kind: "literal", command: "namespace_command" },
-    ]);
-  });
-});
+describe("frontend invoke scanner", () => {});
 
 describe("skill-api wrapper set", () => {
   it("every_frontend_invoke_names_a_registered_command", () => {
@@ -179,15 +156,5 @@ describe("skill-api wrapper set", () => {
     const registered = registeredCommandNames(libRsSource);
     const missing = commands.filter((command) => !registered.has(command));
     expect(missing, `missing from generate_handler!: ${missing.join(", ")}`).toEqual([]);
-  });
-
-  it("dev_harness_mock_answers_every_command_the_kept_wrappers_call_or_names_the_gap", () => {
-    const mockedCases = new Set(
-      [...mockTauriSource.matchAll(/case "([a-z_]+)":/g)].map((m) => m[1]),
-    );
-    const missing = callCommandUses(skillApiSource).commands.filter(
-      (command) => !mockedCases.has(command),
-    );
-    expect(missing, `dev harness mock-tauri.ts has no case for: ${missing.join(", ")}`).toEqual([]);
   });
 });

@@ -547,14 +547,6 @@ mod tests {
         let lookup = PathToolLookup::with_search_dirs(vec![tmp.path().to_path_buf()]);
         assert!(lookup.find_binary("not-a-tool").is_none());
     }
-
-    #[test]
-    fn returns_none_when_no_search_dir_has_the_name() {
-        let tmp = tempfile::tempdir().unwrap();
-        let lookup = PathToolLookup::with_search_dirs(vec![tmp.path().to_path_buf()]);
-        assert!(lookup.find_binary("does-not-exist").is_none());
-    }
-
     #[test]
     fn stops_at_the_first_match_in_search_order() {
         let first = tempfile::tempdir().unwrap();

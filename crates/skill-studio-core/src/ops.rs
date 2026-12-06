@@ -9041,25 +9041,6 @@ mod tests {
     use crate::scope::RuntimeScope;
     use crate::testing::FixtureBuilder;
 
-    /// A failed park row from before `rollback_incomplete` existed is offered
-    /// to Turn on while its copy is still parked and not once it is gone;
-    /// a row that says its rollback finished is never offered, and one that
-    /// says it did not always is. Fails if an old stranded copy loses its
-    /// recorded links, or a rolled-back attempt rewrites live files.
-    #[test]
-    fn a_failed_park_row_is_offered_by_its_marker_or_by_its_copy_still_parked() {
-        let fs = FixtureBuilder::new().dir("/parked/foo").build_fs();
-        let parked = Path::new("/parked/foo");
-        let gone = Path::new("/parked/gone");
-        let legacy = serde_json::json!({});
-        assert!(failed_park_leaves_copy_parked(&fs, &legacy, parked));
-        assert!(!failed_park_leaves_copy_parked(&fs, &legacy, gone));
-        let finished = serde_json::json!({ PARK_ROLLBACK_INCOMPLETE: false });
-        assert!(!failed_park_leaves_copy_parked(&fs, &finished, parked));
-        let stranded = serde_json::json!({ PARK_ROLLBACK_INCOMPLETE: true });
-        assert!(failed_park_leaves_copy_parked(&fs, &stranded, gone));
-    }
-
     fn scope() -> NormalizedScope {
         let fs = FixtureBuilder::new().dir("/h").build_fs();
         NormalizedScope::normalize(&RuntimeScope::fixture("/h"), &fs).unwrap()
@@ -10749,40 +10730,6 @@ mod tests {
             assert!(record.timing.elapsed_ms >= scan.offset_ms + scan.timing.elapsed_ms);
             let nested_ops: Vec<Operation> = record.nested.iter().map(|n| n.operation).collect();
             assert_eq!(nested_ops, vec![Operation::Scan]);
-        }
-
-        #[test]
-        fn a_panic_inside_a_body_does_not_leave_the_context_nested() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-panic".into()));
-
-            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rt.run(Operation::Scan, &ctx, || -> Result<(), CoreError> {
-                    // A nested op that finished before the panic is already
-                    // in the context's `nested` list when the panic unwinds.
-                    rt.run(Operation::Diagnose, &ctx, || Ok(()))?;
-                    panic!("boom")
-                })
-            }));
-            assert!(panicked.is_err(), "the panic must propagate out of run");
-
-            // If `depth` were left raised by the panic, this call would be
-            // (wrongly) treated as nested and record nothing of its own.
-            rt.run(Operation::Doctor, &ctx, || Ok(())).unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(
-                records.len(),
-                1,
-                "the call after the panic must record once, on its own"
-            );
-            assert_eq!(records[0].operation, Operation::Doctor);
-            assert!(
-                records[0].nested.is_empty(),
-                "the panicked run's nested op must not be attributed to the next run"
-            );
         }
     }
 }

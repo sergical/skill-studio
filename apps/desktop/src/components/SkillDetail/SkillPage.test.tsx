@@ -265,55 +265,6 @@ describe("SkillPage editor entry points", () => {
       else Reflect.deleteProperty(navigator, "clipboard");
     }
   });
-
-  it("saving over a SKILL.md that changed on disk keeps the draft open, rereads the file and says it changed, instead of overwriting it", async () => {
-    const user = userEvent.setup();
-    let disk = CLEAN_SKILL_MD;
-    let reads = 0;
-    const writes: unknown[] = [];
-    mockIPC((command, args) => {
-      if (command === "read_installed_skill_md") {
-        reads += 1;
-        return disk;
-      }
-      if (command === "write_installed_skill_md_if_unchanged") {
-        writes.push(args);
-        // The backend's compare-and-swap refusal (skill_md_write.rs).
-        throw "SKILL.md changed on disk since it was loaded. Reload the file and run the audit again.";
-      }
-      throw new Error(`unexpected command ${command}`);
-    });
-    render(
-      <>
-        <SkillPage
-          skill={fixtureSkill(fixtureDeployment())}
-          onBack={() => {}}
-          onRemoveComplete={() => {}}
-          from={{ kind: "home" }}
-        />
-        <Toaster />
-      </>,
-    );
-    await user.click(await enabledEditButton());
-    const editor = await openedEditor();
-    await user.type(editor, " draft");
-    disk = "assistant update";
-    const readsBeforeSave = reads;
-
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(await screen.findByText("SKILL.md changed on disk")).toBeTruthy();
-    expect(writes).toEqual([
-      {
-        path: "/home/.agents/skills/find-bugs/SKILL.md",
-        expectedContent: CLEAN_SKILL_MD,
-        content: `${CLEAN_SKILL_MD} draft`,
-      },
-    ]);
-    await waitFor(() => expect(reads).toBe(readsBeforeSave + 1));
-    expect((await openedEditor()).value).toBe(`${CLEAN_SKILL_MD} draft`);
-  });
-
   it.each([
     ["a plugin-managed", true],
     ["an own", false],

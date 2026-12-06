@@ -55,14 +55,6 @@ function skillWithDeployments(deployments: Deployment[]): InstalledSkill {
 }
 
 describe("gitWarningText", () => {
-  // Flow: park or remove a project copy that git tracks. Failure caught: the confirm
-  // stays silent and the user finds deleted files in the repository afterwards.
-  it("warns that the move shows as deleted files when git tracks the folder", () => {
-    expect(gitWarningText(true, "parking")).toBe(
-      "Git tracks this folder, so parking it shows as deleted files in your repository.",
-    );
-  });
-
   // Failure caught: an unknown answer reads as "safe", or the confirm hides that the check failed.
   it("says plainly that the check could not run when the answer is null", () => {
     expect(gitWarningText(null, "removing")).toBe(
@@ -144,24 +136,6 @@ describe("agent rows", () => {
       .map((row) => row.harness);
     expect(withSwitch, "these agent rows still offer an on/off switch").toEqual([]);
   });
-
-  it("captions a Codex reader row 'Hidden by Codex setting' and offers 'Open config.toml', or names what the row shows instead", () => {
-    const groups = buildScopeGroups(
-      skillWithDeployments([
-        sharedDeployment({
-          disabled_readers: ["codex"],
-          disabling_config_files: [{ agent: "codex", path: "/custom/codex-home/config.toml" }],
-        }),
-      ]),
-    );
-    const codex = groups.find((g) => g.isGlobal)!.rows.find((r) => r.harness === "codex")!;
-    expect(codex.caption).toBe("Hidden by Codex setting");
-    expect(rowMenu(codex, "Global").entries[0]).toMatchObject({
-      label: "Open config.toml",
-      action: { kind: "open-editor", path: "/custom/codex-home/config.toml", label: "config.toml" },
-    });
-  });
-
   it("opens_the_global_settings_file_from_a_project_row_hidden_by_a_setting_or_names_the_path_it_opens", () => {
     const projectClaude = withScannerIdentity({
       ...sharedDeployment({

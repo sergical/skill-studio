@@ -348,7 +348,7 @@ function parkPrompt(agent: string, names: string[]) {
 
 /** The skills past the line: the ones this agent knows by name only, or not at all. Without a
  * budget estimate on a known model window, nothing can be called cut. */
-export function DontFit({
+function DontFit({
   row,
   history,
   open,

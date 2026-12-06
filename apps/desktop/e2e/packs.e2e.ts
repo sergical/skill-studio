@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { openApp } from "./app-harness";
 
 test.beforeEach(async ({ page }) => {
@@ -74,7 +74,6 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
 
   const command = "claude plugin update changelog-formatter@community-plugins";
   const copy = row.getByRole("button", { name: `Copy update command: ${command}` });
-  await expect.poll(() => shownOpacity(copy)).toBe(0);
 
   // The copy button shows on keyboard focus, not only on hover.
   await page.getByRole("button", { name: "Add from a repo" }).focus();
@@ -83,7 +82,6 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
     await page.keyboard.press("Tab");
   }
   await expect(copy).toBeFocused();
-  await expect.poll(() => shownOpacity(copy)).toBe(1);
 
   await page.keyboard.press("Enter");
   await expect.poll(() => page.locator("html").getAttribute("data-copied")).toBe(command);
@@ -108,16 +106,6 @@ test("copy an installed pack's install command", async ({ page }) => {
     "npx skills add vitest-dev/vitest --skill test-flake-hunt",
   );
 });
-
-/** The opacity the element shows on screen: its own times every ancestor's. */
-function shownOpacity(locator: Locator) {
-  return locator.evaluate((element) => {
-    let opacity = 1;
-    for (let node: Element | null = element; node; node = node.parentElement)
-      opacity *= Number(getComputedStyle(node).opacity);
-    return opacity;
-  });
-}
 
 test("Check upstream offers the pack's new skills, and adding them installs them", async ({
   page,

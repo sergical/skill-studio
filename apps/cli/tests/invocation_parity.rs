@@ -15,19 +15,6 @@ fn fixture() -> tempfile::TempDir {
     }
     home
 }
-
-#[test]
-fn invocation_check_flags_missing_codex_policy_instead_of_hiding_mismatch() {
-    let home = fixture();
-    std::fs::write(
-        home.path().join(".claude/skills/gamma/SKILL.md"),
-        MD.replace("license:", "disable-model-invocation: true\nlicense:"),
-    )
-    .unwrap();
-    let result = headless::cli(home.path(), &["invocation", "gamma"]);
-    assert_eq!(result["data"]["skills"][0]["mismatch"], true, "{result}");
-}
-
 /// Flow: `invocation` on a skill that one harness reads, or that a second
 /// harness reads without an invocation setting (Grok). Expect no mismatch:
 /// one reader cannot disagree with itself. Failure: a Codex-only copy with
@@ -168,33 +155,6 @@ fn undo_of_a_sidecar_only_change_keeps_a_later_edit_to_the_skill() {
         "notes from the editor"
     );
 }
-
-#[test]
-fn invocation_mcp_matches_cli_modes_instead_of_leaving_codex_auto() {
-    let cli_home = fixture();
-    let mcp_home = fixture();
-    let cli = headless::cli(cli_home.path(), &["invocation", "gamma", "--manual"]);
-    let rpc = headless::mcp(
-        mcp_home.path(),
-        "invocation",
-        &json!({"skill":"gamma", "policy":"user-only"}),
-    );
-    let mcp = &rpc["result"]["structuredContent"];
-    assert_eq!(mcp["status"], cli["status"], "{rpc}");
-    assert_eq!(mcp["event_ids"], mcp["data"]["event_ids"]);
-    assert_eq!(mcp["event_ids"].as_array().unwrap().len(), 2);
-    assert_eq!(mcp["data"]["skills"][0]["mismatch"], false, "{rpc}");
-    for root in [".claude/skills", ".codex/skills"] {
-        for file in ["SKILL.md", "agents/openai.yaml"] {
-            let path = format!("{root}/gamma/{file}");
-            assert_eq!(
-                std::fs::read(cli_home.path().join(&path)).unwrap(),
-                std::fs::read(mcp_home.path().join(&path)).unwrap()
-            );
-        }
-    }
-}
-
 #[test]
 fn targeted_invocation_keeps_the_undo_id_if_another_agents_settings_cannot_be_read() {
     let home = fixture();

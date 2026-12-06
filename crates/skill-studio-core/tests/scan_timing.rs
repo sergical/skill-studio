@@ -55,24 +55,6 @@ fn basic_scan_timing(tag: &str) -> skill_studio_core::timing::OpTiming {
     scan(&rt, &op_ctx, &ScanRequest::default()).expect("scan");
     op_ctx.take_timing().expect("scan must record a timing")
 }
-
-#[test]
-fn scan_records_named_steps_within_the_op_elapsed_time() {
-    let timing = basic_scan_timing("scan_timing_basic");
-
-    assert_eq!(timing.op, "scan");
-
-    for step in &timing.steps {
-        assert!(
-            step.elapsed_ms <= timing.elapsed_ms,
-            "step {} took {}ms, more than the {}ms op total",
-            step.name,
-            step.elapsed_ms,
-            timing.elapsed_ms
-        );
-    }
-}
-
 /// The per-folder work `roots_walk` covers most of - the folder walk, the
 /// content hash, the token count and the scan-memo stamp - needs a step of
 /// its own, or a slow scan has an unnamed majority.

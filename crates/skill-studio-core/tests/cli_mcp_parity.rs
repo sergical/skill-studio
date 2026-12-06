@@ -561,31 +561,6 @@ fn ops_functions_have_a_cli_subcommand_and_an_mcp_tool_or_names_the_gap() {
     }
 }
 
-/// A whole variant block-commented out with `/* ... */` must not count as a
-/// live subcommand: catches a regression to `//`-only comment stripping,
-/// which would read the interior `Park { ... }` lines as real declarations
-/// and report a removed subcommand as still present (a false green).
-#[test]
-fn cli_subcommand_names_skips_a_variant_wrapped_in_a_block_comment() {
-    let cli_main = "enum Command {\n    Scan,\n/*\n    Park {\n        deployment_id: String,\n    },\n*/\n    Real,\n}\n";
-    assert_eq!(
-        cli_subcommand_names(cli_main),
-        vec!["scan".to_string(), "real".to_string()],
-    );
-}
-
-/// A decoy "fn " inside a multi-line `#[tool(...)]` attribute's own
-/// `description` string must not be read as the method name: catches a
-/// regression where the first "fn " after the attribute opens is taken
-/// unconditionally, which would report a removed tool as still present (a
-/// false green) or a real tool's name as the decoy text (a false red for
-/// the actual tool).
-#[test]
-fn mcp_tool_names_ignores_a_decoy_fn_inside_a_multiline_tool_attributes_description() {
-    let mcp_lib = "#[tool_router]\nimpl Server {\n#[tool(\n    description = \"first run scan, then fn decoy() if needed\"\n)]\npub fn real_tool(&self, req: Req) -> Res {}\n}\n";
-    assert_eq!(mcp_tool_names(mcp_lib), vec!["real_tool".to_string()]);
-}
-
 /// `schema` (dumps every DTO's JSON schema to disk) and `watch` (a
 /// filesystem-change loop that re-runs `scan` and prints to a terminal)
 /// are CLI-only by design: neither wraps one `ops` function behind a

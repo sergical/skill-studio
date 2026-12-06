@@ -16,6 +16,9 @@ screenshots are.
 
 From `apps/desktop`, with a port no other worktree uses:
 
+`playwright.config.ts` ignores `screen-states*.e2e.ts` in the default suite
+unless `SCREEN_STATES` is set. With that env set, pass the file path explicitly:
+
 ```bash
 E2E_PORT=1452 SCREEN_STATES=/tmp/screen-states \
   pnpm exec playwright test e2e/screen-states.e2e.ts --project=webkit --reporter=line \

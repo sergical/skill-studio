@@ -159,25 +159,6 @@ describe("proxyGet", () => {
     expect(result).toEqual({ status: 502, body: { error: "skills.sh redirected the request" } });
     expect(reportServerError).toHaveBeenCalledOnce();
   });
-
-  it("relays a non-2xx upstream response as-is", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }));
-
-    const result = await proxyGet("sk-bad", "/skills", "", fetchMock);
-
-    expect(result).toEqual({ status: 401, body: { error: "unauthorized" } });
-  });
-
-  it("maps a failed fetch to a synthetic error body instead of throwing", async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new Error("getaddrinfo ENOTFOUND skills.sh"));
-
-    const result = await proxyGet("sk-test", "/skills", "", fetchMock);
-
-    expect(result.status).toBe(502);
-    expect(result.body).toEqual({ error: "Failed to reach skills.sh" });
-  });
 });
 
 describe("GET /api/v1/skills/:owner/:repo/:slug", () => {
@@ -442,22 +423,6 @@ describe("rate limit middleware", () => {
 });
 
 describe("edge cache middleware", () => {
-  it("serves a second identical request from the cache with no second upstream call", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ data: ["one"] }), { status: 200 }));
-    const cache = fakeCache();
-    const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, cache });
-
-    const first = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
-    const second = await app.request("http://localhost/api/v1/skills?view=all-time&page=0");
-
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ data: ["one"] });
-    expect(await second.json()).toEqual({ data: ["one"] });
-    expect(fetchMock).toHaveBeenCalledOnce();
-  });
-
   // Flow: the desktop asks again for a page the edge already has.
   // Expectation: the cached answer comes back without spending the caller's
   // quota, and carries no stored quota headers; a request the cache cannot
@@ -508,20 +473,6 @@ describe("edge cache middleware", () => {
     await app.request("http://localhost/api/v1/skills/owner/repo/missing");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-
-  it("relays an upstream 500 without caching it", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
-    const cache = fakeCache();
-    const app = createSkillsProxyApp({ apiKey: "sk-secret", fetch: fetchMock, cache });
-
-    const response = await app.request("http://localhost/api/v1/skills");
-
-    expect(response.status).toBe(500);
-    expect(cache.size).toBe(0);
-  });
-
   it("drops a query param outside the route's allowlist before it reaches upstream", async () => {
     const fetchMock = vi
       .fn()

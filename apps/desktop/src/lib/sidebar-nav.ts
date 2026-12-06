@@ -17,7 +17,7 @@ export function sidebarAnchorView(activeView: ActiveView): ActiveView {
   return activeView.kind === "skill" ? activeView.from : activeView;
 }
 
-export function relativeScanTime(scannedAt: string | undefined, now = Date.now()): string {
+function relativeScanTime(scannedAt: string | undefined, now = Date.now()): string {
   if (!scannedAt) return "Never";
   const ms = now - new Date(scannedAt).getTime();
   if (ms < 0 || Number.isNaN(ms)) return "Just now";

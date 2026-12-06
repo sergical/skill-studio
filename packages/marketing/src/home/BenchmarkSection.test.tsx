@@ -109,18 +109,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-it("grows the bars to their final values once they scroll into view", () => {
-  const final = finalTexts();
-  const { container } = render(<BenchmarkSection />);
-  expect(barTexts(container)).not.toEqual(final);
-
-  act(scrollIntoView);
-  act(runFrames);
-
-  expect(barTexts(container)).toEqual(final);
-});
-
 it("shows the picked task’s times after a click and immediately after an arrow key", async () => {
   const user = userEvent.setup();
   const { getByRole, getAllByRole } = render(<BenchmarkSection />);

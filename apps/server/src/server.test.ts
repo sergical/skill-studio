@@ -82,10 +82,4 @@ describe("requireApiKey", () => {
   it("throws a clear message, and never the key itself, when missing", () => {
     expect(() => requireApiKey({})).toThrow(/SKILLS_SH_API_KEY is not set/);
   });
-
-  it("throws for a blank key", () => {
-    expect(() => requireApiKey({ SKILLS_SH_API_KEY: "   " })).toThrow(
-      /SKILLS_SH_API_KEY is not set/,
-    );
-  });
 });

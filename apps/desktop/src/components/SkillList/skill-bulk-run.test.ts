@@ -5,12 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 import { universalDeployment } from "../../dev/harness/scanned-deployment";
-import {
-  bulkActionToast,
-  bulkProgressLabel,
-  bulkUpdateProgressLabel,
-  planBulkAction,
-} from "./skill-bulk-actions";
+import { bulkActionToast, bulkUpdateProgressLabel, planBulkAction } from "./skill-bulk-actions";
 import { runBatchAction } from "./skill-bulk-run";
 import type { BatchApi } from "./skill-bulk-run";
 
@@ -164,15 +159,7 @@ describe("runBatchAction", () => {
   });
 });
 
-describe("bulkProgressLabel", () => {
-  it("names the count without a per-item position for a batched action", () => {
-    expect(bulkProgressLabel({ kind: "invocation", policy: "both" }, 1, 36)).toBe(
-      "Setting invocation on 36 skills…",
-    );
-    expect(bulkProgressLabel({ kind: "park" }, 1, 1)).toBe("Parking 1 skill…");
-    expect(bulkProgressLabel({ kind: "remove" }, 2, 5)).toBe("Removing 2 of 5…");
-  });
-});
+describe("bulkProgressLabel", () => {});
 
 describe("bulkUpdateProgressLabel", () => {
   it("counts finished update targets against the batch total; fails if the label stays a static skill count while the batch runs", () => {

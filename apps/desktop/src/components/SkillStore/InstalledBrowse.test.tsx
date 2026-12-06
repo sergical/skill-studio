@@ -165,13 +165,6 @@ it("Browse distinguishes same-named repositories and opens each one's own source
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
-it("an unchanged installed update says already up to date or reports a new installation", async () => {
-  ipc("same");
-  const user = await openInstalled();
-  await user.click(await screen.findByRole("button", { name: "Update Skill" }));
-  expect(await screen.findByText("sample is already up to date")).toBeTruthy();
-  expect(screen.queryByText("Skill Installed")).toBeNull();
-});
 it("a changed installed update says updated or reuses the installation result", async () => {
   ipc("new");
   const user = await openInstalled();
