@@ -180,6 +180,34 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     }
 }
 
+/// Held for every read-modify-write of the store: a check's save, the
+/// missing-`gh` save and Update's badge clear. Each reads the store while
+/// it holds the lock, so none writes over a change it did not read.
+static STORE_EDITS: Mutex<()> = Mutex::new(());
+
+fn lock_store_edits() -> std::sync::MutexGuard<'static, ()> {
+    STORE_EDITS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Keeps each owner state another writer saved while a check ran: `started`
+/// is the store as the check began, before it read any installed revision,
+/// so a saved state that differs from it is newer than the check's answer.
+/// Update's badge clear is that writer: the check read the revision Update
+/// replaced, so its result would bring the cleared badge back.
+fn keep_states_saved_during_check(
+    owners: &mut BTreeMap<String, SkillUpdateState>,
+    started: &UpdateCheckStore,
+    saved: &UpdateCheckStore,
+) {
+    for (id, state) in &saved.owners {
+        if started.owners.get(id) != Some(state) {
+            owners.insert(id.clone(), state.clone());
+        }
+    }
+}
+
 fn write_store(app_data: &Path, store: &UpdateCheckStore) -> Result<(), String> {
     let path = update_check_path(app_data);
     if let Some(parent) = path.parent() {
@@ -900,18 +928,21 @@ struct UpdateCheckOutcome {
     source_errors: Vec<String>,
 }
 
-/// Saves the core's per-owner results over the previous store, in one write
-/// so a concurrent `clear_owner_after_update` is never undone. Owners in a
-/// root that could not be read keep their saved state. `upstream_ahead`
-/// replaces the recorded fork notes when `gh` works; otherwise the previous
-/// notes stay.
+/// Saves the core's per-owner results over the saved store. `started` is
+/// the store as the check began: an owner state saved since then, such as
+/// Update's badge clear, is newer than the check's result and stays. Owners
+/// in a root that could not be read keep their saved state.
+/// `upstream_ahead` replaces the recorded fork notes when `gh` works;
+/// otherwise the previous notes stay.
 fn run_update_check_impl(
     home: &Path,
     project_paths: &[PathBuf],
     app_data: &Path,
+    started: &UpdateCheckStore,
     checked: OwnerResults,
     upstream_ahead: Option<BTreeMap<String, UpstreamAhead>>,
 ) -> UpdateCheckOutcome {
+    let _edit = lock_store_edits();
     let previous = read_update_check_store(app_data);
     let now = Utc::now().to_rfc3339();
     let sources = build_sources(home, project_paths);
@@ -949,6 +980,7 @@ fn run_update_check_impl(
         }
         None => previous.owners.clone(),
     };
+    keep_states_saved_during_check(&mut owners, started, &previous);
     for (id, cached) in &previous.owners {
         if sources.in_failed_root(id) {
             owners.entry(id.clone()).or_insert_with(|| cached.clone());
@@ -996,6 +1028,7 @@ pub(crate) fn run_update_check(
     commit_lookup: &dyn skill_studio_core::skill_update_check::CommitLookup,
     upstream_ahead: Option<BTreeMap<String, UpstreamAhead>>,
 ) -> UpdateCheckStore {
+    let started = read_update_check_store(app_data);
     let rt = super::core_runtime::build_runtime_for_projects_at(
         home,
         &app_data.join("core"),
@@ -1011,7 +1044,15 @@ pub(crate) fn run_update_check(
         commit_lookup,
     )
     .map_err(|error| error.message);
-    run_update_check_impl(home, project_paths, app_data, checked, upstream_ahead).store
+    run_update_check_impl(
+        home,
+        project_paths,
+        app_data,
+        &started,
+        checked,
+        upstream_ahead,
+    )
+    .store
 }
 
 /// Does the fork lookups first, then the owner check, so the slow GitHub
@@ -1038,7 +1079,14 @@ fn run_update_check_with_forks(
         ),
         &previous.upstream_ahead,
     ));
-    let mut outcome = run_update_check_impl(home, project_paths, app_data, check(), upstream_ahead);
+    let mut outcome = run_update_check_impl(
+        home,
+        project_paths,
+        app_data,
+        &previous,
+        check(),
+        upstream_ahead,
+    );
     outcome.fork_errors = fork_errors;
     outcome
 }
@@ -1050,6 +1098,7 @@ fn write_gh_missing_store(
     project_paths: &[PathBuf],
     app_data: &Path,
 ) -> UpdateCheckOutcome {
+    let _edit = lock_store_edits();
     let previous = read_update_check_store(app_data);
     let sources = build_sources(home, project_paths);
     let upstream_ahead = sources.pruned_notes(&previous.upstream_ahead);
@@ -1285,6 +1334,7 @@ pub fn clear_owner_after_update(
     owner_id: &str,
     current_owner_ids: &[String],
 ) -> Result<(), String> {
+    let _edit = lock_store_edits();
     let path = update_check_path(app_data);
     let mut store = read_update_check_store_at(&path);
     let existing = store.owners.remove(owner_id).or_else(|| {
@@ -1665,6 +1715,7 @@ mod tests {
                     &home,
                     &[],
                     &app_data,
+                    &UpdateCheckStore::default(),
                     Ok(BTreeMap::new()),
                     None,
                 ))
@@ -1794,13 +1845,23 @@ mod tests {
             ],
         );
         let commits = Commits::failing("network unreachable");
+        let started = read_update_check_store(&app_data);
         let checked = core_check(&home, &[], &app_data, &Trees::default(), &commits);
 
         let background = super::super::background_work::BackgroundState::default();
         let events = Mutex::new(Vec::new());
         let result = background.run(
             super::super::background_work::BackgroundWorker::UpdateCheck,
-            || update_check_result(&run_update_check_impl(&home, &[], &app_data, checked, None)),
+            || {
+                update_check_result(&run_update_check_impl(
+                    &home,
+                    &[],
+                    &app_data,
+                    &started,
+                    checked,
+                    None,
+                ))
+            },
             |status| events.lock().unwrap().push(status.clone()),
         );
 
@@ -1816,6 +1877,62 @@ mod tests {
         let upgraded = &store.owners["owner:v1/global/upgraded"];
         assert_eq!(upgraded.installed_commit.as_deref(), Some("c"));
         assert!(!has_update(upgraded));
+    }
+
+    // Flow: the person clicks Update on a copy while a check waits for
+    // GitHub, such as the check soon after launch.
+    // Expectation: the badge Update cleared stays cleared; the next check
+    // reads the new revision.
+    #[test]
+    fn update_during_a_slow_check_keeps_the_badge_cleared() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let app_data = tmp.path().join("data");
+        let owner = "owner:v1/global/alpha";
+        write_agents_lock(&home, "alpha", "org/alpha", "skills/alpha", "a");
+        seed_owners(&app_data, &[(owner, seeded_owner("a", "b"))]);
+
+        /// Answers `b` after Update installs it and clears the badge.
+        struct UpdateWhileWaiting<'a> {
+            home: &'a Path,
+            app_data: &'a Path,
+        }
+        impl CoreCommitLookup for UpdateWhileWaiting<'_> {
+            fn latest_commit(&self, _: &str, _: &str) -> Result<Option<CommitInfo>, CoreError> {
+                write_agents_lock(self.home, "alpha", "org/alpha", "skills/alpha", "b");
+                clear_owner_after_update(self.app_data, "owner:v1/global/alpha", &[]).unwrap();
+                Ok(Some(CommitInfo {
+                    sha: "b".to_string(),
+                    committed_at: None,
+                }))
+            }
+        }
+        let store = run_update_check(
+            &home,
+            &[],
+            &app_data,
+            &Trees::default(),
+            &UpdateWhileWaiting {
+                home: &home,
+                app_data: &app_data,
+            },
+            None,
+        );
+        assert!(!has_update(&store.owners[owner]), "{:?}", store.owners);
+        assert!(!has_update(
+            &read_update_check_store(&app_data).owners[owner]
+        ));
+
+        let next = run_update_check(
+            &home,
+            &[],
+            &app_data,
+            &Trees::default(),
+            &Commits::latest("c"),
+            None,
+        );
+        assert_eq!(next.owners[owner].installed_commit.as_deref(), Some("b"));
+        assert!(has_update(&next.owners[owner]));
     }
 
     // Flow: `gh` is installed but signed out when Home checks.
@@ -1868,9 +1985,16 @@ mod tests {
             let source_path = home.join(".agents").join(source);
             let original = std::fs::read(&source_path).ok();
             std::fs::write(&source_path, "malformed").unwrap();
+            let started = read_update_check_store(&app_data);
             let checked = core_check(&home, &[], &app_data, &Trees::default(), &Commits::none());
-            let result =
-                update_check_result(&run_update_check_impl(&home, &[], &app_data, checked, None));
+            let result = update_check_result(&run_update_check_impl(
+                &home,
+                &[],
+                &app_data,
+                &started,
+                checked,
+                None,
+            ));
             assert!(
                 result
                     .unwrap_err()
