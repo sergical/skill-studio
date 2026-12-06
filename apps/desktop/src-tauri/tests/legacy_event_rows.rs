@@ -4,7 +4,7 @@
 
 //! Old-vs-new migration tests for desktop event rows that today's builds
 //! no longer write but still read: the pre-shared-history event log, and
-//! `distribute_from_shared` rows that still show Undo in Activity.
+//! `distribute_from_shared` rows from pre-release builds.
 //!
 //! The legacy `<app_data>/events.sqlite3` is written here with raw SQL in the
 //! schema older desktop builds created: no `restorable` and no `backup_dir`
@@ -17,7 +17,7 @@ use std::path::Path;
 use serde_json::json;
 use skill_studio_core::testing::golden::unique_temp_dir;
 use skill_studio_lib::skills::core_runtime::history_db_path;
-use skill_studio_lib::skills::event_commands::{dto_from_row, restore_event_with_runtime};
+use skill_studio_lib::skills::event_commands::{activity_at, restore_event_with_runtime};
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore,
 };
@@ -191,10 +191,11 @@ fn an_old_format_event_log_imports_its_events_and_converted_folder_records_into_
 /// builds wrote it: the shared skill folder backed up under
 /// `<app_data>/backups/<id>`, a real copy in the Claude Code folder where a
 /// link used to be, and the inverse as literal JSON (not today's
-/// `InverseOp`, so a renamed field or tag fails here). Undo must put the
-/// shared folder back, delete the copy and recreate the link.
+/// `InverseOp`). Only desktop builds from before the first release wrote
+/// this kind, and no released build undoes it: the row still lists in
+/// Activity, without Undo, and Undo refuses it without touching the files.
 #[test]
-fn an_old_distribute_from_shared_row_still_undoes_through_the_desktop() {
+fn a_distribute_from_shared_row_from_a_pre_release_build_lists_without_undo() {
     let home = unique_temp_dir("legacy_distribute_from_shared");
     let data_root = home.join(".skill-studio");
     let app_data = home.join("app_data");
@@ -247,23 +248,12 @@ fn an_old_distribute_from_shared_row_still_undoes_through_the_desktop() {
         .unwrap();
     store.finish(&id, EventStatus::Done).unwrap();
 
-    let row = store.get(&id).unwrap().unwrap();
-    assert!(dto_from_row(&store, &home, &data_root, row).restorable);
-    restore_event_with_runtime(&store, &home, &data_root, &id, false).unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(shared_dir.join("SKILL.md")).unwrap(),
-        skill_md,
-        "Undo puts the shared folder back from the backup"
-    );
-    assert_eq!(
-        std::fs::read_link(&link).unwrap(),
-        shared_dir,
-        "Undo replaces the copy with the link it removed"
-    );
-    assert!(
-        store.get(&id).unwrap().unwrap().reverted_by.is_some(),
-        "the old row is marked undone"
-    );
+    let rows = activity_at(&home, &data_root, &app_data, 10, Some("alpha")).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].restorable);
+    assert!(restore_event_with_runtime(&store, &home, &data_root, &id, false).is_err());
+    assert!(!shared_dir.exists());
+    assert_eq!(fingerprint_path(&link), copy_fingerprint);
+    assert!(store.get(&id).unwrap().unwrap().reverted_by.is_none());
     let _ = std::fs::remove_dir_all(&home);
 }

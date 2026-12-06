@@ -74,7 +74,8 @@ use skill_studio_lib::event_store::{
     EventStore, InverseOp,
 };
 use skill_studio_lib::skill_frontmatter_repair::propose_colon_scalar_repair;
-use skill_studio_lib::write_lease::WriteLease;
+use skill_studio_lib::skills::core_runtime::history_db_path;
+use skill_studio_lib::skills::event_commands::{activity_at, restore_event_with_runtime};
 
 /// A per-harness root with no `.skill-lock.json` entry, so the core
 /// classifies the deployment `Manual`-owned. The core's repair gate
@@ -246,19 +247,21 @@ fn core_wire_shape(dto: &skill_studio_core::dto::EventDto) -> WireShape {
 // ---------------------------------------------------------------------
 
 fn desktop_store(home: &Path) -> EventStore {
-    EventStore::open(&home.join("app_data")).unwrap()
+    let app_data = home.join("app_data");
+    EventStore::open_with_db(&app_data, &history_db_path(&app_data)).unwrap()
 }
 
-/// Undoes `event_id` the way the desktop's undo command does: under the
-/// write lease over `home`, the same lease core writers take.
+/// Undoes `event_id` the way the desktop's Undo command does: through the
+/// core's `restore_event`, with the desktop's backups folder in reach.
+/// Returns the id of the restore row.
 fn desktop_restore(
     store: &EventStore,
     home: &Path,
     event_id: &str,
     force: bool,
 ) -> Result<String, String> {
-    let lease = WriteLease::with_lease_root(home.join(".leases")).try_acquire(home)?;
-    store.restore(&lease, home, event_id, force)
+    restore_event_with_runtime(store, home, &home.join("app_data"), event_id, force)?;
+    Ok(store.get(event_id)?.unwrap().reverted_by.unwrap())
 }
 
 /// Applies the one safe deterministic repair to `skill_md` through the
@@ -312,19 +315,22 @@ fn desktop_apply_repair(store: &EventStore, skill_md: &Path, skill: &str) -> Str
 // ---------------------------------------------------------------------
 
 fn core_runtime_for(home: &Path) -> Runtime {
-    core_runtime_at(home, home.join(".history").join("events.sqlite3"))
+    core_runtime_at(
+        home,
+        SqliteHistoryOpener::new(home.join(".history").join("events.sqlite3")),
+    )
 }
 
-/// Same as `core_runtime_for`, but pointed at an arbitrary `db_path` - used
-/// by the crossing-case test to open the desktop's own `app_data/events.sqlite3`.
-fn core_runtime_at(home: &Path, db_path: PathBuf) -> Runtime {
+/// Same as `core_runtime_for`, but with any history store - used by the
+/// crossing-case test to open the desktop's own history and backups.
+fn core_runtime_at(home: &Path, history: SqliteHistoryOpener) -> Runtime {
     let scope = RuntimeScope::fixture(home);
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
         ids: Arc::new(FakeIds::default()),
         leases: Arc::new(FileLease::new(home.join(".leases"))),
-        history: Arc::new(SqliteHistoryOpener::new(db_path)),
+        history: Arc::new(history),
         sink: Arc::new(RecordingSink::default()),
         spawner: None,
         discovery: None,
@@ -415,7 +421,7 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
     retained.push((&outcome_b.restore_event_id.0, &repaired));
 
     assert_eq!(
-        snapshot_materialized_tree(&home_a),
+        shared_repair_tree(&home_a, &[(&receipt_a, &repaired)]),
         shared_repair_tree(&home_b, &retained),
         "trees diverged after restore"
     );
@@ -431,12 +437,23 @@ fn repair_apply_then_restore_matches_between_desktop_and_core() {
 
     let before_a = snapshot_materialized_tree(&home_a);
     let before_b = snapshot_materialized_tree(&home_b);
-    let event_count_a = store_a.list(20, None).unwrap().len();
+    let activity_a = || {
+        activity_at(
+            &home_a,
+            &home_a.join("app_data"),
+            &store_a.app_data,
+            20,
+            None,
+        )
+        .unwrap()
+        .len()
+    };
+    let event_count_a = activity_a();
     assert_eq!(
         desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap(),
         receipt_a
     );
-    assert_eq!(store_a.list(20, None).unwrap().len(), event_count_a);
+    assert_eq!(activity_a(), event_count_a);
     let retry = ops::restore_event(
         &rt_b,
         &ctx(),
@@ -584,8 +601,13 @@ fn restore_of_an_absent_path_backup_removes_it_on_both() {
     assert!(!missing_a.exists());
     assert_eq!(outcome_b.restored_paths, vec![missing_b.clone()]);
     assert!(!missing_b.exists());
+    let restore_a = store_a.get(&id_a).unwrap().unwrap().reverted_by.unwrap();
     assert_eq!(
-        snapshot_materialized_tree(&home_a),
+        retained_tree(
+            &home_a,
+            ".agents/skills/never-existed.txt",
+            &[(&restore_a, b"created after the fact\n")]
+        ),
         retained_tree(
             &home_b,
             ".agents/skills/never-existed.txt",
@@ -627,10 +649,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
 
     // Without force: refused on both, tree unchanged.
     let err_a = desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap_err();
-    assert!(
-        err_a.contains(&skill_md_a.display().to_string()),
-        "unexpected: {err_a}"
-    );
+    assert!(err_a.contains("drift_conflict"), "unexpected: {err_a}");
     let err_b = ops::restore_event(
         &rt_b,
         &ctx(),
@@ -664,13 +683,15 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
         &outcome_b.restore_event_id.0,
         b"drifted by another process\n",
     ));
+    let mut retained_a = vec![(restore_id_a.as_str(), &b"drifted by another process\n"[..])];
     assert_eq!(
-        snapshot_materialized_tree(&home_a),
+        shared_repair_tree(&home_a, &retained_a),
         shared_repair_tree(&home_b, &retained)
     );
 
     // Restoring the restore itself brings back the drifted bytes, on both.
-    desktop_restore(&store_a, &home_a, &restore_id_a, false).unwrap();
+    let redo_a = desktop_restore(&store_a, &home_a, &restore_id_a, false).unwrap();
+    retained_a.push((&redo_a, MALFORMED_FRONTMATTER));
     let restore_row_b = ops::list_events(&rt_b, &ctx(), &ListEventsRequest::default())
         .unwrap()
         .into_iter()
@@ -695,7 +716,7 @@ fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
         b"drifted by another process\n"
     );
     assert_eq!(
-        snapshot_materialized_tree(&home_a),
+        shared_repair_tree(&home_a, &retained_a),
         shared_repair_tree(&home_b, &retained)
     );
 
@@ -727,24 +748,24 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
         "the two desktop-recorded copies must start identical"
     );
 
-    // `home_desktop`'s copy is restored the desktop's way - the baseline
-    // this test compares the core's restore against.
-    desktop_restore(&store_desktop, &home_desktop, &id_desktop, false).unwrap();
+    // `home_desktop`'s copy is undone by the desktop's Undo command.
+    let repaired = fs::read(&skill_md_desktop).unwrap();
+    let desktop_undo = desktop_restore(&store_desktop, &home_desktop, &id_desktop, false).unwrap();
 
-    // `home_cross`'s copy is restored through the core, pointed straight at
-    // the desktop's own `app_data/events.sqlite3` and `app_data/backups/`
-    // rather than a core-managed `.history` directory - proving the two
-    // implementations share one database and backup layout, not just
-    // interchangeable inverse-op semantics.
-    let db_path = home_cross.join("app_data").join("events.sqlite3");
-    let rt_cross = core_runtime_at(&home_cross, db_path);
+    // `home_cross`'s copy is undone by a core runtime built the way the CLI
+    // and MCP build theirs: the shared history plus the desktop's backups.
+    let app_data = home_cross.join("app_data");
+    let rt_cross = core_runtime_at(
+        &home_cross,
+        SqliteHistoryOpener::new(history_db_path(&app_data))
+            .with_backup_roots(vec![app_data.join("backups")]),
+    );
     let events = ops::list_events(&rt_cross, &ctx(), &ListEventsRequest::default()).unwrap();
     let row = events
         .iter()
         .find(|e| e.kind == "repair_skill_frontmatter")
         .unwrap();
     assert_eq!(row.id.0, id_cross);
-    let repaired = fs::read(&skill_md_cross).unwrap();
     let undo = ops::restore_event(
         &rt_cross,
         &ctx(),
@@ -757,8 +778,8 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
 
     assert_eq!(
         shared_repair_tree(&home_cross, &[(&undo.restore_event_id.0, &repaired)]),
-        snapshot_materialized_tree(&home_desktop),
-        "a core restore of a desktop-recorded event must match a desktop restore"
+        shared_repair_tree(&home_desktop, &[(&desktop_undo, &repaired)]),
+        "the CLI's Undo of a desktop-recorded event must match the desktop's"
     );
 
     fs::remove_dir_all(&home_cross).ok();

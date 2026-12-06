@@ -6,11 +6,11 @@
 //! Desktop Activity and Undo must read the *shared* core history database
 //! (`core_runtime::history_db_path`) instead of a separate,
 //! desktop-only `events.sqlite3` (issue #263): every core `ops` mutation
-//! (park, unpark, install, remove) has to show up in
-//! `EventStore::list` (what `list_skill_events` reads), and undoing it has
-//! to dispatch to whichever side (`EventStore::restore` or
-//! `ops::restore_event`) actually understands that event's inverse shape
-//! (`event_commands::restore_event_with_runtime`).
+//! (park, unpark, install, remove) has to show up in Activity
+//! (`event_commands::activity_at`, what `list_skill_events` reads), and
+//! Undo runs the core's `ops::restore_event` for every row
+//! (`event_commands::restore_event_with_runtime`), including the rows the
+//! desktop itself writes.
 //!
 //! Each test builds its own `Runtime` the way `crates/skill-studio-core`'s
 //! own integration tests do (`Ports { .. }` by hand), pointed at the same
@@ -45,10 +45,11 @@ use skill_studio_lib::open_event_store_at;
 use skill_studio_lib::skills::core_runtime::{
     build_runtime_write_at_with_search_dirs, history_db_path, process_path_search_dirs,
 };
-use skill_studio_lib::skills::event_commands::{dto_from_row, restore_event_with_runtime};
+use skill_studio_lib::skills::event_commands::{activity_at, restore_event_with_runtime};
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
 };
+use skill_studio_lib::skills::skill_dto::SkillEventDto;
 use skill_studio_lib::skills::skill_park::park_with_runtime;
 use skill_studio_lib::skills::test_support::{
     record_legacy_conversion_and_turn_off, record_legacy_independent_copy,
@@ -67,6 +68,16 @@ fn data_root_for(home: &Path) -> PathBuf {
 /// `lib.rs::open_event_store` does in the real app.
 fn desktop_store(home: &Path, data_root: &Path) -> EventStore {
     EventStore::open_with_db(&home.join("app_data"), &history_db_path(data_root)).unwrap()
+}
+
+/// What Activity lists for `skill` (or every skill), newest first.
+fn activity(
+    store: &EventStore,
+    home: &Path,
+    data_root: &Path,
+    skill: Option<&str>,
+) -> Vec<SkillEventDto> {
+    activity_at(home, data_root, &store.app_data, 200, skill).unwrap()
 }
 
 fn write_manual_universal_skill(home: &Path, skill: &str) {
@@ -263,12 +274,12 @@ fn desktop_remove_of_a_skills_sh_skill_appears_in_history_and_undo_restores_fold
     // defect this fix closes (previously, this event lived in a database
     // the desktop's `EventStore` never opened).
     let store = desktop_store(&home, &data_root);
-    let rows = store.list(50, Some(skill)).unwrap();
+    let rows = activity(&store, &home, &data_root, Some(skill));
     let row = rows
         .iter()
         .find(|r| r.kind == "remove")
         .expect("the core's remove event must be visible through the desktop's EventStore");
-    let dto = dto_from_row(&store, &home, &data_root, row.clone());
+    let dto = row.clone();
     assert!(dto.restorable, "a fresh remove event must be restorable");
 
     // Undo: dispatches to the core (remove's inverse is core-owned), and
@@ -340,13 +351,13 @@ fn invocation_activity_shows_later_changes_and_forced_undo_finishes_after_policy
     .unwrap();
     let store = desktop_store(&home, &data);
     let id = &edit.event_ids[0].0;
-    let row = store
-        .list(10, Some("gamma"))
-        .unwrap()
-        .into_iter()
-        .find(|row| &row.id == id)
-        .unwrap();
-    let drift = || dto_from_row(&store, &home, &data, row.clone()).drift;
+    let drift = || {
+        activity(&store, &home, &data, Some("gamma"))
+            .into_iter()
+            .find(|row| &row.id == id)
+            .unwrap()
+            .drift
+    };
     assert_eq!(drift(), Some(DriftState::Clean));
     std::fs::write(folder.join("agents/openai.yaml"), "# saved in an editor").unwrap();
     assert_eq!(drift(), Some(DriftState::Drifted));
@@ -430,7 +441,7 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
         ("park", &park_outcome.event_id.as_ref().unwrap().0),
         ("unpark", &unpark_outcome.event_id.0),
     ] {
-        let rows = store.list(200, None).unwrap();
+        let rows = activity(&store, &home, &data_root, None);
         assert!(
             rows.iter().any(|r| &r.id == id),
             "{label}'s event {id} must be visible through the desktop's EventStore"
@@ -469,12 +480,12 @@ fn a_desktop_written_repair_event_still_appears_in_history_and_still_undoes() {
         "repair_remove_link must have deleted the symlink"
     );
 
-    let rows = store.list(50, Some(skill)).unwrap();
+    let rows = activity(&store, &home, &data_root, Some(skill));
     let row = rows
         .iter()
         .find(|r| r.kind == "repair_remove_link")
         .expect("the desktop-written event must still be visible");
-    let dto = dto_from_row(&store, &home, &data_root, row.clone());
+    let dto = row.clone();
     assert!(dto.restorable);
 
     restore_event_with_runtime(&store, &home, &data_root, &row.id, false).unwrap();
@@ -486,13 +497,12 @@ fn a_desktop_written_repair_event_still_appears_in_history_and_still_undoes() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-// Second fix-round item 2: `move_aside_disable`/`move_aside_restore` carry
-// `backup_dir: None` and an `InverseOp::MoveBack`, and no core code ever
-// writes them - they belong back in `DESKTOP_OWNED_KINDS` (removing them
-// was the earlier round's mistake), and this row shape is exactly what an
-// old desktop-written row looks like today.
+/// Desktop builds from before the first release wrote `move_aside_disable`
+/// rows whose `move_back` inverse no released build applies. Such a row
+/// still lists in Activity, without Undo, and Undo refuses it without
+/// touching the files.
 #[test]
-fn a_legacy_move_aside_disable_row_undoes_through_the_desktop() {
+fn a_move_aside_row_from_a_pre_release_build_lists_without_undo() {
     let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let home = fixture.path().to_path_buf();
     let data_root = data_root_for(&home);
@@ -500,9 +510,8 @@ fn a_legacy_move_aside_disable_row_undoes_through_the_desktop() {
     let claude_dir = home.join(CLAUDE_ROOT_RELATIVE);
     std::fs::create_dir_all(&claude_dir).unwrap();
     let original = claude_dir.join(skill);
-    std::fs::write(&original, "disabled aside").unwrap();
     let moved_aside = claude_dir.join(format!("{skill}.disabled"));
-    std::fs::rename(&original, &moved_aside).unwrap();
+    std::fs::write(&moved_aside, "disabled aside").unwrap();
 
     let store = desktop_store(&home, &data_root);
     let id = allocate_id();
@@ -530,93 +539,12 @@ fn a_legacy_move_aside_disable_row_undoes_through_the_desktop() {
         .unwrap();
     store.finish(&id, EventStatus::Done).unwrap();
 
-    let row = store.get(&id).unwrap().unwrap();
-    let dto = dto_from_row(&store, &home, &data_root, row.clone());
-    assert!(dto.restorable);
-
-    assert!(row.inverse.unwrap().get("undo_linked_parents").is_none());
-    std::fs::write(&original, b"changed since the event").unwrap();
-    restore_event_with_runtime(&store, &home, &data_root, &row.id, true).unwrap();
-    assert_eq!(std::fs::read(original).unwrap(), b"disabled aside");
-    assert!(std::fs::symlink_metadata(&moved_aside).is_err());
-}
-
-#[cfg(unix)]
-fn assert_undo_refuses_outside_path(replace_skill_root: bool) {
-    let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let home = fixture.path().join("home");
-    let outside = fixture.path().join("outside");
-    let skill_root = home.join(CLAUDE_ROOT_RELATIVE);
-    let aside = home.join(UNIVERSAL_ROOT_RELATIVE).join("sample");
-    std::fs::create_dir_all(&skill_root).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
-    std::fs::write(&aside, b"skill bytes").unwrap();
-
-    let unrelated = outside.join("sample");
-    let target = if replace_skill_root {
-        skill_root.join("sample")
-    } else {
-        unrelated.clone()
-    };
-    std::fs::write(&unrelated, b"unrelated bytes").unwrap();
-
-    let data_root = data_root_for(&home);
-    let store = desktop_store(&home, &data_root);
-    let id = allocate_id();
-    store
-        .record(
-            &id,
-            &EventDraft {
-                kind: "move_aside_disable".into(),
-                skill: "sample".into(),
-                harness: Some("claude-code".into()),
-                scope: None,
-                project_path: None,
-                payload: serde_json::json!({}),
-                inverse: Some(
-                    serde_json::to_value(InverseOp::MoveBack {
-                        from: aside.clone(),
-                        to: target,
-                        pre_fingerprint: "absent".into(),
-                        post_fingerprint: None,
-                    })
-                    .unwrap(),
-                ),
-                backup_dir: None,
-                restorable: true,
-            },
-        )
-        .unwrap();
-    store.finish(&id, EventStatus::Done).unwrap();
-
-    if replace_skill_root {
-        std::fs::remove_dir(&skill_root).unwrap();
-        std::os::unix::fs::symlink(&outside, skill_root).unwrap();
-    }
-
-    let result = restore_event_with_runtime(&store, &home, &data_root, &id, true);
-    assert_eq!(
-        std::fs::read(unrelated).unwrap(),
-        b"unrelated bytes",
-        "Undo must leave out-of-scope bytes untouched"
-    );
-    let error = result.expect_err("Undo must refuse the recorded path");
-    assert!(error.contains("Undo refused"), "{error}");
-    assert_eq!(std::fs::read(aside).unwrap(), b"skill bytes");
-    assert!(store.get(&id).unwrap().unwrap().reverted_by.is_none());
-}
-
-#[cfg(unix)]
-#[test]
-fn undo_refuses_a_skill_root_replaced_by_an_outside_symlink() {
-    assert_undo_refuses_outside_path(true);
-}
-
-#[cfg(unix)]
-#[test]
-fn undo_refuses_a_recorded_destination_outside_skill_roots() {
-    assert_undo_refuses_outside_path(false);
+    let rows = activity(&store, &home, &data_root, Some(skill));
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].restorable);
+    assert!(restore_event_with_runtime(&store, &home, &data_root, &id, true).is_err());
+    assert_eq!(std::fs::read(&moved_aside).unwrap(), b"disabled aside");
+    assert!(std::fs::symlink_metadata(&original).is_err());
 }
 
 // ---------------------------------------------------------------------
@@ -707,7 +635,7 @@ fn legacy_event_log_imports_once_and_a_corrupt_legacy_file_does_not_block_startu
     );
     // The store opened just fine despite the corrupt legacy file - "must not
     // block startup" means the caller (lib.rs) still has a usable store.
-    assert!(corrupt_store.list(1, None).is_ok());
+    assert!(activity_at(&home, &data_root, &corrupt_store.app_data, 1, None).is_ok());
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -735,7 +663,7 @@ fn startup_reconciliation_leaves_a_completed_core_event_untouched() {
     .unwrap();
 
     let store = desktop_store(&home, &data_root);
-    let before = store.list(50, Some(skill)).unwrap();
+    let before = activity(&store, &home, &data_root, Some(skill));
     let row_before = before
         .iter()
         .find(|r| r.kind == "remove")
@@ -1107,13 +1035,13 @@ fn backup_path_of_a_core_remove_row_points_at_an_existing_folder() {
     .unwrap();
 
     let store = desktop_store(&home, &data_root);
-    let rows = store.list(50, Some(skill)).unwrap();
+    let rows = activity(&store, &home, &data_root, Some(skill));
     let row = rows
         .iter()
         .find(|r| r.kind == "remove")
         .expect("the core's remove event must exist")
         .clone();
-    let dto = dto_from_row(&store, &home, &data_root, row);
+    let dto = row;
     let backup_path = dto
         .backup_path
         .expect("a remove event must carry a backup_dir");
@@ -1200,7 +1128,7 @@ fn list_orders_an_imported_old_row_below_a_newer_native_row() {
         .unwrap();
     shared_store.import_legacy_events().unwrap();
 
-    let rows = shared_store.list(50, None).unwrap();
+    let rows = activity(&shared_store, &home, &data_root, None);
     let native_idx = rows
         .iter()
         .position(|r| r.id == "native-new-event")
@@ -1251,7 +1179,7 @@ fn open_event_store_at_reads_the_shared_core_history_database() {
 
     let store = open_event_store_at(&app_data, &data_root)
         .expect("open_event_store_at must open successfully");
-    let rows = store.list(50, Some(skill)).unwrap();
+    let rows = activity(&store, &home, &data_root, Some(skill));
     assert!(
         rows.iter().any(|r| r.kind == "remove"),
         "open_event_store_at must open the same shared database core ops writes through, \
@@ -1381,7 +1309,7 @@ fn legacy_import_retries_without_duplicates_after_a_failed_rename() {
         "retrying after a simulated failed rename must import nothing new"
     );
 
-    let rows = shared_store.list(50, Some("rho-retry")).unwrap();
+    let rows = activity(&shared_store, &home, &data_root, Some("rho-retry"));
     assert_eq!(
         rows.len(),
         1,
@@ -1478,7 +1406,7 @@ fn repair_link_then_undo(home: &Path, root: &Path) {
     let store = desktop_store(home, &data_root);
     repair_remove_link(&store, &link, "sample", "claude-code").unwrap();
     assert!(fs::symlink_metadata(&link).is_err());
-    let row = store.list(1, None).unwrap().remove(0);
+    let row = activity(&store, home, &data_root, None).remove(0);
     restore_event_with_runtime(&store, home, &data_root, &row.id, false).unwrap();
     assert_eq!(fs::read_link(&link).unwrap(), source);
     assert_eq!(fs::read(&link).unwrap(), b"original skill bytes");

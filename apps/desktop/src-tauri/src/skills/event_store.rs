@@ -23,8 +23,6 @@
 // recreating bytes cannot recreate the matching ownership metadata.
 // ============================================================================
 
-use crate::timing_log::CommandError;
-use skill_studio_core::error::ErrorCode;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -39,9 +37,7 @@ use skill_studio_host::{
     open_confined_child, write_confined_file, ConfinedDir, GuardedHistoryConnection,
 };
 
-use super::skill_md_write::{begin_skill_md_write_transaction, SkillMdWriteTransaction};
-use super::undo_files::{canonical_undo_parent, UndoFiles, UndoPath};
-use super::write_lease::WriteLeaseGuard;
+use super::undo_files::{canonical_undo_parent, UndoPath};
 
 const UNDO_LINKED_PARENTS: &str = "undo_linked_parents";
 
@@ -71,14 +67,6 @@ pub struct EventStore {
     journal: skill_studio_core::journal::FsJournal,
     #[cfg(test)]
     pub(crate) observe_history: Option<HistoryObserver>,
-}
-
-fn drift_refusal(path: &Path) -> CommandError {
-    let message = format!(
-        "{} has changed since the event that would be undone; use force to restore anyway (the current content will be backed up first)",
-        path.display()
-    );
-    skill_studio_core::CoreError::restore_conflict(message).into()
 }
 
 impl EventStore {
@@ -187,15 +175,6 @@ impl EventStore {
 
     /// Inserts a `pending` row for `id`.
     pub fn record(&self, id: &str, draft: &EventDraft) -> Result<(), String> {
-        self.record_with_bound_paths(id, draft, None)
-    }
-
-    fn record_with_bound_paths(
-        &self,
-        id: &str,
-        draft: &EventDraft,
-        files: Option<&UndoFiles>,
-    ) -> Result<(), String> {
         #[cfg(test)]
         if let Some(observe) = &self.observe_history {
             observe("record");
@@ -211,10 +190,7 @@ impl EventStore {
                     .into_iter()
                     .filter_map(|path| {
                         let parent = path.parent()?;
-                        let physical = match files {
-                            Some(files) => files.bound_parent(path)?.to_path_buf(),
-                            None => canonical_undo_parent(parent).ok()?,
-                        };
+                        let physical = canonical_undo_parent(parent).ok()?;
                         (physical != parent).then_some((path, physical))
                     })
                     .collect();
@@ -320,28 +296,9 @@ impl EventStore {
         }
     }
 
-    /// Looks up one event row by id, for callers that inspect an event
-    /// before they restore it.
+    /// Looks up one event row by id.
     pub fn get(&self, id: &str) -> Result<Option<EventRow>, String> {
         self.get_event(id)
-    }
-
-    /// The receipt for an Undo that finished and is still in effect.
-    pub(crate) fn completed_restore(&self, target: &EventRow) -> Result<Option<String>, String> {
-        let Some(by) = target.reverted_by.as_deref() else {
-            return Ok(None);
-        };
-        let row = self.get_event(by)?;
-        Ok(row
-            .filter(|r| {
-                skill_studio_core::events::active_restore_target(
-                    &r.kind,
-                    &r.status,
-                    r.reverted_by.is_some(),
-                    &r.payload,
-                ) == Some(target.id.as_str())
-            })
-            .map(|r| r.id))
     }
 
     fn get_event(&self, id: &str) -> Result<Option<EventRow>, String> {
@@ -353,38 +310,6 @@ impl EventStore {
             .query_row("SELECT * FROM events WHERE id = ?1", params![id], row_from)
             .optional()
             .map_err(|e| format!("Failed to query event {id}: {e}"))
-    }
-
-    /// Lists events newest-first by `ts`, with `rowid` only as a tiebreaker
-    /// for two ULIDs allocated in the same millisecond (which don't reliably
-    /// sort). `rowid` alone is not enough: `import_legacy_events` appends
-    /// imported rows at the end of the table regardless of their original
-    /// `ts`, so a legacy row imported today would otherwise sort above
-    /// events the core wrote just now.
-    pub fn list(&self, limit: usize, skill: Option<&str>) -> Result<Vec<EventRow>, String> {
-        let mut stmt = if skill.is_some() {
-            self.conn.prepare(
-                "SELECT * FROM events WHERE skill = ?1 ORDER BY ts DESC, rowid DESC LIMIT ?2",
-            )
-        } else {
-            self.conn
-                .prepare("SELECT * FROM events ORDER BY ts DESC, rowid DESC LIMIT ?1")
-        }
-        .map_err(|e| format!("Failed to prepare event list query: {e}"))?;
-
-        // A caller-supplied event limit that overflows `i64` is a bug at the
-        // call site, not a corrupt row; cap it instead of wrapping so the
-        // query still runs with a saner (if too-generous) limit.
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = if let Some(skill) = skill {
-            stmt.query_map(params![skill, limit], row_from)
-        } else {
-            stmt.query_map(params![limit], row_from)
-        }
-        .map_err(|e| format!("Failed to list events: {e}"))?;
-
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Failed to read event row: {e}"))
     }
 
     /// Interrupted deterministic frontmatter repairs that startup can finish
@@ -449,217 +374,6 @@ impl EventStore {
         Ok(rows)
     }
 
-    /// Undoes event `target_id` under `lease`, the proof the caller took
-    /// before it read this row. Returns the id of the `restore` event
-    /// created to do it. See the module header for the drift-guard and
-    /// restore-of-restore design.
-    ///
-    /// Holding the proof for this whole call is what puts the drift check and
-    /// the write under one lease: `apply_restore` compares the destination
-    /// against the inverse's post-fingerprint and then writes it, and no
-    /// other Skill Studio writer can change the destination between the two.
-    pub fn restore(
-        &self,
-        lease: &WriteLeaseGuard,
-        home: &Path,
-        target_id: &str,
-        force: bool,
-    ) -> Result<String, String> {
-        self.restore_command(lease, home, target_id, force)
-            .map_err(String::from)
-    }
-
-    pub(crate) fn restore_command(
-        &self,
-        lease: &WriteLeaseGuard,
-        home: &Path,
-        target_id: &str,
-        force: bool,
-    ) -> Result<String, CommandError> {
-        self.restore_with_skill_md_transaction_observer(lease, home, target_id, force, |_| {})
-    }
-
-    fn restore_with_skill_md_transaction_observer(
-        &self,
-        lease: &WriteLeaseGuard,
-        home: &Path,
-        target_id: &str,
-        force: bool,
-        observe_transaction: impl FnOnce(Option<&SkillMdWriteTransaction<'_>>),
-    ) -> Result<String, CommandError> {
-        let target = self.get_event(target_id)?.ok_or_else(|| {
-            CommandError::with_code(ErrorCode::NotFound, format!("Event {target_id} not found"))
-        })?;
-        if let Some(id) = self.completed_restore(&target)? {
-            return Ok(id);
-        }
-        if skill_studio_core::backup_retention::backup_is_expired(&target.payload) {
-            return Err(CommandError::with_code(
-                ErrorCode::BackupExpired,
-                skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON,
-            ));
-        }
-        if target.reverted_by.is_some() {
-            return Err(CommandError::with_code(
-                ErrorCode::AlreadyReverted,
-                format!("Event {target_id} was already restored"),
-            ));
-        }
-        if !target.restorable {
-            return Err(CommandError::with_code(
-                ErrorCode::Unsupported,
-                format!("Event {target_id} is not restorable"),
-            ));
-        }
-        let inverse_value = target.inverse.clone().ok_or_else(|| {
-            CommandError::with_code(
-                ErrorCode::Unsupported,
-                format!("Event {target_id} has no inverse and cannot be restored"),
-            )
-        })?;
-        let linked_parents = inverse_value
-            .get(UNDO_LINKED_PARENTS)
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|e| format!("Failed to read Undo link parents: {e}"))?
-            .unwrap_or_default();
-        let inverse: InverseOp = serde_json::from_value(inverse_value)
-            .map_err(|e| format!("Failed to parse inverse for {target_id}: {e}"))?;
-        let files = UndoFiles::bind(
-            home,
-            &self.app_data,
-            inverse.touched_paths(),
-            &linked_parents,
-        )?;
-        let restore_id = allocate_id();
-        let backup = self.bind_backup(&restore_id)?;
-        let source = match &inverse {
-            InverseOp::RestoreBackup { path, .. } => Some(backup_source(&target, &backup, path)?),
-            InverseOp::UndistributeFromShared { shared_dir, .. } => {
-                Some(backup_source(&target, &backup, shared_dir)?)
-            }
-            _ => None,
-        };
-
-        let skill_md_transaction =
-            if inverse.destination().file_name() == Some(std::ffi::OsStr::new("SKILL.md")) {
-                Some(begin_skill_md_write_transaction(lease))
-            } else {
-                None
-            };
-        observe_transaction(skill_md_transaction.as_ref());
-
-        match self.apply_restore(
-            &restore_id,
-            &target,
-            &inverse,
-            force,
-            &files,
-            &backup,
-            source.as_ref(),
-        ) {
-            Ok(()) => Ok(restore_id),
-            Err(e) => {
-                let _ = self.unclaim_event_restore(target_id, &restore_id);
-                Err(e)
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn apply_restore(
-        &self,
-        restore_id: &str,
-        target: &EventRow,
-        inverse: &InverseOp,
-        force: bool,
-        files: &UndoFiles,
-        backup: &UndoPath,
-        source: Option<&BackupSource>,
-    ) -> Result<(), CommandError> {
-        // `distribute_from_shared`'s inverse touches several paths (the
-        // shared dir plus every copy it created), not the single destination
-        // the generic flow below drift-checks and restores - see the module
-        // header's "add a per-kind arm" note and `apply_restore_distribute`.
-        if let InverseOp::UndistributeFromShared {
-            shared_dir,
-            copies,
-            copy_fingerprints,
-            symlinks,
-            ..
-        } = inverse
-        {
-            return self.apply_restore_distribute(
-                restore_id,
-                target,
-                shared_dir,
-                copies,
-                copy_fingerprints,
-                symlinks,
-                force,
-                files,
-                backup,
-                source.ok_or("Distribution restore has no bound source backup")?,
-            );
-        }
-
-        let dest = inverse.destination().to_path_buf();
-        let current_fp = fingerprint_path(&dest);
-        if let Some(expected) = inverse.post_fingerprint() {
-            if current_fp != *expected && !force {
-                return Err(drift_refusal(&dest));
-            }
-        }
-
-        // Phase 2: preserve whatever currently sits at the destination
-        // (drifted or not) under the restore event's own backup dir.
-        Self::backup_for_restore(restore_id, std::slice::from_ref(&dest), files, backup)?;
-        let backup_dir = format!("backups/{restore_id}");
-
-        // Phase 3: record the pending restore row, with a provisional
-        // inverse (its post_fingerprint is patched in once we know the
-        // state the restore itself leaves behind).
-        let restore_inverse = InverseOp::RestoreBackup {
-            path: dest.clone(),
-            pre_fingerprint: current_fp,
-            post_fingerprint: None,
-        };
-        self.record_with_bound_paths(
-            restore_id,
-            &EventDraft {
-                kind: "restore".to_string(),
-                skill: target.skill.clone(),
-                harness: target.harness.clone(),
-                scope: target.scope.clone(),
-                project_path: target.project_path.clone(),
-                payload: serde_json::json!({ "target_event": target.id }),
-                inverse: Some(
-                    serde_json::to_value(&restore_inverse)
-                        .map_err(|e| format!("Failed to serialize restore inverse: {e}"))?,
-                ),
-                backup_dir: Some(backup_dir),
-                restorable: true,
-            },
-            Some(files),
-        )?;
-        self.claim_recorded_restore(&target.id, restore_id)?;
-
-        // Phase 4: apply the target event's inverse.
-        match Self::apply_inverse_op(inverse, files, source) {
-            Ok(()) => {
-                let post_fp = fingerprint_path(&dest);
-                self.patch_inverse_post_fingerprint(restore_id, &post_fp)?;
-                self.finish(restore_id, EventStatus::Done)?;
-                Ok(())
-            }
-            Err(e) => {
-                self.fail_claimed_restore(&target.id, restore_id)?;
-                Err(e.into())
-            }
-        }
-    }
-
     /// Replaces an already-recorded event payload. Independent copy records
     /// intent first, then fills fingerprints, Copy ownership, and any
     /// whole-root conversion id once those values exist.
@@ -675,75 +389,9 @@ impl EventStore {
         Ok(())
     }
 
-    /// Claims `target_id` for restore event `restore_id`. Zero rows means
-    /// another restore already claimed it.
-    pub(crate) fn claim_event_restore(
-        &self,
-        target_id: &str,
-        restore_id: &str,
-    ) -> Result<(), String> {
-        #[cfg(test)]
-        if let Some(observe) = &self.observe_history {
-            observe("claim");
-        }
-        let claimed = self
-            .conn
-            .execute(
-                "UPDATE events SET reverted_by = ?1 WHERE id = ?2 AND reverted_by IS NULL",
-                params![restore_id, target_id],
-            )
-            .map_err(|e| format!("Failed to claim event {target_id}: {e}"))?;
-        if claimed == 0 {
-            return Err(format!("Event {target_id} was already restored"));
-        }
-        Ok(())
-    }
-
-    /// Claims `target_id` for the restore row that was just recorded. The row
-    /// comes first, as in the core's `restore_event_body`: recovery releases a
-    /// claim only through its `pending` or `interrupted` restore row, so a
-    /// claim must never name a row that does not exist.
-    fn claim_recorded_restore(&self, target_id: &str, restore_id: &str) -> Result<(), String> {
-        if let Err(error) = self.claim_event_restore(target_id, restore_id) {
-            self.finish(restore_id, EventStatus::Failed)?;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    /// Settles a restore whose write failed. The claim is released first, as
-    /// in the core: recovery does not release the claim of a `failed` row, so
-    /// a `failed` row must never hold one.
-    fn fail_claimed_restore(&self, target_id: &str, restore_id: &str) -> Result<(), String> {
-        self.unclaim_event_restore(target_id, restore_id)?;
-        self.finish(restore_id, EventStatus::Failed)
-    }
-
-    /// Clears a restore claim so an interrupted undo can be retried or
-    /// abandoned without leaving the original event unrestorable.
-    pub(crate) fn unclaim_event_restore(
-        &self,
-        target_id: &str,
-        restore_id: &str,
-    ) -> Result<(), String> {
-        #[cfg(test)]
-        if let Some(observe) = &self.observe_history {
-            observe("unclaim");
-        }
-        self.conn
-            .execute(
-                "UPDATE events SET reverted_by = NULL WHERE id = ?1 AND reverted_by = ?2",
-                params![target_id, restore_id],
-            )
-            .map_err(|e| format!("Failed to unclaim event {target_id}: {e}"))?;
-        Ok(())
-    }
-
     /// Patches an already-recorded event's `inverse.post_fingerprint` once
-    /// the state its mutation left behind is known - the same pattern
-    /// `apply_restore` uses for its own restore row. Exposed so multi-step
-    /// mutations (record pending, mutate, then learn the post-fingerprint)
-    /// outside this module can do the same.
+    /// the state its mutation left behind is known, for multi-step
+    /// mutations (record pending, mutate, then learn the post-fingerprint).
     pub(crate) fn patch_inverse_post_fingerprint(
         &self,
         id: &str,
@@ -774,142 +422,6 @@ impl EventStore {
             )
             .map_err(|e| format!("Failed to patch inverse for {id}: {e}"))?;
         Ok(())
-    }
-
-    fn backup_for_restore(
-        id: &str,
-        paths: &[PathBuf],
-        files: &UndoFiles,
-        backup: &UndoPath,
-    ) -> Result<(), String> {
-        Self::write_backup(id, paths, backup, |path, dir, name| {
-            files
-                .get(path)?
-                .backup_to(dir, name)
-                .map_err(|e| format!("Failed to back up {}: {e}", path.display()))
-        })?;
-        Ok(())
-    }
-
-    fn apply_inverse_op(
-        op: &InverseOp,
-        files: &UndoFiles,
-        source: Option<&BackupSource>,
-    ) -> Result<(), String> {
-        let result = match op {
-            InverseOp::RecreateSymlink { link, target, .. } => {
-                files.get(link)?.symlink(target, true)
-            }
-            InverseOp::RemoveSymlink { link, .. } => files.get(link)?.remove(true),
-            InverseOp::MoveBack { from, to, .. } => files.get(from)?.move_to(files.get(to)?),
-            InverseOp::RestoreBackup { path, .. } => {
-                return source
-                    .ok_or("Restore has no bound source backup")?
-                    .restore_to(files.get(path)?, path);
-            }
-            InverseOp::UndistributeFromShared { .. } => {
-                return Err("Distribution restore requires its full set of paths".into())
-            }
-        };
-        result.map_err(|e| format!("Failed to undo {}: {e}", op.destination().display()))
-    }
-
-    /// The `UndistributeFromShared` arm of `apply_restore`: refuses (without
-    /// `force`) if any copy `distribute_from_shared` created has drifted from
-    /// its fingerprint at distribution time, then backs up the shared dir and
-    /// every copy (so this restore is itself restorable), puts the shared dir
-    /// back from the original event's backup, deletes the copies, and
-    /// recreates the symlinks that were removed.
-    #[allow(clippy::too_many_arguments)]
-    fn apply_restore_distribute(
-        &self,
-        restore_id: &str,
-        target: &EventRow,
-        shared_dir: &Path,
-        copies: &[PathBuf],
-        copy_fingerprints: &[String],
-        symlinks: &[(PathBuf, PathBuf)],
-        force: bool,
-        files: &UndoFiles,
-        backup: &UndoPath,
-        source: &BackupSource,
-    ) -> Result<(), CommandError> {
-        if !force {
-            for (path, expected) in copies.iter().zip(copy_fingerprints) {
-                let current = fingerprint_path(path);
-                if current != *expected {
-                    return Err(drift_refusal(path));
-                }
-            }
-        }
-
-        // Phase 2: preserve whatever currently sits at every path this
-        // restore is about to touch.
-        let mut backup_targets = vec![shared_dir.to_path_buf()];
-        backup_targets.extend(copies.iter().cloned());
-        Self::backup_for_restore(restore_id, &backup_targets, files, backup)?;
-        let backup_dir = format!("backups/{restore_id}");
-
-        // Phase 3: record the pending restore row. Its own inverse only
-        // covers putting the shared dir back - see the module doc note on
-        // `apply_restore_distribute` for why a restore-of-this-restore
-        // doesn't also recreate the copies/symlinks.
-        let restore_inverse = InverseOp::RestoreBackup {
-            path: shared_dir.to_path_buf(),
-            pre_fingerprint: fingerprint_path(shared_dir),
-            post_fingerprint: None,
-        };
-        self.record_with_bound_paths(
-            restore_id,
-            &EventDraft {
-                kind: "restore".to_string(),
-                skill: target.skill.clone(),
-                harness: target.harness.clone(),
-                scope: target.scope.clone(),
-                project_path: target.project_path.clone(),
-                payload: serde_json::json!({ "target_event": target.id }),
-                inverse: Some(
-                    serde_json::to_value(&restore_inverse)
-                        .map_err(|e| format!("Failed to serialize restore inverse: {e}"))?,
-                ),
-                backup_dir: Some(backup_dir),
-                restorable: true,
-            },
-            Some(files),
-        )?;
-        self.claim_recorded_restore(&target.id, restore_id)?;
-
-        // Phase 4: put the shared dir back, delete the copies, recreate the
-        // removed symlinks.
-        let apply: Result<(), String> = (|| {
-            source.restore_to(files.get(shared_dir)?, shared_dir)?;
-            for copy in copies {
-                files
-                    .get(copy)?
-                    .remove(false)
-                    .map_err(|e| format!("Failed to remove {}: {e}", copy.display()))?;
-            }
-            for (link, link_target) in symlinks {
-                files
-                    .get(link)?
-                    .symlink(link_target, false)
-                    .map_err(|e| format!("Failed to recreate {}: {e}", link.display()))?;
-            }
-            Ok(())
-        })();
-
-        match apply {
-            Ok(()) => {
-                let post_fp = fingerprint_path(shared_dir);
-                self.patch_inverse_post_fingerprint(restore_id, &post_fp)?;
-                self.finish(restore_id, EventStatus::Done)?;
-                Ok(())
-            }
-            Err(e) => {
-                self.fail_claimed_restore(&target.id, restore_id)?;
-                Err(e.into())
-            }
-        }
     }
 
     /// Records `root` as a harness skills dir that Skill Studio converted
@@ -1134,62 +646,6 @@ fn hash_entry(path: &Path) -> std::io::Result<String> {
     skill_studio_host::hash_entry(path)
 }
 
-struct BackupSource {
-    directory: ConfinedDir,
-    entry: Option<String>,
-}
-
-impl BackupSource {
-    fn restore_to(&self, destination: &UndoPath, path: &Path) -> Result<(), String> {
-        destination
-            .restore_from(&self.directory, self.entry.as_deref())
-            .map_err(|e| format!("Failed to restore {} from backup: {e}", path.display()))
-    }
-}
-
-fn backup_source(event: &EventRow, backup: &UndoPath, path: &Path) -> Result<BackupSource, String> {
-    let backup_dir = event
-        .backup_dir
-        .as_deref()
-        .ok_or("Restore has no source backup dir")?;
-    let expected_dir = Path::new("backups").join(&event.id);
-    if Path::new(backup_dir) != expected_dir
-        || Path::new(&event.id).file_name() != Some(OsStr::new(&event.id))
-    {
-        return Err(format!(
-            "Undo refused: invalid source backup directory {backup_dir}"
-        ));
-    }
-    let directory = backup
-        .parent(false)
-        .and_then(|root| open_confined_child(&root, event.id.as_ref()))
-        .map_err(|e| format!("Undo refused: could not open source backup {backup_dir}: {e}"))?;
-    let data = directory
-        .read("manifest.json")
-        .map_err(|e| format!("Failed to read manifest in {backup_dir}: {e}"))?;
-    let mut manifest: BackupManifest =
-        serde_json::from_slice(&data).map_err(|e| format!("Failed to parse manifest: {e}"))?;
-    let entry = manifest
-        .entries
-        .remove(path.to_string_lossy().as_ref())
-        .ok_or_else(|| format!("No backup entry for {}", path.display()))?;
-    let name = (entry.fingerprint != "absent").then_some(entry.relative_path);
-    if let Some(name) = &name {
-        if Path::new(name).file_name() != Some(OsStr::new(name)) {
-            return Err(format!(
-                "Undo refused: backup entry {name} is outside its event directory"
-            ));
-        }
-        directory
-            .symlink_metadata(name)
-            .map_err(|e| format!("Failed to find backup entry {name}: {e}"))?;
-    }
-    Ok(BackupSource {
-        directory,
-        entry: name,
-    })
-}
-
 /// Manifest written alongside a backup: original absolute path -> where its
 /// bytes live inside the backup dir, plus its fingerprint at backup time.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -1257,8 +713,9 @@ pub struct EventRow {
 /// `post_fingerprint` is the fingerprint the mutation left behind (what the
 /// drift guard checks the live filesystem against before restoring). It is
 /// `Option` because it's only known once the forward mutation completes -
-/// `record` writes it as `None` and the caller patches it in after phase 4,
-/// same as `restore` patches its own inverse in `patch_inverse_post_fingerprint`.
+/// `record` writes it as `None` and the caller patches it in after phase 4
+/// with `patch_inverse_post_fingerprint`. The core's `restore_event` reads
+/// these shapes when it undoes a row the desktop wrote.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum InverseOp {
@@ -1290,14 +747,11 @@ pub enum InverseOp {
         pre_fingerprint: String,
         post_fingerprint: Option<String>,
     },
-    /// Undo of an older desktop's `distribute_from_shared`: put `shared_dir`
-    /// back from the event's backup, delete every path in `copies` (real
-    /// directories the operation created), and recreate every `(link,
-    /// target)` in `symlinks` (the per-skill symlinks it removed to make
-    /// room for those copies). `copy_fingerprints` is parallel to `copies` -
-    /// each copy's fingerprint right after distribution, for the drift guard
-    /// `apply_restore_distribute` runs instead of the generic single-path
-    /// check the other variants get.
+    /// The inverse that pre-release desktop builds wrote for
+    /// `distribute_from_shared`: `shared_dir` came from the event's backup,
+    /// `copies` were the real folders it made, and `symlinks` the links it
+    /// removed. No released build undoes it; the shape stays so old rows
+    /// still parse and list in Activity.
     UndistributeFromShared {
         shared_dir: PathBuf,
         copies: Vec<PathBuf>,
@@ -1332,26 +786,6 @@ impl InverseOp {
         }
         paths
     }
-
-    fn post_fingerprint(&self) -> Option<&String> {
-        match self {
-            InverseOp::RecreateSymlink {
-                post_fingerprint, ..
-            }
-            | InverseOp::RemoveSymlink {
-                post_fingerprint, ..
-            }
-            | InverseOp::MoveBack {
-                post_fingerprint, ..
-            }
-            | InverseOp::RestoreBackup {
-                post_fingerprint, ..
-            }
-            | InverseOp::UndistributeFromShared {
-                post_fingerprint, ..
-            } => post_fingerprint.as_ref(),
-        }
-    }
 }
 
 /// A harness skills dir Skill Studio converted to per-skill links mirroring
@@ -1367,62 +801,9 @@ pub struct MaterializedRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::write_lease::{exclusive_lease_is_held, WriteLease};
-    use std::os::unix::fs::symlink;
-
-    #[test]
-    fn desktop_history_open_indexes_timestamp_pages_and_keeps_tie_order_or_sorts_the_whole_store() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("events.sqlite3");
-        let conn = GuardedHistoryConnection::open(&path, None).unwrap();
-        conn.execute("DROP INDEX IF EXISTS idx_events_ts", [])
-            .unwrap();
-        let fixtures = [
-            ("old", "2026-01-01T00:00:00Z"),
-            ("tied-first", "2026-02-01T00:00:00Z"),
-            ("tied-last", "2026-02-01T00:00:00Z"),
-        ];
-        for (id, ts) in fixtures {
-            conn.execute("INSERT INTO events (id,ts,kind,skill,payload,status) VALUES (?1,?2,'install','alpha','{}','done')", params![id, ts]).unwrap();
-        }
-        drop(conn);
-        let store = EventStore::open_with_db(tmp.path(), &path).unwrap();
-        let plan: Vec<String> = store
-            .conn
-            .prepare("EXPLAIN QUERY PLAN SELECT * FROM events ORDER BY ts DESC,rowid DESC LIMIT 2")
-            .unwrap()
-            .query_map([], |row| row.get(3))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert!(
-            plan.iter().any(|line| line.contains("idx_events_ts")),
-            "timestamp index missing: {plan:?}"
-        );
-        assert!(
-            !plan.iter().any(|line| line.contains("TEMP B-TREE")),
-            "page still sorts the store: {plan:?}"
-        );
-        let rows = store.list(2, None).unwrap();
-        assert_eq!(
-            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-            fixtures
-                .iter()
-                .rev()
-                .take(2)
-                .map(|(id, _)| *id)
-                .collect::<Vec<_>>()
-        );
-    }
 
     fn store(dir: &Path) -> EventStore {
         EventStore::open(&dir.join("app_data")).expect("open store")
-    }
-
-    fn mutation(dir: &Path) -> WriteLeaseGuard {
-        WriteLease::with_lease_root(dir.join("leases"))
-            .try_acquire(dir)
-            .expect("take the write lease")
     }
 
     fn draft(
@@ -1558,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn record_list_roundtrip_preserves_fields_and_order() {
+    fn record_get_roundtrip_preserves_fields() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store(tmp.path());
 
@@ -1580,20 +961,14 @@ mod tests {
             .unwrap();
         store.finish(&id2, EventStatus::Done).unwrap();
 
-        let rows = store.list(10, None).unwrap();
-        assert_eq!(rows.len(), 2);
-        // newest first
-        assert_eq!(rows[0].id, id2);
-        assert_eq!(rows[1].id, id1);
-        assert_eq!(rows[1].kind, "install");
-        assert_eq!(rows[1].skill, "alpha");
-        assert_eq!(rows[1].payload, serde_json::json!({"n": 1}));
-        assert_eq!(rows[1].status, "done");
-        assert_eq!(rows[1].harness.as_deref(), Some("claude-code"));
-        assert_eq!(rows[1].scope.as_deref(), Some("global"));
-
-        let filtered = store.list(10, Some("alpha")).unwrap();
-        assert_eq!(filtered.len(), 2);
+        let first = store.get(&id1).unwrap().unwrap();
+        assert_eq!(first.kind, "install");
+        assert_eq!(first.skill, "alpha");
+        assert_eq!(first.payload, serde_json::json!({"n": 1}));
+        assert_eq!(first.status, "done");
+        assert_eq!(first.harness.as_deref(), Some("claude-code"));
+        assert_eq!(first.scope.as_deref(), Some("global"));
+        assert_eq!(store.get(&id2).unwrap().unwrap().kind, "remove");
     }
 
     #[test]
@@ -1659,225 +1034,11 @@ mod tests {
             .unwrap();
         store.finish(&id, EventStatus::Done).unwrap();
 
-        let rows = store.list(10, None).unwrap();
-        assert_eq!(rows[0].backup_dir.as_deref(), Some(backup_dir.as_str()));
-        assert_eq!(rows[1].id, "legacy");
-        assert_eq!(rows[1].backup_dir, None);
-    }
-
-    #[test]
-    fn backup_and_restore_a_skill_folder_is_byte_identical() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = store(tmp.path());
-
-        let skill_dir = tmp.path().join(".agents/skills").join("my-skill");
-        fs::create_dir_all(skill_dir.join("nested")).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), b"---\nname: my-skill\n---\n").unwrap();
-        fs::write(skill_dir.join("nested/file.txt"), b"hello").unwrap();
-        symlink("nested/file.txt", skill_dir.join("link")).unwrap();
-
-        let fp_before = fingerprint_path(&skill_dir);
-
-        let id = allocate_id();
-        store
-            .backup_paths(&id, std::slice::from_ref(&skill_dir))
-            .unwrap();
-        fs::remove_dir_all(&skill_dir).unwrap();
-
-        let inverse = InverseOp::RestoreBackup {
-            path: skill_dir.clone(),
-            pre_fingerprint: fp_before.clone(),
-            post_fingerprint: Some("absent".to_string()),
-        };
-        store
-            .record(
-                &id,
-                &draft(
-                    "remove",
-                    "my-skill",
-                    serde_json::json!({}),
-                    Some(serde_json::to_value(&inverse).unwrap()),
-                    Some(format!("backups/{id}")),
-                ),
-            )
-            .unwrap();
-        store.finish(&id, EventStatus::Done).unwrap();
-
-        assert_eq!(fingerprint_path(&skill_dir), "absent");
-
-        store
-            .restore(&mutation(tmp.path()), tmp.path(), &id, false)
-            .unwrap();
-        assert_eq!(fingerprint_path(&skill_dir), fp_before);
-    }
-
-    #[test]
-    fn repeating_undo_returns_the_completed_receipt_and_redo_round_trips() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = store(tmp.path());
-
-        let path = tmp.path().join(".agents/skills").join("beta");
-        fs::create_dir_all(&path).unwrap();
-        fs::write(path.join("SKILL.md"), b"beta").unwrap();
-        let fp_before = fingerprint_path(&path);
-
-        let id = allocate_id();
-        store
-            .backup_paths(&id, std::slice::from_ref(&path))
-            .unwrap();
-        fs::remove_dir_all(&path).unwrap();
-        let inverse = InverseOp::RestoreBackup {
-            path: path.clone(),
-            pre_fingerprint: fp_before.clone(),
-            post_fingerprint: Some("absent".to_string()),
-        };
-        store
-            .record(
-                &id,
-                &draft(
-                    "remove",
-                    "beta",
-                    serde_json::json!({}),
-                    Some(serde_json::to_value(&inverse).unwrap()),
-                    Some(format!("backups/{id}")),
-                ),
-            )
-            .unwrap();
-        store.finish(&id, EventStatus::Done).unwrap();
-
-        let lease = mutation(tmp.path());
-        let restore_id = store.restore(&lease, tmp.path(), &id, false).unwrap();
-        assert_eq!(fingerprint_path(&path), fp_before);
-
         assert_eq!(
-            store.restore(&lease, tmp.path(), &id, false).unwrap(),
-            restore_id
+            store.get(&id).unwrap().unwrap().backup_dir.as_deref(),
+            Some(backup_dir.as_str())
         );
-
-        // Restore-of-restore: brings the path back to "absent", the state
-        // right before the first restore ran.
-        store
-            .restore(&lease, tmp.path(), &restore_id, false)
-            .unwrap();
-        assert_eq!(fingerprint_path(&path), "absent");
-    }
-
-    #[test]
-    fn repair_undo_and_redo_hold_skill_md_transaction_but_other_files_do_not() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = store(tmp.path());
-        let skill_md = tmp.path().join(".agents/skills/sample/SKILL.md");
-        fs::create_dir_all(skill_md.parent().unwrap()).unwrap();
-        fs::write(&skill_md, b"malformed frontmatter").unwrap();
-        let malformed_fingerprint = fingerprint_path(&skill_md);
-
-        let repair_id = allocate_id();
-        store
-            .backup_paths(&repair_id, std::slice::from_ref(&skill_md))
-            .unwrap();
-        fs::write(&skill_md, b"repaired frontmatter").unwrap();
-        let repair_inverse = InverseOp::RestoreBackup {
-            path: skill_md.clone(),
-            pre_fingerprint: malformed_fingerprint,
-            post_fingerprint: Some(fingerprint_path(&skill_md)),
-        };
-        store
-            .record(
-                &repair_id,
-                &draft(
-                    "repair_skill_frontmatter",
-                    "sample",
-                    serde_json::json!({}),
-                    Some(serde_json::to_value(repair_inverse).unwrap()),
-                    Some(format!("backups/{repair_id}")),
-                ),
-            )
-            .unwrap();
-        store.finish(&repair_id, EventStatus::Done).unwrap();
-        let lease_root = tmp.path().join("leases");
-        let lease = mutation(tmp.path());
-
-        let undo_id = store
-            .restore_with_skill_md_transaction_observer(
-                &lease,
-                tmp.path(),
-                &repair_id,
-                false,
-                |transaction| {
-                    assert!(transaction.is_some());
-                    assert!(exclusive_lease_is_held(&lease_root, tmp.path()));
-                },
-            )
-            .unwrap();
-        assert_eq!(fs::read(&skill_md).unwrap(), b"malformed frontmatter");
-        assert_eq!(
-            store
-                .get(&repair_id)
-                .unwrap()
-                .unwrap()
-                .reverted_by
-                .as_deref(),
-            Some(undo_id.as_str())
-        );
-
-        let redo_id = store
-            .restore_with_skill_md_transaction_observer(
-                &lease,
-                tmp.path(),
-                &undo_id,
-                false,
-                |transaction| {
-                    assert!(transaction.is_some());
-                    assert!(exclusive_lease_is_held(&lease_root, tmp.path()));
-                },
-            )
-            .unwrap();
-        assert_eq!(fs::read(&skill_md).unwrap(), b"repaired frontmatter");
-        assert_eq!(
-            store.get(&undo_id).unwrap().unwrap().reverted_by.as_deref(),
-            Some(redo_id.as_str())
-        );
-        assert_eq!(store.get(&redo_id).unwrap().unwrap().status, "done");
-
-        let ordinary_file = tmp.path().join(".agents/skills/sample/notes.md");
-        fs::write(&ordinary_file, b"before").unwrap();
-        let ordinary_before_fingerprint = fingerprint_path(&ordinary_file);
-        let ordinary_id = allocate_id();
-        store
-            .backup_paths(&ordinary_id, std::slice::from_ref(&ordinary_file))
-            .unwrap();
-        fs::write(&ordinary_file, b"after").unwrap();
-        let ordinary_inverse = InverseOp::RestoreBackup {
-            path: ordinary_file.clone(),
-            pre_fingerprint: ordinary_before_fingerprint,
-            post_fingerprint: Some(fingerprint_path(&ordinary_file)),
-        };
-        store
-            .record(
-                &ordinary_id,
-                &draft(
-                    "update_notes",
-                    "sample",
-                    serde_json::json!({}),
-                    Some(serde_json::to_value(ordinary_inverse).unwrap()),
-                    Some(format!("backups/{ordinary_id}")),
-                ),
-            )
-            .unwrap();
-        store.finish(&ordinary_id, EventStatus::Done).unwrap();
-
-        store
-            .restore_with_skill_md_transaction_observer(
-                &lease,
-                tmp.path(),
-                &ordinary_id,
-                false,
-                |transaction| {
-                    assert!(transaction.is_none());
-                },
-            )
-            .unwrap();
-        assert_eq!(fs::read(ordinary_file).unwrap(), b"before");
+        assert_eq!(store.get("legacy").unwrap().unwrap().backup_dir, None);
     }
 
     #[test]
@@ -1907,8 +1068,7 @@ mod tests {
             .unwrap();
         store.finish(&failed_id, EventStatus::Failed).unwrap();
 
-        let rows = store.list(10, Some("gamma")).unwrap();
-        assert_eq!(rows[0].status, "failed");
+        assert_eq!(store.get(&failed_id).unwrap().unwrap().status, "failed");
         assert!(tmp
             .path()
             .join("app_data/backups")
@@ -1930,74 +1090,5 @@ mod tests {
         assert_eq!(flipped.len(), 1);
         assert_eq!(flipped[0].id, pending_id);
         assert_eq!(flipped[0].status, "interrupted");
-    }
-
-    #[test]
-    fn drift_guard_refuses_without_force_and_force_preserves_drifted_bytes() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = store(tmp.path());
-
-        let file = tmp
-            .path()
-            .join(".agents/skills")
-            .join("delta")
-            .join("SKILL.md");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, b"original").unwrap();
-        let fp_original = fingerprint_path(&file);
-
-        let id = allocate_id();
-        store
-            .backup_paths(&id, std::slice::from_ref(&file))
-            .unwrap();
-        fs::write(&file, b"post-event").unwrap();
-        let fp_post_event = fingerprint_path(&file);
-        let inverse = InverseOp::RestoreBackup {
-            path: file.clone(),
-            pre_fingerprint: fp_original.clone(),
-            post_fingerprint: Some(fp_post_event),
-        };
-        store
-            .record(
-                &id,
-                &draft(
-                    "update",
-                    "delta",
-                    serde_json::json!({}),
-                    Some(serde_json::to_value(&inverse).unwrap()),
-                    Some(format!("backups/{id}")),
-                ),
-            )
-            .unwrap();
-        store.finish(&id, EventStatus::Done).unwrap();
-
-        // Drift: someone edits the file after the event.
-        fs::write(&file, b"drifted-by-user").unwrap();
-
-        let lease = WriteLease::with_lease_root(tmp.path().join("leases"))
-            .try_acquire(tmp.path())
-            .unwrap();
-        let err = store
-            .restore_command(&lease, tmp.path(), &id, false)
-            .unwrap_err()
-            .into_ipc_rejection();
-        let rejection: serde_json::Value =
-            serde_json::from_str(&err).expect("structured IPC refusal");
-        assert_eq!(rejection["code"], "drift_conflict");
-        assert_eq!(rejection["force_restorable"], true);
-        assert!(rejection["message"]
-            .as_str()
-            .unwrap()
-            .contains(&file.display().to_string()));
-        assert_eq!(fs::read(&file).unwrap(), b"drifted-by-user");
-
-        let restore_id = store.restore(&lease, tmp.path(), &id, true).unwrap();
-        assert_eq!(fs::read(&file).unwrap(), b"original");
-
-        // The drifted bytes must be recoverable from the restore event's backup.
-        store
-            .restore(&lease, tmp.path(), &restore_id, false)
-            .unwrap();
-        assert_eq!(fs::read(&file).unwrap(), b"drifted-by-user");
     }
 }

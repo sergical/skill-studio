@@ -367,10 +367,22 @@ impl EventRecord {
             (Some(by), _, _, _) => RestoreCapability::Reverted { by: by.clone() },
             // Old builds wrote these to turn a skill off in an agent's own
             // config. Restoring one would put a whole config file back from
-            // a backup and drop every edit the user made since.
-            (None, _, _, Some(EventKind::HarnessDisable | EventKind::HarnessEnable)) => {
-                RestoreCapability::NoInverse
-            }
+            // a backup and drop every edit the user made since. Desktop
+            // builds from before the first release also wrote the move-aside
+            // kinds with a `move_back` inverse that no released build applies.
+            // A folder they moved aside comes back through `ops_restore_moved`,
+            // whose own `move_aside_restore` row has no inverse.
+            (
+                None,
+                _,
+                _,
+                Some(
+                    EventKind::HarnessDisable
+                    | EventKind::HarnessEnable
+                    | EventKind::MoveAsideDisable
+                    | EventKind::MoveAsideRestore,
+                ),
+            ) => RestoreCapability::NoInverse,
             // The op put everything back itself before it gave up, so the
             // inverse it kept has nothing left to undo.
             (None, _, _, _) if self.payload.get(ROLLED_BACK_PAYLOAD_KEY).is_some() => {
