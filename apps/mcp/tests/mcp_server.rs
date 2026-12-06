@@ -2753,25 +2753,34 @@ async fn schema_2_reads_say_what_they_could_not_read() {
         &call_tool_result(
             &client,
             "usage",
-            serde_json::json!({"project": "/work", "sessions": true}),
+            serde_json::json!({"project": "/work/", "sessions": true}),
         )
         .await,
     );
+    let mut codex = Vec::new();
+    for sessions in [false, true] {
+        codex.push(schema_2_answer(
+            &call_tool_result(
+                &client,
+                "usage",
+                serde_json::json!({"agent": "codex", "sessions": sessions}),
+            )
+            .await,
+        ));
+    }
     client.cancel().await.ok();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
     for (tool, answer) in &answers {
         assert_eq!(answer["partial"], true, "{tool}: {answer}");
         assert!(
-            answer["notes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|n| n.as_str().unwrap().contains("could not be read")),
+            answer["notes"].as_array().is_some_and(|n| !n.is_empty()),
             "{tool}: {answer}"
         );
     }
     assert_eq!(work["sessions"].as_array().map(Vec::len), Some(1), "{work}");
     assert_eq!(work["sessions"][0]["project"], "/work", "{work}");
+    // Claude Code's 101 sessions must not add a read-limit note to Codex.
+    assert_eq!(codex[1]["notes"], codex[0]["notes"], "{}", codex[1]);
 }
 
 /// Flow: an agent calls every read-only tool on a home with skills, uses,

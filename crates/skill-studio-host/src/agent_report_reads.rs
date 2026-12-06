@@ -184,7 +184,11 @@ pub fn usage_answer(
             // Filtered before each agent's read limit, so newer sessions
             // elsewhere do not push this project's or agent's out.
             &skill_studio_core::skill_sessions::SessionFilter {
-                recorded_project: request.project.clone(),
+                // Rebuilt from its parts so `/work/` reads the same folder as `/work`.
+                recorded_project: request
+                    .project
+                    .as_ref()
+                    .map(|project| project.components().collect()),
                 agent: request.agent.clone(),
             },
         ) {
@@ -440,7 +444,12 @@ pub fn check_updates_answer(
             remote: true,
         };
         match skill_studio_core::ops::pack_list(rt, ctx, &list, Some(remote)) {
-            Ok(report) => add_pack_updates(&mut answer, &report, request.detail),
+            Ok(report) => {
+                if report.completeness == Completeness::Partial {
+                    answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+                }
+                add_pack_updates(&mut answer, &report, request.detail);
+            }
             Err(error) => {
                 answer.mark_partial(format!("Packs could not be checked: {}", error.text()));
             }
