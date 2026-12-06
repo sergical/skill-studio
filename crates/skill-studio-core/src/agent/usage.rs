@@ -202,7 +202,8 @@ pub struct UsageTally {
 }
 
 /// Builds the `usage` answer from per-skill tallies. `not_used` counts the
-/// skills an agent with history in the window could have used and did not.
+/// skills with no use in the window that an agent with retained history
+/// reads.
 pub fn build_usage(
     window: UsageWindow,
     tallies: &[UsageTally],

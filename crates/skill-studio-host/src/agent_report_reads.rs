@@ -172,14 +172,20 @@ pub fn usage_answer(
             },
         ) {
             Ok(report) => {
+                use skill_studio_core::skill_sessions::SessionRecords;
                 for agent in &report.agents {
                     let id = agent.harness.to_string();
-                    if agent.records == skill_studio_core::skill_sessions::SessionRecords::UsesOnly
-                        && tallies.iter().any(|t| t.agents.contains_key(&id))
-                    {
-                        notes.push(format!(
+                    if !tallies.iter().any(|t| t.agents.contains_key(&id)) {
+                        continue;
+                    }
+                    match agent.records {
+                        SessionRecords::ListingAndUses => {}
+                        SessionRecords::UsesOnly => notes.push(format!(
                             "{id} does not record sessions Skill Studio can read, so its uses count in the totals and no session lists them."
-                        ));
+                        )),
+                        SessionRecords::SavedGuidance => notes.push(format!(
+                            "{id} sessions save their skill list, not their skill loads, so its uses count only in the totals, and a session's time can be its last update."
+                        )),
                     }
                 }
                 if read_sessions_cut(&report.sessions) {

@@ -47,7 +47,7 @@
     "cli.invocation_restore.journal_events": 1,
     "cli.invocation_restore.answer_bytes": 3586,
     "mcp.connect.tools": 52,
-    "mcp.connect.tools_list_bytes": 123077,
+    "mcp.connect.tools_list_bytes": 123223,
     "mcp.connect.instructions_bytes": 881,
     "mcp.library.npx_calls": 0,
     "mcp.library.journal_events": 0,
