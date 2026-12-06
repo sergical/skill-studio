@@ -1426,13 +1426,19 @@ mod tests {
     }
 
     impl CoreCommitLookup for Commits {
-        fn latest_commit(&self, _repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
+        fn latest_commit(
+            &self,
+            _repo: &str,
+            _path: &str,
+            at: Option<&str>,
+        ) -> Result<Option<CommitInfo>, CoreError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.answer
                 .clone()
                 .map(|found| {
+                    // Inside a pin, the newest change to the path is the pin itself.
                     found.map(|(sha, date)| CommitInfo {
-                        sha,
+                        sha: at.map_or(sha, str::to_owned),
                         committed_at: Some(date),
                     })
                 })
@@ -1776,7 +1782,11 @@ mod tests {
 
         let store = run_update_check(&home, &projects, &app_data, &trees, &commits, None);
 
-        assert_eq!(commits.call_count(), 1, "one lookup for the shared source");
+        assert_eq!(
+            commits.call_count(),
+            3,
+            "one lookup for the shared source, and one inside each older pin"
+        );
         let global = &store.owners["owner:v1/global/shared"];
         let a = &store.owners[&project_owner(&home, &project_a, "shared")];
         let b = &store.owners[&project_owner(&home, &project_b, "shared")];
@@ -1898,7 +1908,18 @@ mod tests {
             app_data: &'a Path,
         }
         impl CoreCommitLookup for UpdateWhileWaiting<'_> {
-            fn latest_commit(&self, _: &str, _: &str) -> Result<Option<CommitInfo>, CoreError> {
+            fn latest_commit(
+                &self,
+                _: &str,
+                _: &str,
+                at: Option<&str>,
+            ) -> Result<Option<CommitInfo>, CoreError> {
+                if let Some(pin) = at {
+                    return Ok(Some(CommitInfo {
+                        sha: pin.to_owned(),
+                        committed_at: None,
+                    }));
+                }
                 write_agents_lock(self.home, "alpha", "org/alpha", "skills/alpha", "b");
                 clear_owner_after_update(self.app_data, "owner:v1/global/alpha", &[]).unwrap();
                 Ok(Some(CommitInfo {
@@ -3061,7 +3082,8 @@ mod tests {
         let store = outcome.store;
 
         assert_eq!(store.gh_status, GhStatus::Ok);
-        assert_eq!(lookup.call_count(), 1);
+        // The newest change, then the newest change inside the older pin.
+        assert_eq!(lookup.call_count(), 2);
         let stored = read_update_check_store(&app_data);
         assert!(stored.checked_at.is_some());
         assert_eq!(stored.owners.len(), 1);

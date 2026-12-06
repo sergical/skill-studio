@@ -4543,6 +4543,7 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
+                _: Option<&str>,
             ) -> Result<
                 Option<skill_studio_core::skill_update_check::CommitInfo>,
                 skill_studio_core::CoreError,
@@ -5077,6 +5078,7 @@ mod tests {
                 &self,
                 _: &str,
                 _: &str,
+                _: Option<&str>,
             ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
                 Err(skill_studio_core::CoreError::new(
                     skill_studio_core::ErrorCode::Unsupported,

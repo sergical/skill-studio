@@ -1336,11 +1336,13 @@ mod tests {
         assert_eq!(request.source.as_deref(), Some("o/r"));
         assert_eq!(request.ref_pin, None);
 
-        let (badge, _, request) =
-            update_target("[[skills]]\nname = \"*\"\nsource = \"o/r\"\nref = \"v1\"\n");
-        assert!(badge.is_empty(), "{badge:?}");
-        let err = request.unwrap_err();
-        assert!(err.message.contains("pinned to a ref"), "{err}");
+        // A wildcard that follows a branch updates by reinstalling from it.
+        let (badge, owner_id, request) =
+            update_target("[[skills]]\nname = \"*\"\nsource = \"o/r\"\nref = \"main\"\n");
+        assert_eq!(badge, vec![owner_id]);
+        let request = request.unwrap_or_else(|e| panic!("Update must run, got: {e}"));
+        assert_eq!(request.source.as_deref(), Some("o/r"));
+        assert_eq!(request.ref_pin, None);
     }
 
     #[test]
@@ -2139,7 +2141,9 @@ pub(super) fn build_update_request(
             let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
             let ledgers = super::skill_ownership::load_ownership_ledgers(&home, &project_paths);
             let entry = skill_lifecycle::dotagents_update_entry(&ledgers, deployment, &skill.name)?;
-            let ref_pin = if entry.declared_ref.is_some() {
+            // A wildcard member has no `ref` of its own: `dotagents install`
+            // fetches it from its wildcard's `ref`.
+            let ref_pin = if entry.has_manifest_row && entry.declared_ref.is_some() {
                 let store = skill_update_check::read_update_check_store(app_data);
                 let owner_id = deployment.owner_id.as_deref().ok_or_else(|| {
                     ErrorEntry::new(

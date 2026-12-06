@@ -1612,9 +1612,10 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         std::fs::write(ledger.join("agents.lock"), lock).unwrap();
     }
     let gh = home.join("gh");
+    // The newest change is `current`; inside a pin (`sha=`), it is the pin.
     std::fs::write(
         &gh,
-        "#!/bin/sh\nprintf 'current\\t2026-01-01T00:00:00Z\\n'\n",
+        "#!/bin/sh\nargs=\"$*\"\ncase \"$args\" in\n*sha=*) rest=${args##*sha=}; sha=${rest%% *} ;;\n*) sha=current ;;\nesac\nprintf '%s\\t2026-01-01T00:00:00Z\\n' \"$sha\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();

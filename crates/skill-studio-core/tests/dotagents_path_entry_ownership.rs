@@ -30,7 +30,12 @@ const HOME: &str = "/home";
 struct UnusedCommitLookup;
 
 impl CommitLookup for UnusedCommitLookup {
-    fn latest_commit(&self, repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
+    fn latest_commit(
+        &self,
+        repo: &str,
+        _path: &str,
+        _at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
         panic!("a path: entry must not reach the commit lookup, got one for {repo}");
     }
 }

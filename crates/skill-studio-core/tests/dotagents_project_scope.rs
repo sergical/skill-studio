@@ -113,10 +113,15 @@ fn scan_ignores_a_stale_agents_toml_inside_the_project_agents_folder_or_names_th
 struct NewerCommitLookup;
 
 impl CommitLookup for NewerCommitLookup {
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
         assert_eq!((repo, path), ("o/r", "skills/alpha"));
         Ok(Some(CommitInfo {
-            sha: "new".to_string(),
+            sha: at.unwrap_or("new").to_string(),
             committed_at: None,
         }))
     }

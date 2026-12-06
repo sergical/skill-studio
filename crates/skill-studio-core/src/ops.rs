@@ -10287,6 +10287,7 @@ mod tests {
                     &self,
                     _repo: &str,
                     _path: &str,
+                    _at: Option<&str>,
                 ) -> Result<Option<crate::skill_update_check::CommitInfo>, CoreError>
                 {
                     unreachable!("no skills in the fixture, so no repo is ever looked up")

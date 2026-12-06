@@ -335,14 +335,24 @@ impl GhCommitLookup {
 }
 
 impl CommitLookup for GhCommitLookup {
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        read_commit(repo, path, |args| run_gh(self.runner.as_ref(), args))
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
+        read_commit(repo, path, at, |args| run_gh(self.runner.as_ref(), args))
     }
 }
 
 impl CommitLookup for GhUpdateLookup<'_> {
-    fn latest_commit(&self, repo: &str, path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        read_commit(repo, path, |args| {
+    fn latest_commit(
+        &self,
+        repo: &str,
+        path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
+        read_commit(repo, path, at, |args| {
             self.query(args, std::time::Duration::MAX)
                 .map(String::into_bytes)
         })
@@ -352,12 +362,15 @@ impl CommitLookup for GhUpdateLookup<'_> {
 fn read_commit(
     repo: &str,
     path: &str,
+    at: Option<&str>,
     fetch: impl FnOnce(&[&str]) -> Result<Vec<u8>, CoreError>,
 ) -> Result<Option<CommitInfo>, CoreError> {
-    let api_path = format!(
-        "repos/{repo}/commits?path={}&per_page=1",
-        percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC)
-    );
+    let encode =
+        |value| percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC);
+    let mut api_path = format!("repos/{repo}/commits?path={}&per_page=1", encode(path));
+    if let Some(at) = at {
+        api_path.push_str(&format!("&sha={}", encode(at)));
+    }
     // `@tsv` over `[.sha, .commit.committer.date]`, the same query the
     // desktop's own `GhCommitLookup` used before this ported it: one
     // call gets both the sha and the date, rather than a second lookup
@@ -485,7 +498,7 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "\t\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap();
         assert_eq!(result, None);
     }
@@ -506,7 +519,7 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "\t2026-02-01T00:00:00Z\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap();
         assert_eq!(result, None);
     }
@@ -522,7 +535,7 @@ mod tests {
         let runner = ScriptedGhRunner::new(vec![output(0, "abc123\t2026-02-01T00:00:00Z\n", "")]);
         let lookup = GhCommitLookup::with_runner(Arc::new(runner));
         let result = lookup
-            .latest_commit("obra/write-tests", "skills/x")
+            .latest_commit("obra/write-tests", "skills/x", None)
             .unwrap()
             .unwrap();
         assert_eq!(result.sha, "abc123");

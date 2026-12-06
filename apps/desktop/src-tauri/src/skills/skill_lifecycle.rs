@@ -256,8 +256,9 @@ pub fn require_update_target(deployment: &Deployment) -> Result<(), String> {
 
 /// The dotagents ledger entry an update of `deployment` would run against,
 /// or the reason there is none to update from: no matching ledger, no entry,
-/// a locked name no `agents.toml` entry selects, a wildcard pinned to a
-/// `ref`, or a local `path:` folder.
+/// a locked name no `agents.toml` entry selects, or a local `path:` folder.
+/// A wildcard member with a `ref` updates from that ref; the update check
+/// compares it with the same ref.
 pub fn dotagents_update_entry<'a>(
     ledgers: &'a [OwnershipLedgers],
     deployment: &Deployment,
@@ -286,12 +287,6 @@ pub fn dotagents_update_entry<'a>(
         return Err(ErrorEntry::new(
             ErrorCode::Unsupported,
             format!("Update is not available: no agents.toml entry selects {skill_name}, so dotagents install would not update it"),
-        ));
-    }
-    if !entry.has_manifest_row && entry.declared_ref.is_some() {
-        return Err(ErrorEntry::new(
-            ErrorCode::Unsupported,
-            format!("Update is not available: {skill_name} comes from a wildcard entry pinned to a ref in agents.toml. Change that ref to update it"),
         ));
     }
     if entry.is_local_path() {

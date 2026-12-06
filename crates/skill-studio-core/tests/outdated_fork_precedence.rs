@@ -39,8 +39,20 @@ fn skill_md(name: &str) -> Vec<u8> {
 struct FixedCommitLookup(CommitInfo);
 
 impl CommitLookup for FixedCommitLookup {
-    fn latest_commit(&self, _repo: &str, _path: &str) -> Result<Option<CommitInfo>, CoreError> {
-        Ok(Some(self.0.clone()))
+    fn latest_commit(
+        &self,
+        _repo: &str,
+        _path: &str,
+        at: Option<&str>,
+    ) -> Result<Option<CommitInfo>, CoreError> {
+        // Inside a pin, the newest change to the path is the pin itself.
+        Ok(Some(at.map_or_else(
+            || self.0.clone(),
+            |pin| CommitInfo {
+                sha: pin.to_owned(),
+                committed_at: None,
+            },
+        )))
     }
 }
 

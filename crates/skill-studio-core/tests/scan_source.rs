@@ -198,6 +198,7 @@ impl skill_studio_core::skill_update_check::CommitLookup for UnusedLookup {
         &self,
         repo: &str,
         _path: &str,
+        _at: Option<&str>,
     ) -> Result<
         Option<skill_studio_core::skill_update_check::CommitInfo>,
         skill_studio_core::CoreError,
