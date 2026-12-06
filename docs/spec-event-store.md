@@ -241,7 +241,10 @@ too. With `force`, Undo replaces only a link, never a real file or folder.
 Undo of a conversion has no Redo: run Convert again. The converted-folder
 records below are read and written through the `HistoryStore` port. Every
 core write first finishes or rolls back an interrupted conversion, and
-desktop startup runs the same recovery.
+desktop startup runs the same recovery. An interrupted link row is settled
+by the disk: an unchanged link marks it failed, anything else marks it done
+and undoable. Relink stages the new link beside the broken one and renames
+it into place, so the skill is never missing.
 
 Case A — harness links to the shared root per skill (own symlink):
 
@@ -284,7 +287,9 @@ materialization visible to the materialized harness.
 Un-materializing (restore of `explode_shared_dir`) refuses while
 `materialized_disabled` has entries for the root, naming them — the
 whole-dir link cannot represent per-skill disables. It also refuses while an
-independent copy lives in the root. `force` does not bypass either. Undo of
+independent copy lives in the root, or while the root holds a link that the
+shared folder does not have (the whole-dir link would drop it). `force`
+does not bypass any of these. Undo of
 `unlink_harness` puts the link back and clears its `materialized_disabled`
 entry, so the conversion can then be undone.
 
