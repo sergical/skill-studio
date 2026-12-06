@@ -4237,14 +4237,12 @@ fn outdated_body(
     let start = clock.monotonic();
     let inventory = scan(rt, ctx, req)?;
     let installs = std::cell::OnceCell::new();
-    let split = SplitFromLock::read(rt);
     let targets: Vec<crate::skill_update_check::OutdatedTarget> = inventory
         .skills
         .iter()
         .flat_map(|skill| {
             outdated_targets(
                 skill,
-                &split,
                 Some(&|deployment: &DeploymentDto| {
                     crate::plugin_release::installed_targets(rt, deployment, &installs)
                 }),
@@ -4303,11 +4301,10 @@ pub fn outdated_by_owner(
 ) -> Result<BTreeMap<OwnerId, OwnerCurrency>, CoreError> {
     rt.run(Operation::Outdated, ctx, || {
         let inventory = scan(rt, ctx, req)?;
-        let split = SplitFromLock::read(rt);
         let (targets, owners): (Vec<_>, Vec<_>) = inventory
             .skills
             .iter()
-            .flat_map(|skill| outdated_targets(skill, &split, None))
+            .flat_map(|skill| outdated_targets(skill, None))
             .filter_map(|(target, owner)| {
                 let tracked = matches!(
                     target.source_kind,
@@ -4354,42 +4351,15 @@ impl crate::skill_update_check::PluginManifestLookup for OwnersHaveNoPlugins {
     }
 }
 
-/// The global skills.sh lock and the registry's copy rows: a per-agent copy
-/// split from the lock row's own source is still that row's install, the
-/// same rule `update_split_copies` applies before it updates one.
-struct SplitFromLock {
-    lock: Option<crate::lock_file::SkillLockFile>,
-    copies: BTreeMap<String, ownership::CopyRecord>,
-}
-
-impl SplitFromLock {
-    fn read(rt: &Runtime) -> Self {
-        let fs = rt.ports.fs.as_ref();
-        let home = &rt.scope.home.lexical;
-        let copies = ownership::read_home_registry(fs, home).copies;
-        let lock = (!copies.is_empty())
-            .then(|| lock_file::read_lock_file(fs, &lock_file::lock_file_path(home)).ok())
-            .flatten();
-        Self { lock, copies }
-    }
-
-    /// The skills.sh owner of `deployment` when it is an unedited global
-    /// per-agent copy split from the lock row for `skill`. Update refuses an
-    /// edited copy, so it is not tracked either.
-    fn owner(&self, skill: &str, deployment: &DeploymentDto) -> Option<OwnerId> {
-        let entry = self.lock.as_ref()?.skills.get(skill)?;
-        let split_from_lock = deployment.owner_kind == LifecycleOwnerKind::Copy
-            && deployment.owner_id.is_none()
-            && deployment.root.scope == RootScope::Global
-            && deployment.destination == SkillDestination::PerHarness
-            && entry.source_type == "github"
-            && entry.skill_path.is_some()
-            && self
-                .copies
-                .get(deployment.id.as_str())
-                .and_then(|copy| copy.split_source.as_deref())
-                == Some(entry.source.as_str());
-        split_from_lock.then(|| owner_id("global", None, skill))
+/// The install method that answers for `deployment`'s updates, and its
+/// lifecycle owner. The scan gives an unedited global per-agent copy split
+/// from the skills.sh lock row's own source that row's owner, the same rule
+/// `update_split_copies` applies before it updates one, so it is checked as
+/// that skills.sh install.
+fn update_owner(deployment: &DeploymentDto) -> (SourceKind, Option<OwnerId>) {
+    match (deployment.owner_kind, &deployment.owner_id) {
+        (LifecycleOwnerKind::Copy, Some(owner)) => (SourceKind::SkillsSh, Some(owner.clone())),
+        _ => (deployment.source_kind, deployment.owner_id.clone()),
     }
 }
 
@@ -4403,7 +4373,6 @@ type PluginTargets<'a> = &'a dyn Fn(&DeploymentDto) -> Vec<crate::plugin_release
 /// plugin cannot take a scope's place from a skills.sh or dotagents copy.
 fn outdated_targets(
     skill: &InstalledSkillDto,
-    split: &SplitFromLock,
     plugin_targets: Option<PluginTargets<'_>>,
 ) -> Vec<(crate::skill_update_check::OutdatedTarget, Option<OwnerId>)> {
     let mut scopes: BTreeMap<&RootScope, Vec<&DeploymentDto>> = BTreeMap::new();
@@ -4415,16 +4384,12 @@ fn outdated_targets(
             .or_default()
             .push(deployment);
     }
-    let owned = |deployment: &DeploymentDto| match split.owner(&skill.name.0, deployment) {
-        Some(owner) => (SourceKind::SkillsSh, Some(owner)),
-        None => (deployment.source_kind, deployment.owner_id.clone()),
-    };
     scopes
         .into_iter()
         .filter_map(|(scope, deployments)| {
             let kind = deployments
                 .iter()
-                .map(|deployment| owned(deployment).0)
+                .map(|deployment| update_owner(deployment).0)
                 .min_by_key(|kind| crate::skill_update_check::source_precedence(*kind))?;
             let plugins = if kind == SourceKind::Plugin {
                 deployments
@@ -4448,7 +4413,7 @@ fn outdated_targets(
             };
             let owner = deployments
                 .iter()
-                .map(|deployment| owned(deployment))
+                .map(|deployment| update_owner(deployment))
                 .filter(|(owned_kind, _)| *owned_kind == kind)
                 .find_map(|(_, owner)| owner);
             Some((
@@ -9200,11 +9165,7 @@ mod tests {
                 minimal_deployment(SourceKind::Dotagents, None),
             ],
         };
-        let split = SplitFromLock {
-            lock: None,
-            copies: BTreeMap::new(),
-        };
-        let targets = outdated_targets(&skill, &split, Some(&|_| Vec::new()));
+        let targets = outdated_targets(&skill, Some(&|_| Vec::new()));
         let [(target, _)] = targets.as_slice() else {
             panic!("expected one global owner")
         };
@@ -9231,13 +9192,9 @@ mod tests {
                 },
             ],
         };
-        let split = SplitFromLock {
-            lock: None,
-            copies: BTreeMap::new(),
-        };
-        let per_name = outdated_targets(&skill, &split, Some(&|_| Vec::new()));
+        let per_name = outdated_targets(&skill, Some(&|_| Vec::new()));
         assert_eq!(per_name[0].0.source_kind, SourceKind::Plugin);
-        let per_copy = outdated_targets(&skill, &split, None);
+        let per_copy = outdated_targets(&skill, None);
         let [(target, Some(found))] = per_copy.as_slice() else {
             panic!(
                 "expected one skills.sh owner, got {} targets",
