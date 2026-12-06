@@ -1758,7 +1758,8 @@ mod tests {
             &commits,
             &skill_studio_core::plugin_release::LocalPluginManifestLookup::for_runtime(&rt),
         )
-        .unwrap();
+        .unwrap()
+        .records;
         for (name, record) in &cli {
             let home_update = store.owners.iter().any(|(id, state)| {
                 super::super::skill_ownership::parse_owner_id(id).is_some_and(|o| &o.name == name)

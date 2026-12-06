@@ -162,7 +162,8 @@ fn outdated_resolves_a_project_dotagents_skill_against_its_own_root_lock_or_repo
         &NewerCommitLookup,
         &UnusedPluginLookup,
     )
-    .expect("outdated");
+    .expect("outdated")
+    .records;
     let record = result.get("alpha").expect("alpha is in the result");
     assert_eq!(
         record.currency,

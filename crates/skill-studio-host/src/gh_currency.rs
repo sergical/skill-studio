@@ -80,7 +80,7 @@ pub fn check_for_updates(
     rt: &Runtime,
     ctx: &OpContext,
     req: &skill_studio_core::dto::ScanRequest,
-) -> Result<BTreeMap<String, skill_studio_core::skill_update_check::OutdatedRecord>, CoreError> {
+) -> Result<skill_studio_core::ops::OutdatedReport, CoreError> {
     let Some(binary) = rt
         .ports
         .tools

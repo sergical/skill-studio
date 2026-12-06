@@ -349,6 +349,12 @@ impl ListingInputs {
 pub struct ListingReport {
     /// Rows in scope, then harness, order.
     pub listings: Vec<HarnessListing>,
+    /// Whether the scan behind the rows read every skill folder. Not part
+    /// of the schema 1 wire shape; the schema 2 `skill_lists` answer says
+    /// `partial` from it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub completeness: crate::dto::Completeness,
 }
 
 /// Predicts each harness listing and reads the last recorded Claude Code
@@ -434,7 +440,10 @@ pub(crate) fn listing_rows(
             );
         }
     }
-    Ok(ListingReport { listings })
+    Ok(ListingReport {
+        listings,
+        completeness: inventory.completeness,
+    })
 }
 
 fn hidden_entry(skill: &ListedSkill, name: String) -> ListingEntry {

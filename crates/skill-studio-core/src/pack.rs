@@ -161,6 +161,12 @@ pub struct PackReport {
     pub packs: Vec<Pack>,
     /// One line for a person or agent.
     pub summary: String,
+    /// Whether the scan behind the packs read every skill folder. Not part
+    /// of the schema 1 wire shape; the schema 2 `packs` answer says
+    /// `partial` from it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub completeness: crate::dto::Completeness,
 }
 
 fn install_command(
@@ -572,7 +578,15 @@ pub(crate) fn build(
         ));
     }
     let summary = report_summary(&packs, remote.is_some());
-    Ok((PackReport { packs, summary }, inventory))
+    let completeness = inventory.completeness;
+    Ok((
+        PackReport {
+            packs,
+            summary,
+            completeness,
+        },
+        inventory,
+    ))
 }
 
 pub(crate) fn scan(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {

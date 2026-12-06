@@ -122,6 +122,7 @@ fn find_bugs_record(fs: Arc<dyn ScopeFs>, tree: &dyn SourceTreeLookup) -> Outdat
     )
     .expect("outdated");
     result
+        .records
         .remove("find-bugs")
         .expect("find-bugs is in the result")
 }

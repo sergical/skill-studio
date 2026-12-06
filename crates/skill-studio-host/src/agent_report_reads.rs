@@ -24,7 +24,7 @@ use skill_studio_core::agent::usage::{
     build_usage, UsageAnswer, UsageRequest, UsageSession, UsageTally, UsageWindow,
 };
 use skill_studio_core::agent::{AnswerPayload, ProjectNames};
-use skill_studio_core::dto::{ListEventsRequest, ScanRequest};
+use skill_studio_core::dto::{Completeness, ListEventsRequest, ScanRequest};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::listing_visibility::ListingRequest;
 use skill_studio_core::ports::{OpContext, Runtime};
@@ -44,6 +44,11 @@ fn project_names<'a>(rt: &Runtime, more: impl IntoIterator<Item = &'a Path>) -> 
     ProjectNames::for_paths(&paths)
 }
 
+/// The note a read gives when its scan could not read every skill folder,
+/// so a skill missing from the answer may still be installed.
+const SKILL_FOLDERS_UNREAD: &str =
+    "Some skill folders could not be read, so skills in them are missing from this answer.";
+
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::InvalidRequest, message.into())
 }
@@ -61,7 +66,11 @@ pub fn skill_lists_answer(
 ) -> Result<SkillListsAnswer, CoreError> {
     let report =
         skill_studio_core::listing_visibility::listing(rt, ctx, &ListingRequest::default())?;
-    Ok(build_skill_lists(&report, request, false, Vec::new()))
+    let mut answer = build_skill_lists(&report, request, false, Vec::new());
+    if report.completeness == Completeness::Partial {
+        answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+    }
+    Ok(answer)
 }
 
 /// The `extras` answer.
@@ -160,17 +169,23 @@ pub fn usage_answer(
     };
     let mut sessions = Vec::new();
     if request.sessions {
-        match skill_studio_core::skill_sessions::skill_sessions(
+        match skill_studio_core::skill_sessions::skill_sessions_filtered(
             rt,
             ctx,
             &skill_studio_core::skill_sessions::SkillSessionsRequest {
                 // A recorded project outside the scope has no skill list
-                // to read; its sessions are filtered below.
+                // to read; the filter below keeps its sessions by folder.
                 project_path: request
                     .project
                     .clone()
                     .filter(|p| in_scope.contains(&p.as_path())),
                 sessions: None,
+            },
+            // Filtered before each agent's read limit, so newer sessions
+            // elsewhere do not push this project's or agent's out.
+            &skill_studio_core::skill_sessions::SessionFilter {
+                recorded_project: request.project.clone(),
+                agent: request.agent.clone(),
             },
         ) {
             Ok(report) => {
@@ -398,7 +413,11 @@ pub fn packs_answer(
         })
         .collect();
     let names = project_names(rt, projects.iter().map(PathBuf::as_path));
-    Ok(build_packs(&report, request, &names))
+    let mut answer = build_packs(&report, request, &names);
+    if report.completeness == Completeness::Partial {
+        answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+    }
+    Ok(answer)
 }
 
 /// The `check_updates` answer: asks each skill's source, and with `packs`
@@ -410,8 +429,11 @@ pub fn check_updates_answer(
     request: &CheckUpdatesRequest,
     packs: Option<&dyn skill_studio_core::pack::PackRemote>,
 ) -> Result<CheckUpdatesAnswer, CoreError> {
-    let records = crate::check_for_updates(rt, ctx, &ScanRequest::default())?;
-    let mut answer = build_check_updates(&records, request.detail);
+    let report = crate::check_for_updates(rt, ctx, &ScanRequest::default())?;
+    let mut answer = build_check_updates(&report.records, request.detail);
+    if report.completeness == Completeness::Partial {
+        answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+    }
     if let Some(remote) = packs {
         let list = skill_studio_core::pack::PackListRequest {
             project_path: None,
