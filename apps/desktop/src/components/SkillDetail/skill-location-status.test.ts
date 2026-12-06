@@ -375,7 +375,7 @@ describe("buildScopeGroups", () => {
     const [global] = buildScopeGroups(skill);
     const row = global.parked[0];
 
-    expect(row.level).toBe("error");
+    expect(row.level).toBe("warning");
     expect(row.conditions[0].status).toBe("Parked copy left behind");
     expect(row.leftBehind).toEqual({ live, parked });
     expect(rowMenu(row, global.label).entries.map((e) => e.label)).toEqual([
@@ -383,7 +383,7 @@ describe("buildScopeGroups", () => {
       "Keep parked",
       "Reveal in Finder",
     ]);
-    expect(skillRollup(skill, [global]).level).toBe("error");
+    expect(skillRollup(skill, [global]).level).toBe("warning");
 
     const markup = renderGroup(global);
     expect(markup).toContain("Keep live");

@@ -57,6 +57,12 @@ pub enum IssueKind {
     Disabled,
     /// A root could not be read inside the budget.
     RootUnreadable,
+    /// A parked copy sits next to a live copy in the folder it came from.
+    ParkedCopyLeftBehind,
+    /// An agent reads the whole Universal folder through one root link.
+    LinkedRoot,
+    /// A lock file lists the skill, but no folder of it was found.
+    NoFolder,
 }
 
 /// What the user can do about an issue.

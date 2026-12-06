@@ -21,8 +21,7 @@ use crate::library::{LibraryReport, LibraryRow};
 use crate::ops_invocation::{InvocationDeployment, InvocationMode};
 use crate::ops_skill_links::{agent_loads_copy, NamedSkillLink};
 use crate::skill_health::{
-    counted_copies, drifting_copies, is_own_copy, linked_root_problems, live_copies, skill_health,
-    HealthProblem,
+    counted_copies, is_own_copy, linked_root_problems, live_copies, skill_health, HealthProblem,
 };
 pub use crate::skill_health::{
     readers_of_copies, skill_usage_state, ProblemCode, ProblemLevel, UsageState,
@@ -298,7 +297,16 @@ fn skill_facts<'a>(
             }
         })
         .collect();
-    let (drifting, _) = drifting_copies(&live);
+    let drifting: Vec<&DeploymentDto> = health
+        .problems
+        .iter()
+        .filter(|p| p.code == ProblemCode::CopiesDiffer)
+        .filter_map(|p| {
+            live.iter()
+                .copied()
+                .find(|c| Some(&c.id) == p.copy.as_ref())
+        })
+        .collect();
 
     if problems.iter().any(|p| p.level == ProblemLevel::Broken) {
         statuses.insert(SkillStatus::Broken);

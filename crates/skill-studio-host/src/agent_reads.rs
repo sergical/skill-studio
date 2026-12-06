@@ -637,14 +637,14 @@ mod tests {
         assert_eq!(error.fix.unwrap().tool, "skills");
     }
 
-    /// Flow: Home and an agent's `skills` read look at the same home. It
-    /// has a skill with both a broken copy and a warning, a header no agent
-    /// can use, a copy that differs from the library, a parked copy an
-    /// installer put back, and Claude Code reading the library through one
-    /// root link. Expectation: both name the same skills under Broken and
-    /// Warnings. A failure means the two surfaces disagree again; the
-    /// desktop side of this check reads the golden this test writes
-    /// (`apps/desktop/src/components/Home/home-asks.test.ts`).
+    /// Flow: Home, the CLI's `diagnose` and an agent's `skills` read look
+    /// at the same home. It has a skill with both a broken copy and a
+    /// warning, a header no agent can use, a copy that differs from the
+    /// library, a parked copy an installer put back, and Claude Code reading
+    /// the library through one root link. Expectation: all three name the
+    /// same skills under Broken (CLI: error) and Warnings (CLI: warning). A
+    /// failure means the surfaces disagree again; the desktop side of this
+    /// check reads the golden this test writes (`apps/desktop/src/components/Home/home-asks.test.ts`).
     #[test]
     fn home_and_the_skills_read_name_the_same_broken_and_warning_skills() {
         use skill_studio_core::agent::skills_list::SkillsRequest;
@@ -723,6 +723,24 @@ mod tests {
             names.sort();
             names
         };
+        let diagnosis = skill_studio_core::ops::diagnose(&rt, &ctx(), &Default::default()).unwrap();
+        let cli_names = |severity| {
+            let names: std::collections::BTreeSet<String> = diagnosis
+                .issues
+                .iter()
+                .filter(|issue| issue.severity == severity)
+                .map(|issue| issue.skill.0.clone())
+                .collect();
+            names.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cli_names(skill_studio_core::dto::Severity::Error),
+            agent_broken
+        );
+        assert_eq!(
+            cli_names(skill_studio_core::dto::Severity::Warning),
+            agent_warnings
+        );
         assert_eq!(agent_broken, ["both", "no-desc"]);
         assert_eq!(agent_warnings, ["aaa", "both", "drift", "left-behind"]);
         assert_eq!(home_names(true), agent_broken);

@@ -747,6 +747,7 @@ mod tests {
         assert_eq!(skills.len(), 1);
         assert!(skills[0].deployments.is_empty());
         assert_eq!(skills[0].source_kind, SourceKind::SkillsSh);
+        assert!(skills[0].health.has_warning(), "{:?}", skills[0].health);
     }
 
     #[test]
@@ -773,6 +774,8 @@ mod tests {
         assert_eq!(skills[0].description_tokens, 7);
         assert_eq!(skills[0].folder_bytes, 100);
         assert_eq!(skills[0].file_count, 3);
+        // Home reads Broken from the core health the snapshot carries.
+        assert!(skills[0].health.is_broken(), "{:?}", skills[0].health);
     }
 
     #[test]

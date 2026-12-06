@@ -3824,7 +3824,7 @@ fn diagnose_with_scan(
     let scan_step = crate::timing::step(clock, "scan", step_start);
     ctx.checkpoint()?;
     let step_start = clock.monotonic();
-    let issues = derive_issues(rt.ports.fs.as_ref(), &inventory);
+    let issues = derive_issues(rt.ports.fs.as_ref(), &inventory, &rt.ports.catalog);
     let derive_step = crate::timing::step(clock, "derive_issues", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,
@@ -4304,11 +4304,23 @@ fn outdated_targets(
 /// two rules that re-read a file. Issues are sorted by severity (`Error`,
 /// `Warning`, `Off`), then skill name, then kind, matching the doc comment on
 /// [`ops::diagnose`](diagnose).
-fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
+fn derive_issues(
+    fs: &dyn ScopeFs,
+    inventory: &Inventory,
+    catalog: &crate::harness::HarnessCatalog,
+) -> Vec<Issue> {
     let mut issues = Vec::new();
+    let health = crate::skill_health::inventory_health(&inventory.skills, catalog);
 
-    for skill in &inventory.skills {
+    for (skill, health) in inventory.skills.iter().zip(&health) {
+        // A copy no agent loads (parked, or a plugin's beside the skill's
+        // own) stops no agent, so its problems are notes, as in skill_health.
+        let loaded: HashSet<&DeploymentId> = crate::skill_health::live_copies(skill)
+            .into_iter()
+            .map(|copy| &copy.id)
+            .collect();
         for deployment in &skill.deployments {
+            let first = issues.len();
             if let Some(issue) = broken_or_unreadable_link_issue(fs, skill, deployment) {
                 issues.push(issue);
             }
@@ -4328,6 +4340,11 @@ fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
             }
             if let Some(issue) = repairable_frontmatter_issue(fs, skill, deployment) {
                 issues.push(issue);
+            }
+            if !loaded.contains(&deployment.id) {
+                for issue in &mut issues[first..] {
+                    issue.severity = Severity::Off;
+                }
             }
             if matches!(deployment.root.kind, RootKind::Parked) {
                 issues.push(Issue {
@@ -4351,7 +4368,19 @@ fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
             }
         }
         issues.extend(duplicate_issues(skill));
+        issues.extend(health_warning_issues(skill, health));
     }
+    issues.extend(inventory.lock_only.iter().map(|entry| Issue {
+        kind: IssueKind::NoFolder,
+        severity: Severity::Warning,
+        skill: entry.name.clone(),
+        deployment_id: None,
+        message: format!(
+            "{} is in a lock file, but its folder is missing",
+            entry.name.0
+        ),
+        next_action: NextAction::None,
+    }));
 
     for observation in &inventory.observations {
         if observation.message.starts_with(TRUNCATED_SKILL_MD_PREFIX) {
@@ -4376,6 +4405,62 @@ fn derive_issues(fs: &dyn ScopeFs, inventory: &Inventory) -> Vec<Issue> {
     issues
 }
 
+/// The core warnings ([`crate::skill_health`]) that no per-copy rule above
+/// reports: a copy that differs from the library copy, a parked copy left
+/// behind next to a live one, and an agent reading the Universal folder
+/// through a root link.
+fn health_warning_issues(
+    skill: &InstalledSkillDto,
+    health: &crate::skill_health::SkillHealth,
+) -> Vec<Issue> {
+    use crate::skill_health::ProblemCode;
+    let path = |id: Option<&DeploymentId>| {
+        id.and_then(|id| skill.deployments.iter().find(|copy| copy.id == *id))
+            .map(|copy| copy.path.display().to_string())
+            .unwrap_or_default()
+    };
+    health
+        .problems
+        .iter()
+        .filter_map(|problem| {
+            let (kind, message) = match problem.code {
+                ProblemCode::CopiesDiffer => (
+                    IssueKind::Drift,
+                    format!(
+                        "{} differs from {}",
+                        path(problem.copy.as_ref()),
+                        path(problem.other_copy.as_ref())
+                    ),
+                ),
+                ProblemCode::ParkedCopyLeftBehind => (
+                    IssueKind::ParkedCopyLeftBehind,
+                    format!(
+                        "{} is parked, and a live copy is back at {}",
+                        path(problem.copy.as_ref()),
+                        path(problem.other_copy.as_ref())
+                    ),
+                ),
+                ProblemCode::LinkedRoot => (
+                    IssueKind::LinkedRoot,
+                    format!(
+                        "{} links the whole Universal folder, so its skills cannot be turned off one at a time",
+                        problem.message
+                    ),
+                ),
+                _ => return None,
+            };
+            Some(Issue {
+                kind,
+                severity: Severity::Warning,
+                skill: skill.name.clone(),
+                deployment_id: problem.copy.clone(),
+                message,
+                next_action: NextAction::None,
+            })
+        })
+        .collect()
+}
+
 /// A linked deployment with no content fingerprint means its target could
 /// not be read; [`fs`] tells apart "the target is missing"
 /// ([`IssueKind::BrokenLink`]) from "the target exists but couldn't be read"
@@ -4386,16 +4471,28 @@ fn broken_or_unreadable_link_issue(
     skill: &InstalledSkillDto,
     deployment: &DeploymentDto,
 ) -> Option<Issue> {
-    if !matches!(deployment.backing, BackingRelationship::LinkedTo)
-        || deployment.content_fingerprint.is_some()
+    // A dangling link counts whatever it was linked to, as in skill_health.
+    if !deployment.symlink_is_broken
+        && (!matches!(deployment.backing, BackingRelationship::LinkedTo)
+            || deployment.content_fingerprint.is_some())
     {
         return None;
     }
-    let link_target = deployment.link_target.as_deref()?;
-    let (kind, message) = if fs.symlink_metadata(link_target).is_ok() {
+    let target_exists = !deployment.symlink_is_broken
+        && fs
+            .symlink_metadata(deployment.link_target.as_deref()?)
+            .is_ok();
+    let (kind, message) = if target_exists {
         (
             IssueKind::UnreadableLink,
-            format!("{} could not be read", link_target.display()),
+            format!(
+                "{} could not be read",
+                deployment
+                    .link_target
+                    .as_deref()
+                    .unwrap_or(&deployment.path)
+                    .display()
+            ),
         )
     } else {
         (

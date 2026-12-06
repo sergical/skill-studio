@@ -196,7 +196,7 @@ pub fn drift_reference<'a>(real: &[&'a DeploymentDto]) -> Option<&'a DeploymentD
 
 /// Live real copies whose content differs from the reference, with the
 /// reference.
-pub fn drifting_copies<'a>(
+fn drifting_copies<'a>(
     live: &[&'a DeploymentDto],
 ) -> (Vec<&'a DeploymentDto>, Option<&'a DeploymentDto>) {
     let real: Vec<&DeploymentDto> = live

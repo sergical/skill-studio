@@ -414,10 +414,11 @@ function parkedStillInDotagentsCondition(deployment: Deployment): Condition {
   };
 }
 
-/** A parked copy whose origin has a live copy again: the two need one decision. */
+/** A parked copy whose origin has a live copy again: the two need one decision. Agents still
+ * load the live copy, so it is a warning, as Home and the core rules count it. */
 function leftBehindCondition(pair: LeftBehindPair): Condition {
   return {
-    level: "error",
+    level: "warning",
     status: "Parked copy left behind",
     phrase: "parked copy left behind",
     plural: "parked copies left behind",

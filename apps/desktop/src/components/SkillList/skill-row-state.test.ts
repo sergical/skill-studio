@@ -147,7 +147,7 @@ describe("rowState fix button", () => {
       ],
     });
     const state = rowState(skill);
-    expect(state?.level).toBe("error");
+    expect(state?.level).toBe("warning");
     expect(state?.action).toBeNull();
   });
 
