@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
+use crate::agent::writes::MAX_UNDO_CHANGES;
 use crate::agent::writes::{parked_label, Change, Failed, Unchanged, WriteAnswer};
 use crate::dto::{
     AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ParkRequest, ScanRequest,
@@ -20,11 +21,12 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
+use crate::harness::deployment_visible_to;
 use crate::harness::HarnessFacts;
 use crate::identity::{AgentId, BackingRelationship, DeploymentId, EventId, RootKind, SkillName};
 use crate::ops::{self, MAX_BATCH_ITEMS};
 use crate::ops_invocation::InvocationRequest;
-use crate::ops_skill_links::agent_loads_copy;
+use crate::ops_skill_links::{agent_loads_copy, off_for};
 use crate::ports::{OpContext, Runtime};
 
 /// Input of `turn_off` and `turn_on`.
@@ -211,13 +213,31 @@ fn loaded<'a>(
         .collect()
 }
 
-/// The other agents that load `copy`.
-fn other_readers(rt: &Runtime, copy: &DeploymentDto, agent: &AgentId) -> Vec<AgentId> {
+/// The folder whose files `copy` is: a link's target, or the copy itself.
+fn physical(copy: &DeploymentDto) -> &std::path::Path {
+    copy.resolved_path.as_deref().unwrap_or(&copy.path)
+}
+
+/// The other agents that load the files of `copy`, directly or through a
+/// link to them.
+fn other_readers(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+) -> Vec<AgentId> {
     rt.ports
         .catalog
         .facts
         .iter()
-        .filter(|facts| facts.id != *agent && agent_loads_copy(copy, facts))
+        .filter(|facts| facts.id != *agent)
+        .filter(|facts| {
+            skill.deployments.iter().any(|other| {
+                other.root.kind != RootKind::Parked
+                    && physical(other) == physical(copy)
+                    && agent_loads_copy(other, facts)
+            })
+        })
         .map(|facts| facts.id.clone())
         .collect()
 }
@@ -259,7 +279,6 @@ fn is_shared_folder_copy(copy: &DeploymentDto) -> bool {
 
 fn plan_turn_off(
     rt: &Runtime,
-    ctx: &OpContext,
     targets: &Targets,
     names: &ProjectNames,
     (name, only): &(SkillName, Option<DeploymentId>),
@@ -274,17 +293,18 @@ fn plan_turn_off(
     for copy in skill.deployments.iter().filter(|copy| {
         is_shared_folder_copy(copy)
             && only.as_ref().is_none_or(|id| *id == copy.id)
+            && !off_for(copy, facts)
             && crate::ops_agent_off::readers(rt, skill, copy).contains(agent)
     }) {
-        let check = crate::ops_agent_off::turn_off_check(
+        let refusal = crate::ops_agent_off::refusal_in(
             rt,
-            ctx,
+            &targets.inventory,
             &AgentOffRequest {
                 deployment_id: copy.id.clone(),
                 agent: agent.clone(),
             },
         )?;
-        if let Some(refused) = check.refusal {
+        if let Some(refused) = refusal {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
                 format!("{}: {}", name.0, refused.reason),
@@ -310,7 +330,7 @@ fn plan_turn_off(
         .into_iter()
         .filter(|copy| !copy.is_symlink && !is_shared_folder_copy(copy))
     {
-        let others = other_readers(rt, copy, agent);
+        let others = other_readers(rt, skill, copy, agent);
         if !others.is_empty() {
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }
@@ -368,13 +388,36 @@ fn plan_turn_on(
         .filter(|copy| copy.root.kind == RootKind::Parked)
         .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
         .collect();
-    let steps: Vec<_> = parked
+    let own: Vec<_> = parked
         .iter()
         .filter(|copy| {
             copy.parked_origin.as_ref().is_some_and(|origin| {
                 matches!(&origin.kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == agent)
             })
         })
+        .collect();
+    for copy in &own {
+        let gain = gainers(rt, skill, copy, agent);
+        if !gain.is_empty() {
+            let names: Vec<String> = gain.iter().map(|other| label(rt, other)).collect();
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} also read {}'s folder, so turning {} back on for {} alone would turn it on for them too; unpark turns it on for all of them.",
+                    names.join(", "),
+                    label(rt, agent),
+                    name.0,
+                    label(rt, agent)
+                ),
+            )
+            .with_fix(FixCall::new(
+                "unpark",
+                serde_json::json!({ "skills": [copy.id.as_str()] }),
+            )));
+        }
+    }
+    let steps: Vec<_> = own
+        .iter()
         .map(|copy| {
             (
                 Step::Unpark {
@@ -398,7 +441,12 @@ fn plan_turn_on(
     if !loaded(skill, facts, None).is_empty() {
         return Ok(Plan::Unchanged(format!("already on for {agent}")));
     }
-    if parked.is_empty() {
+    let shared_parked = parked.iter().any(|copy| {
+        copy.parked_origin
+            .as_ref()
+            .is_some_and(|origin| origin.kind == RootKind::Universal)
+    });
+    if !shared_parked {
         return Err(CoreError::new(
             ErrorCode::NotFound,
             format!(
@@ -419,6 +467,38 @@ fn plan_turn_on(
         "unpark",
         serde_json::json!({ "skills": [name.0] }),
     )))
+}
+
+/// The agents other than `agent` that would start loading `skill` if the
+/// parked `copy` went back to its folder.
+fn gainers(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+) -> Vec<AgentId> {
+    let Some(origin) = &copy.parked_origin else {
+        return Vec::new();
+    };
+    let mut restored = copy.clone();
+    restored.root = origin.clone();
+    restored.harness = match &origin.kind {
+        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(owner.clone()),
+        _ => None,
+    };
+    rt.ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| facts.id != *agent && deployment_visible_to(&restored, facts))
+        .filter(|facts| {
+            !skill
+                .deployments
+                .iter()
+                .any(|live| live.root.kind != RootKind::Parked && agent_loads_copy(live, facts))
+        })
+        .map(|facts| facts.id.clone())
+        .collect()
 }
 
 fn plan_set_mode(
@@ -455,7 +535,7 @@ fn plan_set_mode(
     }
     let mut steps = Vec::new();
     for copy in copies {
-        let others = other_readers(rt, copy, agent);
+        let others = other_readers(rt, skill, copy, agent);
         if !others.is_empty() {
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }
@@ -527,6 +607,17 @@ fn run(
     Ok((ids, None))
 }
 
+/// The most history rows `step` can write: one per copy for a mode change
+/// across a skill, otherwise one.
+fn most_changes(inventory: &Inventory, step: &Step) -> usize {
+    match step {
+        Step::Mode {
+            skill, only: None, ..
+        } => skill_in(inventory, skill).map_or(1, |skill| skill.deployments.len()),
+        _ => 1,
+    }
+}
+
 /// Plans every target, refusing before any change, then makes the changes
 /// in order. A failure stops the call; the answer names it and the targets
 /// not tried, and `undo` reverses what changed.
@@ -538,6 +629,22 @@ fn apply(
     unchanged_mode: Option<SkillMode>,
     detail: AnswerDetail,
 ) -> Result<WriteAnswer, CoreError> {
+    let most = plans
+        .iter()
+        .flat_map(|plan| match plan {
+            Plan::Steps(steps) => steps.as_slice(),
+            Plan::Unchanged(_) => &[],
+        })
+        .map(|(step, _)| most_changes(&targets.inventory, step))
+        .sum::<usize>();
+    if most > MAX_UNDO_CHANGES {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "These skills have up to {most} copies to change, more than one undo handle covers ({MAX_UNDO_CHANGES}). Send them in smaller calls."
+            ),
+        ));
+    }
     let mut answer = WriteAnswer::default();
     let mut ids = Vec::new();
     let mut items = targets.items.iter().zip(plans);
@@ -570,6 +677,11 @@ fn apply(
                 }
                 Err(error) => {
                     let entry = error.sanitized(&rt.scope);
+                    let (_, completed) = error.into_entries(&rt.scope);
+                    if !completed.is_empty() {
+                        ids.extend(completed);
+                        answer.changed.push(change);
+                    }
                     answer.failed = Some(Failed {
                         skill: name.0.clone(),
                         code: entry.code,
@@ -596,7 +708,7 @@ pub fn turn_off(
     let plans = targets
         .items
         .iter()
-        .map(|item| plan_turn_off(rt, ctx, &targets, &names, item, &agent, facts))
+        .map(|item| plan_turn_off(rt, &targets, &names, item, &agent, facts))
         .collect::<Result<Vec<_>, _>>()?;
     apply(rt, ctx, &targets, plans, None, req.detail)
 }

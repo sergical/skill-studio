@@ -135,7 +135,8 @@ names, copy refs or full ids.
   reason. It applies at once: there is no separate check, and `undo`
   reverses it.
 - `turn_on {skills, agent}` unparks the copies a `turn_off` (or a park
-  from that agent's folder) put away.
+  from that agent's folder) put away. It refuses when another agent that
+  reads that folder would start loading the skill too, and suggests `unpark`.
 - `set_mode {skills, mode, agent?}` sets `manual` (the user calls the
   skill) or `auto` (the model may also load it) on every copy, or only on
   the copies `agent` loads. An exact skill

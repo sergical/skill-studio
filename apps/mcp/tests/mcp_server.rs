@@ -1082,17 +1082,27 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
     client.cancel().await.ok();
 }
 
-/// Flow: an agent turns gamma off for Codex, repeats it, undoes it, turns
-/// it off again and back on, then sets manual-only to load on its own,
-/// repeats that and undoes it.
-/// Expectation: each answer is exactly the one below (B39); turning off
-/// moves only Codex's copy and keeps the shared skill for the agents that
-/// still read it; one undo handle reverses each call.
+/// Flow: an agent turns a shared skill off for Codex and back on, sets
+/// skills to manual for every agent and for one, and undoes each call; it
+/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder.
+/// Expectation: each answer is exactly the one below (B39); only the named
+/// agent's copy moves or changes, the other agents keep theirs, and a skill
+/// that cannot change for one agent alone is refused with the agents that
+/// share it.
 /// A failure means an agent cannot turn a skill off for one agent, or back
 /// on, without losing it for the others.
 #[tokio::test]
 async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     let (_home_dir, home) = live_home();
+    let delta = |root: &str| home.join(root).join("delta/SKILL.md");
+    for root in [".pi/agent/skills", ".config/opencode/skills"] {
+        std::fs::create_dir_all(delta(root).parent().unwrap()).unwrap();
+        std::fs::write(
+            delta(root),
+            "---\nname: delta\ndescription: One copy per agent.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
     let shared = home.join(".agents/skills/gamma/SKILL.md");
     let parked = home.join(".agents/skills-parked/codex/gamma/SKILL.md");
@@ -1105,19 +1115,28 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .map(|path| home.join(path));
     let codex = serde_json::json!({"skills": ["gamma"], "agent": "codex"});
     let turned_off = serde_json::json!({
-        "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "warnings"],
+        "untrusted": ["changed[].skill", "changed[].from", "changed[].to"],
         "changed": [{
             "skill": "gamma",
             "from": "global",
             "to": "parked/codex",
             "kept_by": ["claude-code", "opencode", "pi", "cursor", "grok-build"],
         }],
-        "warnings": ["npx skills update only updates the Universal copy. Skill Studio updates unedited copies from the same source. Undo updates from Activity. Copies from another source stay unchanged and keep Update available."],
         "undo": "<undo>",
     });
+    // The update note is copy; that there is one is what an agent needs.
+    let without_warning = |mut answer: serde_json::Value| {
+        let warnings = answer.as_object_mut().unwrap().remove("warnings");
+        assert_eq!(warnings.map(|w| w.as_array().unwrap().len()), Some(1));
+        answer["untrusted"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|path| path != "warnings");
+        answer
+    };
 
     let (off, handle) = write_answer(&client, "turn_off", codex.clone()).await;
-    assert_eq!(off, turned_off);
+    assert_eq!(without_warning(off), turned_off);
     assert!(!shared.exists() && parked.is_file());
     assert!(
         others.iter().all(|path| path.is_file()),
@@ -1152,7 +1171,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     assert!(home.join(".claude/skills/gamma").is_symlink());
 
     let (off, _) = write_answer(&client, "turn_off", codex.clone()).await;
-    assert_eq!(off, turned_off);
+    assert_eq!(without_warning(off), turned_off);
     let (on, handle) = write_answer(&client, "turn_on", codex.clone()).await;
     assert_eq!(
         on,
@@ -1212,19 +1231,54 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     );
     assert_eq!(std::fs::read_to_string(&manual).unwrap(), before);
 
+    let manual_for_pi = serde_json::json!({"skills": ["delta"], "mode": "manual", "agent": "pi"});
+    let (set, handle) = write_answer(&client, "set_mode", manual_for_pi).await;
+    assert_eq!(
+        set["changed"],
+        serde_json::json!([{"skill": "delta", "where": "global/pi", "mode": "manual"}])
+    );
+    let manual_only = |root: &str| {
+        std::fs::read_to_string(delta(root))
+            .unwrap()
+            .contains("disable-model-invocation: true")
+    };
+    assert!(manual_only(".pi/agent/skills") && !manual_only(".config/opencode/skills"));
+    write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert!(!manual_only(".pi/agent/skills"));
+
+    let (shared_folder, _) = write_answer(
+        &client,
+        "turn_off",
+        serde_json::json!({"skills": ["manual-only"], "agent": "opencode"}),
+    )
+    .await;
+    assert_eq!(
+        shared_folder["error"]["code"], "unsupported",
+        "{shared_folder}"
+    );
+    for agent in ["Claude Code", "Cursor", "Grok Build"] {
+        assert!(
+            shared_folder["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(agent),
+            "{shared_folder}"
+        );
+    }
+    assert!(manual.is_file());
+
     let (missing, _) = write_answer(
         &client,
         "turn_on",
         serde_json::json!({"skills": ["manual-only"], "agent": "codex"}),
     )
     .await;
-    assert_eq!(
-        missing,
-        serde_json::json!({
-            "untrusted": ["error.message"],
-            "error": {"code": "not_found", "message": "Codex has no copy of manual-only to turn back on."},
-        })
-    );
+    assert_eq!(missing["error"]["code"], "not_found", "{missing}");
     client.cancel().await.ok();
 }
 

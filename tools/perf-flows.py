@@ -62,7 +62,8 @@ STAND_IN_TIME = "2026-01-01T00:00:00.000000000Z"
 HOME_PATH_CHARS = 64
 # Steps that only move folders and write history: one `npx` call is a bug.
 NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo",
-                "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.set_mode", "mcp.set_mode_undo"}
+                "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.turn_on", "mcp.set_mode",
+                "mcp.set_mode_undo"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -304,6 +305,9 @@ class Run:
         if "turn_off" in self.tool_names:
             out = self.mcp(server, "turn_off_confirm", "turn_off", {"skills": [b], "agent": "codex"})
             self.mcp(server, "turn_off_restore", "undo", {"handle": out["undo"]})
+            # Turning it back on is the other way back; set it up unmeasured.
+            server.request("tools/call", {"name": "turn_off", "arguments": {"skills": [b], "agent": "codex"}})
+            self.mcp(server, "turn_on", "turn_on", {"skills": [b], "agent": "codex"})
         else:
             # Before schema 2 `turn_off`: a check, a confirmed call, restore_event.
             dep = self.deployment(b)

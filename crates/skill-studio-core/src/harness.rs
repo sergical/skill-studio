@@ -1618,18 +1618,29 @@ pub fn builtin_adapters() -> impl Iterator<Item = &'static dyn HarnessAdapter> {
 }
 
 /// Whether `facts`'s harness reads `deployment`'s root: its own root, the
-/// shared root when it reads it, and for Cursor the Claude Code and Codex
-/// roots. Parked and disabled copies still count; callers decide what
-/// those mean.
+/// shared root when it reads it, and another harness's folder that it lists
+/// as a cross-harness root (`OpenCode`, Cursor and Grok Build read the Claude
+/// Code folder; Cursor also reads the Codex one). Parked and disabled
+/// copies still count; callers decide what those mean.
 pub(crate) fn deployment_visible_to(
     deployment: &crate::dto::DeploymentDto,
     facts: &HarnessFacts,
 ) -> bool {
     deployment.harness.as_ref() == Some(&facts.id)
         || deployment.root.kind == RootKind::Universal && facts.reads_universal_root.is_yes()
-        || facts.id.as_str() == AgentId::CURSOR
-            && matches!(&deployment.root.kind, RootKind::Harness(id)
-                if id.as_str() == AgentId::CLAUDE_CODE || id.as_str() == AgentId::CODEX)
+        || matches!(&deployment.root.kind, RootKind::Harness(owner) if facts.roots.iter().any(|root| {
+            root.role == RootRole::CrossHarness
+                && cross_root_owner(&root.relative_path) == Some(owner.as_str())
+        }))
+}
+
+/// The harness whose own skills folder a cross-harness root is.
+fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
+    match relative_path {
+        ".claude/skills" => Some(AgentId::CLAUDE_CODE),
+        ".codex/skills" => Some(AgentId::CODEX),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
