@@ -132,7 +132,11 @@ fn every_skill_with_problems(rt: &Runtime, ctx: &OpContext) -> Result<Targets, C
         }
     }
     items.truncate(MAX_BATCH_ITEMS);
-    Ok(Targets { inventory, items })
+    Ok(Targets {
+        inventory,
+        items,
+        links: std::cell::OnceCell::new(),
+    })
 }
 
 pub(crate) fn run_fix(
