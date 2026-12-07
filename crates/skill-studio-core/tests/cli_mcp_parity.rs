@@ -627,8 +627,13 @@ fn the_app_map_matches_the_code_or_names_the_first_stale_line() {
         .enumerate()
         .find(|(_, (want, have))| want != have)
     {
+        let spacing = if want.split_whitespace().eq(have.split_whitespace()) {
+            " Only the spacing differs: a table column changed width."
+        } else {
+            ""
+        };
         panic!(
-            "docs/map.md is stale at line {}.\n  code says: {want}\n  file says: {have}\n\
+            "docs/map.md is stale at line {}.{spacing}\n  code says: {want}\n  file says: {have}\n\
              Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features --test cli_mcp_parity` \
              or `pnpm run regen`.",
             line + 1
