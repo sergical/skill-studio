@@ -1076,16 +1076,15 @@ fn is_same_project_plugin_config(
     } else {
         project_root.join(source_rel)
     };
-    let plugin_dir = match plugin_path {
-        Some(path) => source_dir.join(path.replace('\\', "/")),
-        None => {
-            let dir = source_dir.join(".agents").join("plugins").join(name);
-            // Without an explicit `path`, the directory must already exist.
-            if fs.symlink_metadata(&dir).is_err() {
-                return false;
-            }
-            dir
+    let plugin_dir = if let Some(path) = plugin_path {
+        source_dir.join(path.replace('\\', "/"))
+    } else {
+        let dir = source_dir.join(".agents").join("plugins").join(name);
+        // Without an explicit `path`, the directory must already exist.
+        if fs.symlink_metadata(&dir).is_err() {
+            return false;
         }
+        dir
     };
     let plugins_dir = project_root.join(".agents").join("plugins");
     path_is_under(&plugin_dir, &source_dir) && path_is_under(&plugin_dir, &plugins_dir)

@@ -2068,7 +2068,7 @@ path = "plugins/bundled"
         .unwrap();
         std::fs::write(
             project.join("agents.lock"),
-            format!("version = 1\n\n{}\n{plugins_lock}", local_lock_row("alpha"),),
+            format!("version = 1\n\n{}\n{plugins_lock}", local_lock_row("alpha")),
         )
         .unwrap();
         // Managed plugins stay listed; project-owned `demo` does not.
