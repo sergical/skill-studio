@@ -25,13 +25,17 @@ use skill_studio_core::ops_materialize::{
     repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
 };
 use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
-use skill_studio_core::scope::RuntimeScope;
+use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_core::{CoreError, ErrorCode};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
+    runtime_with_projects(home, &[])
+}
+
+fn runtime_with_projects(home: &Path, projects: &[PathBuf]) -> Runtime {
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -46,7 +50,11 @@ fn runtime(home: &Path) -> Runtime {
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
     };
-    Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
+    let mut scope = RuntimeScope::fixture(home);
+    scope.projects = ProjectSelection::Explicit {
+        paths: projects.to_vec(),
+    };
+    Runtime::new(&scope, ports).unwrap()
 }
 
 fn history_db(home: &Path) -> PathBuf {
@@ -555,6 +563,26 @@ fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
         "reconcile must not add a shared link over a parked agent copy"
     );
 
+    // An outside update that recreates the shared link must be cleared too.
+    std::os::unix::fs::symlink("../../.agents/skills/beta", &agent_beta).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must remove a shared link that fills a parked slot"
+    );
+
+    // Turn alpha back on so the park is the only reason undo of the split
+    // must refuse.
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    let refuse = undo(&rt, &conversion).unwrap_err();
+    assert_eq!(refuse.code, ErrorCode::Unsupported);
+    assert!(
+        refuse.message.contains("parked"),
+        "undo of the split must refuse while a copy is parked: {}",
+        refuse.message
+    );
+
     let parked = ops::scan(&rt, &ctx(), &ScanRequest::default())
         .unwrap()
         .skills
@@ -578,6 +606,90 @@ fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
     assert_eq!(
         std::fs::read_to_string(agent_beta.join("SKILL.md")).unwrap(),
         "---\nname: beta\ndescription: agent own\n---\nown\n"
+    );
+}
+
+/// A park from a project under the home must stay reserved when a later
+/// write selects a different project: reconcile still visits the converted
+/// folder (it sits under home) and must match the park origin marker, not
+/// only the currently selected projects.
+#[test]
+fn a_project_park_stays_empty_when_another_project_is_selected() {
+    let home = unique_temp_dir("materialize-project-park");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let project_a = home.join("code/a");
+    let project_b = home.join("code/b");
+    for project in [&project_a, &project_b] {
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+    }
+    for name in ["alpha", "beta"] {
+        let dir = project_a.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(project_a.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", project_a.join(".claude/skills")).unwrap();
+
+    let rt = runtime_with_projects(&home, std::slice::from_ref(&project_a));
+    let root = project_a.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: project_a.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "project".into(),
+            project_path: Some(project_a.clone()),
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found.deployments.into_iter().find(|d| {
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap())
+                    && d.path.starts_with(&project_a)
+            })
+        })
+        .expect("project agent copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    // A write that only selects project B still reconciles project A's
+    // converted folder (it lives under home) and must not refill the park.
+    let other = runtime_with_projects(&home, std::slice::from_ref(&project_b));
+    ops_materialize::reconcile(&other, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "another project's write must not link over a parked project copy"
     );
 }
 

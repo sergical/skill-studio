@@ -334,7 +334,57 @@ pub fn conversion_undo_refusal(
             return Ok(Some(independent_copy_refusal(name)));
         }
     }
+    let harness = event.payload["harness"]
+        .as_str()
+        .or_else(|| event.harness.as_ref().map(AgentId::as_str))
+        .unwrap_or_default();
+    if !harness.is_empty() {
+        let parked = parked_skills_from_root(fs, home, &root, harness);
+        if !parked.is_empty() {
+            return Ok(Some(format!(
+                "Cannot undo the folder conversion while these skills are parked from it: {}. Unpark them first.",
+                parked.join(", ")
+            )));
+        }
+    }
     Ok(None)
+}
+
+/// Skills with an active parked copy whose origin marker names `root`.
+fn parked_skills_from_root(
+    fs: &dyn ScopeFs,
+    home: &Path,
+    root: &Path,
+    harness: &str,
+) -> Vec<String> {
+    let Ok(want) = fs.canonicalize(root) else {
+        return Vec::new();
+    };
+    let parked_root = home.join(crate::identity::PARKED_ROOT_RELATIVE);
+    let mut names = Vec::new();
+    for slot in parked_slots_for_harness(fs, &parked_root, harness) {
+        let origin_dir = slot.join(crate::park_layout::COPY_ORIGIN_DIR);
+        let Ok(entries) = fs.read_dir(&origin_dir) else {
+            continue;
+        };
+        for entry in entries {
+            if entry.kind != FileKind::File {
+                continue;
+            }
+            let marker = origin_dir.join(&entry.name);
+            let copy = slot.join(&entry.name);
+            if fs.symlink_metadata(&copy).is_err() {
+                continue;
+            }
+            if let Some(origin) = origin_dir_for_park_slot(fs, home, &slot, &marker) {
+                if fs.canonicalize(&origin).ok().as_ref() == Some(&want) {
+                    names.push(entry.name);
+                }
+            }
+        }
+    }
+    names.sort();
+    names
 }
 
 fn independent_copy_refusal(skill: &str) -> String {
@@ -526,7 +576,13 @@ fn plan_root(
             continue;
         }
         let dead = fs.canonicalize(&root.join(&entry.name)).is_err();
-        if dead || off.contains(&entry.name) {
+        // A same-name shared link that fills a parked agent slot must come
+        // out again so Unpark can put the copy back (an outside update can
+        // recreate that link).
+        if dead
+            || off.contains(&entry.name)
+            || skill_parked_from_converted_root(rt, record, &entry.name)
+        {
             plan.push((SkillName(entry.name.clone()), None));
         }
     }
@@ -554,6 +610,8 @@ fn plan_root(
 
 /// True when an active parked copy of `skill` came from `record`'s folder.
 /// Reconcile must leave that path empty so Unpark can put the copy back.
+/// Matches the park origin marker to this converted folder, not which
+/// projects the current write selected.
 fn skill_parked_from_converted_root(rt: &Runtime, record: &ConvertedRoot, skill: &str) -> bool {
     let fs = rt.ports.fs.as_ref();
     let parked_root = rt
@@ -561,36 +619,64 @@ fn skill_parked_from_converted_root(rt: &Runtime, record: &ConvertedRoot, skill:
         .home
         .lexical
         .join(crate::identity::PARKED_ROOT_RELATIVE);
-    for slot in parked_slots_for_converted_root(rt, record, &parked_root) {
+    let Ok(want) = fs.canonicalize(&record.root) else {
+        return false;
+    };
+    for slot in parked_slots_for_harness(fs, &parked_root, &record.harness) {
         let marker = slot.join(crate::park_layout::COPY_ORIGIN_DIR).join(skill);
         let copy = slot.join(skill);
-        if fs.symlink_metadata(&marker).is_ok() && fs.symlink_metadata(&copy).is_ok() {
-            return true;
+        if fs.symlink_metadata(&marker).is_err() || fs.symlink_metadata(&copy).is_err() {
+            continue;
+        }
+        if let Some(origin) = origin_dir_for_park_slot(fs, &rt.scope.home.lexical, &slot, &marker) {
+            if fs.canonicalize(&origin).ok().as_ref() == Some(&want) {
+                return true;
+            }
         }
     }
     false
 }
 
-/// Parked slot directories that may hold a copy taken from `record.root`.
-fn parked_slots_for_converted_root(
-    rt: &Runtime,
-    record: &ConvertedRoot,
-    parked_root: &Path,
-) -> Vec<PathBuf> {
-    let mut slots = vec![parked_root.join(&record.harness)];
-    for project in &rt.scope.projects {
-        if record.root.starts_with(&project.lexical) || record.root.starts_with(&project.canonical)
-        {
-            let key = crate::park_layout::project_key(&project.canonical);
-            slots.push(
-                parked_root
-                    .join(crate::park_layout::PARKED_PROJECTS_DIR)
-                    .join(key)
-                    .join(&record.harness),
-            );
+/// Global and every project parked slot for `harness`, regardless of which
+/// projects the current scope selected.
+fn parked_slots_for_harness(fs: &dyn ScopeFs, parked_root: &Path, harness: &str) -> Vec<PathBuf> {
+    let mut slots = vec![parked_root.join(harness)];
+    let projects = parked_root.join(crate::park_layout::PARKED_PROJECTS_DIR);
+    let Ok(entries) = fs.read_dir(&projects) else {
+        return slots;
+    };
+    for entry in entries {
+        if entry.kind == FileKind::Dir {
+            slots.push(projects.join(&entry.name).join(harness));
         }
     }
     slots
+}
+
+/// Absolute skills folder the park origin marker names for `slot`.
+fn origin_dir_for_park_slot(
+    fs: &dyn ScopeFs,
+    home: &Path,
+    slot: &Path,
+    marker: &Path,
+) -> Option<PathBuf> {
+    let text = String::from_utf8(fs.read_capped(marker, 16 * 1024).ok()?).ok()?;
+    let relative = text.lines().next()?.trim();
+    if relative.is_empty() {
+        return None;
+    }
+    // Project parks store the project path beside the slot: projects/<key>/.origin.
+    let project_marker = slot
+        .parent()
+        .map(|key_dir| key_dir.join(crate::park_layout::PROJECT_ORIGIN_MARKER))?;
+    if let Ok(bytes) = fs.read_capped(&project_marker, 16 * 1024) {
+        let project = String::from_utf8(bytes).ok()?;
+        let project = project.trim();
+        if !project.is_empty() {
+            return Some(PathBuf::from(project).join(relative));
+        }
+    }
+    Some(home.join(relative))
 }
 
 /// Adds `root/skill` as a link to `add`, or with `None` removes the dead
