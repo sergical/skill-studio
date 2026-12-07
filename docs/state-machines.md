@@ -3,6 +3,8 @@
 This file lists the state machines in Skill Studio: where each one lives, its
 states and legal moves, and the test that guards it. Read it before you change
 a status field, a phase enum, or a busy flag.
+The [app map](map.md) draws the event-row and recovery-plan diagrams from
+the code.
 
 ## Rules
 
