@@ -1006,7 +1006,7 @@ fn ensure_lock_loadable(
     let Some(skills) = lock.get("skills").and_then(toml_edit::Item::as_table) else {
         return Ok(());
     };
-    for (name, item) in skills.iter() {
+    for (name, item) in skills {
         let Some(row) = item.as_table() else {
             continue;
         };
