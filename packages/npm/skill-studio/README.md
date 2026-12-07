@@ -25,7 +25,7 @@ Some commands:
 - `skill-studio park <skill>` turns a skill off for all agents. `skill-studio unpark <skill>` turns it on again.
 - `skill-studio turn-off <skill> --agent <agent> --check` shows how a skill goes off for one agent only. Run it again with `--confirm` to do it.
 - `skill-studio doctor` checks how much of each agent's skill listing budget your skills use.
-- `skill-studio undo` reverses your last change. Undoing a park turns the skill back on; undoing an unpark parks it again.
+- `skill-studio undo` reverses your last change. If the last change was a park or an unpark, it stops: run `skill-studio unpark <skill>` or `skill-studio park <skill>` instead.
 
 ## Use it from your agent (MCP)
 
