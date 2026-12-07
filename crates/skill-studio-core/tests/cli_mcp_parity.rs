@@ -641,10 +641,7 @@ mod app_map {
     use skill_studio_core::events::{EventKind, EventStatus};
     use skill_studio_core::ports::PlanStatus;
 
-    use super::{
-        cli_subcommand_names, mcp_sources, mcp_tool_names, ops_rs_public_names, surface_name,
-        CLI_SUBCOMMANDS, EXCLUSIONS, MCP_TOOLS,
-    };
+    use super::{cli_subcommand_names, mcp_sources, mcp_tool_names, ops_rs_public_names};
 
     fn read(root: &Path, file: &str) -> String {
         std::fs::read_to_string(root.join(file)).unwrap_or_else(|_| panic!("{file} must exist"))
@@ -657,10 +654,12 @@ mod app_map {
              Do not edit it by hand: `pnpm run regen` rewrites it, and CI fails when it is stale. \
              It holds only what the code states; reasons and rules live in the other docs.\n",
         );
-        operations(root, &mut out);
+        let sources = source_files(root);
+        operations(root, &sources, &mut out);
+        surfaces(root, &mut out);
         desktop_commands(root, &mut out);
         history_database(&mut out);
-        event_kinds(root, &mut out);
+        event_kinds(root, &sources, &mut out);
         status_machine::<EventStatus>(
             &mut out,
             "Event row status",
@@ -719,66 +718,111 @@ mod app_map {
         aligned
     }
 
-    fn operations(root: &Path, out: &mut String) {
-        let ops = ops_rs_public_names(&read(root, "crates/skill-studio-core/src/ops.rs"));
-        let cli = cli_subcommand_names(&read(root, "apps/cli/src/main.rs"));
-        let mcp = mcp_tool_names(&mcp_sources(root));
+    /// Whether `text` names `name` as a whole path segment, so `ops::park`
+    /// does not match `ops::park_batch` or `skill_ops::park`.
+    fn names(text: &str, name: &str) -> bool {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(name).any(|(at, _)| {
+            !text[..at].ends_with(word) && !text[at + name.len()..].starts_with(word)
+        })
+    }
+
+    fn operations(root: &Path, sources: &[(String, String)], out: &mut String) {
+        let mut ops = ops_rs_public_names(&read(root, "crates/skill-studio-core/src/ops.rs"));
+        ops.sort();
+        ops.dedup();
+        let callers = [
+            "apps/cli/src/",
+            "apps/mcp/src/",
+            "apps/desktop/src-tauri/src/",
+            "crates/skill-studio-core/src/",
+        ];
         let _ = write!(
             out,
-            "\n## Operations\n\nEach public function in `crates/skill-studio-core/src/ops.rs`, \
-             the CLI command (`apps/cli/src/main.rs`) and the MCP tool (`apps/mcp/src`) that run it.\n\n\
-             | `ops` function | CLI command | MCP tool |\n| --- | --- | --- |\n"
+            "\n## Operations\n\nEach public function in `crates/skill-studio-core/src/ops.rs` and the \
+             files whose code names it as `ops::name`, by caller: the CLI (`apps/cli/src`), the MCP server \
+             (`apps/mcp/src`), the desktop (`apps/desktop/src-tauri/src`) and the core itself \
+             (`crates/skill-studio-core/src`, where `agent/` holds the MCP agent tools).\n\n\
+             | `ops` function | CLI | MCP | Desktop | Core |\n| --- | --- | --- | --- | --- |\n"
         );
-        let mut internal = Vec::new();
-        let mut names = ops.clone();
-        names.sort();
-        names.dedup();
-        for op in &names {
-            if let Some(exclusion) = EXCLUSIONS.iter().find(|e| e.name == op) {
-                internal.push((
-                    op.clone(),
-                    exclusion
-                        .reason
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ));
-                continue;
-            }
-            let _ = writeln!(
-                out,
-                "| `{op}` | `{}` | `{}` |",
-                surface_name(op, CLI_SUBCOMMANDS).replace('_', "-"),
-                surface_name(op, MCP_TOOLS)
-            );
-        }
-        let _ = write!(out, "\nUsed inside the app only:\n\n| `ops` function | Why it has no command |\n| --- | --- |\n");
-        for (op, reason) in internal {
-            let _ = writeln!(out, "| `{op}` | {} |", reason.replace('|', "\\|"));
-        }
-        let by_op = |surface: &[super::SurfaceName], found: &[String]| {
-            let mut rest: Vec<String> = found
+        for op in &ops {
+            let needle = format!("ops::{op}");
+            let cells: Vec<String> = callers
                 .iter()
-                .filter(|name| !names.iter().any(|op| &&surface_name(op, surface) == name))
-                .cloned()
+                .map(|prefix| {
+                    let mut files: Vec<&str> = sources
+                        .iter()
+                        .filter(|(path, text)| {
+                            names(text, &needle) && !path.ends_with("src/ops.rs")
+                        })
+                        .filter_map(|(path, _)| path.strip_prefix(prefix))
+                        .collect();
+                    files.sort_unstable();
+                    if files.is_empty() {
+                        "none".to_string()
+                    } else {
+                        files
+                            .iter()
+                            .map(|f| format!("`{f}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                })
                 .collect();
-            rest.sort();
-            rest.dedup();
-            rest
-        };
-        let list = |names: Vec<String>, dash: bool| {
+            let _ = writeln!(out, "| `{op}` | {} |", cells.join(" | "));
+        }
+    }
+
+    /// The CLI commands and the MCP tools, each from its own source.
+    fn surfaces(root: &Path, out: &mut String) {
+        let mut cli = cli_subcommand_names(&read(root, "apps/cli/src/main.rs"));
+        cli.sort();
+        cli.dedup();
+        let mut mcp = mcp_tool_names(&mcp_sources(root));
+        mcp.sort();
+        mcp.dedup();
+        let lib = read(root, "apps/mcp/src/lib.rs");
+        let start = lib
+            .find("pub const DEV_TOOLS: &[&str] = &[")
+            .expect("lib.rs lists DEV_TOOLS");
+        let dev_list = &lib[start..start + lib[start..].find("];").expect("DEV_TOOLS closes")];
+        let dev: Vec<&str> = dev_list.split('"').skip(1).step_by(2).collect();
+        let list = |names: &[String], dash: bool| {
             names
-                .into_iter()
-                .map(|name| format!("`{}`", if dash { name.replace('_', "-") } else { name }))
+                .iter()
+                .map(|name| {
+                    format!(
+                        "`{}`",
+                        if dash {
+                            name.replace('_', "-")
+                        } else {
+                            name.clone()
+                        }
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let published: Vec<String> = mcp
+            .iter()
+            .filter(|t| !dev.contains(&t.as_str()))
+            .cloned()
+            .collect();
+        let hidden: Vec<String> = mcp
+            .iter()
+            .filter(|t| dev.contains(&t.as_str()))
+            .cloned()
+            .collect();
         let _ = write!(
             out,
-            "\nCLI commands that no `ops` function above names: {}.\n\n\
-             MCP tools that no `ops` function above names: {}.\n",
-            list(by_op(CLI_SUBCOMMANDS, &cli), true),
-            list(by_op(MCP_TOOLS, &mcp), false)
+            "\n## CLI commands\n\nThe {} commands in `apps/cli/src/main.rs`: {}.\n\n\
+             ## MCP tools\n\nThe {} tools `tools/list` publishes (`apps/mcp/src`): {}.\n\n\
+             Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src/lib.rs`): {}.\n",
+            cli.len(),
+            list(&cli, true),
+            published.len(),
+            list(&published, false),
+            list(&hidden, false)
         );
     }
 
@@ -892,9 +936,13 @@ mod app_map {
             let _ = writeln!(out, "    }}");
             columns_by_table.push((table.clone(), columns, references));
         }
-        for (table, _, references) in &columns_by_table {
+        for (table, columns, references) in &columns_by_table {
             for (from, to) in references {
-                let _ = writeln!(out, "    {to} ||--o{{ {table} : {from}");
+                let required = columns
+                    .iter()
+                    .any(|(name, _, notnull, _)| name == from && *notnull);
+                let parent = if required { "||" } else { "|o" };
+                let _ = writeln!(out, "    {to} {parent}--o{{ {table} : {from}");
             }
         }
         let _ = writeln!(out, "```");
@@ -912,7 +960,7 @@ mod app_map {
                 let _ = writeln!(
                     out,
                     "| `{name}` | {kind} | {} | {key} |",
-                    if *required || *pk { "yes" } else { "no" }
+                    if *required { "yes" } else { "no" }
                 );
             }
         }
@@ -920,9 +968,8 @@ mod app_map {
 
     /// Each event kind, the doc comment on its variant, and the source files
     /// outside `events.rs` and tests that name it.
-    fn event_kinds(root: &Path, out: &mut String) {
+    fn event_kinds(root: &Path, sources: &[(String, String)], out: &mut String) {
         let events = read(root, "crates/skill-studio-core/src/events.rs");
-        let sources = source_files(root);
         let _ = write!(
             out,
             "\n## Event kinds\n\nEach `EventKind` (`crates/skill-studio-core/src/events.rs`): \
@@ -934,16 +981,7 @@ mod app_map {
             let needle = format!("EventKind::{variant}");
             let mut files: Vec<&str> = sources
                 .iter()
-                .filter(|(path, text)| {
-                    !path.ends_with("src/events.rs")
-                        && text.contains(&needle)
-                        && !text.split("#[cfg(test)]").next().unwrap_or("").is_empty()
-                        && text
-                            .split("#[cfg(test)]")
-                            .next()
-                            .unwrap_or("")
-                            .contains(&needle)
-                })
+                .filter(|(path, text)| !path.ends_with("src/events.rs") && names(text, &needle))
                 .map(|(path, _)| path.as_str())
                 .collect();
             files.sort_unstable();
@@ -989,7 +1027,7 @@ mod app_map {
     }
 
     /// Every `.rs` file under `crates/*/src` and `apps/*/src` (and the desktop's
-    /// `src-tauri/src`), relative to the root.
+    /// `src-tauri/src`), relative to the root, without its tests and comment lines.
     fn source_files(root: &Path) -> Vec<(String, String)> {
         let mut files = Vec::new();
         let mut stack: Vec<std::path::PathBuf> = ["crates", "apps"]
@@ -1012,11 +1050,73 @@ mod app_map {
                         .unwrap()
                         .to_string_lossy()
                         .into_owned();
-                    files.push((relative, std::fs::read_to_string(&path).unwrap()));
+                    let code: String = without_tests(&std::fs::read_to_string(&path).unwrap())
+                        .lines()
+                        .filter(|line| !line.trim_start().starts_with("//"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    files.push((relative, code));
                 }
             }
         }
         files
+    }
+
+    /// `source` without its `#[cfg(test)]` items: each attribute and the item
+    /// after it, up to the item's closing brace or semicolon.
+    fn without_tests(source: &str) -> String {
+        let mut kept = String::new();
+        let mut rest = source;
+        while let Some(at) = rest.find("#[cfg(test)]") {
+            kept.push_str(&rest[..at]);
+            rest = &rest[at + "#[cfg(test)]".len()..];
+            rest = &rest[item_end(rest)..];
+        }
+        kept.push_str(rest);
+        kept
+    }
+
+    /// The byte just past the first item in `code`: its closing brace, or
+    /// its semicolon or comma when it has no body. Skips strings, chars and
+    /// comments.
+    fn item_end(code: &str) -> usize {
+        let bytes = code.as_bytes();
+        let mut depth = 0usize;
+        let mut i = 0;
+        while i < bytes.len() {
+            let tail = &code[i..];
+            if tail.starts_with("//") {
+                i += tail.find('\n').unwrap_or(tail.len());
+            } else if let Some(raw) = tail.strip_prefix("r#\"") {
+                i += 3 + raw.find("\"#").expect("raw string closes") + 2;
+            } else if tail.starts_with('"') {
+                i += 1;
+                while bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            } else if let Some(escaped) = tail.strip_prefix("'\\") {
+                i += 2 + escaped.find('\'').expect("char closes") + 1;
+            } else if tail.starts_with('\'') && tail[1..].chars().nth(1) == Some('\'') {
+                i += 1 + tail[1..].chars().next().unwrap().len_utf8() + 1;
+            } else {
+                match bytes[i] {
+                    b'{' => depth += 1,
+                    // A field or arm ends at the enclosing block's brace.
+                    b'}' if depth == 0 => return i,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return i + 1;
+                        }
+                    }
+                    b';' | b',' if depth == 0 => return i + 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        bytes.len()
     }
 
     /// Every value of a status enum, from its JSON schema, in schema order.
@@ -1062,6 +1162,9 @@ mod app_map {
             out,
             "\n## {title}\n\nEvery move {owner} accepts. A move to the same status is not drawn.\n\n```mermaid\nstateDiagram-v2\n"
         );
+        for (name, _) in &all {
+            let _ = writeln!(out, "    {name}");
+        }
         for (from_name, from) in &all {
             for (to_name, to) in &all {
                 if from_name != to_name && allowed(*from, *to) {

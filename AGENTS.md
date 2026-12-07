@@ -386,8 +386,8 @@ The shared guard proposed in #531 was not built; #531 was also closed. Before yo
   `executable_coverage` row in `flow_parity.rs` (two generated surface tests
   from one scenario). Do not add a new CLI or MCP test file for the same flow.
 - [App map](docs/map.md) is generated from the code: each operation and the
-  CLI command and MCP tool that run it, the desktop commands, the history
-  tables, the event kinds and the status diagrams. Run `pnpm run regen` after
+  files that call it, the CLI commands, MCP tools and desktop commands, the
+  history tables, the event kinds and the status diagrams. Run `pnpm run regen` after
   a change it lists; CI fails when it is stale.
 - [State machines](docs/state-machines.md) lists the states and legal moves.
   Add one row and one table test for a new transition rule.

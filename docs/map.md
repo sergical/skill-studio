@@ -4,73 +4,74 @@ Generated from the code by `crates/skill-studio-core/tests/cli_mcp_parity.rs`. D
 
 ## Operations
 
-Each public function in `crates/skill-studio-core/src/ops.rs`, the CLI command (`apps/cli/src/main.rs`) and the MCP tool (`apps/mcp/src`) that run it.
+Each public function in `crates/skill-studio-core/src/ops.rs` and the files whose code names it as `ops::name`, by caller: the CLI (`apps/cli/src`), the MCP server (`apps/mcp/src`), the desktop (`apps/desktop/src-tauri/src`) and the core itself (`crates/skill-studio-core/src`, where `agent/` holds the MCP agent tools).
 
-| `ops` function               | CLI command           | MCP tool                     |
-| ---------------------------- | --------------------- | ---------------------------- |
-| `apply_frontmatter_repair`   | `apply-repair`        | `apply_frontmatter_repair`   |
-| `capabilities`               | `capabilities`        | `capabilities`               |
-| `diagnose`                   | `diagnose`            | `diagnose`                   |
-| `diagnose_conflict`          | `conflicts`           | `diagnose_conflict`          |
-| `doctor`                     | `doctor`              | `doctor`                     |
-| `extras`                     | `extras`              | `extras`                     |
-| `fix_skill`                  | `fix`                 | `fix`                        |
-| `harnesses`                  | `harnesses`           | `harnesses`                  |
-| `install`                    | `add`                 | `add`                        |
-| `install_preferences`        | `install-preferences` | `install_preferences`        |
-| `list_events`                | `events`              | `list_events`                |
-| `outdated`                   | `outdated`            | `outdated`                   |
-| `pack_add`                   | `pack`                | `pack_add`                   |
-| `pack_export`                | `pack`                | `pack_export`                |
-| `pack_list`                  | `pack`                | `pack_list`                  |
-| `pack_remove`                | `pack`                | `pack_remove`                |
-| `pack_show`                  | `pack`                | `pack_show`                  |
-| `pack_switch_source`         | `pack`                | `pack_switch_source`         |
-| `pack_update`                | `pack`                | `pack_update`                |
-| `park`                       | `park`                | `park`                       |
-| `park_batch`                 | `park`                | `park`                       |
-| `park_with_git_warning`      | `park`                | `park`                       |
-| `preview_frontmatter_repair` | `preview-repair`      | `preview_frontmatter_repair` |
-| `recovery_drop`              | `recovery`            | `recovery_drop`              |
-| `recovery_list`              | `recovery`            | `recovery_list`              |
-| `remove`                     | `remove`              | `remove`                     |
-| `remove_with_request`        | `remove`              | `remove`                     |
-| `restore_event`              | `restore`             | `restore_event`              |
-| `restore_event_with_request` | `undo`                | `restore_event`              |
-| `review`                     | `review`              | `review_set`                 |
-| `review_due`                 | `review`              | `review_due`                 |
-| `scan`                       | `scan`                | `scan`                       |
-| `scan_for_usage`             | `usage`               | `skill_usage`                |
-| `split`                      | `split`               | `split`                      |
-| `sweep_quarantine`           | `sweep-quarantine`    | `sweep_quarantine`           |
-| `unpark`                     | `unpark`              | `unpark`                     |
-| `unpark_batch`               | `unpark`              | `unpark`                     |
-| `unpark_with_request`        | `unpark`              | `unpark`                     |
-| `update`                     | `update`              | `update`                     |
-| `update_all`                 | `update`              | `update_all`                 |
+| `ops` function                      | CLI       | MCP      | Desktop                                                 | Core                                                                                                      |
+| ----------------------------------- | --------- | -------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `apply_frontmatter_repair`          | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `apply_selected_frontmatter_repair` | none      | none     | `skills/skill_frontmatter_repair.rs`                    | none                                                                                                      |
+| `capabilities`                      | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `codex_disabled_skill_md_paths`     | none      | none     | `skills/skill_refresh.rs`                               | `ops_agent_off.rs`                                                                                        |
+| `codex_path_form`                   | none      | none     | `skills/skill_refresh.rs`                               | `ops_agent_off.rs`, `ops_install.rs`, `scope.rs`                                                          |
+| `diagnose`                          | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `diagnose_conflict`                 | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `discard`                           | none      | none     | `skills/skill_park.rs`                                  | none                                                                                                      |
+| `doctor`                            | `main.rs` | `lib.rs` | `skills/skill_doctor.rs`                                | none                                                                                                      |
+| `extras`                            | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `fix_skill`                         | `main.rs` | `lib.rs` | `skills/skill_fix.rs`                                   | none                                                                                                      |
+| `harnesses`                         | `main.rs` | `lib.rs` | `skills/harness_first_run.rs`                           | none                                                                                                      |
+| `install`                           | `main.rs` | `lib.rs` | `skills/skill_create.rs`, `skills/skill_install.rs`     | none                                                                                                      |
+| `install_batch`                     | none      | none     | `skills/skill_install.rs`                               | `pack_action.rs`                                                                                          |
+| `install_preferences`               | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `install_revision_copy`             | none      | none     | `skills/skill_install.rs`                               | none                                                                                                      |
+| `list_events`                       | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `outdated`                          | none      | none     | none                                                    | none                                                                                                      |
+| `outdated_by_owner`                 | none      | none     | `skills/skill_update_check.rs`                          | none                                                                                                      |
+| `pack_add`                          | `main.rs` | `lib.rs` | `skills/skill_pack.rs`                                  | none                                                                                                      |
+| `pack_export`                       | `main.rs` | `lib.rs` | `skills/skill_pack.rs`                                  | none                                                                                                      |
+| `pack_list`                         | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `pack_remove`                       | `main.rs` | `lib.rs` | `skills/skill_pack.rs`                                  | none                                                                                                      |
+| `pack_show`                         | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `pack_switch_source`                | `main.rs` | `lib.rs` | `skills/skill_pack.rs`                                  | none                                                                                                      |
+| `pack_update`                       | none      | none     | `skills/skill_pack.rs`                                  | none                                                                                                      |
+| `park`                              | none      | none     | `skills/skill_park.rs`                                  | `agent/agent_writes.rs`, `agent/writes.rs`                                                                |
+| `park_batch`                        | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `park_check`                        | none      | none     | `skills/skill_park.rs`                                  | `ops_agent_off.rs`                                                                                        |
+| `park_with_git_warning`             | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `preview_frontmatter_repair`        | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `recovery_drop`                     | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `recovery_list`                     | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `remove`                            | none      | `lib.rs` | `skills/commands.rs`                                    | `pack_action.rs`                                                                                          |
+| `remove_with_request`               | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `resolve_batch_names`               | none      | none     | none                                                    | none                                                                                                      |
+| `restore_event`                     | `main.rs` | `lib.rs` | `skills/event_commands.rs`                              | `agent/writes.rs`                                                                                         |
+| `restore_event_with_request`        | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `review`                            | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `review_due`                        | none      | none     | none                                                    | none                                                                                                      |
+| `scan`                              | `main.rs` | `lib.rs` | `skills/skill_invocation.rs`, `skills/skill_refresh.rs` | `agent/agent_writes.rs`, `agent/writes.rs`, `ops_agent_off.rs`, `ops_invocation.rs`, `ops_skill_links.rs` |
+| `scan_for_usage`                    | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `skill_content_hash`                | none      | none     | `skills/core_content_hash.rs`                           | `ops_independent_copy.rs`, `ops_install.rs`, `ops_update.rs`                                              |
+| `split`                             | `main.rs` | `lib.rs` | `skills/skill_split.rs`                                 | none                                                                                                      |
+| `sweep_quarantine`                  | `main.rs` | `lib.rs` | `skills/skill_refresh.rs`                               | none                                                                                                      |
+| `unlist_parked_dotagents`           | none      | none     | `skills/skill_park.rs`                                  | none                                                                                                      |
+| `unpark`                            | none      | none     | `skills/skill_park.rs`                                  | `agent/agent_writes.rs`, `agent/writes.rs`                                                                |
+| `unpark_batch`                      | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `unpark_with_request`               | `main.rs` | none     | none                                                    | none                                                                                                      |
+| `update`                            | `main.rs` | `lib.rs` | `skills/commands.rs`                                    | none                                                                                                      |
+| `update_all`                        | `main.rs` | `lib.rs` | none                                                    | none                                                                                                      |
+| `update_all_unbounded`              | none      | none     | `skills/commands.rs`                                    | none                                                                                                      |
+| `update_replaced_folders`           | none      | none     | `skills/skill_local_edits.rs`                           | none                                                                                                      |
+| `update_split_copies`               | none      | none     | `skills/skill_split_update.rs`                          | none                                                                                                      |
 
-Used inside the app only:
+## CLI commands
 
-| `ops` function                      | Why it has no command                                                                                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apply_selected_frontmatter_repair` | the desktop passes its selected file to the same in-place repair that apply-repair runs by deployment ID                                                                                   |
-| `codex_disabled_skill_md_paths`     | a read helper the desktop's scan overlay shares with the core scan, not a request/outcome op                                                                                               |
-| `codex_path_form`                   | the path normalization Codex applies before matching a row, shared with the desktop's scan overlay, not a request/outcome op                                                               |
-| `discard`                           | the confirmed fix for a parked copy left behind, offered only in the desktop's Locations card and Needs attention list; the CLI and MCP have no such issue                                 |
-| `install_batch`                     | several installs in one call for callers that hold a list (the desktop's multi-skill add, `pack add`); the CLI and MCP add a set of skills from one source with `pack add`, which calls it |
-| `install_revision_copy`             | the desktop supplies a GitHub fetch callback to Add; CLI Copy reads a local folder and MCP Copy takes the files inline                                                                     |
-| `outdated_by_owner`                 | `outdated` per installed copy, for the desktop's saved per-copy badges; the CLI and MCP `outdated` apply the same lookups and rules, one row per name                                      |
-| `park_check`                        | a read-only question the desktop asks before its park/remove confirm; the CLI and MCP park without a prompt, so they have nothing to warn before                                           |
-| `resolve_batch_names`               | the name-to-id step `park_batch` and `unpark_batch` share; MCP tools that take a `skills` list call it to find one copy's id, not a request/outcome op                                     |
-| `skill_content_hash`                | a hashing helper `scan`/`diagnose` call internally, not a request/outcome op                                                                                                               |
-| `unlist_parked_dotagents`           | the confirmed fix for a parked copy dotagents still lists, offered only in the desktop's Locations card; the CLI and MCP park through `park`, which already unlists the skill              |
-| `update_all_unbounded`              | `update_all` without the batch limit, for a set that comes from saved state (the desktop's "Update all", `pack update`); a request that lists its own skills calls `update_all`            |
-| `update_replaced_folders`           | a read helper for a caller that shows the user what an update replaces before they confirm it (the desktop's edit check); the CLI and MCP update in one call, with no confirm step between |
-| `update_split_copies`               | takes the new version's files from its caller, and no CLI or MCP surface fetches a skill's files yet                                                                                       |
+The 41 commands in `apps/cli/src/main.rs`: `add`, `apply-repair`, `capabilities`, `conflicts`, `diagnose`, `disable`, `doctor`, `enable`, `events`, `extras`, `fix`, `fork`, `harnesses`, `health`, `install-preferences`, `invocation`, `library`, `links`, `listing`, `mcp`, `outdated`, `pack`, `park`, `preview-repair`, `recovery`, `remove`, `report-problem`, `restore`, `review`, `scan`, `schema`, `served-skills`, `sessions`, `split`, `sweep-quarantine`, `turn-off`, `undo`, `unpark`, `update`, `usage`, `watch`.
 
-CLI commands that no `ops` function above names: `disable`, `enable`, `fork`, `health`, `invocation`, `library`, `links`, `listing`, `mcp`, `report-problem`, `schema`, `served-skills`, `sessions`, `turn-off`, `watch`.
+## MCP tools
 
-MCP tools that no `ops` function above names: `check_updates`, `fork`, `history`, `invocation`, `invocation_mismatches`, `library`, `listing`, `overview`, `pack_restore`, `packs`, `pull_upstream`, `report_problem`, `review_clear`, `set_mode`, `skill`, `skill_links`, `skill_lists`, `skill_sessions`, `skills`, `turn_off`, `turn_on`, `undo`, `unfork`, `usage`.
+The 54 tools `tools/list` publishes (`apps/mcp/src`): `add`, `apply_frontmatter_repair`, `check_updates`, `diagnose`, `diagnose_conflict`, `doctor`, `extras`, `fix`, `fork`, `history`, `invocation`, `invocation_mismatches`, `library`, `list_events`, `listing`, `outdated`, `overview`, `pack_add`, `pack_export`, `pack_list`, `pack_remove`, `pack_restore`, `pack_show`, `pack_switch_source`, `pack_update`, `packs`, `park`, `preview_frontmatter_repair`, `pull_upstream`, `recovery_drop`, `recovery_list`, `remove`, `report_problem`, `restore_event`, `review_clear`, `review_due`, `review_set`, `scan`, `set_mode`, `skill`, `skill_links`, `skill_lists`, `skill_sessions`, `skill_usage`, `skills`, `split`, `turn_off`, `turn_on`, `undo`, `unfork`, `unpark`, `update`, `update_all`, `usage`.
+
+Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `install_preferences`, `sweep_quarantine`.
 
 ## Desktop commands
 
@@ -148,23 +149,23 @@ erDiagram
         TEXT shared_root
         TEXT created_by FK
     }
-    events ||--o{ events : reverted_by
+    events |o--o{ events : reverted_by
     materialized_roots ||--o{ materialized_disabled : root_path
-    events ||--o{ materialized_roots : created_by
+    events |o--o{ materialized_roots : created_by
 ```
 
 `backup_targets`
 
 | Column     | Type | Required | Key     |
 | ---------- | ---- | -------- | ------- |
-| `event_id` | TEXT | yes      | primary |
+| `event_id` | TEXT | no       | primary |
 | `target`   | TEXT | yes      |         |
 
 `events`
 
 | Column         | Type    | Required | Key                 |
 | -------------- | ------- | -------- | ------------------- |
-| `id`           | TEXT    | yes      | primary             |
+| `id`           | TEXT    | no       | primary             |
 | `ts`           | TEXT    | yes      |                     |
 | `kind`         | TEXT    | yes      |                     |
 | `skill`        | TEXT    | yes      |                     |
@@ -182,7 +183,7 @@ erDiagram
 
 | Column       | Type | Required | Key     |
 | ------------ | ---- | -------- | ------- |
-| `event_id`   | TEXT | yes      | primary |
+| `event_id`   | TEXT | no       | primary |
 | `backup_dir` | TEXT | yes      |         |
 | `target`     | TEXT | yes      |         |
 
@@ -197,7 +198,7 @@ erDiagram
 
 | Column        | Type | Required | Key                 |
 | ------------- | ---- | -------- | ------------------- |
-| `root_path`   | TEXT | yes      | primary             |
+| `root_path`   | TEXT | no       | primary             |
 | `harness`     | TEXT | yes      |                     |
 | `shared_root` | TEXT | yes      |                     |
 | `created_by`  | TEXT | no       | references `events` |
@@ -208,7 +209,7 @@ Each `EventKind` (`crates/skill-studio-core/src/events.rs`): the name stored in 
 
 | Kind                          | Records                                                                                                                   | Named in                                                                                                                                                                                                                                            |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install`                     | Skill installed.                                                                                                          | `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_update.rs`, `crates/skill-studio-core/src/pack_restore.rs`                                                                                                         |
+| `install`                     | Skill installed.                                                                                                          | `crates/skill-studio-core/src/ops_fork.rs`, `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_update.rs`, `crates/skill-studio-core/src/pack_restore.rs`                                                             |
 | `remove`                      | Skill removed.                                                                                                            | `crates/skill-studio-core/src/dotagents_saved_entries.rs`, `crates/skill-studio-core/src/ops_discard.rs`, `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_remove.rs`, `crates/skill-studio-core/src/ops_update.rs` |
 | `update`                      | Skill updated from its source.                                                                                            | `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_fork.rs`, `crates/skill-studio-core/src/ops_update.rs`                                                                                                                     |
 | `park`                        | Universal skill moved to the parked root.                                                                                 | `crates/skill-studio-core/src/agent/writes.rs`, `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_install.rs`                                                                                                                |
@@ -241,6 +242,10 @@ Every move `EventStatus::settle` (`crates/skill-studio-core/src/events.rs`) acce
 
 ```mermaid
 stateDiagram-v2
+    pending
+    done
+    failed
+    interrupted
     pending --> done
     pending --> failed
     pending --> interrupted
@@ -254,6 +259,13 @@ Every move `PlanStatus::settle` (`crates/skill-studio-core/src/ports.rs`) accept
 
 ```mermaid
 stateDiagram-v2
+    pending
+    done
+    failed
+    reversed
+    interrupted
+    dropped
+    unknown
     pending --> done
     pending --> failed
     pending --> reversed
