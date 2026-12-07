@@ -1507,11 +1507,16 @@ async fn a_dry_run_respects_a_read_only_skill_directory() {
     client.cancel().await.ok();
 }
 
-/// Flow: preview and park a project skill whose agents.toml is 0444.
-/// Expectation: dry run refuses the same way as the real park when the
-/// process cannot open the manifest for an in-place write.
-/// A failure means a preview reports a successful park that the real
-/// `dotagents remove` then rolls back.
+/// A local `path:` skill lock row that dotagents 3.5.0 accepts.
+fn local_lock_row(name: &str) -> String {
+    format!("[skills.{name}]\nsource = \"path:local/{name}\"\n")
+}
+
+/// Flow: preview and park a skill whose agents.toml is 0444.
+/// Expectation: dry run refuses when the process cannot open the manifest
+/// for an in-place write, and succeeds for a writable manifest even when
+/// the parent directory is read-only (writeFile does not need the parent).
+/// A failure means a preview disagrees with the real `dotagents remove`.
 #[tokio::test]
 async fn a_dry_run_respects_a_read_only_dotagents_manifest() {
     use std::io::Write;
@@ -1521,20 +1526,26 @@ async fn a_dry_run_respects_a_read_only_dotagents_manifest() {
     let agents = home.join(".agents");
     let skill = agents.join("skills/alpha");
     std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(home.join("local/alpha")).unwrap();
     std::fs::write(
         skill.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Read-only manifest skill.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("local/alpha/SKILL.md"),
         "---\nname: alpha\ndescription: Read-only manifest skill.\n---\n",
     )
     .unwrap();
     let config = agents.join("agents.toml");
     std::fs::write(
         &config,
-        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"owner/alpha\"\n",
+        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"path:local/alpha\"\n",
     )
     .unwrap();
     std::fs::write(
         agents.join("agents.lock"),
-        "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\n",
+        format!("version = 1\n\n{}", local_lock_row("alpha")),
     )
     .unwrap();
     let bin = home.join("bin");
@@ -1592,11 +1603,89 @@ printf 'version = 1\n' > "$DOTAGENTS_HOME/agents.toml"
     client.cancel().await.ok();
 }
 
+/// Flow: preview parks a skill when agents.toml is writable but its parent
+/// directory is 0555.
+/// Expectation: dry run and real park both succeed (writeFile does not need
+/// the parent), and the dry run leaves the home unchanged.
+#[tokio::test]
+async fn a_dry_run_parks_when_only_the_manifest_parent_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let agents = home.join(".agents");
+    let skill = agents.join("skills/alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(agents.join("skills-parked")).unwrap();
+    std::fs::create_dir_all(home.join("local/alpha")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Writable manifest.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("local/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Writable manifest.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        agents.join("agents.toml"),
+        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"path:local/alpha\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        agents.join("agents.lock"),
+        format!("version = 1\n\n{}", local_lock_row("alpha")),
+    )
+    .unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let command = bin.join("dotagents");
+    std::fs::write(
+        &command,
+        r#"#!/bin/sh
+set -eu
+test "$*" = 'remove alpha -y'
+printf 'version = 1\n' > "$DOTAGENTS_HOME/agents.toml"
+printf 'version = 1\n' > "$DOTAGENTS_HOME/agents.lock"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // skills and skills-parked stay writable; agents.toml's parent is not.
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let parent_blocks_create = match std::fs::File::create_new(agents.join("create-probe")) {
+        Ok(_) => {
+            std::fs::remove_file(agents.join("create-probe")).ok();
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => true,
+        Err(e) => panic!("checking parent permissions: {e}"),
+    };
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+    ])
+    .await;
+    let before = complete_folder_tree(&home);
+    let (dry, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["alpha"], "dry_run": true}),
+    )
+    .await;
+    assert!(complete_folder_tree(&home) == before);
+    if parent_blocks_create {
+        // Preview must not refuse solely because the parent is read-only.
+        assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
+    }
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755)).unwrap();
+    client.cancel().await.ok();
+}
+
 /// Flow: preview and park a project skill whose `.agents/.gitignore` is
-/// stale and does not list the skill being removed.
+/// stale, and keep a managed subagent line that the real remove also keeps.
 /// Expectation: the dry run lists the regenerated ignore file that the real
-/// park writes, not an unchanged stale file.
-/// A failure means a preview omits a file rewrite the person then sees.
+/// park writes, including remaining subagents.
 #[tokio::test]
 async fn a_dry_run_previews_a_regenerated_project_gitignore() {
     use std::os::unix::fs::PermissionsExt;
@@ -1607,8 +1696,14 @@ async fn a_dry_run_previews_a_regenerated_project_gitignore() {
     for name in ["alpha", "beta"] {
         let skill = project.join(".agents/skills").join(name);
         std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(project.join(format!("local/{name}"))).unwrap();
         std::fs::write(
             skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Project skill.\n---\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(format!("local/{name}/SKILL.md")),
             format!("---\nname: {name}\ndescription: Project skill.\n---\n"),
         )
         .unwrap();
@@ -1619,24 +1714,25 @@ async fn a_dry_run_previews_a_regenerated_project_gitignore() {
 
 [[skills]]
 name = "alpha"
-source = "owner/pack"
+source = "path:local/alpha"
 
 [[skills]]
 name = "beta"
-source = "owner/pack"
+source = "path:local/beta"
+
+[[subagents]]
+name = "reviewer"
+source = "path:local/reviewer.md"
 "#,
     )
     .unwrap();
     std::fs::write(
         project.join("agents.lock"),
-        r#"version = 1
-
-[skills.alpha]
-source = "owner/pack"
-
-[skills.beta]
-source = "owner/pack"
-"#,
+        format!(
+            "version = 1\n\n{}{}\n[subagents.reviewer]\nsource = \"path:local/reviewer.md\"\n",
+            local_lock_row("alpha"),
+            local_lock_row("beta"),
+        ),
     )
     .unwrap();
     // Stale: missing /skills/alpha and still lists a removed zombie.
@@ -1652,6 +1748,7 @@ source = "owner/pack"
 /plugin-data/
 /plugin-mcp/
 /skills/beta
+/agents/reviewer.md
 ";
     let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -1664,17 +1761,20 @@ source = "owner/pack"
 
 [[skills]]
 name = "beta"
-source = "owner/pack"
+source = "path:local/beta"
+
+[[subagents]]
+name = "reviewer"
+source = "path:local/reviewer.md"
 "#,
     )
     .unwrap();
     std::fs::write(
         &after_lock,
-        r#"version = 1
-
-[skills.beta]
-source = "owner/pack"
-"#,
+        format!(
+            "version = 1\n\n{}\n[subagents.reviewer]\nsource = \"path:local/reviewer.md\"\n",
+            local_lock_row("beta"),
+        ),
     )
     .unwrap();
     std::fs::write(&after_ignore, regenerated).unwrap();
@@ -1716,6 +1816,156 @@ test "$*" = '--project remove alpha -y'
     );
     assert_files_match_the_real_run(&dry["files"], &before, &complete_folder_tree(&home));
     assert_eq!(as_real(dry), real);
+    client.cancel().await.ok();
+}
+
+/// Flow: preview a project park when `.agents/.gitignore` already matches
+/// the regenerated contents but is 0444.
+/// Expectation: dry run refuses (dotagents still opens the file for write).
+#[tokio::test]
+async fn a_dry_run_refuses_a_read_only_matching_project_gitignore() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let skill = project.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(project.join("local/alpha")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Project skill.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("local/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Project skill.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("agents.toml"),
+        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"path:local/alpha\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("agents.lock"),
+        format!("version = 1\n\n{}", local_lock_row("alpha")),
+    )
+    .unwrap();
+    let ignore = project.join(".agents/.gitignore");
+    let matching = "\
+# Auto-generated by dotagents. Do not edit.
+# Managed artifacts (installed by dotagents)
+/skills/.dotagents-managed/
+/plugin-data/
+/plugin-mcp/
+";
+    std::fs::write(&ignore, matching).unwrap();
+    std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let writable = match std::fs::OpenOptions::new().write(true).open(&ignore) {
+        Ok(mut file) => {
+            let _ = file.write_all(b"");
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => false,
+        Err(e) => panic!("checking ignore permissions: {e}"),
+    };
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let command = bin.join("dotagents");
+    std::fs::write(
+        &command,
+        r#"#!/bin/sh
+set -eu
+test "$*" = '--project remove alpha -y'
+: > .agents/.gitignore
+printf 'version = 1\n' > agents.toml
+printf 'version = 1\n' > agents.lock
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (client, _) = connect(&[
+        ("HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_PROJECT", project.to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+    ])
+    .await;
+    let (dry, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["alpha"], "dry_run": true}),
+    )
+    .await;
+    if !writable {
+        assert!(
+            dry["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Permission denied"),
+            "{dry}"
+        );
+    }
+    std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o644)).unwrap();
+    client.cancel().await.ok();
+}
+
+/// Flow: preview a park whose agents.lock has a Git-style source without
+/// resolved_url.
+/// Expectation: dry run refuses the same way real dotagents would.
+#[tokio::test]
+async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let agents = home.join(".agents");
+    let skill = agents.join("skills/alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Incomplete lock.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        agents.join("agents.toml"),
+        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"owner/alpha\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        agents.join("agents.lock"),
+        "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\n",
+    )
+    .unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let command = bin.join("dotagents");
+    std::fs::write(
+        &command,
+        "#!/bin/sh\necho 'Invalid lockfile schema' >&2\nexit 1\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+    ])
+    .await;
+    let (dry, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["alpha"], "dry_run": true}),
+    )
+    .await;
+    assert!(dry.get("error").is_some(), "{dry}");
+    assert!(
+        dry["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("resolved_url"),
+        "{dry}"
+    );
     client.cancel().await.ok();
 }
 

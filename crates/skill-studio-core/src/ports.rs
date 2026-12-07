@@ -478,6 +478,19 @@ pub trait ScopeFs: Send + Sync {
         path: &ScopedPath,
         bytes: &[u8],
     ) -> std::io::Result<()>;
+    /// Overwrites an existing file the way `writeFile` does: needs the file
+    /// itself writable, not the parent directory. Creates the file when it
+    /// is missing (then the parent must be writable). Dotagents edits
+    /// manifests this way; [`Self::write_atomic`] models Skill Studio's
+    /// rename. The default uses [`Self::write_atomic`].
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        self.write_atomic(guard, path, bytes)
+    }
     /// Renames inside one filesystem.
     fn rename(
         &self,

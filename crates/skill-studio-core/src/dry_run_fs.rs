@@ -970,6 +970,45 @@ impl ScopeFs for DryRunFs {
         self.new_file(&resolved, bytes, mode)
     }
 
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        let resolved = self.resolve(path.as_path(), true)?;
+        match self.entry(&resolved)? {
+            Entry::Disk(DiskKind::File) | Entry::Layer(Node::File { .. }) => {
+                self.check_file_write_access(path.as_path())?;
+                let (id, mode) = match self.existing(&resolved)? {
+                    Entry::Layer(Node::File { id, mode, .. }) => (id, mode),
+                    Entry::Disk(DiskKind::File) => (
+                        self.disk.fsops_device_inode(&resolved)?,
+                        self.disk_mode(&resolved, 0o644)?,
+                    ),
+                    _ => unreachable!(),
+                };
+                // Keep the inode: writeFile overwrites bytes, it does not
+                // replace the file through a new temp name.
+                self.put(
+                    &resolved,
+                    Node::File {
+                        id,
+                        mode,
+                        bytes: Arc::new(bytes.to_vec()),
+                        modified: None,
+                    },
+                )
+            }
+            Entry::Absent => self.write_atomic(guard, path, bytes),
+            Entry::Disk(DiskKind::Dir) | Entry::Layer(Node::Dir { .. }) => Err(is_a_dir(&resolved)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a file", path.as_path().display()),
+            )),
+        }
+    }
+
     fn rename(
         &self,
         _guard: &ExclusiveGuard,

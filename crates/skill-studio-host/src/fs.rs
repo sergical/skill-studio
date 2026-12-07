@@ -218,6 +218,27 @@ impl ScopeFs for RealFs {
         parent.rename(&tmp_path, &parent, file_name)
     }
 
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        let (parent, file_name) = open_file_parent(path)?;
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).truncate(true);
+        match parent.open_with(file_name, &options) {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.write_atomic(guard, path, bytes),
+            Err(e) => Err(e),
+        }
+    }
+
     fn rename(
         &self,
         _guard: &ExclusiveGuard,
