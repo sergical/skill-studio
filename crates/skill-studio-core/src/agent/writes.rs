@@ -97,6 +97,9 @@ pub struct WriteAnswer {
     /// Dry run only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileChange>,
+    /// How many paths, when `files` was cut to fit the size limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_total: Option<usize>,
     /// Pass to `undo` to reverse everything this call changed. Absent when
     /// it changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,6 +241,11 @@ pub struct Failed {
 pub const CUT_ROWS_NOTE: &str =
     "Some rows were cut to fit the size limit. history lists every change; detail: \"full\" shows more.";
 
+/// The note a dry run's answer carries when its rows were cut: it saved
+/// no history to list them.
+pub const DRY_RUN_CUT_ROWS_NOTE: &str =
+    "Some rows were cut to fit the size limit. detail: \"full\" shows more, and a smaller batch shows every path.";
+
 /// The note an undo's answer carries when some of what it reversed cannot
 /// be redone.
 pub const NO_REDO_NOTE: &str =
@@ -285,8 +293,10 @@ impl WriteAnswer {
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
         }
+        let files = self.files.len();
         while size(&self) > budget && !self.files.is_empty() {
             self.files.pop();
+            self.files_total = Some(files);
         }
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
@@ -298,7 +308,12 @@ impl WriteAnswer {
         while size(&self) > budget && !self.not_tried.is_empty() {
             self.not_tried.pop();
         }
-        self.notes.push(CUT_ROWS_NOTE.to_owned());
+        let note = if self.dry_run {
+            DRY_RUN_CUT_ROWS_NOTE
+        } else {
+            CUT_ROWS_NOTE
+        };
+        self.notes.push(note.to_owned());
         self
     }
 }
@@ -650,4 +665,36 @@ fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
         }
     }
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Flow: an agent previews a park of 100 skills with `dry_run`.
+    /// Expectation: the answer fits the default size, says how many paths
+    /// the park would change, and does not send the agent to history, where
+    /// a dry run saves nothing.
+    /// A failure means a large preview hides paths without saying so.
+    #[test]
+    fn a_cut_dry_run_answer_says_how_many_paths_it_would_change() {
+        let files: Vec<FileChange> = (0..300)
+            .map(|n| FileChange {
+                change: "moved".to_owned(),
+                path: format!("~/.agents/skills/skill-{n}"),
+                to: Some(format!("~/.agents/skills-parked/universal/skill-{n}")),
+            })
+            .collect();
+        let answer = WriteAnswer {
+            dry_run: true,
+            files,
+            ..WriteAnswer::default()
+        }
+        .fit(AnswerDetail::Default);
+        let size = serde_json::to_string(&answer).unwrap().len();
+        assert!(size <= AnswerDetail::Default.budget_bytes(), "{size}");
+        assert!(answer.files.len() < 300);
+        assert_eq!(answer.files_total, Some(300));
+        assert_eq!(answer.notes, [DRY_RUN_CUT_ROWS_NOTE]);
+    }
 }

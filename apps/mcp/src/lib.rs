@@ -1442,6 +1442,25 @@ impl ServerHandler for SkillStudioServer {
             .tool_router
             .get(&request.name)
             .map_or("unknown", |tool| tool.name.as_ref());
+        // A tool without a dry run ignores the argument and makes the
+        // change, so asking one for a dry run runs nothing.
+        let asks_dry_run = request
+            .arguments
+            .as_ref()
+            .and_then(|args| args.get("dry_run"))
+            .is_some_and(|value| !value.is_null() && value != &serde_json::Value::Bool(false));
+        let takes_dry_run = self.tool_router.get(&request.name).is_some_and(|tool| {
+            tool.input_schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|properties| properties.contains_key("dry_run"))
+        });
+        if asks_dry_run && !takes_dry_run {
+            return Err(rmcp::ErrorData::invalid_params(
+                format!("{name} has no dry run, so nothing ran. Call it without dry_run to make the change."),
+                None,
+            ));
+        }
         let call = self
             .tool_router
             .call(rmcp::handler::server::tool::ToolCallContext::new(

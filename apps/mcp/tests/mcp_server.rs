@@ -1383,6 +1383,41 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
         assert_eq!(as_real(dry), real, "{tool}");
         undo = handle;
     }
+
+    // A tool with no dry run refuses one instead of making the change.
+    let before = complete_folder_tree(&home);
+    let params = CallToolRequestParams::new("restore_event").with_arguments(
+        serde_json::json!({"event_id": "01J00000000000000000000000", "dry_run": true})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    assert!(client.call_tool(params).await.is_err());
+    assert!(complete_folder_tree(&home) == before, "restore_event ran");
+
+    // A park dotagents would make is refused before dotagents starts: the
+    // fixture's dotagents rewrites agents.toml.
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let path = park_dotagents::setup(&home);
+    let (client, _) = connect(&[
+        ("HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("PATH", path.as_str()),
+    ])
+    .await;
+    let before = complete_folder_tree(&home);
+    let (refused, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["foo"], "dry_run": true}),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
+    assert!(
+        complete_folder_tree(&home) == before,
+        "the dry run ran dotagents"
+    );
 }
 
 /// Each file change a dry run listed happened in the real run, and the real
@@ -1418,19 +1453,23 @@ fn assert_files_match_the_real_run(
             "changed" => assert!(was && is && differs_under(&path), "{file} did not change"),
             "moved" => {
                 let mut to = at(&file["to"]);
-                // A quarantine name ends in a new ULID on each run.
+                // A name made from a new event id differs in the real run.
                 let name = to.file_name().unwrap().to_str().unwrap();
-                if let Some((stem, _ulid)) = name.rsplit_once('-').filter(|(_, id)| id.len() == 26)
-                {
-                    let prefix = to.with_file_name(format!("{stem}-"));
+                if let Some((stem, tail)) = name.split_once("<new id>") {
                     to = after
                         .keys()
                         .find(|path| {
+                            let found = path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("");
                             path.parent() == to.parent()
-                                && path.to_str().unwrap().starts_with(prefix.to_str().unwrap())
+                                && found.starts_with(stem)
+                                && found.ends_with(tail)
+                                && !before.contains_key(*path)
                         })
                         .cloned()
-                        .unwrap_or(to);
+                        .unwrap_or_else(|| panic!("{file} did not arrive"));
                 }
                 assert!(was && !is, "{file} did not leave");
                 assert!(

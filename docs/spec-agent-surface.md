@@ -95,9 +95,15 @@ change more than the person asked for.
      (`npx skills`, dotagents) refuses a dry run with `unsupported` until
      Skill Studio can say what that process changes (planned with `remove`,
      `install` and `update`).
-   - There are no plan tokens. Each write reads its targets again under the
-     exclusive lease, and the shared guards refuse a target that changed
-     after the dry run.
+   - There are no plan tokens. A dry run shows what the write would do
+     now. The real write reads its targets again under the exclusive lease
+     and acts on what it finds then, which can differ when something changed
+     after the dry run; its answer and `undo` cover what it did. The shared
+     guards refuse a target that changes during the write.
+   - A tool without a dry run refuses `dry_run: true` and runs nothing.
+   - A path named after a new event id, such as a quarantine folder, shows
+     the id as `<new id>`: the real write gets another one. When `files` is
+     cut to fit the answer, `files_total` says how many there were.
    - MCP clients may auto-approve tools, and the CLI has no client, so
      Skill Studio never relies on a client prompt for safety.
 6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on` and `set_mode`. Every write returns `undo`: one handle that reverses

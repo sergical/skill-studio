@@ -24,7 +24,7 @@ use crate::fsops::StageFile;
 use crate::identity::{EventId, Fingerprint};
 use crate::ports::{
     CancelToken, ConvertedRoot, CoreNotice, EventSink, ExclusiveGuard, FileKind, HeldRestoreClaim,
-    HistoryAccess, HistoryOpener, HistoryStore, LeaseProvider, NoopTelemetry, OpContext,
+    HistoryAccess, HistoryOpener, HistoryStore, IdSource, LeaseProvider, NoopTelemetry, OpContext,
     ProcessOutput, ProcessSpawner, ProcessSpec, Runtime, ScopeFs,
 };
 use crate::scope::NormalizedScope;
@@ -32,8 +32,24 @@ use crate::scope::NormalizedScope;
 /// A dry run's ports, kept to build its answer.
 pub struct DryRun {
     fs: Arc<DryRunFs>,
+    ids: Arc<NewIds>,
     hidden: Vec<PathBuf>,
     home: PathBuf,
+}
+
+/// The real id source, keeping each id it gives the dry run: the real call
+/// gets other ids, so a path named after one is shown as `<new id>`.
+struct NewIds {
+    real: Arc<dyn IdSource>,
+    given: Mutex<Vec<String>>,
+}
+
+impl IdSource for NewIds {
+    fn next_event_id(&self) -> EventId {
+        let id = self.real.next_event_id();
+        lock(&self.given).push(id.0.clone());
+        id
+    }
 }
 
 impl DryRun {
@@ -55,6 +71,11 @@ impl DryRun {
         ports.spawner = Some(Arc::new(ReadOnlyProcesses {
             real: rt.ports.spawner.clone(),
         }));
+        let ids = Arc::new(NewIds {
+            real: rt.ports.ids.clone(),
+            given: Mutex::default(),
+        });
+        ports.ids = ids.clone();
         ports.telemetry = Arc::new(NoopTelemetry);
         ports.scan_memo = None;
         let scope = &rt.scope;
@@ -74,7 +95,15 @@ impl DryRun {
             fork_remote: None,
         };
         let home = scope.home.canonical.clone();
-        (dry, DryRun { fs, hidden, home })
+        (
+            dry,
+            DryRun {
+                fs,
+                ids,
+                hidden,
+                home,
+            },
+        )
     }
 
     /// The write's answer as a dry run: `dry_run`, no `undo`, and the paths
@@ -115,10 +144,14 @@ impl DryRun {
     }
 
     fn show(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.home) {
+        let mut shown = match path.strip_prefix(&self.home) {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => path.display().to_string(),
+        };
+        for id in lock(&self.ids.given).iter() {
+            shown = shown.replace(id.as_str(), "<new id>");
         }
+        shown
     }
 }
 
@@ -198,6 +231,17 @@ enum Saved {
     Dir(Vec<StageFile>),
 }
 
+impl Saved {
+    /// The bytes it holds, as the real store counts them for its limit.
+    fn len(&self) -> u64 {
+        let bytes = match self {
+            Saved::File(bytes) => bytes.len(),
+            Saved::Dir(files) => files.iter().map(|file| file.bytes.len()).sum(),
+        };
+        u64::try_from(bytes).unwrap_or(u64::MAX)
+    }
+}
+
 struct DryRunHistory {
     real: Arc<dyn HistoryOpener>,
     fs: Arc<DryRunFs>,
@@ -238,7 +282,7 @@ impl HistoryOpener for DryRunHistory {
     }
 }
 
-fn lock(memory: &Mutex<Memory>) -> MutexGuard<'_, Memory> {
+fn lock<T>(memory: &Mutex<T>) -> MutexGuard<'_, T> {
     memory.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -378,6 +422,7 @@ impl HistoryStore for DryRunStore {
         let backup_dir = format!("backups/{}", id.0);
         let mut entries = Vec::new();
         let mut saved = HashMap::new();
+        let mut total: u64 = 0;
         for (index, path) in paths.iter().enumerate() {
             let Some(fingerprint) = fingerprint_path(self.fs.as_ref(), path)? else {
                 entries.push(BackupEntry {
@@ -394,6 +439,13 @@ impl HistoryStore for DryRunStore {
             );
             let relative = format!("{index}-{name}");
             let copy = self.save(path)?;
+            total = total.saturating_add(copy.len());
+            if total > crate::journal::MAX_BACKUP_BYTES {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "Backup exceeds the 64 MiB limit; write refused before changing the target.",
+                ));
+            }
             entries.push(BackupEntry {
                 original: path.clone(),
                 relative: relative.clone(),
