@@ -789,14 +789,9 @@ export function installMockTauri(
       earlier.restorable = false;
       earlier.reverted_by = event.id;
     }
-    movedCopies.set(
-      event.id,
-      new Set(
-        copiesOf()
-          .filter((d) => !before.has(d.id))
-          .map((d) => d.id),
-      ),
-    );
+    const landed = new Set<string>();
+    for (const copy of copiesOf()) if (!before.has(copy.id)) landed.add(copy.id);
+    movedCopies.set(event.id, landed);
     return event;
   }
 
@@ -1671,6 +1666,7 @@ export function installMockTauri(
             .parse(payload.targets);
           for (const target of targets) {
             const name = skillNameForTarget(target);
+            // react-doctor-disable-next-line react-doctor/js-index-maps -- each move publishes a new snapshot, so an index built before the loop is stale
             const item = currentSnapshot.skills.find((each) => each.name === name);
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each update publishes the snapshot the next one reads
             if (item) await moveCopies(name, parked, targetIdsOf(item, target.deployment_id));
