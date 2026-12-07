@@ -310,11 +310,7 @@ fn library_cursor_rejects_changed_filters_and_rows_on_the_cli_and_mcp() {
                 &json!({"limit": 1, "cursor": first_cursor, "project_path": project}),
             ))
         };
-        // Scope id ignores projects; the cursor still sees the change.
-        assert!(
-            new_scope["scope"].get("projects").is_none(),
-            "{surface}: envelope scope no longer repeats projects: {new_scope}"
-        );
+        // Scope id ignores projects; the cursor seed still sees the change.
         assert_restart(new_scope, "changed scope");
 
         let changed_offset = first_cursor.replacen("@1@", "@2@", 1);

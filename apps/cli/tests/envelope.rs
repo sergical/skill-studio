@@ -568,11 +568,6 @@ fn home_flag_applies_the_saved_project_list() {
 
     let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
     assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-    assert!(
-        run.json["scope"].get("projects").is_none(),
-        "envelope scope no longer repeats the project list: {:?}",
-        run.json["scope"]
-    );
     let projects: Vec<PathBuf> = run.json["data"]["projects"]
         .as_array()
         .unwrap()
@@ -615,11 +610,6 @@ fn home_flag_applies_the_saved_discovery_switches() {
     let projects = |home: &Path| -> Vec<PathBuf> {
         let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
         assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-        assert!(
-            run.json["scope"].get("projects").is_none(),
-            "envelope scope no longer repeats the project list: {:?}",
-            run.json["scope"]
-        );
         run.json["data"]["projects"]
             .as_array()
             .unwrap()
@@ -659,13 +649,41 @@ fn a_malformed_project_registry_still_scans_with_no_projects() {
 
     let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
     assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-    assert!(
-        run.json["scope"].get("projects").is_none(),
-        "envelope scope no longer repeats the project list: {:?}",
-        run.json["scope"]
-    );
     assert_eq!(run.json["data"]["projects"], serde_json::json!([]));
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Schema 2 dropped `scope.projects` from the envelope; scan still lists
+/// covered projects on `data.projects`. One contract check for the wire
+/// shape (discovery tests above keep their which-projects assertions).
+#[test]
+fn schema_2_scan_envelope_omits_scope_projects() {
+    let home = tempfile::tempdir().unwrap().keep();
+    let project = home.join("work");
+    std::fs::create_dir_all(project.join(".agents/skills")).unwrap();
+    let run = run(&[
+        "scan",
+        "--home",
+        home.to_str().unwrap(),
+        "--project",
+        project.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(run.json["status"], "ok", "{:?}", run.json);
+    assert_eq!(run.json["schema_version"], 2, "{:?}", run.json);
+    assert!(
+        run.json["scope"].get("projects").is_none(),
+        "schema 2 scope omits projects: {:?}",
+        run.json["scope"]
+    );
+    let listed: Vec<PathBuf> = run.json["data"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| PathBuf::from(p.as_str().unwrap()))
+        .collect();
+    assert_eq!(listed, [project], "{:?}", run.json["data"]);
     std::fs::remove_dir_all(&home).ok();
 }
 
