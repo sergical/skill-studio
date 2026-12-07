@@ -24,6 +24,11 @@ use crate::ports::{HistoryAccess, HistoryStore, OpContext, Runtime};
 /// would give the skill back to that agent and leave the folder split.
 pub(crate) const PART_OF_TURN_OFF: &str = "agent_off_split";
 
+/// Why a turn-off's park row cannot be undone on its own, shown in desktop
+/// Activity when the row is focused.
+pub const TURN_OFF_PARK_UNDO_REASON: &str =
+    "Part of a turn-off; undo the turn-off entry to restore the shared skill.";
+
 /// What moving a copy back did.
 pub enum MoveBack {
     /// The copy moved.
@@ -93,10 +98,103 @@ fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventI
     }
 }
 
+fn turn_off_split_match(
+    row: &EventRecord,
+    to: &Path,
+    older: &EventRecord,
+) -> Option<Option<EventId>> {
+    if older.skill != row.skill || older.id.0 >= row.id.0 {
+        return None;
+    }
+    match older.kind() {
+        Some(EventKind::Park) if path_of(older, "to").as_deref() == Some(to) => Some(None),
+        Some(EventKind::Unpark) if path_of(older, "from").as_deref() == Some(to) => Some(None),
+        Some(EventKind::Split)
+            if older
+                .payload
+                .pointer("/agent_off/parked_to")
+                .and_then(serde_json::Value::as_str)
+                .map(PathBuf::from)
+                .as_deref()
+                == Some(to) =>
+        {
+            if older.reverted_by.as_ref().is_none_or(|by| by.0 > row.id.0) {
+                Some(Some(older.id.clone()))
+            } else {
+                Some(None)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn turn_off_split_in(
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+    older_in_slice: Option<&[EventRecord]>,
+) -> Result<Option<EventId>, CoreError> {
+    if row.kind() != Some(EventKind::Park) {
+        return Ok(None);
+    }
+    if let Some(split_id) = row
+        .payload
+        .get(PART_OF_TURN_OFF)
+        .and_then(serde_json::Value::as_str)
+    {
+        return Ok(Some(EventId(split_id.to_owned())));
+    }
+    let Some(to) = path_of(row, "to") else {
+        return Ok(None);
+    };
+    let mut cursor = row.id.clone();
+    if let Some(tail) = older_in_slice {
+        for older in tail {
+            if let Some(found) = turn_off_split_match(row, &to, older) {
+                return Ok(found);
+            }
+            cursor = older.id.clone();
+        }
+    }
+    loop {
+        let page = store.list(&EventFilter {
+            skill: Some(row.skill.clone()),
+            limit: 50,
+            after: Some(cursor.clone()),
+        })?;
+        let full = page.len() == 50;
+        let Some(last_id) = page.last().map(|older| older.id.clone()) else {
+            return Ok(None);
+        };
+        for older in page {
+            if let Some(found) = turn_off_split_match(row, &to, &older) {
+                return Ok(found);
+            }
+        }
+        if !full || last_id == cursor {
+            return Ok(None);
+        }
+        cursor = last_id;
+    }
+}
+
+/// If `row` is a turn-off's `park` row (marked directly or matched against an
+/// older `split` row written by an earlier release), returns that `split` row's
+/// id.
+pub fn turn_off_split_id(
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+) -> Result<Option<EventId>, CoreError> {
+    turn_off_split_in(store, row, None)
+}
+
 /// Whether the park or unpark `row` can be undone, given the change that
-/// spent it, if any. `None` for every other row.
-fn move_capability(row: &EventRecord, spent: Option<EventId>) -> RestoreCapability {
-    if row.payload.get(PART_OF_TURN_OFF).is_some() {
+/// spent it, if any, and whether it belongs to a turn-off.
+fn move_capability(
+    row: &EventRecord,
+    spent: Option<EventId>,
+    part_of_turn_off: bool,
+) -> RestoreCapability {
+    if part_of_turn_off {
         return RestoreCapability::NoInverse;
     }
     if let Some(by) = &row.reverted_by {
@@ -126,7 +224,12 @@ pub fn undo_capability(
     if !is_move(row) {
         return Ok(row.restore_capability());
     }
-    Ok(move_capability(row, spent_by(store, row)?))
+    let part_of_turn_off = turn_off_split_in(store, row, None)?.is_some();
+    Ok(move_capability(
+        row,
+        spent_by(store, row)?,
+        part_of_turn_off,
+    ))
 }
 
 /// [`undo_capability`] for each of `rows`, newest first as the store lists
@@ -143,6 +246,8 @@ pub fn undo_capabilities(
             if !is_move(row) {
                 return Ok(row.restore_capability());
             }
+            let part_of_turn_off =
+                turn_off_split_in(store, row, from_newest.then_some(&rows[index + 1..]))?.is_some();
             let spent = if from_newest {
                 rows[..index]
                     .iter()
@@ -152,7 +257,7 @@ pub fn undo_capabilities(
             } else {
                 spent_by(store, row)?
             };
-            Ok(move_capability(row, spent))
+            Ok(move_capability(row, spent, part_of_turn_off))
         })
         .collect()
 }
@@ -271,6 +376,15 @@ pub(crate) fn restore_move(
                 ))
             }
             RestoreCapability::NoInverse | RestoreCapability::UnknownKind => {
+                if let Some(split_id) = turn_off_split_in(store.as_ref(), &row, None)? {
+                    return Err(CoreError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "Event {} (park) is part of turn-off {}. Restore {} to undo the full turn-off.",
+                            row.id.0, split_id.0, split_id.0
+                        ),
+                    ));
+                }
                 let way_back = if row.kind() == Some(EventKind::Park) {
                     "unpark"
                 } else {
