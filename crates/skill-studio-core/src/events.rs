@@ -56,7 +56,7 @@ pub enum EventKind {
     ExplodeSharedDir,
     /// Explode, then unlink one skill.
     MaterializeThenDisable,
-    /// Reconcile removed a link whose target vanished.
+    /// Reconcile removed a link to a shared skill that is gone or turned off.
     ReconcileRemoveStaleLink,
     /// Reconcile linked a shared skill into a converted agent folder.
     ReconcileAddLink,
