@@ -325,7 +325,7 @@ pub(crate) fn loads_files_of(
 /// A link under another name is its own skill in the inventory, so this
 /// walks every skill: looking only at `skill` would miss the target's
 /// reader when the alias side is the one being changed. A reader that has
-/// the skill off (a deny, a parked copy, a disabled_readers row) does not
+/// the skill off (a deny, a parked copy, a `disabled_readers` row) does not
 /// count; `deployment_visible_to` alone would still refuse a write the
 /// other agent does not load.
 fn other_readers(
