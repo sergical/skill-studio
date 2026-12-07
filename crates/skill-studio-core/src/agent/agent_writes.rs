@@ -264,20 +264,77 @@ pub(crate) fn loads_files_of(
 }
 
 /// The other agents that load the files of `copy`, directly or through a
-/// link to them.
+/// link to them. A link under another name is a skill of its own, which
+/// the scan of this skill does not list, so each skills folder is also
+/// read for links that resolve to `copy`.
 fn other_readers(
     rt: &Runtime,
     skill: &InstalledSkillDto,
     copy: &DeploymentDto,
     agent: &AgentId,
 ) -> Vec<AgentId> {
+    let renamed = renamed_links_to(rt, copy);
     rt.ports
         .catalog
         .facts
         .iter()
-        .filter(|facts| facts.id != *agent && loads_files_of(skill, copy, facts))
+        .filter(|facts| {
+            facts.id != *agent
+                && (loads_files_of(skill, copy, facts)
+                    || renamed
+                        .iter()
+                        .any(|link| deployment_visible_to(link, facts)))
+        })
         .map(|facts| facts.id.clone())
         .collect()
+}
+
+/// `copy` as if it stood in the skills folder of `kind` at `scope`.
+fn copy_in(copy: &DeploymentDto, kind: RootKind, scope: &RootScope) -> DeploymentDto {
+    let mut moved = copy.clone();
+    moved.harness = match &kind {
+        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(owner.clone()),
+        _ => None,
+    };
+    moved.root.kind = kind;
+    moved.root.scope = scope.clone();
+    moved
+}
+
+/// The links under a name other than `copy`'s, in the shared folder or an
+/// agent's own folder of `copy`'s scope, that resolve to `copy`'s files.
+fn renamed_links_to(rt: &Runtime, copy: &DeploymentDto) -> Vec<DeploymentDto> {
+    let fs = rt.ports.fs.as_ref();
+    let Ok(files) = fs.canonicalize(physical(copy)) else {
+        return Vec::new();
+    };
+    let scope = &copy.root.scope;
+    let mut folders = ops::harness_own_skill_roots(rt, scope);
+    folders.push(
+        crate::ops_install::scope_root(rt, scope).join(crate::identity::UNIVERSAL_ROOT_RELATIVE),
+    );
+    let name = copy.path.file_name();
+    let mut links = Vec::new();
+    for folder in folders {
+        let Some(kind) = ops::skills_root_kind(rt, scope, &folder) else {
+            continue;
+        };
+        let Ok(entries) = fs.read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries {
+            let path = folder.join(&entry.name);
+            if entry.kind == crate::ports::FileKind::Symlink
+                && Some(std::ffi::OsStr::new(&entry.name)) != name
+                && fs
+                    .canonicalize(&path)
+                    .is_ok_and(|resolved| resolved == files)
+            {
+                links.push(copy_in(copy, kind.clone(), scope));
+            }
+        }
+    }
+    links
 }
 
 /// The agents other than `agent` that load any live copy of `skill`.
@@ -435,7 +492,8 @@ fn plan_turn_on(
         })
         .collect();
     for copy in &own {
-        let gain = gainers(rt, skill, copy, agent);
+        let links = ops::parked_copy_links(rt, name, &copy.path)?;
+        let gain = gainers(rt, skill, copy, agent, &links);
         if !gain.is_empty() {
             let names: Vec<String> = gain.iter().map(|other| label(rt, other)).collect();
             return Err(CoreError::new(
@@ -508,27 +566,37 @@ fn plan_turn_on(
 }
 
 /// The agents other than `agent` that would start loading `skill` if the
-/// parked `copy` went back to its folder.
+/// parked `copy` went back: the readers of its folder, and of each of the
+/// `links` its park removed, which unpark puts back.
 fn gainers(
     rt: &Runtime,
     skill: &InstalledSkillDto,
     copy: &DeploymentDto,
     agent: &AgentId,
+    links: &[std::path::PathBuf],
 ) -> Vec<AgentId> {
     let Some(origin) = &copy.parked_origin else {
         return Vec::new();
     };
-    let mut restored = copy.clone();
-    restored.root = origin.clone();
-    restored.harness = match &origin.kind {
-        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(owner.clone()),
-        _ => None,
-    };
+    let places: Vec<DeploymentDto> = std::iter::once(origin.kind.clone())
+        .chain(
+            links
+                .iter()
+                .filter_map(|link| link.parent())
+                .filter_map(|dir| ops::skills_root_kind(rt, &origin.scope, dir)),
+        )
+        .map(|kind| copy_in(copy, kind, &origin.scope))
+        .collect();
     rt.ports
         .catalog
         .facts
         .iter()
-        .filter(|facts| facts.id != *agent && deployment_visible_to(&restored, facts))
+        .filter(|facts| {
+            facts.id != *agent
+                && places
+                    .iter()
+                    .any(|place| deployment_visible_to(place, facts))
+        })
         .filter(|facts| {
             !skill.deployments.iter().any(|live| {
                 live.root.kind != RootKind::Parked

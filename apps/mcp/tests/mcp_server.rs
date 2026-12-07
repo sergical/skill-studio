@@ -1318,11 +1318,13 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
 
 /// Flow: an agent turns a shared skill off for Codex and back on, sets
 /// skills to manual for every agent and for one, and undoes each call; it
-/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder.
+/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder,
+/// and to change pi's skills that `OpenCode` reads through links in its own
+/// folder, under the same name and under another.
 /// Expectation: each answer is exactly the one below (B39); only the named
-/// agent's copy moves or changes, the other agents keep theirs, and a skill
+/// agent's copy moves or changes, the other agents keep theirs, a skill
 /// that cannot change for one agent alone is refused with the agents that
-/// share it.
+/// share it, and a skill `OpenCode` denies by name is already off for it.
 /// A failure means an agent cannot turn a skill off for one agent, or back
 /// on, without losing it for the others.
 #[tokio::test]
@@ -1337,6 +1339,31 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         )
         .unwrap();
     }
+    let pi_skill = |name: &str| {
+        let dir = home.join(".pi/agent/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Pi's, linked from OpenCode.\n---\nBody.\n"),
+        )
+        .unwrap();
+        dir
+    };
+    let opencode_link = |name: &str| home.join(".config/opencode/skills").join(name);
+    std::os::unix::fs::symlink(pi_skill("code-review"), opencode_link("review")).unwrap();
+    std::os::unix::fs::symlink(pi_skill("solo"), opencode_link("solo")).unwrap();
+    let hidden = home.join(".claude/skills/hidden/SKILL.md");
+    std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+    std::fs::write(
+        &hidden,
+        "---\nname: hidden\ndescription: OpenCode denies it.\n---\nBody.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{"permission":{"skill":{"hidden":"deny"}}}"#,
+    )
+    .unwrap();
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
     let shared = home.join(".agents/skills/gamma/SKILL.md");
     let parked = home.join(".agents/skills-parked/codex/gamma/SKILL.md");
@@ -1509,6 +1536,67 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     )
     .await;
     assert_eq!(missing["error"]["code"], "not_found", "{missing}");
+
+    let review = home.join(".pi/agent/skills/code-review/SKILL.md");
+    let before = std::fs::read_to_string(&review).unwrap();
+    for (tool, arguments) in [
+        (
+            "set_mode",
+            serde_json::json!({"skills": ["code-review"], "mode": "manual", "agent": "pi"}),
+        ),
+        (
+            "turn_off",
+            serde_json::json!({"skills": ["code-review"], "agent": "pi"}),
+        ),
+    ] {
+        let (refused, _) = write_answer(&client, tool, arguments).await;
+        assert_eq!(refused["error"]["code"], "unsupported", "{tool}: {refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("OpenCode"),
+            "{tool}: {refused}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&review).unwrap(), before);
+    assert!(opencode_link("review").join("SKILL.md").is_file());
+
+    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
+    let (refused, _) = write_answer(
+        &client,
+        "turn_on",
+        serde_json::json!({"skills": ["solo"], "agent": "pi"}),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("OpenCode"),
+        "{refused}"
+    );
+    assert!(!home.join(".pi/agent/skills/solo").exists());
+    assert!(opencode_link("solo").symlink_metadata().is_err());
+
+    let (denied, _) = write_answer(
+        &client,
+        "turn_off",
+        serde_json::json!({"skills": ["hidden"], "agent": "opencode"}),
+    )
+    .await;
+    assert_eq!(
+        denied["unchanged"],
+        serde_json::json!([{"skill": "hidden", "why": "already off for opencode"}]),
+        "{denied}"
+    );
+    assert!(hidden.is_file());
     client.cancel().await.ok();
 }
 

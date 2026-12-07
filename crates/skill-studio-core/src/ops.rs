@@ -962,8 +962,23 @@ fn scan_inventory(
     let step_start = clock.monotonic();
     let home_lease = mode.read_lease(rt, &rt.scope.home)?;
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
+    let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
     for skill in skills.values_mut() {
         for deployment in &mut skill.deployments {
+            // OpenCode's deny names a skill wherever OpenCode reads it. Its
+            // own folder got `disabled_by`; a folder it also reads, such as
+            // Claude Code's, gets it as a disabled reader.
+            if !matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE)
+                && opencode
+                    .is_some_and(|facts| crate::harness::deployment_visible_to(deployment, facts))
+                && disable_sources
+                    .opencode_skill_rules
+                    .is_denied(&skill.name.0)
+            {
+                deployment
+                    .disabled_readers
+                    .push(AgentId::from(AgentId::OPEN_CODE));
+            }
             if deployment.disabled_by.is_none()
                 && (deployment.root.kind == RootKind::Universal
                     || deployment
@@ -2320,6 +2335,33 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
         }
     }
     roots
+}
+
+/// What the skills folder `dir` in `scope` is: the shared folder, or the
+/// agent whose own folder it is. `None` for any other folder.
+pub(crate) fn skills_root_kind(rt: &Runtime, scope: &RootScope, dir: &Path) -> Option<RootKind> {
+    if dir == crate::ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE) {
+        return Some(RootKind::Universal);
+    }
+    rt.ports
+        .catalog
+        .facts
+        .iter()
+        .find(|facts| {
+            facts.roots.iter().any(|spec| {
+                spec.role == RootRole::Own
+                    && match (spec.level, scope) {
+                        (ScopeLevel::Global, RootScope::Global) => {
+                            rt.scope.global_root_path(Path::new(&spec.relative_path)) == dir
+                        }
+                        (ScopeLevel::Project, RootScope::Project(project)) => {
+                            project.0.join(&spec.relative_path) == dir
+                        }
+                        _ => false,
+                    }
+            })
+        })
+        .map(|facts| RootKind::Harness(facts.id.clone()))
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
@@ -9019,6 +9061,27 @@ fn park_row_links(payload: &serde_json::Value) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .into_iter()
         .collect()
+}
+
+/// The links the active `park` row of the parked copy at `parked_dir`
+/// removed, which unpark puts back. Empty with no history or no such row.
+pub(crate) fn parked_copy_links(
+    rt: &Runtime,
+    skill: &SkillName,
+    parked_dir: &Path,
+) -> Result<Vec<PathBuf>, CoreError> {
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        find_active_park_row(store.as_ref(), skill, parked_dir, rt.ports.fs.as_ref())?
+            .map(|row| park_row_links(&row.payload))
+            .unwrap_or_default(),
+    )
 }
 
 /// Creates `dir` and every missing ancestor, one level at a time.
