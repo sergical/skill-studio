@@ -131,6 +131,58 @@ pub(crate) enum Plan {
 pub(crate) struct Targets {
     pub(crate) inventory: Inventory,
     pub(crate) items: Vec<(SkillName, Option<DeploymentId>)>,
+    /// The links in every skills folder, read once per call on first use.
+    pub(crate) links: std::cell::OnceCell<Vec<FolderLink>>,
+}
+
+impl Targets {
+    fn links(&self, rt: &Runtime) -> &[FolderLink] {
+        self.links.get_or_init(|| folder_links(rt))
+    }
+}
+
+/// A link in a skills folder an agent reads.
+pub(crate) struct FolderLink {
+    scope: RootScope,
+    kind: RootKind,
+    name: String,
+    /// The files the link reaches, `None` when it dangles.
+    reaches: Option<std::path::PathBuf>,
+    /// Where the link points, with its folder resolved, so a dangling link
+    /// can be matched to the path that would bring it back to life.
+    points_at: Option<std::path::PathBuf>,
+}
+
+/// Every link in every skills folder an agent reads. A link under another
+/// name than its target is a skill of its own, which a scan of one skill
+/// does not list.
+fn folder_links(rt: &Runtime) -> Vec<FolderLink> {
+    let fs = rt.ports.fs.as_ref();
+    let mut links = Vec::new();
+    for (scope, kind, folder) in ops::skills_folders(rt) {
+        let Ok(entries) = fs.read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries {
+            if entry.kind != crate::ports::FileKind::Symlink {
+                continue;
+            }
+            let path = folder.join(&entry.name);
+            let points_at = fs.read_link(&path).ok().and_then(|text| {
+                let literal = folder.join(text);
+                let dir = fs.canonicalize(literal.parent()?).ok()?;
+                Some(dir.join(literal.file_name()?))
+            });
+            links.push(FolderLink {
+                scope: scope.clone(),
+                kind: kind.clone(),
+                name: entry.name,
+                reaches: fs.canonicalize(&path).ok(),
+                points_at,
+            });
+        }
+    }
+    links
 }
 
 pub(crate) fn resolve_targets(
@@ -196,7 +248,11 @@ pub(crate) fn resolve_targets_or(
             return Err(inventory.missing_target(format_args!("skill named {target}")));
         }
     }
-    Ok(Targets { inventory, items })
+    Ok(Targets {
+        inventory,
+        items,
+        links: std::cell::OnceCell::new(),
+    })
 }
 
 fn agent_facts<'a>(rt: &'a Runtime, agent: &str) -> Result<(AgentId, &'a HarnessFacts), CoreError> {
@@ -264,16 +320,21 @@ pub(crate) fn loads_files_of(
 }
 
 /// The other agents that load the files of `copy`, directly or through a
-/// link to them. A link under another name is a skill of its own, which
-/// the scan of this skill does not list, so each skills folder is also
-/// read for links that resolve to `copy`.
+/// link to them under any name, in any skills folder.
 fn other_readers(
     rt: &Runtime,
+    targets: &Targets,
     skill: &InstalledSkillDto,
     copy: &DeploymentDto,
     agent: &AgentId,
 ) -> Vec<AgentId> {
-    let renamed = renamed_links_to(rt, copy);
+    let files = rt.ports.fs.canonicalize(physical(copy)).ok();
+    let aliases: Vec<DeploymentDto> = targets
+        .links(rt)
+        .iter()
+        .filter(|link| files.is_some() && link.reaches == files)
+        .map(|link| copy_in(copy, link.kind.clone(), &link.scope))
+        .collect();
     rt.ports
         .catalog
         .facts
@@ -281,9 +342,9 @@ fn other_readers(
         .filter(|facts| {
             facts.id != *agent
                 && (loads_files_of(skill, copy, facts)
-                    || renamed
+                    || aliases
                         .iter()
-                        .any(|link| deployment_visible_to(link, facts)))
+                        .any(|alias| deployment_visible_to(alias, facts)))
         })
         .map(|facts| facts.id.clone())
         .collect()
@@ -299,42 +360,6 @@ fn copy_in(copy: &DeploymentDto, kind: RootKind, scope: &RootScope) -> Deploymen
     moved.root.kind = kind;
     moved.root.scope = scope.clone();
     moved
-}
-
-/// The links under a name other than `copy`'s, in the shared folder or an
-/// agent's own folder of `copy`'s scope, that resolve to `copy`'s files.
-fn renamed_links_to(rt: &Runtime, copy: &DeploymentDto) -> Vec<DeploymentDto> {
-    let fs = rt.ports.fs.as_ref();
-    let Ok(files) = fs.canonicalize(physical(copy)) else {
-        return Vec::new();
-    };
-    let scope = &copy.root.scope;
-    let mut folders = ops::harness_own_skill_roots(rt, scope);
-    folders.push(
-        crate::ops_install::scope_root(rt, scope).join(crate::identity::UNIVERSAL_ROOT_RELATIVE),
-    );
-    let name = copy.path.file_name();
-    let mut links = Vec::new();
-    for folder in folders {
-        let Some(kind) = ops::skills_root_kind(rt, scope, &folder) else {
-            continue;
-        };
-        let Ok(entries) = fs.read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries {
-            let path = folder.join(&entry.name);
-            if entry.kind == crate::ports::FileKind::Symlink
-                && Some(std::ffi::OsStr::new(&entry.name)) != name
-                && fs
-                    .canonicalize(&path)
-                    .is_ok_and(|resolved| resolved == files)
-            {
-                links.push(copy_in(copy, kind.clone(), scope));
-            }
-        }
-    }
-    links
 }
 
 /// The agents other than `agent` that load any live copy of `skill`.
@@ -425,7 +450,7 @@ fn plan_turn_off(
         .into_iter()
         .filter(|copy| !copy.is_symlink && !is_shared_folder_copy(copy))
     {
-        let others = other_readers(rt, skill, copy, agent);
+        let others = other_readers(rt, targets, skill, copy, agent);
         if !others.is_empty() {
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }
@@ -493,7 +518,7 @@ fn plan_turn_on(
         .collect();
     for copy in &own {
         let links = ops::parked_copy_links(rt, name, &copy.path)?;
-        let gain = gainers(rt, skill, copy, agent, &links);
+        let gain = gainers(rt, targets, skill, copy, agent, &links);
         if !gain.is_empty() {
             let names: Vec<String> = gain.iter().map(|other| label(rt, other)).collect();
             return Err(CoreError::new(
@@ -566,43 +591,71 @@ fn plan_turn_on(
 }
 
 /// The agents other than `agent` that would start loading `skill` if the
-/// parked `copy` went back: the readers of its folder, and of each of the
-/// `links` its park removed, which unpark puts back.
+/// parked `copy` went back: the readers of its folder, of each of the
+/// `recorded` links its park removed, which unpark puts back, and of each
+/// link left pointing at the folder, which comes back to life.
 fn gainers(
     rt: &Runtime,
+    targets: &Targets,
     skill: &InstalledSkillDto,
     copy: &DeploymentDto,
     agent: &AgentId,
-    links: &[std::path::PathBuf],
+    recorded: &[std::path::PathBuf],
 ) -> Vec<AgentId> {
     let Some(origin) = &copy.parked_origin else {
         return Vec::new();
     };
-    let places: Vec<DeploymentDto> = std::iter::once(origin.kind.clone())
-        .chain(
-            links
-                .iter()
-                .filter_map(|link| link.parent())
-                .filter_map(|dir| ops::skills_root_kind(rt, &origin.scope, dir)),
-        )
-        .map(|kind| copy_in(copy, kind, &origin.scope))
-        .collect();
+    let fs = rt.ports.fs.as_ref();
+    let folders = ops::skills_folders(rt);
+    let back_at = folders
+        .iter()
+        .find(|(scope, kind, _)| *scope == origin.scope && *kind == origin.kind)
+        .and_then(|(_, _, folder)| {
+            Some(fs.canonicalize(folder).ok()?.join(copy.path.file_name()?))
+        });
+    let is_own_root = |kind: &RootKind, id: &AgentId| matches!(kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == id);
+    let recorded_in = recorded.iter().filter_map(|link| {
+        let same_name =
+            link.file_name().and_then(|name| name.to_str()) == Some(skill.name.0.as_str());
+        folders
+            .iter()
+            .find(|(_, _, folder)| Some(folder.as_path()) == link.parent())
+            .map(|(scope, kind, _)| (scope.clone(), kind.clone(), same_name))
+    });
+    let revived_in = targets
+        .links(rt)
+        .iter()
+        .filter(|link| back_at.is_some() && link.points_at == back_at)
+        .map(|link| {
+            (
+                link.scope.clone(),
+                link.kind.clone(),
+                link.name == skill.name.0,
+            )
+        });
+    let places: Vec<(DeploymentDto, bool)> =
+        std::iter::once((origin.scope.clone(), origin.kind.clone(), true))
+            .chain(recorded_in)
+            .chain(revived_in)
+            .map(|(scope, kind, same_name)| (copy_in(copy, kind, &scope), same_name))
+            .collect();
     rt.ports
         .catalog
         .facts
         .iter()
         .filter(|facts| {
             facts.id != *agent
-                && places
-                    .iter()
-                    .any(|place| deployment_visible_to(place, facts))
-        })
-        .filter(|facts| {
-            !skill.deployments.iter().any(|live| {
-                live.root.kind != RootKind::Parked
-                    && (live.root.scope == RootScope::Global || live.root.scope == origin.scope)
-                    && agent_loads_copy(live, facts)
-            })
+                && places.iter().any(|(place, same_name)| {
+                    deployment_visible_to(place, facts)
+                        && (!same_name
+                            || !skill.deployments.iter().any(|live| {
+                                live.root.kind != RootKind::Parked
+                                    && live.root.scope == place.root.scope
+                                    && (!is_own_root(&place.root.kind, &facts.id)
+                                        || is_own_root(&live.root.kind, &facts.id))
+                                    && agent_loads_copy(live, facts)
+                            }))
+                })
         })
         .map(|facts| facts.id.clone())
         .collect()
@@ -642,7 +695,7 @@ fn plan_set_mode(
     }
     let mut steps = Vec::new();
     for copy in copies {
-        let others = other_readers(rt, skill, copy, agent);
+        let others = other_readers(rt, targets, skill, copy, agent);
         if !others.is_empty() {
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }

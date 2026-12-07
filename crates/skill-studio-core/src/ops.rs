@@ -2337,31 +2337,15 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
     roots
 }
 
-/// What the skills folder `dir` in `scope` is: the shared folder, or the
-/// agent whose own folder it is. `None` for any other folder.
-pub(crate) fn skills_root_kind(rt: &Runtime, scope: &RootScope, dir: &Path) -> Option<RootKind> {
-    if dir == crate::ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE) {
-        return Some(RootKind::Universal);
-    }
-    rt.ports
-        .catalog
-        .facts
-        .iter()
-        .find(|facts| {
-            facts.roots.iter().any(|spec| {
-                spec.role == RootRole::Own
-                    && match (spec.level, scope) {
-                        (ScopeLevel::Global, RootScope::Global) => {
-                            rt.scope.global_root_path(Path::new(&spec.relative_path)) == dir
-                        }
-                        (ScopeLevel::Project, RootScope::Project(project)) => {
-                            project.0.join(&spec.relative_path) == dir
-                        }
-                        _ => false,
-                    }
-            })
-        })
-        .map(|facts| RootKind::Harness(facts.id.clone()))
+/// Every skills folder an agent reads, with its scope and kind: the shared
+/// folder and each agent's own and legacy folder, globally and in each
+/// scanned project (the folders [`scan_targets`] walks, without the parked
+/// slots).
+pub(crate) fn skills_folders(rt: &Runtime) -> Vec<(RootScope, RootKind, PathBuf)> {
+    catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| (target.scope, target.kind, target.path))
+        .collect()
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {

@@ -1319,8 +1319,8 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
 /// Flow: an agent turns a shared skill off for Codex and back on, sets
 /// skills to manual for every agent and for one, and undoes each call; it
 /// also asks to turn off a skill `OpenCode` reads from Claude Code's folder,
-/// and to change pi's skills that `OpenCode` reads through links in its own
-/// folder, under the same name and under another.
+/// and to change pi's skills that `OpenCode` reads through links: one under
+/// another name in a project's folder, one in its older `skill` folder.
 /// Expectation: each answer is exactly the one below (B39); only the named
 /// agent's copy moves or changes, the other agents keep theirs, a skill
 /// that cannot change for one agent alone is refused with the agents that
@@ -1349,9 +1349,13 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         .unwrap();
         dir
     };
-    let opencode_link = |name: &str| home.join(".config/opencode/skills").join(name);
-    std::os::unix::fs::symlink(pi_skill("code-review"), opencode_link("review")).unwrap();
-    std::os::unix::fs::symlink(pi_skill("solo"), opencode_link("solo")).unwrap();
+    let project = home.join("work");
+    let review_link = project.join(".opencode/skills/review");
+    let solo_link = home.join(".config/opencode/skill/solo");
+    for (target, link) in [("code-review", &review_link), ("solo", &solo_link)] {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(pi_skill(target), link).unwrap();
+    }
     let hidden = home.join(".claude/skills/hidden/SKILL.md");
     std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
     std::fs::write(
@@ -1364,7 +1368,11 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         r#"{"permission":{"skill":{"hidden":"deny"}}}"#,
     )
     .unwrap();
-    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_PROJECT", project.to_str().unwrap()),
+    ])
+    .await;
     let shared = home.join(".agents/skills/gamma/SKILL.md");
     let parked = home.join(".agents/skills-parked/codex/gamma/SKILL.md");
     let codex_own = home.join(".codex/skills/gamma/SKILL.md");
@@ -1560,14 +1568,49 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         );
     }
     assert_eq!(std::fs::read_to_string(&review).unwrap(), before);
-    assert!(opencode_link("review").join("SKILL.md").is_file());
+    assert!(review_link.join("SKILL.md").is_file());
 
-    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
-    assert_eq!(
-        parked["changed"].as_array().map(Vec::len),
-        Some(1),
-        "{parked}"
-    );
+    // Park keeps the link under another name, which turning the skill back
+    // on would bring back to life; it removes the same-name link, which
+    // turning it back on would put back.
+    for (skill, link) in [("code-review", &review_link), ("solo", &solo_link)] {
+        let (parked, _) =
+            write_answer(&client, "park", serde_json::json!({"skills": [skill]})).await;
+        assert_eq!(
+            parked["changed"].as_array().map(Vec::len),
+            Some(1),
+            "{parked}"
+        );
+        let (refused, _) = write_answer(
+            &client,
+            "turn_on",
+            serde_json::json!({"skills": [skill], "agent": "pi"}),
+        )
+        .await;
+        assert_eq!(
+            refused["error"]["code"], "unsupported",
+            "{skill}: {refused}"
+        );
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("OpenCode"),
+            "{skill}: {refused}"
+        );
+        assert!(!home.join(".pi/agent/skills").join(skill).exists());
+        assert!(!link.exists(), "{skill}: OpenCode reads it again");
+    }
+
+    // Restoring OpenCode's own link shadows a lower-precedence copy in
+    // Claude Code's folder, so OpenCode's content would change.
+    let solo_fallback = home.join(".claude/skills/solo/SKILL.md");
+    std::fs::create_dir_all(solo_fallback.parent().unwrap()).unwrap();
+    std::fs::write(
+        &solo_fallback,
+        "---\nname: solo\ndescription: fallback\n---\n\nFallback.\n",
+    )
+    .unwrap();
     let (refused, _) = write_answer(
         &client,
         "turn_on",
@@ -1583,7 +1626,6 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         "{refused}"
     );
     assert!(!home.join(".pi/agent/skills/solo").exists());
-    assert!(opencode_link("solo").symlink_metadata().is_err());
 
     let (denied, _) = write_answer(
         &client,
