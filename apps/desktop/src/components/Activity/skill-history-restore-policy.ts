@@ -46,6 +46,7 @@ const EVENT_LABELS = new Map([
   ["explode_shared_dir", "Whole-folder link converted"],
   ["materialize_then_disable", "Agent copy turned off"],
   ["reconcile_remove_stale_link", "Stale link removed"],
+  ["reconcile_add_link", "Agent link added"],
   ["repair_remove_link", "Broken link removed"],
   ["repair_relink_link", "Link repaired"],
   ["make_independent_copy", "Independent copy created"],
@@ -76,6 +77,9 @@ export function restoreUnavailableReason(event: SkillEvent): string {
       return "Pruned backups cannot be restored.";
     case "recovery_plan_dropped":
       return "A dropped recovery plan cannot be restored.";
+    case "reconcile_add_link":
+    case "reconcile_remove_stale_link":
+      return "This link follows the Universal folder. Undo the change that added or removed the skill there.";
     default:
       return "This event has no saved change to restore.";
   }

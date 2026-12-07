@@ -681,6 +681,26 @@ impl HistoryStore for DryRunStore {
         }
     }
 
+    fn converted_roots(&self) -> Result<Vec<ConvertedRoot>, CoreError> {
+        let mut by_root = BTreeMap::new();
+        if let Some(real) = &self.real {
+            for record in real.converted_roots()? {
+                by_root.insert(record.root.clone(), record);
+            }
+        }
+        for (root, record) in &self.memory().converted {
+            match record {
+                Some(record) => {
+                    by_root.insert(root.clone(), record.clone());
+                }
+                None => {
+                    by_root.remove(root);
+                }
+            }
+        }
+        Ok(by_root.into_values().collect())
+    }
+
     fn register_converted_root(
         &mut self,
         _guard: &ExclusiveGuard,

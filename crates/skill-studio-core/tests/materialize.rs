@@ -8,23 +8,42 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreRequest};
+use proptest::prelude::*;
+
+use skill_studio_core::dto::{
+    EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
+    ParkRequest, RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
+};
 use skill_studio_core::events::{EventDraft, EventKind};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, EventId, SkillName};
+use skill_studio_core::identity::{
+    AgentId, DeploymentId, EventId, RootKind, RootScope, SkillDestination, SkillName,
+};
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
     repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
 };
 use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
-use skill_studio_core::scope::RuntimeScope;
+use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_core::{CoreError, ErrorCode};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
+    runtime_with_projects(home, &[])
+}
+
+fn runtime_with_projects(home: &Path, projects: &[PathBuf]) -> Runtime {
+    runtime_with_projects_and_agent_homes(home, projects, &[])
+}
+
+fn runtime_with_projects_and_agent_homes(
+    home: &Path,
+    projects: &[PathBuf],
+    agent_homes: &[(&str, PathBuf)],
+) -> Runtime {
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -39,7 +58,14 @@ fn runtime(home: &Path) -> Runtime {
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
     };
-    Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
+    let mut scope = RuntimeScope::fixture(home);
+    scope.projects = ProjectSelection::Explicit {
+        paths: projects.to_vec(),
+    };
+    for (name, root) in agent_homes {
+        scope.agent_home_roots.insert((*name).into(), root.clone());
+    }
+    Runtime::new(&scope, ports).unwrap()
 }
 
 fn history_db(home: &Path) -> PathBuf {
@@ -364,4 +390,528 @@ fn undoing_a_conversion_keeps_a_link_added_since() {
     assert_eq!(refused.code, ErrorCode::Unsupported);
     assert!(refused.message.contains("own"), "{}", refused.message);
     assert_eq!(link_text(&root.join("own")), Some(own));
+}
+
+fn install_universal_copy(rt: &Runtime, skill: &str) {
+    ops::install(
+        rt,
+        &ctx(),
+        &InstallRequest {
+            skill: SkillName(skill.into()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            files: vec![InstallFile {
+                relative_path: PathBuf::from("SKILL.md"),
+                contents: format!("---\nname: {skill}\ndescription: d\n---\n").into_bytes(),
+                mode: None,
+            }],
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+        },
+    )
+    .unwrap();
+}
+
+fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
+    ops::scan(rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == skill)
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Universal)
+        })
+        .unwrap_or_else(|| panic!("no shared copy of {skill}"))
+        .id
+}
+
+/// A skill installed into the shared folder after Claude Code's folder was
+/// split into one link per skill reaches Claude Code when that install
+/// finishes, and the skill turned off for Claude Code stays off. A real
+/// folder the user keeps in the split folder stays as it is, and a link an
+/// outside `npx skills update` puts back for the turned-off skill is taken
+/// out again. Once that folder is gone and the skill is back on, the split
+/// still undoes to the one whole-folder link without force, but not while
+/// the user's own link to a missing checkout is in it.
+#[test]
+fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_stays_off() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let own = root.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "mine").unwrap();
+
+    install_universal_copy(&rt, "delta");
+
+    assert_eq!(
+        link_text(&root.join("delta")),
+        Some(PathBuf::from("../../.agents/skills/delta"))
+    );
+    assert_eq!(link_text(&root.join("alpha")), None);
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(own.join("SKILL.md")).unwrap(),
+        "mine"
+    );
+    let row = event_of(&rt, "reconcile_add_link");
+    assert_eq!(row.skill.0, "delta");
+    assert_eq!(row.restore, RestoreCapability::NoInverse);
+
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", root.join("alpha")).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+
+    std::fs::remove_dir_all(&own).unwrap();
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    let mine = root.join("mine");
+    std::os::unix::fs::symlink("../../code/missing", &mine).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    assert!(undo(&rt, &conversion).is_err());
+    assert_eq!(link_text(&mine), Some(PathBuf::from("../../code/missing")));
+    std::fs::remove_file(&mine).unwrap();
+    undo(&rt, &conversion).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
+    assert!(root.join("delta/SKILL.md").is_file());
+}
+
+/// Removing a shared skill leaves no link to it in a split folder, and
+/// undoing the removal brings the skill and its link back. A skill deleted
+/// outside Skill Studio has its dead link removed by the next pass; a
+/// broken link that leads somewhere else is not the pass's to remove.
+#[test]
+fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    install_universal_copy(&rt, "delta");
+
+    let removed = ops::remove(
+        &rt,
+        &ctx(),
+        &RemoveRequest {
+            deployment_id: universal_copy(&rt, "delta"),
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
+    undo(&rt, &removed.event_id).unwrap();
+    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
+    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+
+    let elsewhere = home.join("code/missing");
+    std::os::unix::fs::symlink(&elsewhere, root.join("not-shared")).unwrap();
+    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+    assert!(std::fs::symlink_metadata(root.join("beta")).is_err());
+    assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
+    assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
+    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+}
+
+/// Parking an agent's own copy in a split folder must leave that name empty
+/// through reconcile, so Unpark can put the copy back. Without the park
+/// reservation, reconcile would fill the vacated path with a link to the
+/// shared skill and Unpark would refuse.
+#[test]
+fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must leave the parked agent slot empty"
+    );
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|row| row.kind != "reconcile_add_link" || row.skill.0 != "beta"),
+        "reconcile must not add a shared link over a parked agent copy"
+    );
+
+    // An outside update that recreates the shared link must be cleared too.
+    std::os::unix::fs::symlink("../../.agents/skills/beta", &agent_beta).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must remove a shared link that fills a parked slot"
+    );
+
+    // Turn alpha back on so the park is the only reason undo of the split
+    // must refuse.
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    let refuse = undo(&rt, &conversion).unwrap_err();
+    assert_eq!(refuse.code, ErrorCode::Unsupported);
+    assert!(
+        refuse.message.contains("parked"),
+        "undo of the split must refuse while a copy is parked: {}",
+        refuse.message
+    );
+
+    let parked = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Parked)
+        })
+        .expect("parked beta");
+    ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked.id,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agent_beta.join("SKILL.md")).unwrap(),
+        "---\nname: beta\ndescription: agent own\n---\nown\n"
+    );
+}
+
+/// When Claude's config lives outside `~/.claude` (`CLAUDE_CONFIG_DIR`), park
+/// still writes the catalog spelling `.claude/skills` into the origin
+/// marker. Reconcile must resolve that through the custom agent home so it
+/// keeps the parked slot empty instead of linking the shared skill back.
+#[test]
+fn parking_keeps_a_custom_claude_home_slot_empty_through_reconcile() {
+    let home = unique_temp_dir("materialize-custom-claude");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let claude_home = home.join("custom-claude");
+    for name in ["alpha", "beta"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(&claude_home).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", claude_home.join("skills")).unwrap();
+    let rt = runtime_with_projects_and_agent_homes(&home, &[], &[(".claude", claude_home.clone())]);
+    let root = claude_home.join("skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: home.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "custom Claude home park must stay empty through reconcile"
+    );
+}
+
+/// A park from a project under the home must stay reserved when a later
+/// write selects a different project: reconcile still visits the converted
+/// folder (it sits under home) and must match the park origin marker, not
+/// only the currently selected projects.
+#[test]
+fn a_project_park_stays_empty_when_another_project_is_selected() {
+    let home = unique_temp_dir("materialize-project-park");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let project_a = home.join("code/a");
+    let project_b = home.join("code/b");
+    for project in [&project_a, &project_b] {
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+    }
+    for name in ["alpha", "beta"] {
+        let dir = project_a.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(project_a.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", project_a.join(".claude/skills")).unwrap();
+
+    let rt = runtime_with_projects(&home, std::slice::from_ref(&project_a));
+    let root = project_a.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: project_a.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "project".into(),
+            project_path: Some(project_a.clone()),
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found.deployments.into_iter().find(|d| {
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap())
+                    && d.path.starts_with(&project_a)
+            })
+        })
+        .expect("project agent copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    // A write that only selects project B still reconciles project A's
+    // converted folder (it lives under home) and must not refill the park.
+    let other = runtime_with_projects(&home, std::slice::from_ref(&project_b));
+    ops_materialize::reconcile(&other, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "another project's write must not link over a parked project copy"
+    );
+}
+
+/// What stands at one name in the split folder before the pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Absent,
+    LinkToShared,
+    RenamedLinkToShared,
+    RealFolder,
+    LinkElsewhere,
+}
+
+/// What the shared folder holds at that name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shared {
+    Absent,
+    Skill,
+    FolderWithoutSkillMd,
+}
+
+fn folder_listing(root: &Path) -> Vec<(String, Option<PathBuf>)> {
+    let mut listing: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                link_text(&entry.path()),
+            )
+        })
+        .collect();
+    listing.sort();
+    listing
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// Property: after one pass over a split folder, each shared skill the
+    /// agent has on is linked under its own name, a link to a shared skill
+    /// that is gone is removed, the turned-off skill stays off, and real
+    /// folders, links elsewhere and links under another name stay as the
+    /// user left them. A second pass changes nothing and writes no rows.
+    #[test]
+    fn the_pass_follows_the_shared_folder_touches_nothing_else_and_settles(
+        layout in prop::collection::vec(
+            (
+                prop_oneof![
+                    Just(Entry::Absent),
+                    Just(Entry::LinkToShared),
+                    Just(Entry::RenamedLinkToShared),
+                    Just(Entry::RealFolder),
+                    Just(Entry::LinkElsewhere),
+                ],
+                prop_oneof![
+                    Just(Shared::Absent),
+                    Just(Shared::Skill),
+                    Just(Shared::FolderWithoutSkillMd),
+                ],
+            ),
+            1..5,
+        )
+    ) {
+        let home = linked_home();
+        let rt = runtime(&home);
+        let root = home.join(".claude/skills");
+        convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+        let shared = home.join(".agents/skills");
+        let name = |index: usize| format!("n{index}");
+        for (index, (entry, held)) in layout.iter().enumerate() {
+            let name = name(index);
+            if *held != Shared::Absent {
+                std::fs::create_dir_all(shared.join(&name)).unwrap();
+            }
+            if *held == Shared::Skill {
+                std::fs::write(shared.join(&name).join("SKILL.md"), "---\nname: n\ndescription: d\n---\n").unwrap();
+            }
+            let to_shared = PathBuf::from("../../.agents/skills").join(&name);
+            match entry {
+                Entry::Absent => {}
+                Entry::LinkToShared => std::os::unix::fs::symlink(&to_shared, root.join(&name)).unwrap(),
+                Entry::RenamedLinkToShared => {
+                    std::os::unix::fs::symlink(&to_shared, root.join(format!("alias-{name}"))).unwrap();
+                }
+                Entry::RealFolder => {
+                    std::fs::create_dir_all(root.join(&name)).unwrap();
+                    std::fs::write(root.join(&name).join("SKILL.md"), "mine").unwrap();
+                }
+                Entry::LinkElsewhere => {
+                    std::os::unix::fs::symlink(home.join("code/missing").join(&name), root.join(&name)).unwrap();
+                }
+            }
+        }
+
+        ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+        prop_assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+        for (index, (entry, held)) in layout.iter().enumerate() {
+            let name = name(index);
+            let at = root.join(&name);
+            match entry {
+                Entry::RealFolder => {
+                    prop_assert_eq!(std::fs::read_to_string(at.join("SKILL.md")).unwrap(), "mine");
+                }
+                Entry::LinkElsewhere => {
+                    prop_assert_eq!(link_text(&at), Some(home.join("code/missing").join(&name)));
+                }
+                Entry::Absent | Entry::LinkToShared | Entry::RenamedLinkToShared => {
+                    let linked = std::fs::canonicalize(&at).ok();
+                    let expected = match held {
+                        Shared::Skill => Some(shared.join(&name)),
+                        Shared::FolderWithoutSkillMd if *entry == Entry::LinkToShared => {
+                            Some(shared.join(&name))
+                        }
+                        _ => None,
+                    };
+                    prop_assert_eq!(&linked, &expected, "{}", name);
+                    if expected.is_none() {
+                        prop_assert!(std::fs::symlink_metadata(&at).is_err(), "{} left behind", name);
+                    }
+                }
+            }
+            if *entry == Entry::RenamedLinkToShared {
+                prop_assert_eq!(
+                    link_text(&root.join(format!("alias-{name}"))),
+                    Some(PathBuf::from("../../.agents/skills").join(&name))
+                );
+            }
+        }
+
+        let rows = events(&rt).len();
+        let listing = folder_listing(&root);
+        ops_materialize::reconcile(&rt, &ctx()).unwrap();
+        prop_assert_eq!(events(&rt).len(), rows);
+        prop_assert_eq!(folder_listing(&root), listing);
+    }
 }
