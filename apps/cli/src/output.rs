@@ -696,6 +696,10 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
     let Some(outcome) = &envelope.data else {
         return;
     };
+    if outcome.already_restored && outcome.restore_event_id == outcome.reverted_event_id {
+        println!("{} is already undone", outcome.reverted_event_id.0);
+        return;
+    }
     if outcome.already_restored {
         println!(
             "{} was already restored by {}",
