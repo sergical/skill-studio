@@ -4097,6 +4097,22 @@ fn fix_skill_body(
         });
     }
 
+    // With one copy asked for, only problems at that copy's path are its own.
+    let only_path = req.deployment_id.as_ref().map(|id| {
+        diagnosis
+            .inventory
+            .skills
+            .iter()
+            .flat_map(|skill| &skill.deployments)
+            .find(|copy| copy.id == *id)
+            .map(|copy| copy.path.clone())
+            .unwrap_or_default()
+    });
+    let at_copy = |path: &std::path::Path| {
+        only_path
+            .as_ref()
+            .is_none_or(|copy| !copy.as_os_str().is_empty() && path.starts_with(copy))
+    };
     let fs = rt.ports.fs.as_ref();
     let home = &rt.scope.home.lexical;
     for violation in crate::doctor::check_link_resolves_in_root(&diagnosis)
@@ -4111,7 +4127,9 @@ fn fix_skill_body(
             &diagnosis.inventory,
             std::slice::from_ref(&req.skill),
         ))
-        .filter(|violation| violation.skill.as_ref() == Some(&req.skill))
+        .filter(|violation| {
+            violation.skill.as_ref() == Some(&req.skill) && at_copy(&violation.path)
+        })
     {
         unrepaired.push(UnrepairedIssue {
             kind: unrepaired_issue_kind_for_invariant(violation.invariant),
@@ -4123,7 +4141,7 @@ fn fix_skill_body(
     // happens to run, the same way the pre-fix code did.
     if let Some(violation) = crate::doctor::check_quarantine_within_cap(fs, home)
         .into_iter()
-        .next()
+        .find(|_| only_path.is_none())
     {
         unrepaired.push(UnrepairedIssue {
             kind: unrepaired_issue_kind_for_invariant(violation.invariant),
@@ -4132,7 +4150,12 @@ fn fix_skill_body(
         });
     }
 
-    let conflicts = conflicts_in(&diagnosis.inventory);
+    // Two copies that differ are a pair's problem, not the one copy's.
+    let conflicts = if only_path.is_some() {
+        Vec::new()
+    } else {
+        conflicts_in(&diagnosis.inventory)
+    };
     ctx.take_timing();
 
     Ok(crate::dto::FixSkillOutcome {

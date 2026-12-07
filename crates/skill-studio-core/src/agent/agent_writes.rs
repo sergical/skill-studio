@@ -138,7 +138,7 @@ pub(crate) fn resolve_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<Targets, CoreError> {
-    resolve_targets_or(rt, ctx, targets, |_| false)
+    resolve_targets_or(rt, ctx, targets, |_, _| false)
 }
 
 /// [`resolve_targets`], also taking a name that is not installed when
@@ -147,7 +147,7 @@ pub(crate) fn resolve_targets_or(
     rt: &Runtime,
     ctx: &OpContext,
     targets: &[String],
-    known: impl Fn(&str) -> bool,
+    known: impl Fn(&Inventory, &str) -> bool,
 ) -> Result<Targets, CoreError> {
     if targets.is_empty() {
         return Err(CoreError::new(
@@ -190,7 +190,7 @@ pub(crate) fn resolve_targets_or(
         } else if is_copy(target) {
             let (skill, copy) = crate::agent::copy_ref::resolve_copy(&inventory, target)?;
             items.push((skill.name.clone(), Some(copy.id.clone())));
-        } else if known(target) {
+        } else if known(&inventory, target) {
             items.push((SkillName(target.to_owned()), None));
         } else {
             return Err(inventory.missing_target(format_args!("skill named {target}")));

@@ -70,7 +70,10 @@ const FIXED_HEADER: &str = "SKILL.md header";
 pub fn fix(rt: &Runtime, ctx: &OpContext, req: &FixRequest) -> Result<WriteAnswer, CoreError> {
     let targets = match (req.all, req.skills.is_empty()) {
         (true, true) => every_skill_with_problems(rt, ctx)?,
-        (false, false) => resolve_targets(rt, ctx, &req.skills)?,
+        // A lock entry with no folder is named in `left`, as `all` does.
+        (false, false) => resolve_targets_or(rt, ctx, &req.skills, |inventory, name| {
+            inventory.lock_only.iter().any(|entry| entry.name.0 == name)
+        })?,
         _ => {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
@@ -172,10 +175,6 @@ pub(crate) fn run_fix(
             ..Change::default()
         });
     }
-    // A root link is a warning `skills` shows that no repair can change.
-    let linked = crate::skill_health::linked_root_problems(&targets.inventory.skills)
-        .remove(skill.0.as_str())
-        .unwrap_or_default();
     let left = outcome
         .unrepaired
         .iter()
@@ -185,11 +184,6 @@ pub(crate) fn run_fix(
                 .conflicts
                 .iter()
                 .map(|conflict| conflict.message.clone()),
-        )
-        .chain(
-            linked
-                .iter()
-                .map(crate::agent::skill_facts::problem_message),
         )
         .map(|why| Left {
             skill: skill.0.clone(),
@@ -346,7 +340,7 @@ pub fn set_review(
     } else {
         std::collections::BTreeSet::new()
     };
-    let targets = resolve_targets_or(rt, ctx, &req.skills, |name| saved.contains(name))?;
+    let targets = resolve_targets_or(rt, ctx, &req.skills, |_, name| saved.contains(name))?;
     let mut seen = std::collections::BTreeSet::new();
     let plans = targets
         .items

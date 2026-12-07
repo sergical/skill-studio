@@ -1177,6 +1177,19 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
     assert!(!std::fs::read_to_string(&codex_broken)
         .unwrap()
         .contains("description: Use this:"));
+    let (ghost, _) = write_answer(&client, "fix", serde_json::json!({"skills": ["ghost"]})).await;
+    assert_eq!(
+        ghost["left"],
+        serde_json::json!([{"skill": "ghost", "why": "A lock file lists it, but its folder is missing."}])
+    );
+    // A ref answers for its own copy, not for a sibling's broken link.
+    std::os::unix::fs::symlink(home.join("nowhere"), home.join(".claude/skills/broken")).unwrap();
+    let (own, _) = write_answer(&client, "fix", serde_json::json!({"skills": [global_ref]})).await;
+    assert_eq!(
+        own["unchanged"],
+        serde_json::json!([{"skill": "broken", "why": "nothing to fix"}]),
+        "{own}"
+    );
 
     let shared = home.join(".agents/skills/gamma/SKILL.md");
     let (split, handle) =
@@ -1294,6 +1307,7 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
     .await;
     let (refused, _) =
         write_answer(&client, "split", serde_json::json!({"skills": ["gamma"]})).await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
     assert_eq!(
         refused["error"]["message"],
         "gamma: project:app/claude-code links to the copy at global; splitting it would remove the skill there."

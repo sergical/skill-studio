@@ -61,9 +61,9 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
-/// The write answer's schema naming only what one tool answers: `left`
-/// when `fields` lists it, and in each `changed` row the skill and the
-/// `fields` the tool fills. The schema allows other properties, so it still
+/// The write answer's schema naming only what one tool answers: `left` and
+/// `warnings` when `fields` lists them, and in each `changed` row the skill
+/// and the `fields` the tool fills. The schema allows other properties, so it still
 /// matches every answer.
 fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Value>> {
     let mut schema = agent_output_schema::<WriteAnswer>();
@@ -71,7 +71,12 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
     {
-        properties.retain(|name, _| name != "left" || fields.contains(&"left"));
+        // Writes never page; `left` and `warnings` only where `fields` lists them.
+        properties.retain(|name, _| match name.as_str() {
+            "page" => false,
+            "left" | "warnings" => fields.contains(&name.as_str()),
+            _ => true,
+        });
     }
     // The rows are still a `$ref` here; the server inlines it when it lists tools.
     if let Some(rows) = schema
@@ -584,7 +589,7 @@ impl SkillStudioServer {
         description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
-        output_schema = write_schema(&["from", "to"])
+        output_schema = write_schema(&["from", "to", "warnings"])
     )]
     async fn park(
         &self,
@@ -608,7 +613,7 @@ impl SkillStudioServer {
         description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
-        output_schema = write_schema(&["from", "to", "kept_by"])
+        output_schema = write_schema(&["from", "to", "kept_by", "warnings"])
     )]
     async fn turn_off(
         &self,
@@ -704,7 +709,7 @@ impl SkillStudioServer {
         description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SplitSkillsRequest>(),
-        output_schema = write_schema(&["from", "to"])
+        output_schema = write_schema(&["from", "to", "warnings"])
     )]
     async fn split(
         &self,
@@ -752,7 +757,7 @@ impl SkillStudioServer {
         description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
-        output_schema = write_schema(&["from", "to"])
+        output_schema = write_schema(&["from", "to", "warnings"])
     )]
     async fn unpark(
         &self,
