@@ -173,7 +173,12 @@ fn build_runtime_for_project_at(
             paths: projects.to_vec(),
         };
     }
-    scope.opencode_config_root = Some(skill_studio_host::opencode_config_dir(home));
+    // Temp-home tests must not follow XDG_CONFIG_HOME / OPENCODE_CONFIG_DIR
+    // into the real user's OpenCode folder; live home still does.
+    scope.opencode_config_root = Some(match dirs::home_dir() {
+        Some(real) if real == *home => skill_studio_host::opencode_config_dir(home),
+        _ => skill_studio_host::opencode_config_dir_under(home),
+    });
     let catalog = Arc::new(HarnessCatalog::builtin());
     scope.data_root = Some(data_root.to_path_buf());
     let lease_root = data_root.join("leases");

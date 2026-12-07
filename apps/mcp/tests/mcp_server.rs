@@ -1410,6 +1410,16 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         others.iter().all(|path| path.is_file()),
         "a reader lost gamma"
     );
+    let history = schema_2_answer(
+        &call_tool_result(&client, "history", serde_json::json!({"skill": "gamma"})).await,
+    );
+    let newest_handle = history["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|change| change.get("undo").and_then(serde_json::Value::as_str))
+        .unwrap_or_else(|| panic!("{history}"));
+    assert_eq!(Some(newest_handle), handle.as_deref(), "{history}");
 
     let (again, _) = write_answer(&client, "turn_off", codex.clone()).await;
     assert_eq!(
@@ -1424,7 +1434,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     let (undone, _) = write_answer(
         &client,
         "undo",
-        serde_json::json!({"handle": handle.unwrap()}),
+        serde_json::json!({"handle": newest_handle}),
     )
     .await;
     assert_eq!(
@@ -3118,7 +3128,7 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
 /// Expectation: lean answers under 4 KB; Codex's cut skills are named and
 /// `overview` counts them; uses group three ways; history pages hold every
 /// change once, newest first, and the cursor still moves on after a new
-/// change.
+/// change, and a finished unpark carries its undo handle.
 /// A failure means an agent pays for schema 1 answers, misses why a skill
 /// is never used, or pages history forever or with a stale cursor.
 #[tokio::test]
@@ -3379,6 +3389,7 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     let newest = read("history", serde_json::json!({"limit": 1})).await;
     assert_eq!(newest["changes"][0]["skill"], "lib-0", "{newest}");
     assert_eq!(newest["changes"][0]["kind"], "unpark", "{newest}");
+    assert_eq!(newest["changes"][0]["undo"], done["undo"], "{newest}");
     client.cancel().await.ok();
 }
 

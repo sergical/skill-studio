@@ -234,6 +234,20 @@ fn project_event(
                 })
                 .unwrap_or(skill_studio_core::dto::DriftState::Unchecked)
         });
+    let restore_unavailable_reason = match &capability {
+        RestoreCapability::BackupExpired { .. } => {
+            Some(skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned())
+        }
+        RestoreCapability::NoInverse
+            if skill_studio_core::ops_undo_move::turn_off_split_id(store, &row)
+                .ok()
+                .flatten()
+                .is_some() =>
+        {
+            Some(skill_studio_core::ops_undo_move::TURN_OFF_PARK_UNDO_REASON.to_owned())
+        }
+        _ => None,
+    };
     SkillEventDto {
         drift,
         method: row
@@ -259,8 +273,7 @@ fn project_event(
         status: row.status.as_str().to_owned(),
         restorable,
         force_restorable,
-        restore_unavailable_reason: matches!(capability, RestoreCapability::BackupExpired { .. })
-            .then(|| skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned()),
+        restore_unavailable_reason,
         reverted_by: match capability {
             RestoreCapability::Reverted { by } => Some(by.0),
             _ => row.reverted_by.map(|id| id.0),
