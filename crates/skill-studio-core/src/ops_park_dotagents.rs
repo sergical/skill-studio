@@ -927,7 +927,7 @@ fn managed_ignore_artifacts(
         return Ok(ManagedIgnoreArtifacts {
             skills: Vec::new(),
             subagents: config_table_names(doc, "subagents"),
-            plugins: managed_plugin_names(doc, None),
+            plugins: managed_plugin_names(fs, plan, doc, None),
         });
     };
     let lock = parse(&plan.lock, &text)?;
@@ -960,22 +960,25 @@ fn managed_ignore_artifacts(
     Ok(ManagedIgnoreArtifacts {
         skills,
         subagents,
-        plugins: managed_plugin_names(doc, Some(&lock)),
+        plugins: managed_plugin_names(fs, plan, doc, Some(&lock)),
     })
 }
 
 /// Plugin names `writeAgentsGitignore` would list. Dotagents skips
-/// project-owned plugins (`path:.agents/plugins/...`) so they stay
-/// tracked; only managed installs get an ignore line.
+/// project-owned plugins so they stay tracked; only managed installs get
+/// an ignore line.
 fn managed_plugin_names(
+    fs: &dyn crate::ports::ScopeFs,
+    plan: &DotagentsPark,
     doc: &toml_edit::DocumentMut,
     lock: Option<&toml_edit::DocumentMut>,
 ) -> Vec<String> {
+    let project_root = plan.config.parent();
     let project_owned: std::collections::BTreeSet<String> = config_table_rows(doc, "plugins")
         .filter_map(|row| {
             let name = row_name(row)?;
             let source = row_str(row, "source")?;
-            is_in_place_plugin_source(source).then(|| name.to_string())
+            is_same_project_plugin_config(fs, project_root, name, source).then(|| name.to_string())
         })
         .collect();
     let mut plugins = Vec::new();
@@ -986,7 +989,9 @@ fn managed_plugin_names(
                     continue;
                 }
                 let source = item.as_table().and_then(|row| row_str(row, "source"));
-                if source.is_some_and(is_in_place_plugin_source) {
+                if source.is_some_and(|source| {
+                    is_same_project_plugin_config(fs, project_root, name, source)
+                }) {
                     continue;
                 }
                 plugins.push(name.to_string());
@@ -998,7 +1003,9 @@ fn managed_plugin_names(
             continue;
         };
         let source = row_str(row, "source");
-        if source.is_some_and(is_in_place_plugin_source) {
+        if source
+            .is_some_and(|source| is_same_project_plugin_config(fs, project_root, name, source))
+        {
             continue;
         }
         if !plugins.iter().any(|existing| existing == name) {
@@ -1045,6 +1052,33 @@ fn is_in_place_plugin_source(source: &str) -> bool {
     let normalized = path.replace('\\', "/");
     let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
     trimmed.starts_with(".agents/plugins/")
+}
+
+/// Dotagents `isSameProjectPluginConfig`: in-place plugin sources, or a
+/// local `path:` that resolves to `.agents/plugins/<name>` under the
+/// project (including `path:.` when that directory exists).
+fn is_same_project_plugin_config(
+    fs: &dyn crate::ports::ScopeFs,
+    project_root: Option<&Path>,
+    name: &str,
+    source: &str,
+) -> bool {
+    if is_in_place_plugin_source(source) {
+        return true;
+    }
+    let Some(project_root) = project_root else {
+        return false;
+    };
+    let Some(rel) = source.strip_prefix("path:") else {
+        return false;
+    };
+    let normalized = rel.replace('\\', "/");
+    let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
+    if !(trimmed.is_empty() || trimmed == ".") {
+        return false;
+    }
+    fs.symlink_metadata(&project_root.join(".agents/plugins").join(name))
+        .is_ok()
 }
 
 /// Dotagents refuses a lock whose skill rows fail its schema. Match that so
@@ -1156,10 +1190,14 @@ fn is_well_known_lock_source(source: &str) -> bool {
 }
 
 /// Dotagents' `resolved_path` schema: non-empty, relative, already
-/// POSIX-normalized, and not a `..` escape.
+/// POSIX-normalized, and not a `..` escape. `"."` is valid (skill at the
+/// repository root); POSIX normalize keeps it as `"."`.
 fn is_normalized_relative_lock_path(path: &str) -> bool {
     if path.is_empty() || path == ".." || path.starts_with("../") {
         return false;
+    }
+    if path == "." {
+        return true;
     }
     if path.starts_with('/') || path.contains('\\') {
         return false;
