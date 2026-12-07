@@ -496,7 +496,13 @@ impl DryRunFs {
         let source = self.existing(&from)?;
         self.parent_dir(&to)?;
         if from == to {
-            return Ok(());
+            // Linux refuses a no-replace rename onto the same name; macOS
+            // takes it as done.
+            return if replace || cfg!(target_os = "macos") {
+                Ok(())
+            } else {
+                Err(already_exists(&to))
+            };
         }
         let source_is_dir = source.kind() == Some(FileKind::Dir);
         if source_is_dir && to.starts_with(&from) {
