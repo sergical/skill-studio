@@ -162,6 +162,7 @@ fn fix_names_the_file_path_for_anything_it_cannot_repair_or_shows_a_generic_toas
             &ctx(),
             &FixSkillRequest {
                 skill: SkillName(skill.to_string()),
+                deployment_id: None,
             },
         )
         .unwrap_or_else(|e| panic!("fix_skill for {skill}: {e:?}"));

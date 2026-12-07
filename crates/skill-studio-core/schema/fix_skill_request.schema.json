@@ -7,6 +7,17 @@
     "skill": {
       "description": "Skill to run the doctor checks and repairs for.",
       "$ref": "#/$defs/SkillName"
+    },
+    "deployment_id": {
+      "description": "Only this copy's header is repaired; every copy's when omitted.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeploymentId"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -17,6 +28,10 @@
       "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
       "type": "string",
       "x-untrusted": true
+    },
+    "DeploymentId": {
+      "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+      "type": "string"
     }
   }
 }

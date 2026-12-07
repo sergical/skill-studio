@@ -71,6 +71,9 @@ pub struct WriteAnswer {
     /// Items that were already as asked; nothing was written for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unchanged: Vec<Unchanged>,
+    /// For `fix`: problems it could not fix, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Left>,
     /// The item that failed after the call checked every item. The items
     /// before it changed; `undo` reverses them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,6 +134,24 @@ pub struct Change {
     /// For `turn_off`: the agents that still read the skill.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_by: Vec<String>,
+    /// For `fix`: what was wrong and is now fixed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<String>,
+    /// For `set_review`: the review date now, or `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+}
+
+/// A problem `fix` found and could not fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Left {
+    /// The skill.
+    #[schemars(extend("x-untrusted" = true))]
+    pub skill: String,
+    /// What is wrong and why Skill Studio did not change it. It can quote
+    /// names and paths.
+    #[schemars(extend("x-untrusted" = true))]
+    pub why: String,
 }
 
 /// An item that was already as asked.
@@ -191,7 +212,7 @@ impl WriteAnswer {
         Ok(self.with_undo(ids).fit(detail))
     }
 
-    /// Cuts `unchanged`, then `changed`, then `warnings` and `not_tried`,
+    /// Cuts `unchanged`, then `left`, then `changed`, then `warnings` and `not_tried`,
     /// from the end until the answer fits `detail`. The outcome, `failed`,
     /// `undo` and the count of changes always stay.
     fn fit(mut self, detail: AnswerDetail) -> Self {
@@ -203,6 +224,9 @@ impl WriteAnswer {
         let total = self.changed.len();
         while size(&self) > budget && !self.unchanged.is_empty() {
             self.unchanged.pop();
+        }
+        while size(&self) > budget && !self.left.is_empty() {
+            self.left.pop();
         }
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
@@ -457,7 +481,7 @@ fn find_by_path<'a>(
 
 /// What reversing one change did.
 enum Reversed {
-    Changed(Change, EventId),
+    Changed(Box<Change>, EventId),
     Unchanged,
 }
 
@@ -510,7 +534,7 @@ fn reverse_one(
                     deployment_id: copy.id.clone(),
                 },
             )?;
-            Ok(Reversed::Changed(change, outcome.event_id))
+            Ok(Reversed::Changed(Box::new(change), outcome.event_id))
         }
         Reverse::Park { live } => {
             let inventory = scan_skill(rt, ctx, &row.skill)?;
@@ -536,7 +560,7 @@ fn reverse_one(
                 },
             )?;
             Ok(match outcome.event_id {
-                Some(event) => Reversed::Changed(change, event),
+                Some(event) => Reversed::Changed(Box::new(change), event),
                 None => Reversed::Unchanged,
             })
         }
@@ -558,7 +582,7 @@ fn reverse_one(
                 _ => None,
             };
             Ok(Reversed::Changed(
-                Change {
+                Box::new(Change {
                     skill: row.skill.0.clone(),
                     r#where,
                     // A turn-off is recorded as a split that parks the agent's copy.
@@ -568,7 +592,7 @@ fn reverse_one(
                         row.kind.clone()
                     }),
                     ..Change::default()
-                },
+                }),
                 outcome.restore_event_id,
             ))
         }
@@ -656,7 +680,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     while let Some((row, how)) = remaining.next() {
         match reverse_one(rt, ctx, row, how, req.force, &projects) {
             Ok(Reversed::Changed(change, event)) => {
-                answer.changed.push(change);
+                answer.changed.push(*change);
                 redo.push(event);
             }
             Ok(Reversed::Unchanged) => answer.unchanged.push(Unchanged {

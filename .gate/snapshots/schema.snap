@@ -1407,7 +1407,7 @@
         "description": "What the user can do about an issue.",
         "oneOf": [
           {
-            "description": "Run `preview_frontmatter_repair` on the deployment.",
+            "description": "Repair the SKILL.md header: MCP `fix`, CLI `preview-repair`.",
             "properties": {
               "action": {
                 "const": "preview_repair",
@@ -2759,6 +2759,10 @@
   },
   "crates/skill-studio-core/schema/fix_skill_request.schema.json": {
     "$defs": {
+      "DeploymentId": {
+        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "type": "string"
+      },
       "SkillName": {
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
@@ -2768,6 +2772,17 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Request for `fix_skill`.",
     "properties": {
+      "deployment_id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DeploymentId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Only this copy's header is repaired; every copy's when omitted."
+      },
       "skill": {
         "$ref": "#/$defs/SkillName",
         "description": "Skill to run the doctor checks and repairs for."

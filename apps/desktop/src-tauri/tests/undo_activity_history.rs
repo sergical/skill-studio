@@ -987,6 +987,7 @@ fn a_core_written_frontmatter_repair_via_fix_skill_undoes_through_the_core() {
         &ctx(),
         &FixSkillRequest {
             skill: SkillName(skill.to_string()),
+            deployment_id: None,
         },
     )
     .unwrap();

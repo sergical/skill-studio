@@ -69,7 +69,7 @@ pub enum IssueKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "action")]
 pub enum NextAction {
-    /// Run `preview_frontmatter_repair` on the deployment.
+    /// Repair the SKILL.md header: MCP `fix`, CLI `preview-repair`.
     PreviewRepair {
         /// Target.
         deployment_id: DeploymentId,
@@ -499,6 +499,9 @@ pub enum RepairOutcome {
 pub struct FixSkillRequest {
     /// Skill to run the doctor checks and repairs for.
     pub skill: SkillName,
+    /// Only this copy's header is repaired; every copy's when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_id: Option<DeploymentId>,
 }
 
 /// One repair `fix_skill` applied.

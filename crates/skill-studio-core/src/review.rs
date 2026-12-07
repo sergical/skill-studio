@@ -204,6 +204,11 @@ impl ReviewUndo {
     }
 }
 
+/// The skills that have a saved review date.
+pub(crate) fn saved_names(rt: &Runtime) -> Result<std::collections::BTreeSet<String>, CoreError> {
+    Ok(load(rt)?.dates.into_keys().collect())
+}
+
 fn load(rt: &Runtime) -> Result<ReviewStore, CoreError> {
     let path = review_path(rt);
     match rt.ports.fs.read_capped(&path, 8 * 1024 * 1024) {

@@ -164,6 +164,7 @@ fn fix_names_and_hashes_agree_between_the_cli_binary_and_the_desktop_adapter_or_
             &ctx(),
             &FixSkillRequest {
                 skill: SkillName(skill.to_string()),
+                deployment_id: None,
             },
         )
         .unwrap_or_else(|e| panic!("fix_skill({skill}) at {}: {e:?}", home_desktop.display()));

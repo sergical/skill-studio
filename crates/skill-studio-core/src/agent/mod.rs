@@ -29,6 +29,8 @@
 //!   `undo`, with the answer and the undo handle every write shares.
 //! - [`agent_writes`]: the writes for one agent (`turn_off`, `turn_on`)
 //!   and `set_mode`, over the same answer.
+//! - [`skill_writes`]: the writes on a whole skill (`fix`, `split`,
+//!   `set_review`), over the same answer.
 
 pub mod agent_answer;
 pub mod agent_writes;
@@ -41,6 +43,7 @@ pub mod packs;
 pub mod skill_detail;
 pub mod skill_facts;
 pub mod skill_lists;
+pub mod skill_writes;
 pub mod skills_list;
 pub mod untrusted_paths;
 pub mod usage;

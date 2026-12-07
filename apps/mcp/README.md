@@ -6,22 +6,21 @@ a shared skill usage index in memory and loads it on the first usage call.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 54 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 53 tools
 published by default and their input schemas:
 
 ```text
-add  apply_frontmatter_repair  check_updates  diagnose
-diagnose_conflict  doctor  extras  fix  fork  history
-invocation  invocation_mismatches  library  list_events
-listing  outdated  overview  pack_add  pack_export
-pack_list  pack_remove  pack_restore  pack_show
-pack_switch_source  pack_update  packs  park
-preview_frontmatter_repair  pull_upstream  recovery_drop
+add  check_updates  diagnose  diagnose_conflict  doctor
+extras  fix  fork  history  invocation
+invocation_mismatches  library  list_events  listing
+outdated  overview  pack_add  pack_export  pack_list
+pack_remove  pack_restore  pack_show  pack_switch_source
+pack_update  packs  park  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
 review_clear  review_due  review_set  scan  set_mode
-skill  skill_links  skill_lists  skill_sessions
-skill_usage  skills  split  turn_off  turn_on  undo
-unfork  unpark  update  update_all  usage
+set_review  skill  skill_links  skill_lists
+skill_sessions  skill_usage  skills  split  turn_off
+turn_on  undo  unfork  unpark  update  update_all  usage
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
@@ -123,9 +122,9 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 
 ## Schema 2 writes
 
-`park`, `unpark`, `turn_off`, `turn_on`, `set_mode` and `undo` answer in
-schema 2 too. Each of the first five takes `skills`: up to 100 skill
-names, copy refs or full ids.
+`park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
+`set_review` and `undo` answer in schema 2 too. Each but `undo` takes
+`skills`: up to 100 skill names, copy refs or full ids.
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. A shared folder copy is split into a copy for each
@@ -144,6 +143,16 @@ names, copy refs or full ids.
   change is refused with a `fix` that reads `skill`, so the agent can pass
   one copy's `ref`. An argument the tool does not take is refused with a
   `fix` that drops it.
+- `fix {skills}` or `fix {all: true}` repairs each skill's SKILL.md
+  header on every copy, or every Broken and Warning skill (up to 100).
+  Each `changed` row names the copy and what was `fixed`; `left` rows name
+  what it could not fix and why. It replaced `preview_frontmatter_repair`
+  and `apply_frontmatter_repair`.
+- `split {skills}` gives every agent that reads a skill's shared folder its
+  own copy, so no agent loses it; `warnings` says how updates reach the
+  copies. To stop one agent loading it, use `turn_off`.
+- `set_review {skills, date}` sets a review date (`YYYY-MM-DD`), or clears
+  it with `none`. `review_set` and `review_clear` remain.
 
 The answer lists `changed` rows (`skill`, `from` and `to` as `where`
 values, such as `global` to `parked`), `unchanged` rows with a `why`
@@ -152,9 +161,9 @@ items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
 its own `undo` handle, which redoes them. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
-and failed answers as an error. These tools are destructive; all but
-`set_mode` are open-world: they ask git whether it tracks a folder, and
-run dotagents for the skills it manages.
+and failed answers as an error. These tools are destructive; `park`,
+`unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
+whether it tracks a folder, and run dotagents for the skills it manages.
 
 ## Bounded answers
 

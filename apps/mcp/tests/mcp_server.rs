@@ -814,6 +814,7 @@ async fn write_answer(
 ) -> (serde_json::Value, Option<String>) {
     let result = call_tool_result(client, tool, arguments).await;
     let mut answer = schema_2_answer(&result);
+    assert_fields_published(client, tool, &answer).await;
     let handle = answer
         .get("undo")
         .and_then(serde_json::Value::as_str)
@@ -825,6 +826,30 @@ async fn write_answer(
         error.as_object_mut().unwrap().remove("correlation_id");
     }
     (answer, handle)
+}
+
+/// Each write tool publishes only the fields it answers; this checks that
+/// every field in `answer`, and in its `changed` rows, is one of them.
+async fn assert_fields_published(
+    client: &RunningService<RoleClient, CountingClient>,
+    tool: &str,
+    answer: &serde_json::Value,
+) {
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = tools.iter().find(|t| t.name == tool).unwrap();
+    let schema = serde_json::Value::Object((**schema.output_schema.as_ref().unwrap()).clone());
+    let fields = |object: &serde_json::Value, properties: &serde_json::Value| {
+        for name in object.as_object().unwrap().keys() {
+            assert!(
+                properties.get(name).is_some(),
+                "{tool} answers `{name}`, which its outputSchema does not name"
+            );
+        }
+    };
+    fields(answer, &schema["properties"]);
+    for row in answer["changed"].as_array().into_iter().flatten() {
+        fields(row, &schema["properties"]["changed"]["items"]["properties"]);
+    }
 }
 
 /// Flow: an agent tidies up with the schema 2 writes: parks two unused
@@ -1051,6 +1076,243 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
         not_a_handle["error"]["code"], "invalid_request",
         "{not_a_handle}"
     );
+    client.cancel().await.ok();
+}
+
+/// Flow: an agent fixes a skill whose SKILL.md header does not parse,
+/// splits a shared skill so every agent that reads it has its own copy, and
+/// sets and clears a review date, repeating and undoing each call.
+/// Expectation: each answer is exactly the one below (B39), and the files
+/// match: the header is repaired and back, the shared folder is replaced by
+/// one copy per agent and back.
+/// A failure means an agent cannot repair or split a skill in one call, or
+/// cannot undo it with the handle the answer gives.
+#[tokio::test]
+async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
+    let (_home_dir, home) = live_home();
+    let broken = home.join(".agents/skills/broken/SKILL.md");
+    let malformed = "---\nname: broken\ndescription: Use this: when broken\n---\nBody\n";
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, malformed).unwrap();
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let undo = |handle: Option<String>| serde_json::json!({"handle": handle.unwrap()});
+
+    let (fixed, handle) =
+        write_answer(&client, "fix", serde_json::json!({"skills": ["broken"]})).await;
+    assert_eq!(
+        fixed,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].where"],
+            "changed": [{"skill": "broken", "where": "global", "fixed": "SKILL.md header"}],
+            "undo": "<undo>",
+        })
+    );
+    assert!(!std::fs::read_to_string(&broken)
+        .unwrap()
+        .contains("description: Use this:"));
+    let (again, _) = write_answer(&client, "fix", serde_json::json!({"skills": ["broken"]})).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "broken", "why": "nothing to fix"}])
+    );
+    let (undone, _) = write_answer(&client, "undo", undo(handle)).await;
+    assert_eq!(
+        undone["changed"],
+        serde_json::json!([{"skill": "broken", "where": "global", "undid": "repair_skill_frontmatter"}])
+    );
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), malformed);
+
+    // A copy's ref fixes that copy only.
+    let codex_broken = home.join(".codex/skills/broken/SKILL.md");
+    std::fs::create_dir_all(codex_broken.parent().unwrap()).unwrap();
+    std::fs::write(&codex_broken, malformed).unwrap();
+    let copies = schema_2_answer(
+        &call_tool_result(&client, "skill", serde_json::json!({"name": "broken"})).await,
+    );
+    let global_ref = copies["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|copy| copy["where"] == "global")
+        .unwrap()["ref"]
+        .clone();
+    let (by_ref, _) =
+        write_answer(&client, "fix", serde_json::json!({"skills": [global_ref]})).await;
+    assert_eq!(
+        by_ref["changed"],
+        serde_json::json!([{"skill": "broken", "where": "global", "fixed": "SKILL.md header"}])
+    );
+    assert_eq!(std::fs::read_to_string(&codex_broken).unwrap(), malformed);
+
+    // `all` takes what `skills` calls Broken or Warning: it fixes the other
+    // copy, and names each skill it cannot fix and why.
+    for name in ["blank-a", "blank-b"] {
+        let folder = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\n---\nBody\n"),
+        )
+        .unwrap();
+    }
+    let lock = home.join(".agents/.skill-lock.json");
+    let mut entries: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+    entries["skills"]["ghost"] = entries["skills"]["gamma"].clone();
+    std::fs::write(&lock, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let (all, _) = write_answer(&client, "fix", serde_json::json!({"all": true})).await;
+    assert_eq!(
+        all,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].where", "left[].skill", "left[].why"],
+            "changed": [{"skill": "broken", "where": "global/codex", "fixed": "SKILL.md header"}],
+            "left": [
+                {"skill": "blank-a", "why": "missing required frontmatter field: description"},
+                {"skill": "blank-b", "why": "missing required frontmatter field: description"},
+                {"skill": "ghost", "why": "A lock file lists it, but its folder is missing."},
+            ],
+            "undo": "<undo>",
+        })
+    );
+    assert!(!std::fs::read_to_string(&codex_broken)
+        .unwrap()
+        .contains("description: Use this:"));
+    let (ghost, _) = write_answer(&client, "fix", serde_json::json!({"skills": ["ghost"]})).await;
+    assert_eq!(
+        ghost["left"],
+        serde_json::json!([{"skill": "ghost", "why": "A lock file lists it, but its folder is missing."}])
+    );
+    // A ref answers for its own copy, not for a sibling's broken link.
+    std::os::unix::fs::symlink(home.join("nowhere"), home.join(".claude/skills/broken")).unwrap();
+    let (own, _) = write_answer(&client, "fix", serde_json::json!({"skills": [global_ref]})).await;
+    assert_eq!(
+        own["unchanged"],
+        serde_json::json!([{"skill": "broken", "why": "nothing to fix"}]),
+        "{own}"
+    );
+
+    let shared = home.join(".agents/skills/gamma/SKILL.md");
+    let (split, handle) =
+        write_answer(&client, "split", serde_json::json!({"skills": ["gamma"]})).await;
+    let agents = [
+        "claude-code",
+        "codex",
+        "opencode",
+        "pi",
+        "cursor",
+        "grok-build",
+    ];
+    assert_eq!(
+        split,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "warnings"],
+            "changed": agents.map(|agent| {
+                serde_json::json!({"skill": "gamma", "from": "global", "to": format!("global/{agent}")})
+            }),
+            "warnings": ["npx skills update only updates the Universal copy. Skill Studio updates unedited copies from the same source. Undo updates from Activity. Copies from another source stay unchanged and keep Update available."],
+            "undo": "<undo>",
+        })
+    );
+    assert!(!shared.exists());
+    for root in [".claude/skills", ".codex/skills", ".cursor/skills"] {
+        let copy = home.join(root).join("gamma");
+        assert!(
+            copy.join("SKILL.md").is_file() && !copy.is_symlink(),
+            "{root}"
+        );
+    }
+    let (again, _) = write_answer(&client, "split", serde_json::json!({"skills": ["gamma"]})).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "gamma", "why": "no shared copy an agent reads"}])
+    );
+    let (undone, _) = write_answer(&client, "undo", undo(handle)).await;
+    assert_eq!(
+        undone["changed"],
+        serde_json::json!([{"skill": "gamma", "where": "global", "undid": "split"}])
+    );
+    assert!(shared.is_file() && home.join(".claude/skills/gamma").is_symlink());
+    assert!(!home.join(".codex/skills/gamma").exists());
+
+    let review = serde_json::json!({"skills": ["gamma"], "date": "2027-01-01"});
+    let (set, _) = write_answer(&client, "set_review", review.clone()).await;
+    assert_eq!(
+        set,
+        serde_json::json!({
+            "untrusted": ["changed[].skill"],
+            "changed": [{"skill": "gamma", "review": "2027-01-01"}],
+            "undo": "<undo>",
+        })
+    );
+    let (again, _) = write_answer(&client, "set_review", review.clone()).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
+    );
+    let clear = serde_json::json!({"skills": ["gamma"], "date": "none"});
+    let (cleared, handle) = write_answer(&client, "set_review", clear.clone()).await;
+    assert_eq!(
+        cleared["changed"],
+        serde_json::json!([{"skill": "gamma", "review": "none"}])
+    );
+    let (again, _) = write_answer(&client, "set_review", clear).await;
+    assert_eq!(
+        again["unchanged"],
+        serde_json::json!([{"skill": "gamma", "why": "no review date"}])
+    );
+    let (undone, _) = write_answer(&client, "undo", undo(handle)).await;
+    assert_eq!(undone["changed"][0]["undid"], "review_date_change");
+    let (restored, _) = write_answer(&client, "set_review", review).await;
+    assert_eq!(
+        restored["unchanged"],
+        serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
+    );
+    // A removed skill's saved date can still be cleared.
+    write_answer(
+        &client,
+        "set_review",
+        serde_json::json!({"skills": ["manual-only"], "date": "2027-01-01"}),
+    )
+    .await;
+    std::fs::remove_dir_all(home.join(".claude/skills/manual-only")).unwrap();
+    let (gone, _) = write_answer(
+        &client,
+        "set_review",
+        serde_json::json!({"skills": ["manual-only"], "date": "none"}),
+    )
+    .await;
+    assert_eq!(
+        gone["changed"],
+        serde_json::json!([{"skill": "manual-only", "review": "none"}])
+    );
+    let (bad, _) = write_answer(
+        &client,
+        "set_review",
+        serde_json::json!({"skills": ["gamma"], "date": "next week"}),
+    )
+    .await;
+    assert_eq!(bad["error"]["code"], "invalid_request", "{bad}");
+    client.cancel().await.ok();
+
+    // A project's Claude Code link to the shared folder would lose the
+    // skill if the folder were split, so split refuses and changes nothing.
+    let project = home.join("work/app");
+    let link = project.join(".claude/skills/gamma");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(shared.parent().unwrap(), &link).unwrap();
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_PROJECT", project.to_str().unwrap()),
+    ])
+    .await;
+    let (refused, _) =
+        write_answer(&client, "split", serde_json::json!({"skills": ["gamma"]})).await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "gamma: project:app/claude-code links to the copy at global; splitting it would remove the skill there."
+    );
+    assert!(shared.is_file() && link.is_symlink());
     client.cancel().await.ok();
 }
 
@@ -1322,7 +1584,6 @@ const READ_TOOLS: &[&str] = &[
     "scan",
     "diagnose",
     "skill_usage",
-    "preview_frontmatter_repair",
     "list_events",
     "diagnose_conflict",
     "outdated",
@@ -1338,7 +1599,6 @@ const WRITE_TOOLS: &[&str] = &[
     "pull_upstream",
     "fork",
     "invocation",
-    "apply_frontmatter_repair",
     "restore_event",
     "fix",
     "update",
@@ -1354,6 +1614,7 @@ const WRITE_TOOLS: &[&str] = &[
     "undo",
     "review_set",
     "review_clear",
+    "set_review",
     "report_problem",
     "pack_add",
     "pack_update",
@@ -1449,6 +1710,9 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                         | "turn_off"
                         | "turn_on"
                         | "set_mode"
+                        | "fix"
+                        | "split"
+                        | "set_review"
                         | "undo"
                 )),
                 "{name}'s destructive hint"
@@ -1616,16 +1880,10 @@ async fn split_explains_app_updates_and_the_cli_limit_or_omits_the_update_note()
         ("SKILL_STUDIO_TELEMETRY", "0"),
     ])
     .await;
-    let id = deployment_id_via_mcp(&client, "gamma", "universal").await;
-    let split = call_tool(
-        &client,
-        "split",
-        serde_json::json!({ "deployment_id": id, "harnesses": ["codex"] }),
-    )
-    .await;
+    let split = call_tool(&client, "split", serde_json::json!({ "skills": ["gamma"] })).await;
     client.cancel().await.ok();
-    assert_eq!(split["status"], "ok", "{split:?}");
-    let note = split["data"]["update_note"].as_str().unwrap();
+    assert!(split.get("error").is_none(), "{split:?}");
+    let note = split["warnings"][0].as_str().unwrap();
     assert!(
         note.contains("npx skills update") && note.contains("Universal"),
         "{note}"
@@ -2077,6 +2335,31 @@ async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapte
         }
         assert_eq!(normalize(mcp), normalize(cli), "{tool}");
     }
+    // B53: an argument these tools would ignore is refused instead.
+    for (tool, input, field) in [
+        (
+            "review_clear",
+            serde_json::json!({"skill": "gamma", "date": "2000-01-01"}),
+            "`date`",
+        ),
+        (
+            "review_due",
+            serde_json::json!({"skills": ["gamma"]}),
+            "`skills`",
+        ),
+        (
+            "review_set",
+            serde_json::json!({"skill": "gamma"}),
+            "`date`",
+        ),
+    ] {
+        let params = CallToolRequestParams::new(tool.to_owned())
+            .with_arguments(input.as_object().unwrap().clone());
+        let refused = client.call_tool(params).await.unwrap();
+        assert_eq!(refused.is_error, Some(true), "{tool} took {input}");
+        let text = serde_json::to_string(&refused.content).unwrap();
+        assert!(text.contains(field), "{tool}: {text}");
+    }
     client.cancel().await.unwrap();
 }
 
@@ -2509,7 +2792,10 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         .find_map(|problem| problem.get("fix"))
         .unwrap();
     let repaired = call_tool(&client, fix["tool"].as_str().unwrap(), fix["args"].clone()).await;
-    assert_eq!(repaired["status"], "ok", "{repaired}");
+    assert_eq!(
+        repaired["changed"][0]["fixed"], "SKILL.md header",
+        "{repaired}"
+    );
     assert_ne!(std::fs::read_to_string(&path).unwrap(), broken);
     let after = schema_2_answer(
         &call_tool_result(
@@ -3010,21 +3296,11 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         .map(|tool| tool.name.to_string())
         .collect();
     assert!(read_only.len() >= READ_TOOLS.len(), "{read_only:?}");
-    // A hand-made skill whose header the repair preview can fix.
-    let broken = home.join(".agents/skills/broken");
-    std::fs::create_dir_all(&broken).unwrap();
-    std::fs::write(
-        broken.join("SKILL.md"),
-        "---\nname: broken\ndescription: Use this: when broken\n---\nBody\n",
-    )
-    .unwrap();
-    let broken = deployment_id_in_root(&home, "broken", "universal");
     let before = complete_folder_tree(&home);
     for name in &read_only {
         let args = match name.as_str() {
             "skill" => serde_json::json!({"name": "gamma"}),
             "skill_links" => serde_json::json!({"skill": "gamma"}),
-            "preview_frontmatter_repair" => serde_json::json!({"deployment_id": broken}),
             "pack_show" => serde_json::json!({"source": "owner/gamma"}),
             _ => serde_json::json!({}),
         };

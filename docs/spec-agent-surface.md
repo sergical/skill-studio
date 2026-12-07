@@ -3,8 +3,8 @@
 > **Status: planned design, partly built.** This is the design from
 > [#833](https://github.com/sergical/skill-studio/issues/833). Slices 1 and 2,
 > the reads, have shipped ([#869](https://github.com/sergical/skill-studio/pull/869)
-> and slice 2's PR), and slice 3's first writes (`park`, `unpark`, `turn_off`,
-> `turn_on`, `set_mode`, `undo`);
+> and slice 2's PR), and slice 3's writes (`park`, `unpark`, `turn_off`,
+> `turn_on`, `set_mode`, `fix`, `split`, `set_review`, `undo`);
 > see [Built today](#built-today). Every rule and tool marked
 > "planned (slice N)" does not exist yet; the slice numbers follow #833's
 > slice list.
@@ -29,17 +29,21 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   that meets a running change answers `partial: true` (rule 7), and no read
   changes a file in the home (rule 9).
 - **Writes with the schema 2 answer:** `park`, `unpark`, `turn_off`,
-  `turn_on`, `set_mode` and `undo` (`crates/skill-studio-core/src/agent/writes.rs`
-  and `agent_writes.rs`). `turn_off` replaced `turn_off_check` and
-  `turn_off_for_agent`. They take `skills`
+  `turn_on`, `set_mode`, `fix`, `split`, `set_review` and `undo`
+  (`crates/skill-studio-core/src/agent/writes.rs`, `agent_writes.rs` and
+  `skill_writes.rs`). `turn_off` replaced `turn_off_check` and
+  `turn_off_for_agent`; `fix` replaced `preview_frontmatter_repair`,
+  `apply_frontmatter_repair` and the schema 1 `fix`; `split` replaced the
+  schema 1 `split`. `fix` also answers `left`: what it could not fix and
+  why. They take `skills`
   (names, refs or full ids, up to 100) or an undo `handle`, refuse an
   argument they do not take with a `fix` that drops it, and answer
   `changed`, `unchanged`, `failed`, `not_tried` and one `undo` handle for
   the whole call (rules 5 and 6). `undo` also takes any `history` handle.
   A call that changed nothing and failed answers as an error.
 - **Everything else is the schema 1 surface.** The server still publishes its
-  39 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
-  below (`split`, `fix`, `remove`, `update`), but they
+  35 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
+  below (`remove`, `update`), but they
   answer with the schema 1 envelope and take the schema 1 inputs, not the
   ones in this document. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
@@ -216,15 +220,15 @@ tracks a folder, and run dotagents for the skills it manages). `overview` sets `
 | `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it. Refuses when that is impossible.                                                                                           | yes                         | yes        | `turn_off_check`, `turn_off_for_agent`                          |
 | `turn_on`     | Turn skills back on for one `agent`.                                                                                                                                                                                                       | yes                         | yes        | `unpark` of an agent copy                                       |
 | `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                                         | yes                         | no         | `invocation` (set)                                              |
-| `fix`         | Planned (slice 3). Fix a skill or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                             | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
-| `split`       | Planned (slice 3). Give named agents their own real copy of a shared skill.                                                                                                                                                                | yes                         | no         | `split`                                                         |
+| `fix`         | Fix skills, or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                                                | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
+| `split`       | Give every agent that reads a shared copy its own real copy. To drop an agent, use `turn_off`.                                                                                                                                             | yes                         | no         | `split`                                                         |
 | `remove`      | Planned (slice 4). Remove copies (refs) or skills with `where`. Plan first. The copy goes to quarantine; `undo` brings it back.                                                                                                            | yes                         | no         | `remove`                                                        |
 | `undo`        | Reverse a change by its undo handle, every change the call made. Its answer's `undo` redoes it.                                                                                                                                            | yes                         | yes        | `restore_event`                                                 |
 | `install`     | Planned (slice 4). Install skills or a pack from a source, for chosen agents. Plan first: source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the plan says so. | yes                         | yes        | `add`, `pack_add`                                               |
 | `update`      | Planned (slice 4). Update skills or packs to their source's latest. Plan first.                                                                                                                                                            | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
 | `remove_pack` | Planned (slice 4). Remove a pack and its skills. Plan first.                                                                                                                                                                               | yes                         | yes        | `pack_remove`                                                   |
 | `export_pack` | Planned (slice 4). Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                                    | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
-| `set_review`  | Planned (slice 3). Set or clear a skill's review date.                                                                                                                                                                                     | yes                         | no         | `review_set`, `review_clear`                                    |
+| `set_review`  | Set a skill's review date, or clear it with `none`.                                                                                                                                                                                        | yes                         | no         | `review_set`, `review_clear`                                    |
 
 Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1` today (`DEV_TOOLS` in
 `apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine` and

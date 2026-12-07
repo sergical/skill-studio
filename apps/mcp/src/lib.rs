@@ -42,10 +42,9 @@ use rmcp::{schemars, tool, tool_handler, tool_router, RoleServer, ServerHandler,
 use serde::Deserialize;
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
-    CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, FixSkillRequest, HarnessesRequest,
-    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest,
-    RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, SweepQuarantineRequest,
-    UpdateAllRequest, UpdateRequest,
+    CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, HarnessesRequest,
+    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest, RestoreRequest,
+    ScanRequest, SweepQuarantineRequest, UpdateAllRequest, UpdateRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::CorrelationId;
@@ -163,6 +162,29 @@ pub struct Viewed<R> {
 /// Input of a tool that takes nothing but a view.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NoInput {}
+
+/// Input of `review_set`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewSetRequest {
+    /// Installed skill name.
+    pub skill: String,
+    /// Calendar date in YYYY-MM-DD form.
+    pub date: String,
+}
+
+/// Input of `review_clear`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewClearRequest {
+    /// Installed skill name.
+    pub skill: String,
+}
+
+/// Input of a tool that takes no arguments; any argument is refused.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArguments {}
 
 /// Input for `skill_usage`.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -630,16 +652,14 @@ impl SkillStudioServer {
     )]
     async fn review_set(
         &self,
-        Parameters(req): Parameters<skill_studio_core::review::ReviewRequest>,
+        Parameters(ReviewSetRequest { skill, date }): Parameters<ReviewSetRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let req = skill_studio_core::review::ReviewRequest {
+            skill,
+            date: Some(date),
+        };
         run_op(Operation::Review, true, &context, |rt, ctx| {
-            if req.date.is_none() {
-                return Err(skill_studio_core::CoreError::new(
-                    skill_studio_core::ErrorCode::InvalidRequest,
-                    "review_set requires a date",
-                ));
-            }
             ops::review(rt, ctx, &req)
         })
         .await
@@ -650,10 +670,10 @@ impl SkillStudioServer {
     )]
     async fn review_clear(
         &self,
-        Parameters(mut req): Parameters<skill_studio_core::review::ReviewRequest>,
+        Parameters(ReviewClearRequest { skill }): Parameters<ReviewClearRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        req.date = None;
+        let req = skill_studio_core::review::ReviewRequest { skill, date: None };
         run_op(Operation::Review, true, &context, |rt, ctx| {
             ops::review(rt, ctx, &req)
         })
@@ -665,7 +685,7 @@ impl SkillStudioServer {
     )]
     async fn review_due(
         &self,
-        Parameters(_req): Parameters<ScanRequest>,
+        Parameters(NoArguments {}): Parameters<NoArguments>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         run_op(Operation::ReviewDue, false, &context, |rt, ctx| {
@@ -1006,42 +1026,6 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Show a fix for the header of one copy's SKILL.md. This writes nothing. Give the result to apply_frontmatter_repair.",
-        annotations(read_only_hint = true)
-    )]
-    async fn preview_frontmatter_repair(
-        &self,
-        Parameters(req): Parameters<RepairPreviewRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(
-            Operation::PreviewFrontmatterRepair,
-            false,
-            &context,
-            |rt, ctx| ops::preview_frontmatter_repair(rt, ctx, &req),
-        )
-        .await
-    }
-
-    #[tool(
-        description = "Write a fix that preview_frontmatter_repair showed. Undo with restore_event and the event_id from the result.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn apply_frontmatter_repair(
-        &self,
-        Parameters(req): Parameters<RepairApplyRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(
-            Operation::ApplyFrontmatterRepair,
-            true,
-            &context,
-            |rt, ctx| ops::apply_frontmatter_repair(rt, ctx, &req),
-        )
-        .await
-    }
-
-    #[tool(
         description = "List past changes, newest first, each with its event_id. Use it to find a change to undo.",
         annotations(read_only_hint = true)
     )]
@@ -1067,21 +1051,6 @@ impl SkillStudioServer {
     ) -> CallToolResult {
         run_op(Operation::RestoreEvent, true, &context, |rt, ctx| {
             ops::restore_event(rt, ctx, &req)
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Repair one skill. Fixes what it can and names each problem it cannot fix, with its path. Undo each repair with restore_event and its ID from event_ids.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn fix(
-        &self,
-        Parameters(req): Parameters<FixSkillRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(Operation::FixSkill, true, &context, |rt, ctx| {
-            ops::fix_skill(rt, ctx, &req)
         })
         .await
     }
@@ -1297,21 +1266,6 @@ impl SkillStudioServer {
     ) -> CallToolResult {
         run_op(Operation::InstallPreferences, false, &context, |rt, ctx| {
             ops::install_preferences(rt, ctx, &req.scope)
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Replace one shared skill folder with one real copy for each agent you name. Agents you do not name lose the skill. After this, npx skills update does not update these copies. Undo with restore_event and the event_id from the result.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn split(
-        &self,
-        Parameters(req): Parameters<skill_studio_core::dto::SplitRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(Operation::Split, true, &context, |rt, ctx| {
-            ops::split(rt, ctx, &req)
         })
         .await
     }

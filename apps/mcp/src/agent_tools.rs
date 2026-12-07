@@ -33,6 +33,7 @@ use skill_studio_core::agent::overview::{OverviewAnswer, OverviewRequest};
 use skill_studio_core::agent::packs::{PacksAnswer, PacksRequest};
 use skill_studio_core::agent::skill_detail::{SkillAnswer, SkillRequest};
 use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest};
+use skill_studio_core::agent::skill_writes::{FixRequest, SetReviewRequest, SplitSkillsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{SkillsWriteRequest, UndoRequest, WriteAnswer};
@@ -58,6 +59,34 @@ fn always_load_meta() -> MetaObject {
 
 fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::Value>> {
     Arc::new(agent_output_schema::<T>())
+}
+
+/// The write answer's schema naming only what one tool answers: `left` and
+/// `warnings` when `fields` lists them, and in each `changed` row the skill
+/// and the `fields` the tool fills. The schema allows other properties, so it still
+/// matches every answer.
+fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Value>> {
+    let mut schema = agent_output_schema::<WriteAnswer>();
+    if let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        // Writes never page; `left` and `warnings` only where `fields` lists them.
+        properties.retain(|name, _| match name.as_str() {
+            "page" => false,
+            "left" | "warnings" => fields.contains(&name.as_str()),
+            _ => true,
+        });
+    }
+    // The rows are still a `$ref` here; the server inlines it when it lists tools.
+    if let Some(rows) = schema
+        .get_mut("$defs")
+        .and_then(|defs| defs.pointer_mut("/Change/properties"))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        rows.retain(|name, _| name == "skill" || fields.contains(&name.as_str()));
+    }
+    Arc::new(schema)
 }
 
 /// The cancel token of a call that may wait on a source, else none.
@@ -237,18 +266,20 @@ fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::
             .filter(|(key, _)| known.contains(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        // A schema 1 call named its copy in `deployment_id`; the fix moves
-        // it into `skills`, so the suggested call runs.
-        if let (Some(id), true) = (
-            args.get("deployment_id").filter(|id| id.is_string()),
-            known.iter().any(|key| *key == "skills"),
-        ) {
-            let skills = kept
-                .entry("skills")
-                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-            if let Some(list) = skills.as_array_mut() {
-                if !list.contains(id) {
-                    list.push(id.clone());
+        // A schema 1 call named its target in `deployment_id` or `skill`;
+        // the fix moves it into `skills`, so the suggested call runs.
+        for old in ["deployment_id", "skill"] {
+            if let (Some(id), true) = (
+                args.get(old).filter(|id| id.is_string()),
+                known.iter().any(|key| *key == "skills") && !known.iter().any(|key| *key == old),
+            ) {
+                let skills = kept
+                    .entry("skills")
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let Some(list) = skills.as_array_mut() {
+                    if !list.contains(id) {
+                        list.push(id.clone());
+                    }
                 }
             }
         }
@@ -558,7 +589,7 @@ impl SkillStudioServer {
         description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["from", "to", "warnings"])
     )]
     async fn park(
         &self,
@@ -582,7 +613,7 @@ impl SkillStudioServer {
         description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["from", "to", "kept_by", "warnings"])
     )]
     async fn turn_off(
         &self,
@@ -606,7 +637,7 @@ impl SkillStudioServer {
         description = "Turn skills back on for one agent: brings back the copy parked from that agent's folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["from", "to"])
     )]
     async fn turn_on(
         &self,
@@ -630,7 +661,7 @@ impl SkillStudioServer {
         description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SetModeRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["where", "mode"])
     )]
     async fn set_mode(
         &self,
@@ -650,11 +681,83 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        title = "Fix skills",
+        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Takes up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<FixRequest>(),
+        output_schema = write_schema(&["where", "fixed", "left"])
+    )]
+    async fn fix(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "fix",
+                Operation::FixSkill,
+                &args,
+                |req: &FixRequest| req.detail,
+                skill_studio_core::agent::skill_writes::fix,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Split shared skills",
+        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SplitSkillsRequest>(),
+        output_schema = write_schema(&["from", "to", "warnings"])
+    )]
+    async fn split(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "split",
+                Operation::Split,
+                &args,
+                |req: &SplitSkillsRequest| req.detail,
+                skill_studio_core::agent::skill_writes::split,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Set review date",
+        description = "Set each skill's review date (YYYY-MM-DD), or clear it with date: none. review_due and skills list skills past their date. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        input_schema = input_schema::<SetReviewRequest>(),
+        output_schema = write_schema(&["review"])
+    )]
+    async fn set_review(
+        &self,
+        Parameters(args): Parameters<JsonObject>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            parsed_write(
+                "set_review",
+                Operation::Review,
+                &args,
+                |req: &SetReviewRequest| req.detail,
+                skill_studio_core::agent::skill_writes::set_review,
+            )
+        })
+        .await
+    }
+
+    #[tool(
         title = "Unpark skills",
         description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["from", "to", "warnings"])
     )]
     async fn unpark(
         &self,
@@ -678,7 +781,7 @@ impl SkillStudioServer {
         description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
-        output_schema = output_schema::<WriteAnswer>()
+        output_schema = write_schema(&["from", "to", "where", "undid"])
     )]
     async fn undo(
         &self,

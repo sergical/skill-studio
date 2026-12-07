@@ -381,8 +381,9 @@ fn read_only_cli_and_mcp_preserve_absent_and_unversioned_history_or_name_the_wri
                 snapshot(),
                 "CLI {args:?}, unversioned={unversioned}"
             );
-            if *tool == "turn_off_check" {
-                // MCP has no read-only turn-off check: its turn_off applies at once.
+            if matches!(*tool, "turn_off_check" | "preview_frontmatter_repair") {
+                // MCP has no read-only turn-off check or repair preview: its
+                // turn_off and fix apply at once.
                 continue;
             }
             let response = headless::mcp_request(
@@ -394,11 +395,7 @@ fn read_only_cli_and_mcp_preserve_absent_and_unversioned_history_or_name_the_wri
             );
             assert_eq!(
                 envelope(&response)["status"],
-                if *tool == "preview_frontmatter_repair" {
-                    "error"
-                } else {
-                    "ok"
-                },
+                "ok",
                 "MCP {tool}: {response}"
             );
             assert_read_result(tool, envelope(&response), id);
