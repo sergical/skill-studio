@@ -98,17 +98,28 @@ fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventI
     }
 }
 
-fn turn_off_split_match(
-    row: &EventRecord,
-    to: &Path,
-    older: &EventRecord,
-) -> Option<Option<EventId>> {
+/// Result of matching one older history row against a park that may belong
+/// to a turn-off.
+enum TurnOffSplitMatch {
+    /// Keep scanning older rows.
+    Continue,
+    /// A park, unpark, or spent split already settled this folder; stop.
+    Settled,
+    /// The older split that parked this copy.
+    Split(EventId),
+}
+
+fn turn_off_split_match(row: &EventRecord, to: &Path, older: &EventRecord) -> TurnOffSplitMatch {
     if older.skill != row.skill || older.id.0 >= row.id.0 {
-        return None;
+        return TurnOffSplitMatch::Continue;
     }
     match older.kind() {
-        Some(EventKind::Park) if path_of(older, "to").as_deref() == Some(to) => Some(None),
-        Some(EventKind::Unpark) if path_of(older, "from").as_deref() == Some(to) => Some(None),
+        Some(EventKind::Park) if path_of(older, "to").as_deref() == Some(to) => {
+            TurnOffSplitMatch::Settled
+        }
+        Some(EventKind::Unpark) if path_of(older, "from").as_deref() == Some(to) => {
+            TurnOffSplitMatch::Settled
+        }
         Some(EventKind::Split)
             if older
                 .payload
@@ -119,12 +130,12 @@ fn turn_off_split_match(
                 == Some(to) =>
         {
             if older.reverted_by.as_ref().is_none_or(|by| by.0 > row.id.0) {
-                Some(Some(older.id.clone()))
+                TurnOffSplitMatch::Split(older.id.clone())
             } else {
-                Some(None)
+                TurnOffSplitMatch::Settled
             }
         }
-        _ => None,
+        _ => TurnOffSplitMatch::Continue,
     }
 }
 
@@ -149,8 +160,10 @@ fn turn_off_split_in(
     let mut cursor = row.id.clone();
     if let Some(tail) = older_in_slice {
         for older in tail {
-            if let Some(found) = turn_off_split_match(row, &to, older) {
-                return Ok(found);
+            match turn_off_split_match(row, &to, older) {
+                TurnOffSplitMatch::Continue => {}
+                TurnOffSplitMatch::Settled => return Ok(None),
+                TurnOffSplitMatch::Split(id) => return Ok(Some(id)),
             }
             cursor = older.id.clone();
         }
@@ -166,8 +179,10 @@ fn turn_off_split_in(
             return Ok(None);
         };
         for older in page {
-            if let Some(found) = turn_off_split_match(row, &to, &older) {
-                return Ok(found);
+            match turn_off_split_match(row, &to, &older) {
+                TurnOffSplitMatch::Continue => {}
+                TurnOffSplitMatch::Settled => return Ok(None),
+                TurnOffSplitMatch::Split(id) => return Ok(Some(id)),
             }
         }
         if !full || last_id == cursor {
