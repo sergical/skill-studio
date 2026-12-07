@@ -1119,23 +1119,45 @@ mod app_map {
         files
     }
 
-    /// Whether a `#[cfg(...)]` compiles its item only for tests: `test`,
-    /// `all(test, ...)`, or `any(...)` of `test` and the `testing` feature.
+    /// Whether a `#[cfg(...)]` compiles its item only for tests.
     fn test_only(attribute: &str) -> bool {
-        let predicate = &attribute["#[cfg(".len()..attribute.len() - ")]".len()];
-        if let Some(all) = predicate.strip_prefix("all(") {
-            return all
-                .split(',')
-                .any(|option| option.trim().trim_end_matches(')') == "test");
+        only_for_tests(&attribute["#[cfg(".len()..attribute.len() - ")]".len()])
+    }
+
+    /// Whether the cfg `predicate` holds only in a test build: `test`, the
+    /// `testing` feature, `all(...)` with such a part, or `any(...)` of them.
+    fn only_for_tests(predicate: &str) -> bool {
+        let predicate = predicate.trim();
+        let parts = |inner: &str| {
+            let (mut parts, mut depth, mut start) = (Vec::new(), 0, 0);
+            for (i, c) in inner.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => {
+                        parts.push(inner[start..i].to_string());
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            parts.push(inner[start..].to_string());
+            parts.retain(|part| !part.trim().is_empty());
+            parts
+        };
+        if let Some(inner) = predicate
+            .strip_prefix("all(")
+            .and_then(|p| p.strip_suffix(')'))
+        {
+            return parts(inner).iter().any(|part| only_for_tests(part));
         }
-        if let Some(any) = predicate.strip_prefix("any(") {
-            return any
-                .trim_end_matches(')')
-                .split(',')
-                .map(str::trim)
-                .all(|option| option == "test" || option == "feature = \"testing\"");
+        if let Some(inner) = predicate
+            .strip_prefix("any(")
+            .and_then(|p| p.strip_suffix(')'))
+        {
+            return parts(inner).iter().all(|part| only_for_tests(part));
         }
-        predicate == "test"
+        predicate == "test" || predicate == "feature = \"testing\""
     }
 
     /// `source` without its test-only items (see [`test_only`]) and the item
