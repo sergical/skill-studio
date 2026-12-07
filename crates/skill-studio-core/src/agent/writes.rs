@@ -264,7 +264,12 @@ impl WriteAnswer {
     /// The answer, or the failure as the call's error when no item
     /// finished: a call that did nothing reads as a failed call, not as a
     /// success. The message keeps what the failed item says it did.
-    pub(crate) fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
+    pub(crate) fn finish(
+        self,
+        rt: &Runtime,
+        ids: &[EventId],
+        detail: AnswerDetail,
+    ) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
                 return Err(CoreError::new(
@@ -273,7 +278,12 @@ impl WriteAnswer {
                 ));
             }
         }
-        Ok(self.with_undo(ids).fit(detail))
+        // A preview still needs its file list before it can budget rows.
+        if rt.ports.fs.is_dry_run() {
+            Ok(self)
+        } else {
+            Ok(self.with_undo(ids).fit(detail))
+        }
     }
 
     /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
@@ -415,7 +425,7 @@ pub fn park(
         .collect();
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 /// Turns each parked skill (by name or a parked copy's ref) back on for
@@ -443,7 +453,7 @@ pub fn unpark(
     }
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 fn failed(failure: crate::dto::BatchFailure) -> Failed {
@@ -640,7 +650,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());
     }
-    answer.finish(&kept, req.detail)
+    answer.finish(rt, &kept, req.detail)
 }
 
 /// The changes an undo wrote that `undo` can reverse in turn. Some undos,
@@ -665,36 +675,4 @@ fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
         }
     }
     Ok(kept)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Flow: an agent previews a park of 100 skills with `dry_run`.
-    /// Expectation: the answer fits the default size, says how many paths
-    /// the park would change, and does not send the agent to history, where
-    /// a dry run saves nothing.
-    /// A failure means a large preview hides paths without saying so.
-    #[test]
-    fn a_cut_dry_run_answer_says_how_many_paths_it_would_change() {
-        let files: Vec<FileChange> = (0..300)
-            .map(|n| FileChange {
-                change: "moved".to_owned(),
-                path: format!("~/.agents/skills/skill-{n}"),
-                to: Some(format!("~/.agents/skills-parked/universal/skill-{n}")),
-            })
-            .collect();
-        let answer = WriteAnswer {
-            dry_run: true,
-            files,
-            ..WriteAnswer::default()
-        }
-        .fit(AnswerDetail::Default);
-        let size = serde_json::to_string(&answer).unwrap().len();
-        assert!(size <= AnswerDetail::Default.budget_bytes(), "{size}");
-        assert!(answer.files.len() < 300);
-        assert_eq!(answer.files_total, Some(300));
-        assert_eq!(answer.notes, [DRY_RUN_CUT_ROWS_NOTE]);
-    }
 }

@@ -169,9 +169,11 @@ These writes, `undo` included, take `dry_run: true`. The call runs as usual
 against a view of the disk that keeps its changes in memory, and answers what
 it would answer with `dry_run: true`, no `undo`, and `files`: each path it
 would add, remove, move or change, as `{change, path, to?}` with the home
-written `~`. Nothing on disk changes and no history row is written. A write
-that would start a process that writes, such as dotagents, refuses a dry run
-with `unsupported`. A new event id in a path shows as `<new id>`, and
+written `~`. Nothing on disk changes and no history row is written. A park
+shows the move and any dotagents configuration edits. Running the real
+command can also refresh the external tool's own caches. External commands
+whose writes cannot be previewed return `unsupported`. A new event id in a
+path shows as `<new id>`, and
 `files_total` counts the paths when `files` was cut. Another tool given
 `dry_run: true`, such as `restore_event`, refuses the call and runs nothing.
 The real call acts on the disk as it finds it, so a change made after the

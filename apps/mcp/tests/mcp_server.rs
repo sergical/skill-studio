@@ -1316,15 +1316,6 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
     client.cancel().await.ok();
 }
 
-/// Flow: an agent turns a shared skill off for Codex and back on, sets
-/// skills to manual for every agent and for one, and undoes each call; it
-/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder.
-/// Expectation: each answer is exactly the one below (B39); only the named
-/// agent's copy moves or changes, the other agents keep theirs, and a skill
-/// that cannot change for one agent alone is refused with the agents that
-/// share it.
-/// A failure means an agent cannot turn a skill off for one agent, or back
-/// on, without losing it for the others.
 /// A dry run's answer without what only a dry run says, to compare with
 /// the real call's answer.
 fn as_real(mut dry: serde_json::Value) -> serde_json::Value {
@@ -1340,8 +1331,8 @@ fn as_real(mut dry: serde_json::Value) -> serde_json::Value {
     dry
 }
 
-/// Flow: an agent previews a park of two skills and a turn-off for Codex
-/// with `dry_run`, then makes each change (#952).
+/// Flow: an agent previews and applies a mode change, a two-skill park,
+/// and a turn-off for Codex.
 /// Expectation: each dry run leaves every byte under the home as it was,
 /// history included, lists the paths the change moves or removes, and
 /// answers what the real call then answers, without an undo handle.
@@ -1353,6 +1344,10 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
     let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
     let mut undo = None;
     for (tool, arguments) in [
+        (
+            "set_mode",
+            serde_json::json!({"skills": ["gamma"], "mode": "manual"}),
+        ),
         (
             "park",
             serde_json::json!({"skills": ["gamma", "manual-only"]}),
@@ -1395,29 +1390,160 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
     assert!(client.call_tool(params).await.is_err());
     assert!(complete_folder_tree(&home) == before, "restore_event ran");
 
-    // A park dotagents would make is refused before dotagents starts: the
-    // fixture's dotagents rewrites agents.toml.
+    client.cancel().await.ok();
+}
+
+#[tokio::test]
+async fn a_dry_run_previews_a_dotagents_park() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
-    let path = park_dotagents::setup(&home);
+    let agents = home.join(".agents");
+    let skill = agents.join("skills/alpha");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: alpha\ndescription: Recorded dotagents skill.\n---\n",
+    )
+    .unwrap();
+    // Replay the files recorded from a real global dotagents remove.
+    let recording = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/skill-studio-core/tests/fixtures/dotagents-remove-3.0.1");
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for (file, target) in [
+        ("agents.toml", "agents.toml"),
+        ("agents.lock", "agents.lock"),
+        ("gitignore", ".gitignore"),
+    ] {
+        std::fs::copy(
+            recording.join(format!("before-{file}")),
+            agents.join(target),
+        )
+        .unwrap();
+        std::fs::copy(recording.join(format!("after-{file}")), bin.join(file)).unwrap();
+    }
+    let command = bin.join("dotagents");
+    std::fs::write(
+        &command,
+        r#"#!/bin/sh
+set -eu
+test "$*" = 'remove alpha -y'
+for file in agents.toml agents.lock; do
+    /bin/cp "$HOME/bin/$file" "$DOTAGENTS_HOME/$file"
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(command, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (client, _) = connect(&[
-        ("HOME", home.to_str().unwrap()),
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-        ("PATH", path.as_str()),
+        ("PATH", bin.to_str().unwrap()),
     ])
     .await;
     let before = complete_folder_tree(&home);
-    let (refused, _) = write_answer(
+    let (dry, _) = write_answer(
         &client,
         "park",
-        serde_json::json!({"skills": ["foo"], "dry_run": true}),
+        serde_json::json!({"skills": ["alpha"], "dry_run": true}),
     )
     .await;
-    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
-    assert!(
-        complete_folder_tree(&home) == before,
-        "the dry run ran dotagents"
+    assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
+    assert!(complete_folder_tree(&home) == before);
+    let (mut real, _) =
+        write_answer(&client, "park", serde_json::json!({"skills": ["alpha"]})).await;
+    real.as_object_mut().unwrap().remove("undo").unwrap();
+    assert_files_match_the_real_run(&dry["files"], &before, &complete_folder_tree(&home));
+    assert_eq!(as_real(dry), real);
+    client.cancel().await.ok();
+}
+
+#[tokio::test]
+async fn a_dry_run_respects_a_read_only_skill_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, home) = live_home();
+    let skill = home.join(".agents/skills/gamma");
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // The OS may grant a privileged test runner write access even at 0555.
+    let probe = skill.join("write-access-probe");
+    let writable = match std::fs::File::create_new(&probe) {
+        Ok(_) => {
+            std::fs::remove_file(probe).unwrap();
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => false,
+        Err(e) => panic!("checking test directory permissions: {e}"),
+    };
+    let before = complete_folder_tree(&home);
+    let args = serde_json::json!({"skills": ["gamma"], "mode": "manual"});
+    let mut preview = args.clone();
+    preview["dry_run"] = true.into();
+    let (dry, _) = write_answer(&client, "set_mode", preview).await;
+    assert!(complete_folder_tree(&home) == before);
+    let (real, _) = write_answer(&client, "set_mode", args).await;
+    std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        assert_eq!(real["changed"][0]["skill"], "gamma");
+        assert_eq!(dry["changed"], real["changed"]);
+    } else {
+        assert!(
+            real["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Permission denied"),
+            "{real}"
+        );
+        assert_eq!(dry["error"]["code"], real["error"]["code"], "{dry}");
+        assert!(
+            dry["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Permission denied"),
+            "{dry}"
+        );
+    }
+    client.cancel().await.ok();
+}
+
+#[tokio::test]
+async fn a_dry_run_of_a_large_park_shortens_the_complete_preview_once() {
+    let (_dir, home) = live_home();
+    let skills: Vec<_> = (0..50)
+        .map(|n| format!("large-preview-skill-{n:02}"))
+        .collect();
+    for name in &skills {
+        let folder = home.join(".agents/skills").join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Batch preview.\n---\n"),
+        )
+        .unwrap();
+    }
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let before = complete_folder_tree(&home);
+    let (dry, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": skills, "dry_run": true}),
+    )
+    .await;
+    assert!(complete_folder_tree(&home) == before);
+    assert_eq!(
+        dry["notes"],
+        serde_json::json!([skill_studio_core::agent::writes::DRY_RUN_CUT_ROWS_NOTE]),
+        "{dry}"
     );
+    assert!(dry["files_total"].as_u64().unwrap() >= 50);
+    assert_eq!(
+        dry["changed_total"]
+            .as_u64()
+            .unwrap_or(dry["changed"].as_array().unwrap().len() as u64),
+        50
+    );
+    assert!(serde_json::to_vec(&dry).unwrap().len() <= 4096);
+    client.cancel().await.ok();
 }
 
 /// Each file change a dry run listed happened in the real run, and the real
@@ -1443,7 +1569,8 @@ fn assert_files_match_the_real_run(
             .chain(after.keys())
             .any(|path| path.starts_with(top) && before.get(path) != after.get(path))
     };
-    let mut tops = Vec::new();
+    let mut listed = Vec::new();
+    let mut moved_trees = Vec::new();
     for file in files.as_array().unwrap() {
         let path = at(&file["path"]);
         let (was, is) = (before.contains_key(&path), after.contains_key(&path));
@@ -1476,11 +1603,12 @@ fn assert_files_match_the_real_run(
                     !before.contains_key(&to) && after.contains_key(&to),
                     "{file} did not arrive"
                 );
-                tops.push(to);
+                moved_trees.push(to);
+                moved_trees.push(path.clone());
             }
             other => panic!("unknown change {other}"),
         }
-        tops.push(path);
+        listed.push(path);
     }
     let own = [
         Path::new(".skill-studio"),
@@ -1489,7 +1617,8 @@ fn assert_files_match_the_real_run(
     for path in before.keys().chain(after.keys()) {
         if before.get(path) != after.get(path)
             && !own.iter().any(|folder| path.starts_with(folder))
-            && !tops.iter().any(|top| path.starts_with(top))
+            && !listed.contains(path)
+            && !moved_trees.iter().any(|top| path.starts_with(top))
         {
             panic!(
                 "the real run changed {} but the dry run did not list it: {files}",
@@ -1499,6 +1628,15 @@ fn assert_files_match_the_real_run(
     }
 }
 
+/// Flow: an agent turns a shared skill off for Codex and back on, sets
+/// skills to manual for every agent and for one, and undoes each call; it
+/// also asks to turn off a skill `OpenCode` reads from Claude Code's folder.
+/// Expectation: each answer is exactly the one below (B39); only the named
+/// agent's copy moves or changes, the other agents keep theirs, and a skill
+/// that cannot change for one agent alone is refused with the agents that
+/// share it.
+/// A failure means an agent cannot turn a skill off for one agent, or back
+/// on, without losing it for the others.
 #[tokio::test]
 async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     let (_home_dir, home) = live_home();

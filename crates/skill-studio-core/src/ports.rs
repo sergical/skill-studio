@@ -425,6 +425,15 @@ pub trait ScopeFs: Send + Sync {
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// `lstat` facts. Fails when the path does not exist.
     fn symlink_metadata(&self, path: &Path) -> std::io::Result<FileFacts>;
+    /// Whether operations should model external writes on this preview overlay.
+    fn is_dry_run(&self) -> bool {
+        false
+    }
+    /// Checks whether this process may create or remove entries in a directory,
+    /// without touching it. In-memory adapters have no operating-system ACLs.
+    fn check_dir_write_access(&self, _path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Reads a symlink target without resolving it.
     fn read_link(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// Lists a directory. Order is unspecified; callers sort.

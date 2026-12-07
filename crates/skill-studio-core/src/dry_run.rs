@@ -68,9 +68,11 @@ impl DryRun {
         });
         ports.leases = leases;
         ports.sink = Arc::new(NoNotices);
-        ports.spawner = Some(Arc::new(ReadOnlyProcesses {
-            real: rt.ports.spawner.clone(),
-        }));
+        ports.spawner = rt
+            .ports
+            .spawner
+            .clone()
+            .map(|real| Arc::new(ReadOnlyProcesses { real }) as Arc<dyn ProcessSpawner>);
         let ids = Arc::new(NewIds {
             real: rt.ports.ids.clone(),
             given: Mutex::default(),
@@ -165,7 +167,7 @@ impl EventSink for NoNotices {
 /// or git write. A check such as `git ls-files` still runs, so the dry run
 /// answers what the write would.
 struct ReadOnlyProcesses {
-    real: Option<Arc<dyn ProcessSpawner>>,
+    real: Arc<dyn ProcessSpawner>,
 }
 
 /// The `git` subcommands a write runs that only read. Not `status`: it
@@ -202,16 +204,17 @@ impl ProcessSpawner for ReadOnlyProcesses {
         spec: &ProcessSpec,
         cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, CoreError> {
-        match &self.real {
-            Some(real) if reads_only(spec) => real.run(spec, cancel),
-            _ => Err(CoreError::new(
+        if reads_only(spec) {
+            self.real.run(spec, cancel)
+        } else {
+            Err(CoreError::new(
                 ErrorCode::Unsupported,
                 format!(
                     "A dry run cannot show what `{} {}` would change. Run it without dry_run, then undo it if needed.",
                     spec.program,
                     spec.args.join(" ")
                 ),
-            )),
+            ))
         }
     }
 }

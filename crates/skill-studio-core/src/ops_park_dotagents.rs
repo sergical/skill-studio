@@ -771,6 +771,10 @@ pub(crate) fn run_remove(
             "this host build has no process spawner; parking a dotagents skill is not available",
         )
     })?;
+    if rt.ports.fs.is_dry_run() {
+        ctx.checkpoint()?;
+        return preview_remove(rt, guard, plan, skill, scope);
+    }
     let home = rt.scope.home.lexical.clone();
     let mut args = plan.prefix_args.clone();
     // With `--project` dotagents never reads `DOTAGENTS_HOME`, but one in the
@@ -797,6 +801,59 @@ pub(crate) fn run_remove(
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(crate::ops_update::cli_failure("dotagents remove", &output));
+    }
+    verify_removed(rt, guard, plan, skill)
+}
+
+/// Model the remove on the overlay after the skill folder has moved. The
+/// next skill in a batch must see the edited manifest and lock.
+fn preview_remove(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    plan: &DotagentsPark,
+    skill: &SkillName,
+    scope: &RootScope,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let Some((text, mut doc)) = read_manifest(fs, &plan.config)? else {
+        return Err(
+            CoreError::new(ErrorCode::NotFound, "dotagents manifest disappeared").at(&plan.config),
+        );
+    };
+    let name = skill.0.as_str();
+    if let Some(rows) = doc
+        .get_mut("skills")
+        .and_then(toml_edit::Item::as_array_of_tables_mut)
+    {
+        rows.retain(|row| row_name(row) != Some(name));
+        for row in rows
+            .iter_mut()
+            .filter(|row| is_recorded(row, &plan.wildcards))
+        {
+            add_exclude(row, name);
+        }
+    }
+    write_text(
+        rt,
+        guard,
+        &plan.config,
+        &render_checked(&plan.config, &doc, text.contains("\r\n"))?,
+    )?;
+    drop_lock_entry(rt, guard, plan, skill)?;
+    // Removing an explicit project entry refreshes the generated ignore
+    // file. Global removals and wildcard exclusions leave it alone.
+    if matches!(scope, RootScope::Project(_)) && plan.entry.is_some() {
+        let before = read_text(fs, &plan.gitignore)?;
+        let rule = format!("/skills/{name}");
+        let after: String = before
+            .as_deref()
+            .unwrap_or_default()
+            .split_inclusive('\n')
+            .filter(|line| line.trim_end().trim_end_matches('/') != rule)
+            .collect();
+        if before.as_deref() != Some(&after) {
+            write_text(rt, guard, &plan.gitignore, &after)?;
+        }
     }
     verify_removed(rt, guard, plan, skill)
 }

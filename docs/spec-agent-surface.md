@@ -91,8 +91,9 @@ change more than the person asked for.
      Studio's data folders that it would add, remove, move or change.
      Nothing is written, not even a history row. A dry run is optional;
      tool descriptions suggest it for a large or unfamiliar change.
-   - A dry run starts no process that writes. A write that needs one
-     (`npx skills`, dotagents) refuses a dry run with `unsupported` until
+   - A dotagents-managed park previews the move and ledger edits in memory.
+     A dry run starts no process that writes. A write that needs another
+     external command refuses a dry run with `unsupported` until
      Skill Studio can say what that process changes (planned with `remove`,
      `install` and `update`).
    - There are no plan tokens. A dry run shows what the write would do
