@@ -435,6 +435,47 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
     std::fs::remove_dir_all(&home).ok();
 }
 
+#[test]
+fn activity_hides_restore_and_points_to_turn_off_on_a_turn_offs_park_row() {
+    let home = unique_temp_dir("undo_turn_off_activity_reason");
+    std::fs::create_dir_all(&home).unwrap();
+    let data_root = data_root_for(&home);
+    let skill = "zeta-turnoff";
+    parkable_skill(&home, skill);
+    let rt = build_runtime_write_at_with_search_dirs(&home, &data_root, Vec::new()).unwrap();
+    let deployment_id = resolve_universal_deployment_id(&rt, skill);
+    let outcome = skill_studio_core::ops_agent_off::turn_off_for_agent(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::AgentOffRequest {
+            deployment_id,
+            agent: skill_studio_core::identity::AgentId::from("codex"),
+        },
+    )
+    .unwrap();
+
+    let store = desktop_store(&home, &data_root);
+    let rows = activity(&store, &home, &data_root, Some(skill));
+    let split_row = rows
+        .iter()
+        .find(|row| row.id == outcome.event_id.0)
+        .expect("turn-off split row in Activity");
+    assert!(split_row.restorable, "split row offers Restore");
+    assert_eq!(split_row.restore_unavailable_reason, None);
+
+    let park_row = rows
+        .iter()
+        .find(|row| row.kind == "park")
+        .expect("turn-off park row in Activity");
+    assert!(!park_row.restorable, "turn-off park row hides Restore");
+    assert_eq!(
+        park_row.restore_unavailable_reason.as_deref(),
+        Some(skill_studio_core::ops_undo_move::TURN_OFF_PARK_UNDO_REASON),
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 fn install_outcome_id(event_id: &skill_studio_core::identity::EventId) -> String {
     event_id.0.clone()
 }
