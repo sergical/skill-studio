@@ -74,6 +74,7 @@ mod ops_remove;
 pub mod ops_restore_moved;
 pub mod ops_skill_links;
 pub mod ops_split;
+pub mod ops_undo_move;
 mod ops_update;
 mod ownership;
 pub mod pack;

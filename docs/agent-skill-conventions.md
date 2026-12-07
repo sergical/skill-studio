@@ -372,8 +372,9 @@ lock (`ExclusiveGuard`). These are the only such writes:
 | Undo of a dotagents or skills.sh Remove or Update                | Remove: the saved `.skill-lock.json` entry, or the saved `agents.toml` and `agents.lock` sections, keeping other edits. Update: the saved `.skill-lock.json` entry, or the whole saved `agents.toml` and `agents.lock` | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
 | Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml`                                                                                                                                                                       | `listing_setting_edit.rs`                                                     |
 
-Turning a parked dotagents skill back on records no undo; its backup is for
-recovery by hand. The listing budget settings are `skillListingBudgetFraction` and
+Turning a parked dotagents skill back on keeps no backup to restore; its backup is for
+recovery by hand. Undo of a dotagents park or turn-on runs the opposite move
+(`ops_undo_move`), the same turn-on or park the app runs, never a file restore. The listing budget settings are `skillListingBudgetFraction` and
 `skillListingMaxDescChars` for Claude Code and `skills.max_context_tokens` for
 Codex. A chezmoi-managed file is not written; the desktop opens its source.
 Each new direct write must be added to this table, with its reason in the PR
