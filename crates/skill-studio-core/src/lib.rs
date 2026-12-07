@@ -119,7 +119,11 @@ pub mod bench_estate;
 ///
 /// Invariant: this number increases only when a field is removed or its
 /// meaning changes. Adding an optional field does not change it.
-pub const SCHEMA_VERSION: u32 = 1;
+///
+/// 2: `EffectiveScope.projects` left the wire (still seeds page cursors;
+/// scan keeps the list on `Inventory.projects`). Schema 1 required that
+/// field on every envelope.
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub use error::{CoreError, ErrorCode, ErrorEntry, FixCall};
 pub use ops::{OpStatus, Outcome, ResultEnvelope};
