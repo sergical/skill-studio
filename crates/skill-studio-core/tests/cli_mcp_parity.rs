@@ -1119,16 +1119,34 @@ mod app_map {
         files
     }
 
-    /// `source` without its test-only items: each `#[cfg(...)]` that needs
-    /// `test` (`test`, `all(test, unix)`, `any(test, feature = "testing")`)
-    /// and the item after it.
+    /// Whether a `#[cfg(...)]` compiles its item only for tests: `test`,
+    /// `all(test, ...)`, or `any(...)` of `test` and the `testing` feature.
+    fn test_only(attribute: &str) -> bool {
+        let predicate = &attribute["#[cfg(".len()..attribute.len() - ")]".len()];
+        if let Some(all) = predicate.strip_prefix("all(") {
+            return all
+                .split(',')
+                .any(|option| option.trim().trim_end_matches(')') == "test");
+        }
+        if let Some(any) = predicate.strip_prefix("any(") {
+            return any
+                .trim_end_matches(')')
+                .split(',')
+                .map(str::trim)
+                .all(|option| option == "test" || option == "feature = \"testing\"");
+        }
+        predicate == "test"
+    }
+
+    /// `source` without its test-only items (see [`test_only`]) and the item
+    /// after each.
     fn without_tests(source: &str) -> String {
         let mut kept = String::new();
         let mut rest = source;
         while let Some(at) = rest.find("#[cfg(") {
             let end = at + rest[at..].find(")]").expect("a cfg attribute closes") + 2;
             let attribute = &rest[at..end];
-            if names(attribute, "test") && !attribute.contains("not(test)") {
+            if test_only(attribute) {
                 kept.push_str(&rest[..at]);
                 rest = &rest[end..];
                 rest = &rest[item_end(rest)..];
@@ -1142,7 +1160,8 @@ mod app_map {
     }
 
     /// `source` with comments removed and each string or char literal
-    /// emptied, so a name inside a message does not count as code.
+    /// emptied, so a name inside a message does not count as code. A string
+    /// of one lower-case word stays, so `feature = "testing"` can be read.
     fn code_only(source: &str) -> String {
         let bytes = source.as_bytes();
         let mut code = String::new();
@@ -1157,12 +1176,21 @@ mod app_map {
                 i += 3 + raw.find("\"#").expect("raw string closes") + 2;
                 code.push_str("\"\"");
             } else if tail.starts_with('"') {
+                let start = i;
                 i += 1;
                 while bytes[i] != b'"' {
                     i += if bytes[i] == b'\\' { 2 } else { 1 };
                 }
                 i += 1;
-                code.push_str("\"\"");
+                let text = &source[start + 1..i - 1];
+                if text
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'-')
+                {
+                    code.push_str(&source[start..i]);
+                } else {
+                    code.push_str("\"\"");
+                }
             } else if let Some(escaped) = tail.strip_prefix("'\\") {
                 i += 2 + escaped.find('\'').expect("char closes") + 1;
                 code.push_str("' '");
