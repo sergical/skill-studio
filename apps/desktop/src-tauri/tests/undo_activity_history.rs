@@ -27,13 +27,12 @@ use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
     FixSkillRequest, InstallFile, InstallMethod, InstallOutcome, InstallRequest, ScanRequest,
-    UnparkRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{CorrelationId, DeploymentId, RootKind, RootScope, SkillName};
+use skill_studio_core::identity::{DeploymentId, RootKind, RootScope, SkillName};
 use skill_studio_core::ops::{self};
 use skill_studio_core::ports::{
-    CancelToken, OpContext, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
+    CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -208,25 +207,6 @@ fn resolve_universal_deployment_id(rt: &Runtime, skill: &str) -> DeploymentId {
                 .find(|d| d.root.kind == RootKind::Universal)
         })
         .unwrap_or_else(|| panic!("no universal deployment found for {skill}"))
-        .id
-        .clone()
-}
-
-/// After a park, the skill's deployment id changes (it now lives under the
-/// `Parked` root, not `Universal`) - `ops::unpark` needs that new id, not
-/// the pre-park one, matching `park_and_unpark.rs`'s own round trip.
-fn resolve_parked_deployment_id(rt: &Runtime, skill: &str) -> DeploymentId {
-    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
-    inventory
-        .skills
-        .iter()
-        .find(|s| s.name.0 == skill)
-        .and_then(|s| {
-            s.deployments
-                .iter()
-                .find(|d| d.root.kind == RootKind::Parked)
-        })
-        .unwrap_or_else(|| panic!("no parked deployment found for {skill}"))
         .id
         .clone()
 }
@@ -416,32 +396,36 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
         "parked skill must be off the universal root"
     );
 
-    // `Park` deliberately carries no generic inverse (see `ops::park`'s own
-    // doc comment): its "Undo" in the real desktop UI is the dedicated
-    // `unpark_skill` command, not `restore_skill_event`. Drive that same
-    // path here, against the deployment id `park` moved the skill to.
-    let parked_deployment_id = resolve_parked_deployment_id(&rt, park_skill);
-    let unpark_ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let unpark_result = ops::unpark(
-        &rt,
-        &unpark_ctx,
-        &UnparkRequest {
-            deployment_id: parked_deployment_id,
-        },
+    // Activity offers Restore on the park row, and Restore moves the copy
+    // back through the same desktop command as every other row.
+    let store = desktop_store(&home, &data_root);
+    let park_id = park_outcome.event_id.as_ref().unwrap().0.clone();
+    let rows = activity(&store, &home, &data_root, None);
+    let park_row = rows.iter().find(|r| r.id == park_id).unwrap();
+    assert!(
+        park_row.restorable,
+        "Activity must offer Restore on a park row"
     );
-    let unpark_outcome = unpark_result.unwrap();
+    restore_event_with_runtime(&store, &home, &data_root, &park_id, false).unwrap();
     assert!(
         home.join(UNIVERSAL_ROOT_RELATIVE).join(park_skill).exists(),
-        "unparking (park's own Undo) must restore the skill onto the universal root"
+        "Restore of the park must put the skill back on the universal root"
     );
 
-    let store = desktop_store(&home, &data_root);
+    let rows = activity(&store, &home, &data_root, None);
+    let park_row = rows.iter().find(|r| r.id == park_id).unwrap();
+    let unpark_id = park_row
+        .reverted_by
+        .clone()
+        .expect("the park reads as undone");
+    assert!(
+        !park_row.restorable,
+        "an undone park must not offer Restore again"
+    );
     for (label, id) in [
         ("install", &install_outcome_id(&event_id)),
-        ("park", &park_outcome.event_id.as_ref().unwrap().0),
-        ("unpark", &unpark_outcome.event_id.0),
+        ("unpark", &unpark_id),
     ] {
-        let rows = activity(&store, &home, &data_root, None);
         assert!(
             rows.iter().any(|r| &r.id == id),
             "{label}'s event {id} must be visible through the desktop's EventStore"

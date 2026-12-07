@@ -5590,10 +5590,13 @@ fn list_events_body(
         after: req.after.clone(),
     };
     let rows = store.list(&filter)?;
+    let capabilities =
+        crate::ops_undo_move::undo_capabilities(store.as_ref(), &rows, req.after.is_none())?;
     let mut origins = None::<HashMap<EventId, UndoOrigin>>;
     let mut dtos = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for (row, capability) in rows.iter().zip(capabilities) {
         let mut dto = row.to_dto();
+        dto.restore = capability;
         if row.kind == "restore" && dto.restore == crate::dto::RestoreCapability::Yes {
             let known = origins.get_or_insert_with(|| {
                 rows.iter()
@@ -5858,7 +5861,11 @@ pub fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
-        restore_event_body(rt, ctx, request()?.borrow())
+        let request = request()?;
+        if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request.borrow())? {
+            return Ok(outcome);
+        }
+        restore_event_body(rt, ctx, request.borrow())
     })
 }
 
@@ -6038,12 +6045,10 @@ fn restore_event_body(
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
-            let message = match target.kind() {
-                Some(crate::events::EventKind::Park) => "This change parked the skill. Use unpark to turn it on.",
-                Some(crate::events::EventKind::Unpark) => "This change turned the skill on. Use park to turn it off.",
-                _ => "this event cannot be restored",
-            };
-            return Err(CoreError::new(ErrorCode::Unsupported, format!("Event {} ({}): {message}", target.id.0, target.kind)))
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("Event {} ({}): this event cannot be restored", target.id.0, target.kind),
+            ))
         }
         crate::dto::RestoreCapability::NotCompleted { status } => {
             return Err(CoreError::new(
