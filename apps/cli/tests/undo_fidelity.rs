@@ -100,6 +100,36 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
     }
 }
 
+/// Flow: turn a shared skill off for Codex from the CLI, then `undo`.
+/// Expectation: the whole turn-off is undone: the shared copy is back and
+/// Codex has no copy of its own, parked or not. Failure: `undo` picks the
+/// turn-off's park step alone, which gives Codex its copy back and leaves
+/// the shared folder split.
+#[test]
+fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
+    let home = tempfile::tempdir().unwrap();
+    undo_fixtures::parked_after_install(home.path(), true);
+    let off = cli(
+        home.path(),
+        &["turn-off", "alpha", "--agent", "codex", "--confirm"],
+    );
+    assert_eq!(off["status"], "ok", "{off}");
+    assert!(!home.path().join(".agents/skills/alpha").exists());
+
+    let undone = cli(home.path(), &["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert!(
+        std::fs::read_to_string(home.path().join(".agents/skills/alpha/SKILL.md"))
+            .unwrap()
+            .contains("Keep this skill.")
+    );
+    assert!(!home.path().join(".codex/skills/alpha").exists());
+    assert!(!home
+        .path()
+        .join(".agents/skills-parked/codex/alpha")
+        .exists());
+}
+
 /// Flow: turn a skill off and on a few times, then retry `restore` of the
 /// first turn-on. Expectation: it reports the park that undid it, the one
 /// `history` names. Failure: it names a later park, whose redo would reverse

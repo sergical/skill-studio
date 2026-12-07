@@ -2867,13 +2867,17 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
 /// reads: each agent's skill list (Codex's budget set low), what agents
 /// load besides skills, uses by skill, agent and project, installed packs,
 /// the update check, and the change history across pages while another
-/// change lands between two pages.
+/// change lands between two pages, then after turning `gamma` off for
+/// Codex.
 /// Expectation: lean answers under 4 KB; Codex's cut skills are named and
 /// `overview` counts them; uses group three ways; history pages hold every
 /// change once, newest first, and the cursor still moves on after a new
-/// change.
+/// change; a finished unpark carries its undo handle, and after the
+/// turn-off the newest handle is the turn-off's own, which puts the shared
+/// copy back.
 /// A failure means an agent pays for schema 1 answers, misses why a skill
-/// is never used, or pages history forever or with a stale cursor.
+/// is never used, pages history forever or with a stale cursor, or undoes
+/// half of a turn-off when asked to undo the last change.
 #[tokio::test]
 async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     let (_home_dir, home) = live_home();
@@ -3132,6 +3136,27 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
     let newest = read("history", serde_json::json!({"limit": 1})).await;
     assert_eq!(newest["changes"][0]["skill"], "lib-0", "{newest}");
     assert_eq!(newest["changes"][0]["kind"], "unpark", "{newest}");
+    assert_eq!(newest["changes"][0]["undo"], done["undo"], "{newest}");
+
+    let off = call_tool(
+        &client,
+        "turn_off",
+        serde_json::json!({"skills": ["gamma"], "agent": "codex"}),
+    )
+    .await;
+    let handle = off["undo"].clone();
+    assert!(handle.is_string(), "{off}");
+    let history = read("history", serde_json::json!({"skill": "gamma"})).await;
+    let newest_handle = history["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|change| change.get("undo"))
+        .unwrap_or_else(|| panic!("{history}"));
+    assert_eq!(*newest_handle, handle, "{history}");
+    let undone = call_tool(&client, "undo", serde_json::json!({"handle": handle})).await;
+    assert!(undone.get("error").is_none(), "{undone}");
+    assert!(home.join(".agents/skills/gamma/SKILL.md").is_file());
     client.cancel().await.ok();
 }
 

@@ -2356,7 +2356,7 @@ fn latest_undo_request(
                             | EventKind::RecoveryPlanDropped
                     ),
                     _
-                )
+                ) | (Some(EventKind::Park), RestoreCapability::NoInverse)
             )
         }) {
             return Ok(RestoreRequest {

@@ -18,6 +18,12 @@ use crate::events::{EventFilter, EventKind, EventRecord, EventStatus};
 use crate::identity::{EventId, RootKind};
 use crate::ports::{HistoryAccess, HistoryStore, OpContext, Runtime};
 
+/// Payload key of a `park` row a turn-off wrote for one agent's copy,
+/// naming the turn-off's split row. That park has no undo of its own: the
+/// split row's undo reverses the whole turn-off, and undoing the park alone
+/// would give the skill back to that agent and leave the folder split.
+pub(crate) const PART_OF_TURN_OFF: &str = "agent_off_split";
+
 /// What moving a copy back did.
 pub enum MoveBack {
     /// The copy moved.
@@ -90,6 +96,9 @@ fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventI
 /// Whether the park or unpark `row` can be undone, given the change that
 /// spent it, if any. `None` for every other row.
 fn move_capability(row: &EventRecord, spent: Option<EventId>) -> RestoreCapability {
+    if row.payload.get(PART_OF_TURN_OFF).is_some() {
+        return RestoreCapability::NoInverse;
+    }
     if let Some(by) = &row.reverted_by {
         return RestoreCapability::Reverted { by: by.clone() };
     }
