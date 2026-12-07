@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- CLI and MCP envelope `schema_version` is 2: `scope` no longer lists every covered project path on each answer (that list dominated replies such as `invocation`). `scan` still returns the paths on `data.projects`. A typed schema-1 reader that required `scope.projects` must move to `data.projects` or accept schema 2.
 - MCP `park` and `unpark` no longer take `deployment_id`; pass the id or the copy's ref in `skills`. An argument a tool does not take is refused with a call that would work.
 - MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.
 - MCP `fix` takes `skills` (or `all: true`), applies at once, and answers what it fixed on each copy, what is left and why, and one `undo` handle. `preview_frontmatter_repair` and `apply_frontmatter_repair` are gone; `fix` does the same repair.
