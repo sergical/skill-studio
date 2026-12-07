@@ -321,18 +321,72 @@ pub(crate) fn loads_files_of(
 
 /// The other agents that load the files of `copy`, directly or through a
 /// link to them under any name, in any skills folder.
+///
+/// A link under another name is its own skill in the inventory, so this
+/// walks every skill: looking only at `skill` would miss the target's
+/// reader when the alias side is the one being changed. A reader that has
+/// the skill off (a deny, a parked copy, a disabled_readers row) does not
+/// count; `deployment_visible_to` alone would still refuse a write the
+/// other agent does not load.
 fn other_readers(
     rt: &Runtime,
     targets: &Targets,
-    skill: &InstalledSkillDto,
+    _skill: &InstalledSkillDto,
     copy: &DeploymentDto,
     agent: &AgentId,
 ) -> Vec<AgentId> {
-    let files = rt.ports.fs.canonicalize(physical(copy)).ok();
+    let fs = rt.ports.fs.as_ref();
+    let files = fs.canonicalize(physical(copy)).ok();
+    // Deployments already in this scan that share the files. A filtered
+    // scan (one skill name) may omit the target's own skill when the
+    // caller named the alias, so this alone is not enough.
+    let same_files: Vec<&DeploymentDto> = targets
+        .inventory
+        .skills
+        .iter()
+        .flat_map(|s| s.deployments.iter())
+        .filter(|other| {
+            other.root.kind != RootKind::Parked
+                && files
+                    .as_ref()
+                    .is_some_and(|f| fs.canonicalize(physical(other)).ok().as_ref() == Some(f))
+        })
+        .collect();
+    let covered = |kind: &RootKind, scope: &RootScope| {
+        same_files
+            .iter()
+            .any(|other| other.root.kind == *kind && other.root.scope == *scope)
+    };
+    // Real skill folders on disk that hold these files. Catches the
+    // target agent when the scan only loaded the alias skill.
+    let owners: Vec<DeploymentDto> = files
+        .as_ref()
+        .map(|files| {
+            ops::skills_folders(rt)
+                .into_iter()
+                .filter_map(|(scope, kind, folder)| {
+                    if covered(&kind, &scope) {
+                        return None;
+                    }
+                    let parent = fs.canonicalize(&folder).ok()?;
+                    if files.parent() != Some(parent.as_path()) {
+                        return None;
+                    }
+                    let entry = folder.join(files.file_name()?);
+                    let meta = fs.symlink_metadata(&entry).ok()?;
+                    (meta.kind == crate::ports::FileKind::Dir).then(|| copy_in(copy, kind, &scope))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // Links that reach these files but are not yet a deployment in the
+    // inventory (for example a dangling alias that would come back to
+    // life) still count when that agent would load them.
     let aliases: Vec<DeploymentDto> = targets
         .links(rt)
         .iter()
         .filter(|link| files.is_some() && link.reaches == files)
+        .filter(|link| !covered(&link.kind, &link.scope))
         .map(|link| copy_in(copy, link.kind.clone(), &link.scope))
         .collect();
     rt.ports
@@ -341,10 +395,11 @@ fn other_readers(
         .iter()
         .filter(|facts| {
             facts.id != *agent
-                && (loads_files_of(skill, copy, facts)
-                    || aliases
-                        .iter()
-                        .any(|alias| deployment_visible_to(alias, facts)))
+                && (same_files
+                    .iter()
+                    .any(|other| agent_loads_copy(other, facts))
+                    || owners.iter().any(|owner| agent_loads_copy(owner, facts))
+                    || aliases.iter().any(|alias| agent_loads_copy(alias, facts)))
         })
         .map(|facts| facts.id.clone())
         .collect()

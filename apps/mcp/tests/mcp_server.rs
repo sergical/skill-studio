@@ -1557,19 +1557,63 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
             "turn_off",
             serde_json::json!({"skills": ["code-review"], "agent": "pi"}),
         ),
+        // Alias side: the differently named link is its own skill (`review`).
+        (
+            "set_mode",
+            serde_json::json!({"skills": ["review"], "mode": "manual", "agent": "opencode"}),
+        ),
     ] {
+        let agent = arguments["agent"].as_str().unwrap().to_owned();
         let (refused, _) = write_answer(&client, tool, arguments).await;
         assert_eq!(refused["error"]["code"], "unsupported", "{tool}: {refused}");
+        let other = if agent == "opencode" {
+            "pi"
+        } else {
+            "OpenCode"
+        };
         assert!(
             refused["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("OpenCode"),
-            "{tool}: {refused}"
+                .contains(other),
+            "{tool} for {agent}: {refused}"
         );
     }
     assert_eq!(std::fs::read_to_string(&review).unwrap(), before);
     assert!(review_link.join("SKILL.md").is_file());
+
+    // Same-name link that OpenCode denies: pi can still change its own file.
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{"permission":{"skill":{"hidden":"deny","solo":"deny"}}}"#,
+    )
+    .unwrap();
+    let solo = home.join(".pi/agent/skills/solo/SKILL.md");
+    let solo_before = std::fs::read_to_string(&solo).unwrap();
+    let (set, handle) = write_answer(
+        &client,
+        "set_mode",
+        serde_json::json!({"skills": ["solo"], "mode": "manual", "agent": "pi"}),
+    )
+    .await;
+    assert_eq!(
+        set["changed"],
+        serde_json::json!([{"skill": "solo", "where": "global/pi", "mode": "manual"}]),
+        "{set}"
+    );
+    assert!(
+        std::fs::read_to_string(&solo)
+            .unwrap()
+            .contains("disable-model-invocation: true"),
+        "pi's file was not set to manual"
+    );
+    write_answer(
+        &client,
+        "undo",
+        serde_json::json!({"handle": handle.unwrap()}),
+    )
+    .await;
+    assert_eq!(std::fs::read_to_string(&solo).unwrap(), solo_before);
 
     // Park keeps the link under another name, which turning the skill back
     // on would bring back to life; it removes the same-name link, which
