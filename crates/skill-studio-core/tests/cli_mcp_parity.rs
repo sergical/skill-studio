@@ -597,3 +597,478 @@ fn schema_and_watch_stay_cli_only_and_are_named_as_utilities_in_the_parity_test(
         );
     }
 }
+
+/// Flow: a change adds, renames or drops an op, a CLI command, an MCP tool,
+/// a desktop command, a history table or column, an event kind, or a status
+/// move. Expectation: `docs/map.md`, which is built here from that code,
+/// still matches it. Failure: the committed map describes code that is gone.
+/// `UPDATE_GOLDENS=1` rewrites the map (`pnpm run regen` sets it).
+#[test]
+fn the_app_map_matches_the_code_or_names_the_first_stale_line() {
+    let root = workspace_root();
+    let map = app_map::build(&root);
+    let path = root.join("docs/map.md");
+    if std::env::var("UPDATE_GOLDENS").is_ok() {
+        std::fs::write(&path, &map).expect("docs/map.md must be writable");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Some((line, (want, have))) = map
+        .lines()
+        .chain(std::iter::repeat(""))
+        .zip(committed.lines().chain(std::iter::repeat("")))
+        .take(map.lines().count().max(committed.lines().count()))
+        .enumerate()
+        .find(|(_, (want, have))| want != have)
+    {
+        panic!(
+            "docs/map.md is stale at line {}.\n  code says: {want}\n  file says: {have}\n\
+             Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features --test cli_mcp_parity` \
+             or `pnpm run regen`.",
+            line + 1
+        );
+    }
+}
+
+/// Builds `docs/map.md` from the code: the ops and the surfaces that run
+/// them, the desktop commands, the history database, the event kinds and
+/// the status machines. Text that the code cannot state is not in it.
+mod app_map {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+    use std::path::Path;
+
+    use skill_studio_core::events::{EventKind, EventStatus};
+    use skill_studio_core::ports::PlanStatus;
+
+    use super::{
+        cli_subcommand_names, mcp_sources, mcp_tool_names, ops_rs_public_names, surface_name,
+        CLI_SUBCOMMANDS, EXCLUSIONS, MCP_TOOLS,
+    };
+
+    fn read(root: &Path, file: &str) -> String {
+        std::fs::read_to_string(root.join(file)).unwrap_or_else(|_| panic!("{file} must exist"))
+    }
+
+    pub fn build(root: &Path) -> String {
+        let mut out = String::from(
+            "# Skill Studio map\n\n\
+             Generated from the code by `crates/skill-studio-core/tests/cli_mcp_parity.rs`. \
+             Do not edit it by hand: `pnpm run regen` rewrites it, and CI fails when it is stale. \
+             It holds only what the code states; reasons and rules live in the other docs.\n",
+        );
+        operations(root, &mut out);
+        desktop_commands(root, &mut out);
+        history_database(&mut out);
+        event_kinds(root, &mut out);
+        status_machine::<EventStatus>(
+            &mut out,
+            "Event row status",
+            "`EventStatus::settle` (`crates/skill-studio-core/src/events.rs`)",
+            |from, to| from.settle(to).is_ok(),
+        );
+        status_machine::<PlanStatus>(
+            &mut out,
+            "Recovery plan status",
+            "`PlanStatus::settle` (`crates/skill-studio-core/src/ports.rs`)",
+            |from, to| from.settle(to).is_ok(),
+        );
+        align_tables(&out)
+    }
+
+    /// Pads each table's cells to its widest, as `pnpm run format` writes them.
+    fn align_tables(map: &str) -> String {
+        let mut aligned = String::new();
+        let lines: Vec<&str> = map.lines().collect();
+        let mut index = 0;
+        while index < lines.len() {
+            if !lines[index].starts_with('|') {
+                aligned.push_str(lines[index]);
+                aligned.push('\n');
+                index += 1;
+                continue;
+            }
+            let end = index
+                + lines[index..]
+                    .iter()
+                    .take_while(|l| l.starts_with('|'))
+                    .count();
+            let rows: Vec<Vec<&str>> = lines[index..end]
+                .iter()
+                .map(|l| l.trim_matches('|').split(" | ").map(str::trim).collect())
+                .collect();
+            let mut widths = vec![3; rows[0].len()];
+            for row in rows.iter().filter(|row| !row[0].starts_with("---")) {
+                for (width, cell) in widths.iter_mut().zip(row) {
+                    *width = (*width).max(cell.chars().count());
+                }
+            }
+            for row in &rows {
+                let cells: Vec<String> = if row[0].starts_with("---") {
+                    widths.iter().map(|w| "-".repeat(*w)).collect()
+                } else {
+                    row.iter()
+                        .zip(&widths)
+                        .map(|(cell, w)| format!("{cell:<w$}"))
+                        .collect()
+                };
+                let _ = writeln!(aligned, "| {} |", cells.join(" | "));
+            }
+            index = end;
+        }
+        aligned
+    }
+
+    fn operations(root: &Path, out: &mut String) {
+        let ops = ops_rs_public_names(&read(root, "crates/skill-studio-core/src/ops.rs"));
+        let cli = cli_subcommand_names(&read(root, "apps/cli/src/main.rs"));
+        let mcp = mcp_tool_names(&mcp_sources(root));
+        let _ = write!(
+            out,
+            "\n## Operations\n\nEach public function in `crates/skill-studio-core/src/ops.rs`, \
+             the CLI command (`apps/cli/src/main.rs`) and the MCP tool (`apps/mcp/src`) that run it.\n\n\
+             | `ops` function | CLI command | MCP tool |\n| --- | --- | --- |\n"
+        );
+        let mut internal = Vec::new();
+        let mut names = ops.clone();
+        names.sort();
+        names.dedup();
+        for op in &names {
+            if let Some(exclusion) = EXCLUSIONS.iter().find(|e| e.name == op) {
+                internal.push((
+                    op.clone(),
+                    exclusion
+                        .reason
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ));
+                continue;
+            }
+            let _ = writeln!(
+                out,
+                "| `{op}` | `{}` | `{}` |",
+                surface_name(op, CLI_SUBCOMMANDS).replace('_', "-"),
+                surface_name(op, MCP_TOOLS)
+            );
+        }
+        let _ = write!(out, "\nUsed inside the app only:\n\n| `ops` function | Why it has no command |\n| --- | --- |\n");
+        for (op, reason) in internal {
+            let _ = writeln!(out, "| `{op}` | {} |", reason.replace('|', "\\|"));
+        }
+        let by_op = |surface: &[super::SurfaceName], found: &[String]| {
+            let mut rest: Vec<String> = found
+                .iter()
+                .filter(|name| !names.iter().any(|op| &&surface_name(op, surface) == name))
+                .cloned()
+                .collect();
+            rest.sort();
+            rest.dedup();
+            rest
+        };
+        let list = |names: Vec<String>, dash: bool| {
+            names
+                .into_iter()
+                .map(|name| format!("`{}`", if dash { name.replace('_', "-") } else { name }))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = write!(
+            out,
+            "\nCLI commands that no `ops` function above names: {}.\n\n\
+             MCP tools that no `ops` function above names: {}.\n",
+            list(by_op(CLI_SUBCOMMANDS, &cli), true),
+            list(by_op(MCP_TOOLS, &mcp), false)
+        );
+    }
+
+    /// The commands in `tauri::generate_handler![...]`, by module.
+    fn desktop_commands(root: &Path, out: &mut String) {
+        let lib = read(root, "apps/desktop/src-tauri/src/lib.rs");
+        let start = lib
+            .find("generate_handler![")
+            .expect("lib.rs registers its commands");
+        let body = &lib[start + "generate_handler![".len()..];
+        let body = &body[..body.find(']').expect("generate_handler! closes")];
+        let body: String = body
+            .lines()
+            .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut modules: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for path in body
+            .split(',')
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            let (module, command) = path.rsplit_once("::").unwrap_or(("", path));
+            modules
+                .entry(module.to_string())
+                .or_default()
+                .push(command.to_string());
+        }
+        let total: usize = modules.values().map(Vec::len).sum();
+        let _ = write!(
+            out,
+            "\n## Desktop commands\n\nThe {total} commands the desktop app registers in \
+             `apps/desktop/src-tauri/src/lib.rs`, by module.\n\n| Module | Commands |\n| --- | --- |\n"
+        );
+        for (module, mut commands) in modules {
+            commands.sort();
+            let _ = writeln!(
+                out,
+                "| `{module}` | {} |",
+                commands
+                    .iter()
+                    .map(|c| format!("`{c}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
+
+    fn history_database(out: &mut String) {
+        let folder = tempfile::tempdir().unwrap();
+        let conn = skill_studio_host::GuardedHistoryConnection::open(
+            &folder.path().join("events.sqlite3"),
+            None,
+        )
+        .expect("the history database opens in an empty folder");
+        let mut statement = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let tables: Vec<String> = statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let _ = write!(
+            out,
+            "\n## History database\n\n`history/events.sqlite3` in the app's data folder, \
+             as `crates/skill-studio-host/src/history.rs` creates and migrates it.\n\n```mermaid\nerDiagram\n"
+        );
+        let mut columns_by_table = Vec::new();
+        for table in &tables {
+            let mut statement = conn
+                .prepare(&format!("SELECT name, type, \"notnull\", pk FROM pragma_table_info('{table}') ORDER BY cid"))
+                .unwrap();
+            let columns: Vec<(String, String, bool, bool)> = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get::<_, i64>(2)? == 1,
+                        row.get::<_, i64>(3)? > 0,
+                    ))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let mut statement = conn
+                .prepare(&format!(
+                    "SELECT \"from\", \"table\" FROM pragma_foreign_key_list('{table}')"
+                ))
+                .unwrap();
+            let references: Vec<(String, String)> = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let _ = writeln!(out, "    {table} {{");
+            for (name, kind, _, pk) in &columns {
+                let key = if *pk {
+                    " PK"
+                } else if references.iter().any(|(from, _)| from == name) {
+                    " FK"
+                } else {
+                    ""
+                };
+                let _ = writeln!(
+                    out,
+                    "        {} {name}{key}",
+                    if kind.is_empty() { "ANY" } else { kind }
+                );
+            }
+            let _ = writeln!(out, "    }}");
+            columns_by_table.push((table.clone(), columns, references));
+        }
+        for (table, _, references) in &columns_by_table {
+            for (from, to) in references {
+                let _ = writeln!(out, "    {to} ||--o{{ {table} : {from}");
+            }
+        }
+        let _ = writeln!(out, "```");
+        for (table, columns, references) in &columns_by_table {
+            let _ = write!(
+                out,
+                "\n`{table}`\n\n| Column | Type | Required | Key |\n| --- | --- | --- | --- |\n"
+            );
+            for (name, kind, required, pk) in columns {
+                let key = match references.iter().find(|(from, _)| from == name) {
+                    _ if *pk => "primary".to_string(),
+                    Some((_, to)) => format!("references `{to}`"),
+                    None => String::new(),
+                };
+                let _ = writeln!(
+                    out,
+                    "| `{name}` | {kind} | {} | {key} |",
+                    if *required || *pk { "yes" } else { "no" }
+                );
+            }
+        }
+    }
+
+    /// Each event kind, the doc comment on its variant, and the source files
+    /// outside `events.rs` and tests that name it.
+    fn event_kinds(root: &Path, out: &mut String) {
+        let events = read(root, "crates/skill-studio-core/src/events.rs");
+        let sources = source_files(root);
+        let _ = write!(
+            out,
+            "\n## Event kinds\n\nEach `EventKind` (`crates/skill-studio-core/src/events.rs`): \
+             the name stored in `events.kind`, what it records, and the source files that name it. \
+             A kind no file names is never written.\n\n| Kind | Records | Named in |\n| --- | --- | --- |\n"
+        );
+        for kind in EventKind::ALL {
+            let variant = format!("{kind:?}");
+            let needle = format!("EventKind::{variant}");
+            let mut files: Vec<&str> = sources
+                .iter()
+                .filter(|(path, text)| {
+                    !path.ends_with("src/events.rs")
+                        && text.contains(&needle)
+                        && !text.split("#[cfg(test)]").next().unwrap_or("").is_empty()
+                        && text
+                            .split("#[cfg(test)]")
+                            .next()
+                            .unwrap_or("")
+                            .contains(&needle)
+                })
+                .map(|(path, _)| path.as_str())
+                .collect();
+            files.sort_unstable();
+            let named = if files.is_empty() {
+                "none".to_string()
+            } else {
+                files
+                    .iter()
+                    .map(|f| format!("`{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {named} |",
+                kind.as_str(),
+                variant_doc(&events, &variant).replace('|', "\\|")
+            );
+        }
+    }
+
+    /// The `///` lines right above `    Variant,` in `enum EventKind`.
+    fn variant_doc(events: &str, variant: &str) -> String {
+        let lines: Vec<&str> = events.lines().collect();
+        let enum_start = lines
+            .iter()
+            .position(|l| l.starts_with("pub enum EventKind"))
+            .unwrap();
+        let at = lines[enum_start..]
+            .iter()
+            .position(|l| l.trim() == format!("{variant},"))
+            .unwrap_or_else(|| panic!("EventKind::{variant} is declared in events.rs"))
+            + enum_start;
+        let mut doc = Vec::new();
+        for line in lines[..at].iter().rev() {
+            match line.trim().strip_prefix("///") {
+                Some(text) => doc.push(text.trim()),
+                None => break,
+            }
+        }
+        doc.reverse();
+        doc.join(" ")
+    }
+
+    /// Every `.rs` file under `crates/*/src` and `apps/*/src` (and the desktop's
+    /// `src-tauri/src`), relative to the root.
+    fn source_files(root: &Path) -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        let mut stack: Vec<std::path::PathBuf> = ["crates", "apps"]
+            .iter()
+            .flat_map(|top| std::fs::read_dir(root.join(top)).unwrap())
+            .flat_map(|entry| {
+                let dir = entry.unwrap().path();
+                [dir.join("src"), dir.join("src-tauri/src")]
+            })
+            .filter(|dir| dir.is_dir())
+            .collect();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    files.push((relative, std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        files
+    }
+
+    /// Every value of a status enum, from its JSON schema, in schema order.
+    fn values<T: schemars::JsonSchema + serde::de::DeserializeOwned>() -> Vec<(String, T)> {
+        let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
+        let mut names = Vec::new();
+        let mut collect = |value: &serde_json::Value| {
+            if let Some(all) = value.get("enum").and_then(|v| v.as_array()) {
+                names.extend(all.iter().filter_map(|v| v.as_str().map(str::to_owned)));
+            }
+            if let Some(one) = value.get("const").and_then(|v| v.as_str()) {
+                names.push(one.to_owned());
+            }
+        };
+        collect(&schema);
+        for variant in schema
+            .get("oneOf")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            collect(variant);
+        }
+        names
+            .into_iter()
+            .map(|name| {
+                let value =
+                    serde_json::from_value(serde_json::Value::String(name.clone())).unwrap();
+                (name, value)
+            })
+            .collect()
+    }
+
+    /// A state diagram of every move `allowed` accepts between two different values.
+    fn status_machine<T: schemars::JsonSchema + serde::de::DeserializeOwned + Copy>(
+        out: &mut String,
+        title: &str,
+        owner: &str,
+        allowed: impl Fn(T, T) -> bool,
+    ) {
+        let all = values::<T>();
+        let _ = write!(
+            out,
+            "\n## {title}\n\nEvery move {owner} accepts. A move to the same status is not drawn.\n\n```mermaid\nstateDiagram-v2\n"
+        );
+        for (from_name, from) in &all {
+            for (to_name, to) in &all {
+                if from_name != to_name && allowed(*from, *to) {
+                    let _ = writeln!(out, "    {from_name} --> {to_name}");
+                }
+            }
+        }
+        let _ = writeln!(out, "```");
+    }
+}
