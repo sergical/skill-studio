@@ -646,12 +646,10 @@ fn plan_turn_on(
 
 /// Marks a restored place with the same per-skill off switch scan would
 /// set once the folder or link is back, so a deny does not count as a
-/// gainer for `turn_on`.
-fn with_restored_disables(
-    rt: &Runtime,
-    skill: &InstalledSkillDto,
-    place: &DeploymentDto,
-) -> DeploymentDto {
+/// gainer for `turn_on`. `load_name` is the name that agent would load
+/// there: the parked skill's name in its own folder, or a link's name
+/// when the restore brings an alias back.
+fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) -> DeploymentDto {
     let mut place = place.clone();
     if place.disabled_by.is_some() {
         return place;
@@ -667,7 +665,7 @@ fn with_restored_disables(
             .opencode_config_root
             .clone()
             .unwrap_or_else(|| rt.scope.home.lexical.join(".config").join("opencode"));
-        if crate::opencode_config::read_skill_rules(fs, &config_dir).is_denied(&skill.name.0) {
+        if crate::opencode_config::read_skill_rules(fs, &config_dir).is_denied(load_name) {
             place.disabled_by = Some(DisabledBy::OpencodePermission);
         }
     }
@@ -702,12 +700,12 @@ fn gainers(
         });
     let is_own_root = |kind: &RootKind, id: &AgentId| matches!(kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == id);
     let recorded_in = recorded.iter().filter_map(|link| {
-        let same_name =
-            link.file_name().and_then(|name| name.to_str()) == Some(skill.name.0.as_str());
+        let load_name = link.file_name()?.to_str()?.to_owned();
+        let same_name = load_name == skill.name.0;
         folders
             .iter()
             .find(|(_, _, folder)| Some(folder.as_path()) == link.parent())
-            .map(|(scope, kind, _)| (scope.clone(), kind.clone(), same_name))
+            .map(|(scope, kind, _)| (scope.clone(), kind.clone(), same_name, load_name))
     });
     let revived_in = targets
         .links(rt)
@@ -718,19 +716,24 @@ fn gainers(
                 link.scope.clone(),
                 link.kind.clone(),
                 link.name == skill.name.0,
+                link.name.clone(),
             )
         });
-    let places: Vec<(DeploymentDto, bool)> =
-        std::iter::once((origin.scope.clone(), origin.kind.clone(), true))
-            .chain(recorded_in)
-            .chain(revived_in)
-            .map(|(scope, kind, same_name)| {
-                (
-                    with_restored_disables(rt, skill, &copy_in(copy, kind, &scope)),
-                    same_name,
-                )
-            })
-            .collect();
+    let places: Vec<(DeploymentDto, bool)> = std::iter::once((
+        origin.scope.clone(),
+        origin.kind.clone(),
+        true,
+        skill.name.0.clone(),
+    ))
+    .chain(recorded_in)
+    .chain(revived_in)
+    .map(|(scope, kind, same_name, load_name)| {
+        (
+            with_restored_disables(rt, &load_name, &copy_in(copy, kind, &scope)),
+            same_name,
+        )
+    })
+    .collect();
     rt.ports
         .catalog
         .facts

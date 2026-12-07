@@ -1652,6 +1652,39 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         !review_link.exists(),
         "code-review: OpenCode reads it again"
     );
+    // OpenCode's deny key is the alias name (`review`), not the target's.
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{"permission":{"skill":{"hidden":"deny","solo":"deny","review":"deny"}}}"#,
+    )
+    .unwrap();
+    let (on, _) = write_answer(
+        &client,
+        "turn_on",
+        serde_json::json!({"skills": ["code-review"], "agent": "pi"}),
+    )
+    .await;
+    assert_eq!(
+        on["changed"],
+        serde_json::json!([{
+            "skill": "code-review",
+            "from": "parked/pi",
+            "to": "global/pi"
+        }]),
+        "{on}"
+    );
+    assert!(home.join(".pi/agent/skills/code-review/SKILL.md").is_file());
+    let (parked, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["code-review"]}),
+    )
+    .await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
 
     // Same-name link that OpenCode still denies: park removes the link, and
     // pi can turn the skill back on because OpenCode would keep it off.
