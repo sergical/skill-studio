@@ -964,9 +964,10 @@ fn managed_ignore_artifacts(
     })
 }
 
-/// Plugin names `writeAgentsGitignore` would list. Dotagents skips
-/// project-owned plugins so they stay tracked; only managed installs get
-/// an ignore line.
+/// Plugin names `writeAgentsGitignore` would list after remove. Matches
+/// dotagents `remove.js`: config plugins that are not same-project, plus
+/// lock plugins whose source is not an in-place path (unless the config
+/// already marked that name same-project).
 fn managed_plugin_names(
     fs: &dyn crate::ports::ScopeFs,
     plan: &DotagentsPark,
@@ -974,42 +975,37 @@ fn managed_plugin_names(
     lock: Option<&toml_edit::DocumentMut>,
 ) -> Vec<String> {
     let project_root = plan.config.parent();
-    let project_owned: std::collections::BTreeSet<String> = config_table_rows(doc, "plugins")
+    let same_project: std::collections::BTreeSet<String> = config_table_rows(doc, "plugins")
         .filter_map(|row| {
             let name = row_name(row)?;
             let source = row_str(row, "source")?;
-            is_same_project_plugin_config(fs, project_root, name, source).then(|| name.to_string())
+            let path = row_str(row, "path");
+            is_same_project_plugin_config(fs, project_root, name, source, path)
+                .then(|| name.to_string())
         })
         .collect();
-    let mut plugins = Vec::new();
+    let mut plugins: Vec<String> = config_table_rows(doc, "plugins")
+        .filter_map(|row| {
+            let name = row_name(row)?;
+            (!same_project.contains(name)).then(|| name.to_string())
+        })
+        .collect();
     if let Some(lock) = lock {
         if let Some(table) = lock.get("plugins").and_then(toml_edit::Item::as_table) {
             for (name, item) in table {
-                if project_owned.contains(name) {
+                if same_project.contains(name) {
                     continue;
                 }
                 let source = item.as_table().and_then(|row| row_str(row, "source"));
-                if source.is_some_and(|source| {
-                    is_same_project_plugin_config(fs, project_root, name, source)
-                }) {
+                // Lock-only rows use `isInPlacePluginSource` only — not the
+                // config-side same-project check (remove.js).
+                if source.is_some_and(is_in_place_plugin_source) {
                     continue;
                 }
-                plugins.push(name.to_string());
+                if !plugins.iter().any(|existing| existing == name) {
+                    plugins.push(name.to_string());
+                }
             }
-        }
-    }
-    for row in config_table_rows(doc, "plugins") {
-        let Some(name) = row_name(row) else {
-            continue;
-        };
-        let source = row_str(row, "source");
-        if source
-            .is_some_and(|source| is_same_project_plugin_config(fs, project_root, name, source))
-        {
-            continue;
-        }
-        if !plugins.iter().any(|existing| existing == name) {
-            plugins.push(name.to_string());
         }
     }
     plugins.sort();
@@ -1055,13 +1051,14 @@ fn is_in_place_plugin_source(source: &str) -> bool {
 }
 
 /// Dotagents `isSameProjectPluginConfig`: in-place plugin sources, or a
-/// local `path:` that resolves to `.agents/plugins/<name>` under the
-/// project (including `path:.` when that directory exists).
+/// local `path:` whose resolved plugin directory sits under this project's
+/// `.agents/plugins/` (including `path:.` with an optional `path` field).
 fn is_same_project_plugin_config(
     fs: &dyn crate::ports::ScopeFs,
     project_root: Option<&Path>,
     name: &str,
     source: &str,
+    plugin_path: Option<&str>,
 ) -> bool {
     if is_in_place_plugin_source(source) {
         return true;
@@ -1073,12 +1070,34 @@ fn is_same_project_plugin_config(
         return false;
     };
     let normalized = rel.replace('\\', "/");
-    let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
-    if !(trimmed.is_empty() || trimmed == ".") {
+    let source_rel = normalized.strip_prefix("./").unwrap_or(&normalized);
+    let source_dir = if source_rel.is_empty() || source_rel == "." {
+        project_root.to_path_buf()
+    } else {
+        project_root.join(source_rel)
+    };
+    let plugin_dir = match plugin_path {
+        Some(path) => source_dir.join(path.replace('\\', "/")),
+        None => {
+            let dir = source_dir.join(".agents").join("plugins").join(name);
+            // Without an explicit `path`, the directory must already exist.
+            if fs.symlink_metadata(&dir).is_err() {
+                return false;
+            }
+            dir
+        }
+    };
+    let plugins_dir = project_root.join(".agents").join("plugins");
+    path_is_under(&plugin_dir, &source_dir) && path_is_under(&plugin_dir, &plugins_dir)
+}
+
+/// Whether `child` resolves under `parent` (or is `parent` itself).
+fn path_is_under(child: &Path, parent: &Path) -> bool {
+    let Ok(rel) = child.strip_prefix(parent) else {
         return false;
-    }
-    fs.symlink_metadata(&project_root.join(".agents/plugins").join(name))
-        .is_ok()
+    };
+    !rel.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 /// Dotagents refuses a lock whose skill rows fail its schema. Match that so
@@ -1181,23 +1200,48 @@ fn ensure_lock_loadable(
     Ok(())
 }
 
-/// HTTPS sources that are not GitHub/GitLab URLs are well-known in
-/// dotagents-lib's `parseSource`; their lock rows must not carry
-/// `resolved_path`.
+/// HTTPS sources that are not GitHub/GitLab repository URLs are well-known
+/// in dotagents-lib's `parseSource` (including `gist.github.com`); their
+/// lock rows must not carry `resolved_path`.
 fn is_well_known_lock_source(source: &str) -> bool {
     let lower = source.to_ascii_lowercase();
-    lower.starts_with("https://") && !lower.contains("github.com") && !lower.contains("gitlab.com")
+    if !lower.starts_with("https://") {
+        return false;
+    }
+    !is_github_or_gitlab_https_repo(&lower)
+}
+
+/// Match dotagents-lib's GitHub/GitLab HTTPS repository URL shapes (not
+/// gist, raw, or pages hosts that merely contain the hostname substring).
+fn is_github_or_gitlab_https_repo(lower_https: &str) -> bool {
+    const GITHUB: &str = "https://github.com/";
+    const GITLAB: &str = "https://gitlab.com/";
+    for prefix in [GITHUB, GITLAB] {
+        let Some(rest) = lower_https.strip_prefix(prefix) else {
+            continue;
+        };
+        let path = rest.split('@').next().unwrap_or(rest);
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let mut parts = path.split('/').filter(|p| !p.is_empty());
+        let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        if owner.starts_with('-') || repo.starts_with('-') {
+            return false;
+        }
+        // Repository URLs are owner/repo; extra path segments are not.
+        return parts.next().is_none();
+    }
+    false
 }
 
 /// Dotagents' `resolved_path` schema: non-empty, relative, already
-/// POSIX-normalized, and not a `..` escape. `"."` is valid (skill at the
-/// repository root); POSIX normalize keeps it as `"."`.
+/// POSIX-normalized (`path.posix.normalize(path) === path`), and not a
+/// `..` escape. `"."` and a trailing slash (e.g. `skills/alpha/`) are
+/// valid when Node's POSIX normalize keeps them unchanged.
 fn is_normalized_relative_lock_path(path: &str) -> bool {
     if path.is_empty() || path == ".." || path.starts_with("../") {
         return false;
-    }
-    if path == "." {
-        return true;
     }
     if path.starts_with('/') || path.contains('\\') {
         return false;
@@ -1207,22 +1251,38 @@ fn is_normalized_relative_lock_path(path: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
-    let normalized = {
-        let mut parts: Vec<&str> = Vec::new();
-        for part in path.split('/') {
-            match part {
-                "" | "." => {}
-                ".." => {
-                    if parts.pop().is_none() {
-                        return false;
-                    }
+    posix_normalize(path) == path
+}
+
+/// Node `path.posix.normalize` for the lock-schema refine. Absolute paths
+/// are rejected before this runs; only relative forms are compared.
+fn posix_normalize(path: &str) -> String {
+    if path.is_empty() {
+        return ".".to_string();
+    }
+    let keep_trailing = path.ends_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.is_empty() || parts.last() == Some(&"..") {
+                    parts.push("..");
+                } else {
+                    parts.pop();
                 }
-                other => parts.push(other),
             }
+            other => parts.push(other),
         }
-        parts.join("/")
-    };
-    normalized == path
+    }
+    let mut out = parts.join("/");
+    if out.is_empty() {
+        out = ".".to_string();
+    }
+    if keep_trailing && out != "." {
+        out.push('/');
+    }
+    out
 }
 
 /// Whether `dotagents install` would no longer install the skill from `doc`.

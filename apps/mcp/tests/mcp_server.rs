@@ -1931,6 +1931,10 @@ async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
             "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \".\"\n",
             None,
         ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \"skills/alpha/\"\n",
+            None,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
@@ -1950,17 +1954,9 @@ async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
         std::fs::write(agents.join("agents.lock"), lock).unwrap();
         let bin = home.join("bin");
         std::fs::create_dir(&bin).unwrap();
+        // Dry-run never spawns remove; keep an executable stub for discovery.
         let command = bin.join("dotagents");
-        std::fs::write(
-            &command,
-            r"#!/bin/sh
-set -eu
-# Valid locks reach remove; incomplete ones never should.
-printf 'version = 1\n' > agents.toml
-printf 'version = 1\n' > agents.lock
-",
-        )
-        .unwrap();
+        std::fs::write(&command, "#!/bin/sh\nexit 0\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (client, _) = connect(&[
@@ -1983,7 +1979,7 @@ printf 'version = 1\n' > agents.lock
         } else {
             assert!(
                 dry.get("error").is_none(),
-                "resolved_path=. must be accepted: {dry}"
+                "valid resolved_path must be accepted: {dry}"
             );
             assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
         }
@@ -1991,13 +1987,57 @@ printf 'version = 1\n' > agents.lock
     }
 }
 
-/// Flow: preview a project park that leaves a project-owned plugin in place
-/// (`path:.agents/plugins/...` or `path:.` with `.agents/plugins/<name>`
-/// present) when the ignore file already matches.
-/// Expectation: dry run reports no ignore-file change.
+/// Flow: preview a project park that leaves project-owned plugins in place
+/// while a managed plugin stays listed in `.agents/.gitignore`.
+/// Covers `path:.agents/plugins/...`, `path:.` with the directory present,
+/// and `path:.` + `path = ".agents/plugins/..."` (same-project). A
+/// `path:.` + `path = "plugins/..."` plugin remains managed even when
+/// `.agents/plugins/<name>` exists.
+/// Expectation: dry run reports no ignore-file change when the file
+/// already matches (managed line kept, project-owned omitted).
 #[tokio::test]
 async fn a_dry_run_leaves_a_project_owned_plugin_gitignore_unchanged() {
-    for plugin_source in ["path:.agents/plugins/demo", "path:."] {
+    let cases = [
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:.agents/plugins/demo"
+
+[[plugins]]
+name = "tools"
+source = "owner/tools"
+"#,
+            "[plugins.demo]\nsource = \"path:.agents/plugins/demo\"\n\n[plugins.tools]\nsource = \"owner/tools\"\nresolved_url = \"https://github.com/owner/tools.git\"\nresolved_path = \"tools\"\n",
+            "/plugins/tools/\n",
+        ),
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:."
+
+[[plugins]]
+name = "tools"
+source = "owner/tools"
+"#,
+            "[plugins.demo]\nsource = \"path:.\"\n\n[plugins.tools]\nsource = \"owner/tools\"\nresolved_url = \"https://github.com/owner/tools.git\"\nresolved_path = \"tools\"\n",
+            "/plugins/tools/\n",
+        ),
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:."
+path = ".agents/plugins/demo"
+
+[[plugins]]
+name = "bundled"
+source = "path:."
+path = "plugins/bundled"
+"#,
+            "[plugins.demo]\nsource = \"path:.\"\n\n[plugins.bundled]\nsource = \"path:.\"\n",
+            "/plugins/bundled/\n",
+        ),
+    ];
+    for (plugins_toml, plugins_lock, managed_ignore) in cases {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
         let project = home.join("project");
@@ -2006,6 +2046,9 @@ async fn a_dry_run_leaves_a_project_owned_plugin_gitignore_unchanged() {
         std::fs::create_dir_all(&skill).unwrap();
         std::fs::create_dir_all(project.join("local/alpha")).unwrap();
         std::fs::create_dir_all(project.join(".agents/plugins/demo")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/plugins/tools")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/plugins/bundled")).unwrap();
+        std::fs::create_dir_all(project.join("plugins/bundled")).unwrap();
         std::fs::write(
             skill.join("SKILL.md"),
             "---\nname: alpha\ndescription: Project skill.\n---\n",
@@ -2019,34 +2062,25 @@ async fn a_dry_run_leaves_a_project_owned_plugin_gitignore_unchanged() {
         std::fs::write(
             project.join("agents.toml"),
             format!(
-                r#"version = 1
-
-[[skills]]
-name = "alpha"
-source = "path:local/alpha"
-
-[[plugins]]
-name = "demo"
-source = "{plugin_source}"
-"#
+                "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"path:local/alpha\"\n\n{plugins_toml}"
             ),
         )
         .unwrap();
         std::fs::write(
             project.join("agents.lock"),
-            format!(
-                "version = 1\n\n{}\n[plugins.demo]\nsource = \"{plugin_source}\"\n",
-                local_lock_row("alpha"),
-            ),
+            format!("version = 1\n\n{}\n{plugins_lock}", local_lock_row("alpha"),),
         )
         .unwrap();
-        let matching = "\
+        // Managed plugins stay listed; project-owned `demo` does not.
+        let matching = format!(
+            "\
 # Auto-generated by dotagents. Do not edit.
 # Managed artifacts (installed by dotagents)
 /skills/.dotagents-managed/
 /plugin-data/
 /plugin-mcp/
-";
+{managed_ignore}"
+        );
         std::fs::write(project.join(".agents/.gitignore"), matching).unwrap();
         let (client, _) = connect(&[
             ("HOME", home.to_str().unwrap()),
@@ -2061,10 +2095,7 @@ source = "{plugin_source}"
             serde_json::json!({"skills": ["alpha"], "dry_run": true}),
         )
         .await;
-        assert_eq!(
-            dry["changed"][0]["skill"], "alpha",
-            "{plugin_source}: {dry}"
-        );
+        assert_eq!(dry["changed"][0]["skill"], "alpha", "{plugins_toml}: {dry}");
         let ignore_changes: Vec<_> = dry["files"]
             .as_array()
             .unwrap()
@@ -2077,7 +2108,7 @@ source = "{plugin_source}"
             .collect();
         assert!(
             ignore_changes.is_empty(),
-            "project-owned plugin ({plugin_source}) must not rewrite ignore: {dry}"
+            "project-owned demo must stay omitted and managed plugins kept: {plugins_toml}\n{dry}"
         );
         assert!(complete_folder_tree(&home) == before);
         client.cancel().await.ok();
