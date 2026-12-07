@@ -1325,7 +1325,9 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
 /// Expectation: each answer is exactly the one below (B39); only the named
 /// agent's copy moves or changes, the other agents keep theirs, a skill
 /// that cannot change for one agent alone is refused with the agents that
-/// share it, and a skill `OpenCode` denies by name is already off for it.
+/// share it, a skill `OpenCode` denies by name is already off for it, and
+/// pi can turn that denied skill back on after a park because `OpenCode`
+/// would keep it off.
 /// A failure means an agent cannot turn a skill off for one agent, or back
 /// on, without losing it for the others.
 #[tokio::test]
@@ -1615,40 +1617,71 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .await;
     assert_eq!(std::fs::read_to_string(&solo).unwrap(), solo_before);
 
-    // Park keeps the link under another name, which turning the skill back
-    // on would bring back to life; it removes the same-name link, which
-    // turning it back on would put back.
-    for (skill, link) in [("code-review", &review_link), ("solo", &solo_link)] {
-        let (parked, _) =
-            write_answer(&client, "park", serde_json::json!({"skills": [skill]})).await;
-        assert_eq!(
-            parked["changed"].as_array().map(Vec::len),
-            Some(1),
-            "{parked}"
-        );
-        let (refused, _) = write_answer(
-            &client,
-            "turn_on",
-            serde_json::json!({"skills": [skill], "agent": "pi"}),
-        )
-        .await;
-        assert_eq!(
-            refused["error"]["code"], "unsupported",
-            "{skill}: {refused}"
-        );
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("OpenCode"),
-            "{skill}: {refused}"
-        );
-        assert!(!home.join(".pi/agent/skills").join(skill).exists());
-        assert!(!link.exists(), "{skill}: OpenCode reads it again");
-    }
+    // Park keeps the differently named link, which turning the skill back
+    // on would bring back to life for an active OpenCode reader.
+    let (parked, _) = write_answer(
+        &client,
+        "park",
+        serde_json::json!({"skills": ["code-review"]}),
+    )
+    .await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
+    let (refused, _) = write_answer(
+        &client,
+        "turn_on",
+        serde_json::json!({"skills": ["code-review"], "agent": "pi"}),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["code"], "unsupported",
+        "code-review: {refused}"
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("OpenCode"),
+        "code-review: {refused}"
+    );
+    assert!(!home.join(".pi/agent/skills/code-review").exists());
+    assert!(
+        !review_link.exists(),
+        "code-review: OpenCode reads it again"
+    );
 
-    // Restoring OpenCode's own link shadows a lower-precedence copy in
-    // Claude Code's folder, so OpenCode's content would change.
+    // Same-name link that OpenCode still denies: park removes the link, and
+    // pi can turn the skill back on because OpenCode would keep it off.
+    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
+    assert!(!solo_link.exists(), "solo: park left OpenCode's link");
+    let (on, _) = write_answer(
+        &client,
+        "turn_on",
+        serde_json::json!({"skills": ["solo"], "agent": "pi"}),
+    )
+    .await;
+    assert_eq!(
+        on["changed"],
+        serde_json::json!([{"skill": "solo", "from": "parked/pi", "to": "global/pi"}]),
+        "{on}"
+    );
+    assert!(home.join(".pi/agent/skills/solo/SKILL.md").is_file());
+
+    // Clear the deny: restoring OpenCode's own link would shadow a
+    // lower-precedence copy in Claude Code's folder.
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{"permission":{"skill":{"hidden":"deny"}}}"#,
+    )
+    .unwrap();
     let solo_fallback = home.join(".claude/skills/solo/SKILL.md");
     std::fs::create_dir_all(solo_fallback.parent().unwrap()).unwrap();
     std::fs::write(
@@ -1656,6 +1689,12 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         "---\nname: solo\ndescription: fallback\n---\n\nFallback.\n",
     )
     .unwrap();
+    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
     let (refused, _) = write_answer(
         &client,
         "turn_on",

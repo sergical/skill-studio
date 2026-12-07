@@ -20,8 +20,7 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
-use crate::harness::deployment_visible_to;
-use crate::harness::HarnessFacts;
+use crate::harness::{DisabledBy, HarnessFacts};
 use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
@@ -645,10 +644,43 @@ fn plan_turn_on(
     )))
 }
 
+/// Marks a restored place with the same per-skill off switch scan would
+/// set once the folder or link is back, so a deny does not count as a
+/// gainer for `turn_on`.
+fn with_restored_disables(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    place: &DeploymentDto,
+) -> DeploymentDto {
+    let mut place = place.clone();
+    if place.disabled_by.is_some() {
+        return place;
+    }
+    let open_code = matches!(
+        &place.root.kind,
+        RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE
+    );
+    if open_code {
+        let fs = rt.ports.fs.as_ref();
+        let config_dir = rt
+            .scope
+            .opencode_config_root
+            .clone()
+            .unwrap_or_else(|| rt.scope.home.lexical.join(".config").join("opencode"));
+        if crate::opencode_config::read_skill_rules(fs, &config_dir).is_denied(&skill.name.0) {
+            place.disabled_by = Some(DisabledBy::OpencodePermission);
+        }
+    }
+    place
+}
+
 /// The agents other than `agent` that would start loading `skill` if the
 /// parked `copy` went back: the readers of its folder, of each of the
 /// `recorded` links its park removed, which unpark puts back, and of each
 /// link left pointing at the folder, which comes back to life.
+///
+/// A reader that has the skill off (a deny, a parked copy, a
+/// `disabled_readers` row) does not count, matching [`other_readers`].
 fn gainers(
     rt: &Runtime,
     targets: &Targets,
@@ -692,7 +724,12 @@ fn gainers(
         std::iter::once((origin.scope.clone(), origin.kind.clone(), true))
             .chain(recorded_in)
             .chain(revived_in)
-            .map(|(scope, kind, same_name)| (copy_in(copy, kind, &scope), same_name))
+            .map(|(scope, kind, same_name)| {
+                (
+                    with_restored_disables(rt, skill, &copy_in(copy, kind, &scope)),
+                    same_name,
+                )
+            })
             .collect();
     rt.ports
         .catalog
@@ -701,7 +738,7 @@ fn gainers(
         .filter(|facts| {
             facts.id != *agent
                 && places.iter().any(|(place, same_name)| {
-                    deployment_visible_to(place, facts)
+                    agent_loads_copy(place, facts)
                         && (!same_name
                             || !skill.deployments.iter().any(|live| {
                                 live.root.kind != RootKind::Parked
