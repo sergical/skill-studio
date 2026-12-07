@@ -1953,12 +1953,12 @@ async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
         let command = bin.join("dotagents");
         std::fs::write(
             &command,
-            r#"#!/bin/sh
+            r"#!/bin/sh
 set -eu
 # Valid locks reach remove; incomplete ones never should.
 printf 'version = 1\n' > agents.toml
 printf 'version = 1\n' > agents.lock
-"#,
+",
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
@@ -1974,21 +1974,18 @@ printf 'version = 1\n' > agents.lock
             serde_json::json!({"skills": ["alpha"], "dry_run": true}),
         )
         .await;
-        match expect_error {
-            Some(needle) => {
-                assert!(dry.get("error").is_some(), "{dry}");
-                assert!(
-                    dry["error"]["message"].as_str().unwrap().contains(needle),
-                    "expected {needle} in {dry}"
-                );
-            }
-            None => {
-                assert!(
-                    dry.get("error").is_none(),
-                    "resolved_path=. must be accepted: {dry}"
-                );
-                assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
-            }
+        if let Some(needle) = expect_error {
+            assert!(dry.get("error").is_some(), "{dry}");
+            assert!(
+                dry["error"]["message"].as_str().unwrap().contains(needle),
+                "expected {needle} in {dry}"
+            );
+        } else {
+            assert!(
+                dry.get("error").is_none(),
+                "resolved_path=. must be accepted: {dry}"
+            );
+            assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
         }
         client.cancel().await.ok();
     }
