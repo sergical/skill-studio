@@ -1373,7 +1373,9 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         others.iter().all(|path| path.is_file()),
         "a reader lost gamma"
     );
-    let history = read("history", serde_json::json!({"skill": "gamma"})).await;
+    let history = schema_2_answer(
+        &call_tool_result(&client, "history", serde_json::json!({"skill": "gamma"})).await,
+    );
     let newest_handle = history["changes"]
         .as_array()
         .unwrap()
