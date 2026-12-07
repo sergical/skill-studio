@@ -49,4 +49,4 @@ Find my unused and broken skills and park the ones I don't need.
 
 ## Undo
 
-Changes with a restore action appear in the same history as app changes. Open **Activity** and select **Restore**, or use `restore_event` with the event ID. The CLI command `npx skill-studio@latest undo` tries the latest change. To reverse a park, use `unpark`. To reverse an unpark, use `park`.
+Changes with a restore action appear in the same history as app changes. Open **Activity** and select **Restore**, or use `restore_event` with the event ID. The CLI command `npx skill-studio@latest undo` tries the latest change. Undoing a park turns the skill back on; undoing an unpark parks it again.

@@ -111,7 +111,7 @@ This splits a shared skill into one copy for each agent, then parks the copy of 
 
 ## Undo
 
-Undo the last change. If the last change was a park or an unpark, `undo` stops; use `unpark` or `park` instead.
+Undo the last change. Undoing a park turns the skill back on; undoing an unpark parks it again.
 
 ```sh
 npx skill-studio@latest undo

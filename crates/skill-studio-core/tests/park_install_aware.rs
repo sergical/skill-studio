@@ -670,34 +670,48 @@ fn turn_on_lifts_only_the_exclude_that_park_added() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: park a dotagents skill, then ask for its journal row to be undone.
-/// Expectation: the park and the turn-on rows report no inverse and undo is
-/// refused; turn-on is the way back. Failure: an undo of the park rewrites
-/// `agents.toml` behind the app's back, or a row claims it can be restored.
+/// Flow: park a dotagents skill, then undo the park.
+/// Expectation: undo turns the skill back on through the same turn-on as
+/// `unpark`, so `agents.toml` ends as an unpark leaves it, and the park then
+/// reads as undone. Failure: undo is refused, writes `agents.toml` some other
+/// way, or the park still offers an undo.
 #[test]
-fn a_dotagents_park_row_has_no_inverse() {
-    let (home, stub) = dotagents_home("park_dotagents_no_inverse", WILDCARD_TOML);
+fn a_dotagents_park_is_undone_by_turning_it_on_or_rewrites_agents_toml_another_way() {
+    let (unparked_home, unparked_stub) = dotagents_home("park_dotagents_unpark", WILDCARD_TOML);
+    let unparked_rt = runtime(&unparked_home, unparked_stub.clone(), true);
+    park_foo(&unparked_rt);
+    unpark_foo(&unparked_rt);
+    let unparked_toml = read(&unparked_stub.toml_path());
+
+    let (home, stub) = dotagents_home("park_dotagents_undo", WILDCARD_TOML);
     let rt = runtime(&home, stub.clone(), true);
-
     let parked = park_foo(&rt);
-    let parked_toml = read(&stub.toml_path());
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert_eq!(events[0].restore, RestoreCapability::NoInverse);
+    assert_eq!(events[0].restore, RestoreCapability::Yes);
 
-    let result = ops::restore_event(
+    ops::restore_event(
         &rt,
         &ctx(),
         &RestoreRequest {
-            event_id: parked.event_id.unwrap(),
+            event_id: parked.event_id.clone().unwrap(),
             force: false,
         },
-    );
+    )
+    .unwrap();
 
-    assert!(result.is_err());
-    assert_eq!(read(&stub.toml_path()), parked_toml);
-    unpark_foo(&rt);
+    assert_eq!(read(&stub.toml_path()), unparked_toml);
+    live_copy(&rt, "foo");
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert_eq!(events[0].restore, RestoreCapability::NoInverse);
+    let park_row = events
+        .iter()
+        .find(|event| Some(&event.id) == parked.event_id.as_ref())
+        .unwrap();
+    assert!(
+        matches!(park_row.restore, RestoreCapability::Reverted { .. }),
+        "{:?}",
+        park_row.restore
+    );
+    std::fs::remove_dir_all(&unparked_home).ok();
     std::fs::remove_dir_all(&home).ok();
 }
 

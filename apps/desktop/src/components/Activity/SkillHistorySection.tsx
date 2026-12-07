@@ -123,8 +123,12 @@ function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
   const runRestore = async (force: boolean) => {
     setIsRestoring(true);
     try {
-      await restoreSkillEvent(event.id, force);
-      addToast({ type: "success", title: "Restored", message: restoreDescription(event) });
+      const changed = await restoreSkillEvent(event.id, force);
+      addToast(
+        changed
+          ? { type: "success", title: "Restored", message: restoreDescription(event) }
+          : { type: "info", title: "Already undone", message: "Nothing needed to change." },
+      );
       onRestored();
       setIsRestoring(false);
     } catch (err) {
