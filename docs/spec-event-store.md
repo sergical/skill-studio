@@ -97,12 +97,13 @@ CREATE TABLE materialized_disabled (
 
 ### Event kinds
 
-26 kinds: `install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
+27 kinds: `install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
 `harness_enable`, `move_aside_disable`, `move_aside_restore`,
 `invocation_change`, `listing_setting_change`, `review_date_change`, `fork`,
 `unlink_harness` (materialize-disable), `relink_harness`,
 `explode_shared_dir`, `materialize_then_disable`,
-`reconcile_remove_stale_link`, `repair_remove_link`, `repair_relink_link`,
+`reconcile_remove_stale_link`, `reconcile_add_link`, `repair_remove_link`,
+`repair_relink_link`,
 `make_independent_copy`, `repair_skill_frontmatter`, `restore` (the undo
 of another event, `payload.target_event`), `quarantine_prune` (Remove's
 quarantine cleanup), `split` (one copy per chosen agent) and
@@ -292,17 +293,32 @@ Case B — harness symlinks its whole skills dir at `~/.agents/skills`
 
 The filesystem under a materialized root is a projection of
 `materialized_roots` + `materialized_disabled` + the shared root's
-current contents. A reconcile pass runs:
+current contents. The reconcile pass
+(`ops_materialize::reconcile_converted_roots`) runs:
 
-- at startup (after `reconcile_at_startup`),
-- after every install/remove/update that touches the shared root,
-- when the background scan detects drift under a materialized root.
+- when every core write commits (`MutationSession::finish`), so each
+  install, remove, update, park, unpark and undo from the CLI, MCP or
+  desktop leaves converted folders in step,
+- before each desktop rescan (`ops_materialize::reconcile`, which takes the
+  write lease only when a converted folder exists): this covers startup and
+  a change the file watcher sees, such as an `npx skills add` run outside
+  Skill Studio.
 
-Reconcile creates a per-skill link for every shared-root skill not listed
-in `materialized_disabled`, and removes links whose shared-root target no
-longer exists. It never touches non-symlink entries (a real folder a user
-dropped in stays theirs). This is what keeps a skill installed _after_
+Reconcile creates a per-skill link for every shared-root skill (a folder
+with a `SKILL.md`, not hidden) not listed in `materialized_disabled`, and
+removes links into the shared root whose skill no longer exists. It never
+touches non-symlink entries (a real folder a user dropped in stays theirs)
+or a link that leads anywhere but the shared root. A root that is no longer
+a folder, sits outside the runtime's scope, or whose shared root is missing
+is skipped whole. This is what keeps a skill installed _after_
 materialization visible to the materialized harness.
+
+Each change records a `reconcile_add_link` or `reconcile_remove_stale_link`
+row before it writes. Neither row has an undo: the pass only follows the
+shared root, so undoing the install or removal that changed it reverses the
+link too, and turning a skill off for one agent is its own action. An undo
+handle on these rows would be the newest one after every install, and an
+agent asked to undo the last change would undo the link instead.
 
 Un-materializing (restore of `explode_shared_dir`) refuses while
 `materialized_disabled` has entries for the root, naming them — the
@@ -386,10 +402,11 @@ Rust (`cargo test`, colocated `#[cfg(test)]`, ALWAYS temp dirs / temp HOME
 7. Drift guard: restore refuses when the current fingerprint differs from
    the recorded one; `force` proceeds AND the drifted bytes land in the
    restore event's backup, restorable back.
-8. Reconcile: after materialization, adding a new skill dir to the shared
-   root and reconciling creates its link; a `materialized_disabled` entry
-   keeps its link absent; a user-created real dir in the root is left
-   untouched.
+8. Reconcile (`crates/skill-studio-core/tests/materialize.rs`): after
+   materialization, installing a new skill into the shared root creates its
+   link; a `materialized_disabled` entry keeps its link absent; a
+   user-created real dir in the root is left untouched; a skill deleted
+   from the shared root loses its dead link.
 
 Frontend: `pnpm run check` (typecheck + lint + fmt + clippy + cargo test)
 is the acceptance gate. Manual smoke in the debug bundle: disable a

@@ -2353,6 +2353,7 @@ fn latest_undo_request(
                     Some(
                         EventKind::QuarantinePrune
                             | EventKind::ReconcileRemoveStaleLink
+                            | EventKind::ReconcileAddLink
                             | EventKind::RecoveryPlanDropped
                     ),
                     _

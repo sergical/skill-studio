@@ -58,6 +58,8 @@ pub enum EventKind {
     MaterializeThenDisable,
     /// Reconcile removed a link whose target vanished.
     ReconcileRemoveStaleLink,
+    /// Reconcile linked a shared skill into a converted agent folder.
+    ReconcileAddLink,
     /// Link repair removed a broken link.
     RepairRemoveLink,
     /// Link repair pointed a link at a new target.
@@ -82,7 +84,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every kind, in declaration order.
-    pub const ALL: [EventKind; 26] = [
+    pub const ALL: [EventKind; 27] = [
         EventKind::Install,
         EventKind::Remove,
         EventKind::Update,
@@ -100,6 +102,7 @@ impl EventKind {
         EventKind::ExplodeSharedDir,
         EventKind::MaterializeThenDisable,
         EventKind::ReconcileRemoveStaleLink,
+        EventKind::ReconcileAddLink,
         EventKind::RepairRemoveLink,
         EventKind::RepairRelinkLink,
         EventKind::MakeIndependentCopy,
@@ -131,6 +134,7 @@ impl EventKind {
             EventKind::ExplodeSharedDir => "explode_shared_dir",
             EventKind::MaterializeThenDisable => "materialize_then_disable",
             EventKind::ReconcileRemoveStaleLink => "reconcile_remove_stale_link",
+            EventKind::ReconcileAddLink => "reconcile_add_link",
             EventKind::RepairRemoveLink => "repair_remove_link",
             EventKind::RepairRelinkLink => "repair_relink_link",
             EventKind::MakeIndependentCopy => "make_independent_copy",

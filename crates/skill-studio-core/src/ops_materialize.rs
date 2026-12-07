@@ -387,6 +387,8 @@ pub fn recover_interrupted_conversions(
         EventKind::RepairRelinkLink,
         EventKind::ExplodeSharedDir,
         EventKind::MaterializeThenDisable,
+        EventKind::ReconcileAddLink,
+        EventKind::ReconcileRemoveStaleLink,
     ]) {
         Ok(mut rows) => {
             rows.sort_by_key(|row| row.kind().is_none_or(|kind| !LINK_KINDS.contains(&kind)));
@@ -401,6 +403,9 @@ pub fn recover_interrupted_conversions(
                 recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
             }
             Some(EventKind::MaterializeThenDisable) => recover_turn_off(rt, guard, store, row),
+            Some(EventKind::ReconcileAddLink | EventKind::ReconcileRemoveStaleLink) => {
+                settle_reconcile_row(rt.ports.fs.as_ref(), guard, store, row)
+            }
             _ => settle_link_row(rt.ports.fs.as_ref(), &rt.scope, guard, store, row),
         };
         if let Err(error) = result {
@@ -412,6 +417,199 @@ pub fn recover_interrupted_conversions(
         crate::ops_independent_copy::recover_interrupted_copies(rt, guard, store);
     left.extend(copies_left);
     (converted || copied, left)
+}
+
+/// Runs the reconcile pass for a host that sees the shared folder change
+/// outside a Skill Studio write: at startup, and when its file watcher
+/// fires. Reads the converted-folder records first and takes the write
+/// lease only when there is one.
+pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
+    let any = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+        .map(|store| store.converted_roots())
+        .transpose()?
+        .is_some_and(|roots| !roots.is_empty());
+    if any {
+        // `finish` runs the pass.
+        MutationSession::begin_without_scan(rt, ctx)?.finish(rt, ctx);
+    }
+    Ok(())
+}
+
+/// Keeps each converted agent folder in step with its shared folder
+/// (spec-event-store.md "Reconciliation"): a link for every shared skill
+/// the agent does not have turned off, and no link left to a shared skill
+/// that is gone. Only links into the shared folder are touched: a real
+/// folder, or a link to anywhere else, stays as the user left it. A
+/// converted folder that is no longer a folder, sits outside this scope,
+/// or whose shared folder is missing is left whole. Each change records its
+/// Activity row before it writes. Returns the skills whose links changed,
+/// and each folder it could not finish.
+pub(crate) fn reconcile_converted_roots(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+) -> (Vec<SkillName>, Vec<(PathBuf, CoreError)>) {
+    let roots = match store.converted_roots() {
+        Ok(roots) => roots,
+        Err(error) => return (Vec::new(), vec![(PathBuf::new(), error)]),
+    };
+    let mut changed = Vec::new();
+    let mut left = Vec::new();
+    for record in &roots {
+        if let Err(error) = reconcile_root(rt, guard, store, record, &mut changed) {
+            left.push((record.root.clone(), error));
+        }
+    }
+    (changed, left)
+}
+
+fn reconcile_root(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    record: &ConvertedRoot,
+    changed: &mut Vec<SkillName>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let root = &record.root;
+    let is_dir = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir)
+    };
+    if crate::ports::confine(&rt.scope, fs, root).is_err() || !is_dir(root) {
+        return Ok(());
+    }
+    let Ok(shared) = fs.canonicalize(&record.shared_root) else {
+        return Ok(());
+    };
+    if !is_dir(&shared) {
+        return Ok(());
+    }
+    let harness = AgentId::parse(&record.harness)?;
+    for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
+        let link = root.join(&entry.name);
+        if entry.kind != FileKind::Symlink || fs.canonicalize(&link).is_ok() {
+            continue;
+        }
+        let target = fs.read_link(&link).map_err(|e| CoreError::io(&link, e))?;
+        let into_shared = root
+            .join(&target)
+            .parent()
+            .and_then(|parent| fs.canonicalize(parent).ok())
+            .is_some_and(|parent| parent == shared);
+        if into_shared {
+            let skill = SkillName(entry.name.clone());
+            reconcile_link(rt, guard, store, record, &skill, &harness, None)?;
+            changed.push(skill);
+        }
+    }
+    let off = store.converted_skills_off(root)?;
+    for entry in fs
+        .read_dir(&shared)
+        .map_err(|e| CoreError::io(&shared, e))?
+    {
+        let shared_skill = shared.join(&entry.name);
+        let has_skill_md = fs
+            .canonicalize(&shared_skill.join("SKILL.md"))
+            .and_then(|path| fs.symlink_metadata(&path))
+            .is_ok_and(|facts| facts.kind == FileKind::File);
+        if entry.name.starts_with('.')
+            || off.contains(&entry.name)
+            || !has_skill_md
+            || !is_absent(fs, &root.join(&entry.name))
+        {
+            continue;
+        }
+        let skill = SkillName(entry.name.clone());
+        reconcile_link(
+            rt,
+            guard,
+            store,
+            record,
+            &skill,
+            &harness,
+            Some(&shared_skill),
+        )?;
+        changed.push(skill);
+    }
+    Ok(())
+}
+
+/// Adds `root/skill` as a link to `add`, or with `None` removes the dead
+/// link there. Neither row has an undo of its own: the pass only follows
+/// the shared folder, so undoing the install or removal that changed it
+/// reverses the link too, and turning a skill off for one agent is its own
+/// action. An undo handle here would also be the newest one after every
+/// install, where an agent asked to undo the last change would pick it.
+fn reconcile_link(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    record: &ConvertedRoot,
+    skill: &SkillName,
+    harness: &AgentId,
+    add: Option<&Path>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let link = record.root.join(&skill.0);
+    let (kind, target) = match add {
+        Some(target) => (EventKind::ReconcileAddLink, target.to_path_buf()),
+        None => (
+            EventKind::ReconcileRemoveStaleLink,
+            read_link_entry(fs, &link)?,
+        ),
+    };
+    let id = rt.ports.ids.next_event_id();
+    store.record(
+        guard,
+        &id,
+        &EventDraft {
+            kind,
+            skill: skill.clone(),
+            harness: Some(harness.clone()),
+            scope: None,
+            project_path: None,
+            payload: json!({ "root": record.root, "link": link, "target": target }),
+            inverse: None,
+            backup_dir: None,
+        },
+    )?;
+    let (handle, entry) = bind(fs, &rt.scope, &link)?;
+    let written = match add {
+        Some(target) => handle
+            .writer()
+            .fsops_symlink(&relative_link_target(fs, &record.root, target), &entry),
+        None => handle.writer().fsops_remove_file(&entry),
+    }
+    .map_err(|e| CoreError::io(&link, e));
+    let status = if written.is_ok() {
+        EventStatus::Done
+    } else {
+        EventStatus::Failed
+    };
+    store.finish(guard, &id, status, None)?;
+    written
+}
+
+/// Settles a reconcile row a crash left `interrupted` by whether its link
+/// change is on disk.
+fn settle_reconcile_row(
+    fs: &dyn ScopeFs,
+    guard: &ExclusiveGuard,
+    store: &mut dyn HistoryStore,
+    row: &EventRecord,
+) -> Result<(), CoreError> {
+    let link = payload_path(row, "link")?;
+    let added = row.kind() == Some(EventKind::ReconcileAddLink);
+    let status = if is_absent(fs, &link) == added {
+        EventStatus::Failed
+    } else {
+        EventStatus::Done
+    };
+    store.finish(guard, &row.id, status, None)
 }
 
 /// Where a relink stages the new link next to `link` before it renames it

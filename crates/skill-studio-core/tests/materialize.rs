@@ -8,10 +8,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreRequest};
+use skill_studio_core::dto::{
+    EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
+    RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest,
+};
 use skill_studio_core::events::{EventDraft, EventKind};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, EventId, SkillName};
+use skill_studio_core::identity::{
+    AgentId, DeploymentId, EventId, RootKind, RootScope, SkillDestination, SkillName,
+};
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
@@ -364,4 +369,112 @@ fn undoing_a_conversion_keeps_a_link_added_since() {
     assert_eq!(refused.code, ErrorCode::Unsupported);
     assert!(refused.message.contains("own"), "{}", refused.message);
     assert_eq!(link_text(&root.join("own")), Some(own));
+}
+
+fn install_universal_copy(rt: &Runtime, skill: &str) {
+    ops::install(
+        rt,
+        &ctx(),
+        &InstallRequest {
+            skill: SkillName(skill.into()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            files: vec![InstallFile {
+                relative_path: PathBuf::from("SKILL.md"),
+                contents: format!("---\nname: {skill}\ndescription: d\n---\n").into_bytes(),
+                mode: None,
+            }],
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+        },
+    )
+    .unwrap();
+}
+
+fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
+    ops::scan(rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == skill)
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Universal)
+        })
+        .unwrap_or_else(|| panic!("no shared copy of {skill}"))
+        .id
+}
+
+/// A skill installed into the shared folder after Claude Code's folder was
+/// split into one link per skill reaches Claude Code when that install
+/// finishes, and the skill turned off for Claude Code stays off. A real
+/// folder the user keeps in the split folder stays as it is.
+#[test]
+fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_stays_off() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let own = root.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "mine").unwrap();
+
+    install_universal_copy(&rt, "delta");
+
+    assert_eq!(
+        link_text(&root.join("delta")),
+        Some(PathBuf::from("../../.agents/skills/delta"))
+    );
+    assert_eq!(link_text(&root.join("alpha")), None);
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(own.join("SKILL.md")).unwrap(),
+        "mine"
+    );
+    let row = event_of(&rt, "reconcile_add_link");
+    assert_eq!(row.skill.0, "delta");
+    assert_eq!(row.restore, RestoreCapability::NoInverse);
+}
+
+/// Removing a shared skill leaves no link to it in a split folder, and
+/// undoing the removal brings the skill and its link back. A skill deleted
+/// outside Skill Studio has its dead link removed by the next pass; a
+/// broken link that leads somewhere else is not the pass's to remove.
+#[test]
+fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    install_universal_copy(&rt, "delta");
+
+    let removed = ops::remove(
+        &rt,
+        &ctx(),
+        &RemoveRequest {
+            deployment_id: universal_copy(&rt, "delta"),
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
+    undo(&rt, &removed.event_id).unwrap();
+    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
+    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+
+    let elsewhere = home.join("code/missing");
+    std::os::unix::fs::symlink(&elsewhere, root.join("not-shared")).unwrap();
+    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+    assert!(std::fs::symlink_metadata(root.join("beta")).is_err());
+    assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
+    assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
+    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
 }

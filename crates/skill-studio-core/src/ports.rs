@@ -960,6 +960,10 @@ pub trait HistoryStore: Send {
     fn converted_root(&self, _root: &Path) -> Result<Option<ConvertedRoot>, CoreError> {
         Ok(None)
     }
+    /// Every converted-folder record.
+    fn converted_roots(&self) -> Result<Vec<ConvertedRoot>, CoreError> {
+        Ok(Vec::new())
+    }
     /// Records (or replaces) the converted-folder record for `root`.
     fn register_converted_root(
         &mut self,
@@ -2019,8 +2023,18 @@ impl MutationSession {
         }
     }
 
-    /// Releases the lease and reports `Committed`.
-    pub fn finish(self, rt: &Runtime, ctx: &OpContext) {
+    /// Brings each converted agent folder in step with its shared folder
+    /// (the write may have added or removed a shared skill), then releases
+    /// the lease and reports `Committed`.
+    pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
+        let (relinked, _left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
+        if !relinked.is_empty() {
+            rt.ports.sink.notify(CoreNotice::Invalidated {
+                skills: relinked,
+                projects: Vec::new(),
+            });
+        }
         drop(self.store);
         drop(self.guard);
         rt.ports.sink.notify(CoreNotice::OpState {

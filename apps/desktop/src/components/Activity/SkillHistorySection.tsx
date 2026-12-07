@@ -75,6 +75,7 @@ function iconForKind(kind: string, className: string) {
     case "harness_disable":
       return <Link2Off {...props} />;
     case "relink_harness":
+    case "reconcile_add_link":
     case "repair_relink_link":
     case "harness_enable":
       return <Link2 {...props} />;
