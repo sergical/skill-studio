@@ -1212,26 +1212,39 @@ fn is_well_known_lock_source(source: &str) -> bool {
 
 /// Match dotagents-lib's GitHub/GitLab HTTPS repository URL shapes (not
 /// gist, raw, or pages hosts that merely contain the hostname substring).
+/// GitLab owners may include nested groups (`group/subgroup/repo`).
 fn is_github_or_gitlab_https_repo(lower_https: &str) -> bool {
-    const GITHUB: &str = "https://github.com/";
-    const GITLAB: &str = "https://gitlab.com/";
-    for prefix in [GITHUB, GITLAB] {
-        let Some(rest) = lower_https.strip_prefix(prefix) else {
-            continue;
-        };
-        let path = rest.split('@').next().unwrap_or(rest);
-        let path = path.strip_suffix(".git").unwrap_or(path);
-        let mut parts = path.split('/').filter(|p| !p.is_empty());
-        let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else {
-            return false;
-        };
-        if owner.starts_with('-') || repo.starts_with('-') {
-            return false;
-        }
-        // Repository URLs are owner/repo; extra path segments are not.
-        return parts.next().is_none();
+    let without_ref = lower_https.split('@').next().unwrap_or(lower_https);
+    if let Some(rest) = without_ref.strip_prefix("https://github.com/") {
+        return hosted_repo_parts(rest, /*allow_nested_owner=*/ false).is_some();
+    }
+    if let Some(rest) = without_ref.strip_prefix("https://gitlab.com/") {
+        return hosted_repo_parts(rest, /*allow_nested_owner=*/ true).is_some();
     }
     false
+}
+
+fn hosted_repo_parts(rest: &str, allow_nested_owner: bool) -> Option<()> {
+    let path = rest.strip_suffix('/').unwrap_or(rest);
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    if !allow_nested_owner && parts.len() != 2 {
+        return None;
+    }
+    let repo = *parts.last()?;
+    let owner = parts[..parts.len() - 1].join("/");
+    let owner_ok = owner
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    let repo_ok = repo
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    (owner_ok && repo_ok).then_some(())
 }
 
 /// Dotagents' `resolved_path` schema: non-empty, relative, already
@@ -1278,7 +1291,8 @@ fn posix_normalize(path: &str) -> String {
     if out.is_empty() {
         out = ".".to_string();
     }
-    if keep_trailing && out != "." {
+    if keep_trailing {
+        // Node keeps `posix.normalize("./") === "./"` and other trailing slashes.
         out.push('/');
     }
     out

@@ -1935,6 +1935,18 @@ async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
             "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \"skills/alpha/\"\n",
             None,
         ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \"./\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"https://gitlab.com/group/subgroup/alpha\"\nresolved_url = \"https://gitlab.com/group/subgroup/alpha.git\"\nresolved_path = \".\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"https://gitlab.com/group/subgroup/alpha\"\nresolved_url = \"https://gitlab.com/group/subgroup/alpha.git\"\n",
+            Some("resolved_path"),
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
