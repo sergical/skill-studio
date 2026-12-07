@@ -36,6 +36,14 @@ fn runtime(home: &Path) -> Runtime {
 }
 
 fn runtime_with_projects(home: &Path, projects: &[PathBuf]) -> Runtime {
+    runtime_with_projects_and_agent_homes(home, projects, &[])
+}
+
+fn runtime_with_projects_and_agent_homes(
+    home: &Path,
+    projects: &[PathBuf],
+    agent_homes: &[(&str, PathBuf)],
+) -> Runtime {
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -54,6 +62,9 @@ fn runtime_with_projects(home: &Path, projects: &[PathBuf]) -> Runtime {
     scope.projects = ProjectSelection::Explicit {
         paths: projects.to_vec(),
     };
+    for (name, root) in agent_homes {
+        scope.agent_home_roots.insert((*name).into(), root.clone());
+    }
     Runtime::new(&scope, ports).unwrap()
 }
 
@@ -606,6 +617,82 @@ fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
     assert_eq!(
         std::fs::read_to_string(agent_beta.join("SKILL.md")).unwrap(),
         "---\nname: beta\ndescription: agent own\n---\nown\n"
+    );
+}
+
+/// When Claude's config lives outside `~/.claude` (`CLAUDE_CONFIG_DIR`), park
+/// still writes the catalog spelling `.claude/skills` into the origin
+/// marker. Reconcile must resolve that through the custom agent home so it
+/// keeps the parked slot empty instead of linking the shared skill back.
+#[test]
+fn parking_keeps_a_custom_claude_home_slot_empty_through_reconcile() {
+    let home = unique_temp_dir("materialize-custom-claude");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let claude_home = home.join("custom-claude");
+    for name in ["alpha", "beta"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(&claude_home).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", claude_home.join("skills")).unwrap();
+    let rt = runtime_with_projects_and_agent_homes(&home, &[], &[(".claude", claude_home.clone())]);
+    let root = claude_home.join("skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: home.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "custom Claude home park must stay empty through reconcile"
     );
 }
 

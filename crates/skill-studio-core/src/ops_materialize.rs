@@ -303,12 +303,13 @@ pub fn repair_link(
 pub fn conversion_undo_refusal(
     store: &dyn HistoryStore,
     fs: &dyn ScopeFs,
-    home: &Path,
+    scope: &NormalizedScope,
     event: &EventRecord,
 ) -> Result<Option<String>, CoreError> {
     if event.kind() != Some(EventKind::ExplodeSharedDir) {
         return Ok(None);
     }
+    let home = &scope.home.lexical;
     let root = payload_path(event, "root")?;
     let off = store.converted_skills_off(&root)?;
     if !off.is_empty() {
@@ -339,7 +340,7 @@ pub fn conversion_undo_refusal(
         .or_else(|| event.harness.as_ref().map(AgentId::as_str))
         .unwrap_or_default();
     if !harness.is_empty() {
-        let parked = parked_skills_from_root(fs, home, &root, harness);
+        let parked = parked_skills_from_root(fs, scope, &root, harness);
         if !parked.is_empty() {
             return Ok(Some(format!(
                 "Cannot undo the folder conversion while these skills are parked from it: {}. Unpark them first.",
@@ -353,14 +354,17 @@ pub fn conversion_undo_refusal(
 /// Skills with an active parked copy whose origin marker names `root`.
 fn parked_skills_from_root(
     fs: &dyn ScopeFs,
-    home: &Path,
+    scope: &NormalizedScope,
     root: &Path,
     harness: &str,
 ) -> Vec<String> {
     let Ok(want) = fs.canonicalize(root) else {
         return Vec::new();
     };
-    let parked_root = home.join(crate::identity::PARKED_ROOT_RELATIVE);
+    let parked_root = scope
+        .home
+        .lexical
+        .join(crate::identity::PARKED_ROOT_RELATIVE);
     let mut names = Vec::new();
     for slot in parked_slots_for_harness(fs, &parked_root, harness) {
         let origin_dir = slot.join(crate::park_layout::COPY_ORIGIN_DIR);
@@ -376,7 +380,7 @@ fn parked_skills_from_root(
             if fs.symlink_metadata(&copy).is_err() {
                 continue;
             }
-            if let Some(origin) = origin_dir_for_park_slot(fs, home, &slot, &marker) {
+            if let Some(origin) = origin_dir_for_park_slot(fs, scope, &slot, &marker) {
                 if fs.canonicalize(&origin).ok().as_ref() == Some(&want) {
                     names.push(entry.name);
                 }
@@ -628,7 +632,7 @@ fn skill_parked_from_converted_root(rt: &Runtime, record: &ConvertedRoot, skill:
         if fs.symlink_metadata(&marker).is_err() || fs.symlink_metadata(&copy).is_err() {
             continue;
         }
-        if let Some(origin) = origin_dir_for_park_slot(fs, &rt.scope.home.lexical, &slot, &marker) {
+        if let Some(origin) = origin_dir_for_park_slot(fs, &rt.scope, &slot, &marker) {
             if fs.canonicalize(&origin).ok().as_ref() == Some(&want) {
                 return true;
             }
@@ -654,9 +658,12 @@ fn parked_slots_for_harness(fs: &dyn ScopeFs, parked_root: &Path, harness: &str)
 }
 
 /// Absolute skills folder the park origin marker names for `slot`.
+/// Global markers store the catalog spelling (e.g. `.claude/skills`); resolve
+/// them with [`NormalizedScope::global_root_path`] so a custom agent home
+/// matches Park and Unpark.
 fn origin_dir_for_park_slot(
     fs: &dyn ScopeFs,
-    home: &Path,
+    scope: &NormalizedScope,
     slot: &Path,
     marker: &Path,
 ) -> Option<PathBuf> {
@@ -676,7 +683,7 @@ fn origin_dir_for_park_slot(
             return Some(PathBuf::from(project).join(relative));
         }
     }
-    Some(home.join(relative))
+    Some(scope.global_root_path(Path::new(relative)))
 }
 
 /// Adds `root/skill` as a link to `add`, or with `None` removes the dead
@@ -1035,7 +1042,7 @@ pub(crate) fn undo_unchanged_conversion(
     }
     let fs = rt.ports.fs.as_ref();
     let unchanged = inverse["post_fingerprint"].as_str() == Some(fingerprint(fs, root)?.as_str())
-        || (conversion_undo_refusal(store, fs, &rt.scope.home.lexical, &event)?.is_none()
+        || (conversion_undo_refusal(store, fs, &rt.scope, &event)?.is_none()
             && mirrors_shared_folder(fs, root, &event)?);
     if !unchanged {
         return Ok(false);
@@ -1058,7 +1065,7 @@ fn undo_link(
         .map(PathBuf::from)
         .ok_or_else(|| CoreError::new(ErrorCode::Internal, "The link Undo names no link"))?;
     let conversion = target.kind() == Some(EventKind::ExplodeSharedDir);
-    if let Some(reason) = conversion_undo_refusal(store, fs, &rt.scope.home.lexical, target)? {
+    if let Some(reason) = conversion_undo_refusal(store, fs, &rt.scope, target)? {
         return Err(CoreError::new(ErrorCode::Unsupported, reason).at(&link));
     }
     if conversion {

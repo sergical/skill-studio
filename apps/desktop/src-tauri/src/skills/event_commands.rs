@@ -183,7 +183,15 @@ pub fn activity_at(
         .zip(capabilities)
         .map(|row| {
             let fs = rt.ports.fs.as_ref();
-            project_event(&full, store.as_ref(), fs, home, data_root, app_data, row)
+            project_event(
+                &full,
+                store.as_ref(),
+                fs,
+                &rt.scope,
+                data_root,
+                app_data,
+                row,
+            )
         })
         .collect())
 }
@@ -192,11 +200,12 @@ fn project_event(
     full: &std::cell::OnceCell<Result<Runtime, String>>,
     store: &dyn HistoryStore,
     fs: &dyn skill_studio_core::ports::ScopeFs,
-    home: &Path,
+    scope: &skill_studio_core::scope::NormalizedScope,
     data_root: &Path,
     app_data: &Path,
     (row, capability): (EventRecord, RestoreCapability),
 ) -> SkillEventDto {
+    let home = scope.home.lexical.as_path();
     let core = || {
         full.get_or_init(|| {
             super::core_runtime::build_runtime_write_at_with_search_dirs(
@@ -221,7 +230,7 @@ fn project_event(
             "make_independent_copy" | "park" | "unpark"
         )
         && (row.kind != "explode_shared_dir"
-            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, home, &row)
+            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, scope, &row)
                 .is_ok_and(|refusal| refusal.is_none()));
     let drift = row
         .inverse
