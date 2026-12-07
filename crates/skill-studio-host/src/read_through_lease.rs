@@ -91,3 +91,46 @@ impl LeaseProvider for ReadThroughLeases {
         }
     }
 }
+
+/// Leases for a dry run (#952): every lease, exclusive included, is a
+/// shared lease on the lock files that exist. A dry run waits for a running
+/// change as a write does, blocks no other reader, and creates no lock file.
+pub struct DryRunLeases {
+    shared: FileLease,
+}
+
+impl DryRunLeases {
+    /// Shares the lock files under `lease_root`.
+    pub fn new(lease_root: PathBuf) -> Self {
+        Self {
+            shared: FileLease::read_only(lease_root),
+        }
+    }
+}
+
+struct DryRunHandle {
+    inner: Box<dyn LeaseHandle>,
+    mode: LeaseMode,
+}
+
+impl LeaseHandle for DryRunHandle {
+    fn keys(&self) -> &[LeaseKey] {
+        self.inner.keys()
+    }
+
+    fn mode(&self) -> LeaseMode {
+        self.mode
+    }
+}
+
+impl LeaseProvider for DryRunLeases {
+    fn acquire(
+        &self,
+        keys: &[LeaseKey],
+        mode: LeaseMode,
+        wait: Duration,
+    ) -> Result<Box<dyn LeaseHandle>, CoreError> {
+        let inner = self.shared.acquire(keys, LeaseMode::Shared, wait)?;
+        Ok(Box::new(DryRunHandle { inner, mode }))
+    }
+}

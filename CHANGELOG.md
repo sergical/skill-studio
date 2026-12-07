@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP `park` and `unpark` take up to 100 skill names or copy refs and answer what moved, from where to where, what was already parked, and one `undo` handle for the whole call. The new `undo` tool takes that handle, or a `history` handle, and reverses every change the call made, newest first.
 - MCP `turn_off` turns skills off for one agent in one call and answers which agents keep them; `turn_on` brings that agent's copy back, and `set_mode` sets skills to `manual` or `auto` for every agent or one. Each answers with one `undo` handle.
 - MCP `set_review` sets or clears review dates for up to 100 skills and answers one `undo` handle.
+- MCP `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`, `set_review` and `undo` take `dry_run: true`: the call answers what it would change, with the files it would add, remove, move or change, and changes nothing, not even history.
 
 ### Changed
 

@@ -102,6 +102,23 @@ impl ScopeFs for RealFs {
         fs::canonicalize(path)
     }
 
+    fn check_dir_write_access(&self, path: &Path) -> io::Result<()> {
+        use rustix::fs::{accessat, Access, AtFlags, CWD};
+        accessat(
+            CWD,
+            path,
+            Access::WRITE_OK | Access::EXEC_OK,
+            AtFlags::EACCESS,
+        )?;
+        Ok(())
+    }
+
+    fn check_file_write_access(&self, path: &Path) -> io::Result<()> {
+        use rustix::fs::{accessat, Access, AtFlags, CWD};
+        accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)?;
+        Ok(())
+    }
+
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileFacts> {
         fs::symlink_metadata(path).map(|m| to_facts(&m))
     }
@@ -199,6 +216,27 @@ impl ScopeFs for RealFs {
             parent.set_permissions(&tmp_path, cap_std::fs::Permissions::from_mode(mode))?;
         }
         parent.rename(&tmp_path, &parent, file_name)
+    }
+
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        let (parent, file_name) = open_file_parent(path)?;
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).truncate(true);
+        match parent.open_with(file_name, &options) {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.write_atomic(guard, path, bytes),
+            Err(e) => Err(e),
+        }
     }
 
     fn rename(

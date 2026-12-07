@@ -42,6 +42,9 @@ pub struct AgentWriteRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// How a skill starts.
@@ -84,6 +87,9 @@ pub struct SetModeRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// One change a call will make, checked before any is made.
@@ -1037,12 +1043,12 @@ pub(crate) fn apply(
                         message: entry.message,
                     });
                     answer.not_tried = items.map(|((name, _), _)| name.0.clone()).collect();
-                    return answer.finish(&ids, detail);
+                    return answer.finish(rt, &ids, detail);
                 }
             }
         }
     }
-    answer.finish(&ids, detail)
+    answer.finish(rt, &ids, detail)
 }
 
 /// Turns each skill off for one agent. Other agents keep reading it.

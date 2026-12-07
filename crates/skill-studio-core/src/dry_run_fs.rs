@@ -18,7 +18,7 @@
 //! to another volume fails the way `rename(2)` does, so the write takes its
 //! cross-volume path, and a file written over another keeps its mode.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};
@@ -59,6 +59,7 @@ enum Node {
     Dir {
         id: (u64, u64),
         mode: u32,
+        disk_origin: Option<PathBuf>,
     },
     File {
         id: (u64, u64),
@@ -272,13 +273,19 @@ impl DryRunFs {
         }
     }
 
-    /// Fails unless the folder that holds `path` exists.
-    fn parent_dir(&self, path: &Path) -> io::Result<()> {
+    /// Checks access on the original disk directory even after a simulated move.
+    fn writable_parent(&self, path: &Path) -> io::Result<()> {
         let parent = path.parent().ok_or_else(|| not_found(path))?;
-        match self.entry(parent)?.kind() {
-            Some(FileKind::Dir) => Ok(()),
-            Some(_) => Err(not_a_dir(parent)),
-            None => Err(not_found(parent)),
+        match self.existing(parent)? {
+            Entry::Disk(DiskKind::Dir) => self.disk.check_dir_write_access(parent),
+            Entry::Layer(Node::Dir {
+                disk_origin: Some(origin),
+                ..
+            }) => self.disk.check_dir_write_access(&origin),
+            Entry::Layer(Node::Dir {
+                disk_origin: None, ..
+            }) => Ok(()),
+            _ => Err(not_a_dir(parent)),
         }
     }
 
@@ -294,6 +301,7 @@ impl DryRunFs {
 
     /// A new identity for `path`, on the volume of the folder that holds it.
     fn fresh_id(&self, path: &Path) -> io::Result<(u64, u64)> {
+        self.writable_parent(path)?;
         let device = self.device(path.parent().ok_or_else(|| not_found(path))?)?;
         let mut layer = self.layer();
         layer.next_inode += 1;
@@ -372,6 +380,7 @@ impl DryRunFs {
                 match kind {
                     DiskKind::Dir => Node::Dir {
                         id,
+                        disk_origin: Some(path.to_owned()),
                         mode: facts.mode.map_or(0o755, |mode| mode & 0o7777),
                     },
                     DiskKind::Link(target) => Node::Link { id, target },
@@ -456,7 +465,14 @@ impl DryRunFs {
 
     fn new_dir(&self, path: &Path, mode: u32) -> io::Result<()> {
         let id = self.fresh_id(path)?;
-        self.put(path, Node::Dir { id, mode })
+        self.put(
+            path,
+            Node::Dir {
+                id,
+                mode,
+                disk_origin: None,
+            },
+        )
     }
 
     fn new_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -474,7 +490,6 @@ impl DryRunFs {
 
     fn new_link(&self, target: &Path, link: &Path) -> io::Result<()> {
         let link = self.resolve(link, false)?;
-        self.parent_dir(&link)?;
         if !matches!(self.entry(&link)?, Entry::Absent) {
             return Err(already_exists(&link));
         }
@@ -494,7 +509,8 @@ impl DryRunFs {
         let from = self.resolve(from, false)?;
         let to = self.resolve(to, false)?;
         let source = self.existing(&from)?;
-        self.parent_dir(&to)?;
+        self.writable_parent(&from)?;
+        self.writable_parent(&to)?;
         if from == to {
             // Linux refuses a no-replace rename onto the same name; macOS
             // takes it as done.
@@ -561,23 +577,23 @@ impl DryRunFs {
 
     fn remove_non_dir(&self, path: &Path) -> io::Result<()> {
         let path = self.resolve(path, false)?;
-        match self.existing(&path)?.kind() {
-            Some(FileKind::Dir) => Err(is_a_dir(&path)),
-            _ => self.clear(&path),
+        if self.existing(&path)?.kind() == Some(FileKind::Dir) {
+            return Err(is_a_dir(&path));
         }
+        self.writable_parent(&path)?;
+        self.clear(&path)
     }
 
     fn write_new(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
         let path = self.resolve(path, false)?;
-        self.parent_dir(&path)?;
         if !matches!(self.entry(&path)?, Entry::Absent) {
             return Err(already_exists(&path));
         }
         self.new_file(&path, bytes, mode)
     }
 
-    /// What this dry run would do to the disk, top paths only: a new
-    /// folder is one `Added`, not one per file in it. Sorted by path.
+    /// Lists every new path. A moved tree is one move, including when
+    /// the destination's parent was also created. Sorted by path.
     pub fn changes(&self) -> io::Result<Vec<PathChange>> {
         let (nodes, moves) = {
             let layer = self.layer();
@@ -590,43 +606,49 @@ impl DryRunFs {
             })
             .map(|(to, origin)| (origin, to))
             .collect();
-        let mut changes = Vec::new();
+        let mut changes = BTreeMap::new();
+        let destinations: HashSet<&Path> = moved_to.values().map(|to| to.as_path()).collect();
+        let mut new_directories = HashSet::new();
         for (path, node) in &nodes {
-            if path
-                .ancestors()
-                .skip(1)
-                .any(|ancestor| nodes.contains_key(ancestor))
-            {
-                continue;
+            if path.ancestors().any(|at| destinations.contains(at)) {
+                continue; // The source's move covers this destination tree.
             }
-            match node {
-                Node::Gone => changes.push(match moved_to.get(path) {
-                    Some(to) => PathChange::Moved(path.clone(), (*to).clone()),
-                    None => PathChange::Removed(path.clone()),
-                }),
-                node => {
-                    if moves
-                        .get(path)
-                        .is_some_and(|origin| moved_to.contains_key(origin))
-                    {
-                        continue;
-                    }
-                    match self.disk_kind(path)? {
-                        None => changes.push(PathChange::Added(path.clone())),
-                        Some(disk) if !self.same_as_disk(path, node, &disk)? => {
-                            changes.push(PathChange::Changed(path.clone()));
+            // A new directory can replace a symlink. Its children did not
+            // exist here, even if the old link's target has the same names.
+            let disk = if path.parent().is_some_and(|p| new_directories.contains(p)) {
+                None
+            } else {
+                self.disk_kind(path)?
+            };
+            if matches!(node, Node::Dir { .. }) {
+                if disk == Some(DiskKind::Dir) {
+                    for entry in self.disk.read_dir(path)? {
+                        let child = path.join(&entry.name);
+                        if !nodes.contains_key(&child) {
+                            changes.insert(child.clone(), PathChange::Removed(child));
                         }
-                        Some(_) => {}
                     }
+                } else {
+                    new_directories.insert(path.as_path());
                 }
             }
+            let change = match (node, disk) {
+                (Node::Gone, _) => match moved_to.get(path) {
+                    Some(to) => PathChange::Moved(path.clone(), (*to).clone()),
+                    None => PathChange::Removed(path.clone()),
+                },
+                (_, None) => PathChange::Added(path.clone()),
+                (_, Some(disk)) if !self.same_as_disk(path, node, &disk)? => {
+                    PathChange::Changed(path.clone())
+                }
+                _ => continue,
+            };
+            changes.insert(path.clone(), change);
         }
-        Ok(changes)
+        Ok(changes.into_values().collect())
     }
 
-    /// True when the layer's `node` at `path` holds what the disk holds
-    /// there: the same link target, or the same bytes and mode, down to
-    /// every path in a folder.
+    /// Compares this entry. The caller compares directory children individually.
     fn same_as_disk(&self, path: &Path, node: &Node, disk: &DiskKind) -> io::Result<bool> {
         Ok(match (node, disk) {
             (Node::Link { target, .. }, DiskKind::Link(on_disk)) => target == on_disk,
@@ -638,33 +660,7 @@ impl DryRunFs {
                         Err(error) => return Err(error),
                     }
             }
-            (Node::Dir { mode, .. }, DiskKind::Dir) => {
-                if *mode != self.disk_mode(path, 0o755)? {
-                    return Ok(false);
-                }
-                let on_disk = self.disk.read_dir(path)?;
-                let in_layer: Vec<(PathBuf, Node)> = {
-                    let layer = self.layer();
-                    layer
-                        .below(path)
-                        .filter(|(key, _)| key.parent() == Some(path))
-                        .map(|(key, node)| (key.clone(), node.clone()))
-                        .collect()
-                };
-                if on_disk.len() != in_layer.len() {
-                    return Ok(false);
-                }
-                for (child, node) in in_layer {
-                    let same = match self.disk_kind(&child)? {
-                        Some(kind) => self.same_as_disk(&child, &node, &kind)?,
-                        None => false,
-                    };
-                    if !same {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
+            (Node::Dir { mode, .. }, DiskKind::Dir) => *mode == self.disk_mode(path, 0o755)?,
             _ => false,
         })
     }
@@ -826,7 +822,7 @@ fn is_missing(error: &io::Error) -> bool {
 /// on disk.
 fn layer_facts(node: &Node) -> FileFacts {
     let (kind, len, mode, inode, modified) = match node {
-        Node::Dir { id, mode } => (FileKind::Dir, 0, Some(0o040_000 | *mode), id.1, None),
+        Node::Dir { id, mode, .. } => (FileKind::Dir, 0, Some(0o040_000 | *mode), id.1, None),
         Node::File {
             id,
             mode,
@@ -853,12 +849,37 @@ fn layer_facts(node: &Node) -> FileFacts {
 }
 
 impl ScopeFs for DryRunFs {
+    fn is_dry_run(&self) -> bool {
+        true
+    }
+
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let resolved = self.resolve(path, true)?;
         match self.existing(&resolved)? {
             // A case-insensitive disk spells the path its own way.
             Entry::Disk(_) => self.disk.canonicalize(&resolved),
             Entry::Layer(_) | Entry::Absent => Ok(resolved),
+        }
+    }
+
+    fn check_file_write_access(&self, path: &Path) -> io::Result<()> {
+        let resolved = self.resolve(path, true)?;
+        match self.existing(&resolved)? {
+            Entry::Disk(DiskKind::File) => self.disk.check_file_write_access(&resolved),
+            Entry::Layer(Node::File { mode, .. }) => {
+                if mode & 0o222 == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("Permission denied: {}", path.display()),
+                    ));
+                }
+                Ok(())
+            }
+            Entry::Absent => Err(not_found(&resolved)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a file", path.display()),
+            )),
         }
     }
 
@@ -928,7 +949,6 @@ impl ScopeFs for DryRunFs {
         bytes: &[u8],
     ) -> io::Result<()> {
         let resolved = self.resolve(path.as_path(), false)?;
-        self.parent_dir(&resolved)?;
         let entry = self.entry(&resolved)?;
         if entry.kind() == Some(FileKind::Dir) {
             return Err(is_a_dir(&resolved));
@@ -948,6 +968,45 @@ impl ScopeFs for DryRunFs {
             _ => 0o644,
         };
         self.new_file(&resolved, bytes, mode)
+    }
+
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        let resolved = self.resolve(path.as_path(), true)?;
+        match self.entry(&resolved)? {
+            Entry::Disk(DiskKind::File) | Entry::Layer(Node::File { .. }) => {
+                self.check_file_write_access(path.as_path())?;
+                let (id, mode) = match self.existing(&resolved)? {
+                    Entry::Layer(Node::File { id, mode, .. }) => (id, mode),
+                    Entry::Disk(DiskKind::File) => (
+                        self.disk.fsops_device_inode(&resolved)?,
+                        self.disk_mode(&resolved, 0o644)?,
+                    ),
+                    _ => unreachable!(),
+                };
+                // Keep the inode: writeFile overwrites bytes, it does not
+                // replace the file through a new temp name.
+                self.put(
+                    &resolved,
+                    Node::File {
+                        id,
+                        mode,
+                        bytes: Arc::new(bytes.to_vec()),
+                        modified: None,
+                    },
+                )
+            }
+            Entry::Absent => self.write_atomic(guard, path, bytes),
+            Entry::Disk(DiskKind::Dir) | Entry::Layer(Node::Dir { .. }) => Err(is_a_dir(&resolved)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a file", path.as_path().display()),
+            )),
+        }
     }
 
     fn rename(
@@ -1025,7 +1084,6 @@ impl ScopeFs for DryRunFs {
 
     fn fsops_create_dir(&self, path: &Path) -> io::Result<()> {
         let resolved = self.resolve(path, false)?;
-        self.parent_dir(&resolved)?;
         if !matches!(self.entry(&resolved)?, Entry::Absent) {
             return Err(already_exists(&resolved));
         }
@@ -1068,6 +1126,7 @@ impl ScopeFs for DryRunFs {
                 resolved.display().to_string(),
             ));
         }
+        self.writable_parent(&resolved)?;
         self.clear(&resolved)
     }
 
@@ -1092,6 +1151,8 @@ impl ScopeFs for DryRunFs {
         if self.device(&a)? != self.device(&b)? {
             return Err(crosses_devices(&a));
         }
+        self.writable_parent(&a)?;
+        self.writable_parent(&b)?;
         let tree_a = self.copy_tree(&a)?;
         let tree_b = self.copy_tree(&b)?;
         self.put_tree(&a, tree_b)?;
