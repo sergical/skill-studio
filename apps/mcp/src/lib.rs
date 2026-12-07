@@ -494,8 +494,16 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
         }
     })
     .await;
+    // Same as CLI `view::render`: projects seed the page cursor, then leave
+    // the wire answer so every reply does not repeat the project list.
     let value = serde_json::to_value(&envelope)
-        .and_then(|json| {
+        .and_then(|mut json| {
+            if let Some(scope) = json.get_mut("scope").and_then(|s| s.as_object_mut()) {
+                scope.insert(
+                    "projects".into(),
+                    serde_json::to_value(&envelope.envelope.scope.projects)?,
+                );
+            }
             skill_studio_core::view::render_document::<T>(
                 json,
                 envelope.envelope.exit_status(),

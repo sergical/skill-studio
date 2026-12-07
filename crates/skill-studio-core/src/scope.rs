@@ -508,7 +508,16 @@ pub struct EffectiveScope {
     pub kind: ScopeKind,
     /// Home as given.
     pub home: PathBuf,
-    /// Projects as given, sorted by canonical path.
+    /// Projects this scope covers, sorted by canonical path.
+    ///
+    /// Kept for in-process callers and for reading schema-1 envelopes. Not
+    /// written on the wire since [`crate::SCHEMA_VERSION`] 2: repeating
+    /// dozens of paths on every CLI and MCP answer was the bulk of
+    /// `mcp.invocation_set`. Scan still returns the list on
+    /// [`crate::dto::Inventory::projects`]; agent-schema answers never
+    /// carried it ([`crate::agent::agent_answer::AnswerScope`]).
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub projects: Vec<PathBuf>,
     /// History directory.
     pub history_root: PathBuf,
@@ -784,5 +793,61 @@ mod tests {
 
         assert!(!scope.contains(Path::new("/etc/passwd")));
         assert!(!scope.contains(Path::new("/skills/x")));
+    }
+
+    /// Schema 1 required `scope.projects` on every envelope. Schema 2 omitted
+    /// it; a previous typed reader that still requires the field must fail
+    /// the new wire, while the current type still reads an old envelope.
+    #[test]
+    fn schema_2_wire_drops_projects_and_previous_reader_rejects_it() {
+        use serde::Deserialize;
+
+        assert_eq!(
+            crate::SCHEMA_VERSION,
+            2,
+            "removing scope.projects bumps the envelope schema"
+        );
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct Schema1EffectiveScope {
+            id: ScopeId,
+            kind: ScopeKind,
+            home: PathBuf,
+            projects: Vec<PathBuf>,
+            history_root: PathBuf,
+        }
+
+        let current = EffectiveScope {
+            id: ScopeId::for_canonical_home(Path::new("/home/u")),
+            kind: ScopeKind::Live,
+            home: PathBuf::from("/home/u"),
+            projects: vec![PathBuf::from("/home/u/work")],
+            history_root: PathBuf::from("/home/u/.skill-studio/history"),
+        };
+        let wire = serde_json::to_value(&current).unwrap();
+        assert!(
+            wire.get("projects").is_none(),
+            "schema 2 omits projects on the wire: {wire}"
+        );
+        assert!(
+            serde_json::from_value::<Schema1EffectiveScope>(wire.clone()).is_err(),
+            "a schema 1 reader that requires projects must reject the new wire"
+        );
+        let round_trip: EffectiveScope = serde_json::from_value(wire).unwrap();
+        assert!(
+            round_trip.projects.is_empty(),
+            "new reader defaults missing projects"
+        );
+
+        let schema1_wire = serde_json::json!({
+            "id": current.id.as_str(),
+            "kind": "live",
+            "home": "/home/u",
+            "projects": ["/home/u/work"],
+            "history_root": "/home/u/.skill-studio/history",
+        });
+        let from_old: EffectiveScope = serde_json::from_value(schema1_wire).unwrap();
+        assert_eq!(from_old.projects, [PathBuf::from("/home/u/work")]);
     }
 }
