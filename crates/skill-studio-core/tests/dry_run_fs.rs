@@ -14,6 +14,7 @@
 //! right kind of change, and nothing else.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,10 +28,11 @@ use skill_studio_core::scope::{NormalizedScope, RuntimeScope};
 use skill_studio_core::testing::FakeLease;
 use skill_studio_host::RealFs;
 
+/// One path, with its permission bits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Item {
-    Dir,
-    File(Vec<u8>),
+    Dir(u32),
+    File(Vec<u8>, u32),
     Link(PathBuf),
 }
 
@@ -47,13 +49,15 @@ fn read_tree(fs: &dyn ScopeFs, base: &Path) -> BTreeMap<PathBuf, Item> {
             }
             let path = dir.join(&entry.name);
             let relative = path.strip_prefix(base).unwrap().to_path_buf();
-            let item = match fs.symlink_metadata(&path).unwrap().kind {
+            let facts = fs.symlink_metadata(&path).unwrap();
+            let mode = facts.mode.unwrap() & 0o7777;
+            let item = match facts.kind {
                 FileKind::Dir => {
                     stack.push(path.clone());
-                    Item::Dir
+                    Item::Dir(mode)
                 }
                 FileKind::Symlink => Item::Link(fs.read_link(&path).unwrap()),
-                _ => Item::File(fs.read_capped(&path, 1 << 20).unwrap()),
+                _ => Item::File(fs.read_capped(&path, 1 << 20).unwrap(), mode),
             };
             tree.insert(relative, item);
         }
@@ -67,11 +71,16 @@ fn read_handle(dir: &dyn DirHandle, relative: &Path, tree: &mut BTreeMap<PathBuf
         let path = relative.join(&entry.name);
         let item = match dir.kind(&entry.name).unwrap() {
             FileKind::Dir => {
-                read_handle(&*dir.open_dir(&entry.name).unwrap(), &path, tree);
-                Item::Dir
+                let inner = dir.open_dir(&entry.name).unwrap();
+                read_handle(&*inner, &path, tree);
+                // A handle reports no folder mode; the tree read by path does.
+                Item::Dir(0)
             }
             FileKind::Symlink => Item::Link(dir.read_link(&entry.name).unwrap()),
-            _ => Item::File(dir.read_file(&entry.name, 1 << 20).unwrap().0),
+            _ => {
+                let (bytes, mode) = dir.read_file(&entry.name, 1 << 20).unwrap();
+                Item::File(bytes, mode)
+            }
         };
         tree.insert(path, item);
     }
@@ -83,6 +92,8 @@ fn seed(base: &Path) {
     std::fs::write(base.join("a/f"), b"f").unwrap();
     std::fs::write(base.join("a/b/g"), b"g").unwrap();
     std::fs::write(base.join("h"), b"h").unwrap();
+    // A skill's script: a move must keep it executable.
+    std::fs::set_permissions(base.join("a/b/g"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink("a", base.join("to-a")).unwrap();
     std::os::unix::fs::symlink("../c", base.join("a/to-c")).unwrap();
 }
@@ -291,7 +302,14 @@ proptest! {
         let mut through_handle = BTreeMap::new();
         let handle = layer.fsops_open_dir(&disk).unwrap().unwrap();
         read_handle(&*handle, Path::new(""), &mut through_handle);
-        prop_assert_eq!(&through_handle, &expected);
+        let without_folder_modes: BTreeMap<PathBuf, Item> = expected
+            .iter()
+            .map(|(path, item)| match item {
+                Item::Dir(_) => (path.clone(), Item::Dir(0)),
+                item => (path.clone(), item.clone()),
+            })
+            .collect();
+        prop_assert_eq!(&through_handle, &without_folder_modes);
         // macOS `realpath` takes a file before `..` as a folder, where the
         // kernel refuses it; the writes above cover `..` the kernel's way.
         for path in PATHS.iter().filter(|path| !path.contains("..")) {
@@ -313,4 +331,21 @@ proptest! {
             }
         }
     }
+}
+
+/// A renamed skill folder shows as one move, not a removal and an addition:
+/// the answer of a dry-run park says where each skill went.
+#[test]
+fn a_renamed_folder_shows_as_one_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    seed(&base);
+    let layer = DryRunFs::new(Arc::new(RealFs::new()));
+    layer
+        .fsops_rename(&base.join("a/b"), &base.join("c/b"))
+        .unwrap();
+    assert_eq!(
+        layer.changes().unwrap(),
+        vec![PathChange::Moved(base.join("a/b"), base.join("c/b"))]
+    );
 }

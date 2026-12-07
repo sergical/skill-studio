@@ -780,6 +780,20 @@ fn already_exists(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, path.display().to_string())
 }
 
+/// True when the relative link `target` never leaves the folder it sits in.
+fn stays_inside(target: &Path) -> bool {
+    let mut depth = 0usize;
+    for component in target.components() {
+        match component {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir if depth > 0 => depth -= 1,
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn not_a_dir(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::NotADirectory, path.display().to_string())
 }
@@ -835,8 +849,11 @@ fn layer_facts(node: &Node) -> FileFacts {
 impl ScopeFs for DryRunFs {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let resolved = self.resolve(path, true)?;
-        self.existing(&resolved)?;
-        Ok(resolved)
+        match self.existing(&resolved)? {
+            // A case-insensitive disk spells the path its own way.
+            Entry::Disk(_) => self.disk.canonicalize(&resolved),
+            Entry::Layer(_) | Entry::Absent => Ok(resolved),
+        }
     }
 
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileFacts> {
@@ -906,12 +923,17 @@ impl ScopeFs for DryRunFs {
     ) -> io::Result<()> {
         let resolved = self.resolve(path.as_path(), false)?;
         self.parent_dir(&resolved)?;
-        if self.entry(&resolved)?.kind() == Some(FileKind::Dir) {
+        let entry = self.entry(&resolved)?;
+        if entry.kind() == Some(FileKind::Dir) {
             return Err(is_a_dir(&resolved));
         }
-        // The new file replaces a link, but keeps the mode of what the link
-        // points to, as the real write does.
-        let followed = self.resolve(path.as_path(), true).ok();
+        // The new file replaces a link. The real write keeps the mode of
+        // what the link points to, but reads it only inside the folder.
+        let followed = match entry.link_target() {
+            Some(target) if stays_inside(target) => self.resolve(path.as_path(), true).ok(),
+            Some(_) => None,
+            None => Some(resolved.clone()),
+        };
         let mode = match followed.as_deref().map(|at| (at, self.entry(at))) {
             Some((_, Ok(Entry::Layer(Node::File { mode, .. } | Node::Dir { mode, .. })))) => mode,
             Some((at, Ok(Entry::Disk(DiskKind::File | DiskKind::Dir | DiskKind::Other)))) => {
