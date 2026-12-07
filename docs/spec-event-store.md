@@ -299,16 +299,17 @@ current contents. The reconcile pass
 - when every core write commits (`MutationSession::finish`), so each
   install, remove, update, park, unpark and undo from the CLI, MCP or
   desktop leaves converted folders in step,
-- before each desktop rescan (`ops_materialize::reconcile`, which takes the
-  write lease only when a converted folder exists): this covers startup and
-  a change the file watcher sees, such as an `npx skills add` run outside
-  Skill Studio.
+- before each desktop rescan (`ops_materialize::reconcile`, which plans
+  each converted folder read only and takes the write lease only when a
+  link is missing or dead): this covers startup and a change the file
+  watcher sees, such as an `npx skills add` run outside Skill Studio.
 
 Reconcile creates a per-skill link for every shared-root skill (a folder
 with a `SKILL.md`, not hidden) not listed in `materialized_disabled`, and
-removes links into the shared root whose skill no longer exists. It never
-touches non-symlink entries (a real folder a user dropped in stays theirs)
-or a link that leads anywhere but the shared root. A root that is no longer
+removes dead links into the shared root named like the skill they point
+to. It never touches non-symlink entries (a real folder a user dropped in
+stays theirs), a link that leads anywhere but the shared root, or a link
+under another name. A root that is no longer
 a folder, sits outside the runtime's scope, or whose shared root is missing
 is skipped whole. This is what keeps a skill installed _after_
 materialization visible to the materialized harness.
@@ -325,7 +326,9 @@ Un-materializing (restore of `explode_shared_dir`) refuses while
 whole-dir link cannot represent per-skill disables. It also refuses while an
 independent copy lives in the root, or while the root holds a link that the
 shared folder does not have (the whole-dir link would drop it). `force`
-does not bypass any of these. Undo of
+does not bypass any of these. Links the pass added or removed since the
+conversion do not count as a change to the folder: while it holds only
+links the shared folder has, the conversion undoes without `force`. Undo of
 `unlink_harness` puts the link back and clears its `materialized_disabled`
 entry, so the conversion can then be undone.
 

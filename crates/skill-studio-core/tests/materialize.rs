@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use proptest::prelude::*;
+
 use skill_studio_core::dto::{
     EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
     RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest,
@@ -415,7 +417,9 @@ fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
 /// A skill installed into the shared folder after Claude Code's folder was
 /// split into one link per skill reaches Claude Code when that install
 /// finishes, and the skill turned off for Claude Code stays off. A real
-/// folder the user keeps in the split folder stays as it is.
+/// folder the user keeps in the split folder stays as it is. Once that
+/// folder is gone and the skill is back on, the split still undoes to the
+/// one whole-folder link without force.
 #[test]
 fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_stays_off() {
     let home = linked_home();
@@ -441,6 +445,12 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     let row = event_of(&rt, "reconcile_add_link");
     assert_eq!(row.skill.0, "delta");
     assert_eq!(row.restore, RestoreCapability::NoInverse);
+
+    std::fs::remove_dir_all(&own).unwrap();
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
+    assert!(root.join("delta/SKILL.md").is_file());
 }
 
 /// Removing a shared skill leaves no link to it in a split folder, and
@@ -477,4 +487,140 @@ fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
     assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
     assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
     assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+}
+
+/// What stands at one name in the split folder before the pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Absent,
+    LinkToShared,
+    RenamedLinkToShared,
+    RealFolder,
+    LinkElsewhere,
+}
+
+/// What the shared folder holds at that name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shared {
+    Absent,
+    Skill,
+    FolderWithoutSkillMd,
+}
+
+fn folder_listing(root: &Path) -> Vec<(String, Option<PathBuf>)> {
+    let mut listing: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                link_text(&entry.path()),
+            )
+        })
+        .collect();
+    listing.sort();
+    listing
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// Property: after one pass over a split folder, each shared skill the
+    /// agent has on is linked under its own name, a link to a shared skill
+    /// that is gone is removed, the turned-off skill stays off, and real
+    /// folders, links elsewhere and links under another name stay as the
+    /// user left them. A second pass changes nothing and writes no rows.
+    #[test]
+    fn the_pass_follows_the_shared_folder_touches_nothing_else_and_settles(
+        layout in prop::collection::vec(
+            (
+                prop_oneof![
+                    Just(Entry::Absent),
+                    Just(Entry::LinkToShared),
+                    Just(Entry::RenamedLinkToShared),
+                    Just(Entry::RealFolder),
+                    Just(Entry::LinkElsewhere),
+                ],
+                prop_oneof![
+                    Just(Shared::Absent),
+                    Just(Shared::Skill),
+                    Just(Shared::FolderWithoutSkillMd),
+                ],
+            ),
+            1..5,
+        )
+    ) {
+        let home = linked_home();
+        let rt = runtime(&home);
+        let root = home.join(".claude/skills");
+        convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+        let shared = home.join(".agents/skills");
+        let name = |index: usize| format!("n{index}");
+        for (index, (entry, held)) in layout.iter().enumerate() {
+            let name = name(index);
+            if *held != Shared::Absent {
+                std::fs::create_dir_all(shared.join(&name)).unwrap();
+            }
+            if *held == Shared::Skill {
+                std::fs::write(shared.join(&name).join("SKILL.md"), "---\nname: n\ndescription: d\n---\n").unwrap();
+            }
+            let to_shared = PathBuf::from("../../.agents/skills").join(&name);
+            match entry {
+                Entry::Absent => {}
+                Entry::LinkToShared => std::os::unix::fs::symlink(&to_shared, root.join(&name)).unwrap(),
+                Entry::RenamedLinkToShared => {
+                    std::os::unix::fs::symlink(&to_shared, root.join(format!("alias-{name}"))).unwrap();
+                }
+                Entry::RealFolder => {
+                    std::fs::create_dir_all(root.join(&name)).unwrap();
+                    std::fs::write(root.join(&name).join("SKILL.md"), "mine").unwrap();
+                }
+                Entry::LinkElsewhere => {
+                    std::os::unix::fs::symlink(home.join("code/missing").join(&name), root.join(&name)).unwrap();
+                }
+            }
+        }
+
+        ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+        prop_assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+        for (index, (entry, held)) in layout.iter().enumerate() {
+            let name = name(index);
+            let at = root.join(&name);
+            match entry {
+                Entry::RealFolder => {
+                    prop_assert_eq!(std::fs::read_to_string(at.join("SKILL.md")).unwrap(), "mine");
+                }
+                Entry::LinkElsewhere => {
+                    prop_assert_eq!(link_text(&at), Some(home.join("code/missing").join(&name)));
+                }
+                Entry::Absent | Entry::LinkToShared | Entry::RenamedLinkToShared => {
+                    let linked = std::fs::canonicalize(&at).ok();
+                    let expected = match held {
+                        Shared::Skill => Some(shared.join(&name)),
+                        Shared::FolderWithoutSkillMd if *entry == Entry::LinkToShared => {
+                            Some(shared.join(&name))
+                        }
+                        _ => None,
+                    };
+                    prop_assert_eq!(&linked, &expected, "{}", name);
+                    if expected.is_none() {
+                        prop_assert!(std::fs::symlink_metadata(&at).is_err(), "{} left behind", name);
+                    }
+                }
+            }
+            if *entry == Entry::RenamedLinkToShared {
+                prop_assert_eq!(
+                    link_text(&root.join(format!("alias-{name}"))),
+                    Some(PathBuf::from("../../.agents/skills").join(&name))
+                );
+            }
+        }
+
+        let rows = events(&rt).len();
+        let listing = folder_listing(&root);
+        ops_materialize::reconcile(&rt, &ctx()).unwrap();
+        prop_assert_eq!(events(&rt).len(), rows);
+        prop_assert_eq!(folder_listing(&root), listing);
+    }
 }
