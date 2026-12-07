@@ -1119,15 +1119,23 @@ mod app_map {
         files
     }
 
-    /// `source` without its `#[cfg(test)]` items: each attribute and the item
-    /// after it, up to the item's closing brace or semicolon.
+    /// `source` without its test-only items: each `#[cfg(...)]` that needs
+    /// `test` (`test`, `all(test, unix)`, `any(test, feature = "testing")`)
+    /// and the item after it.
     fn without_tests(source: &str) -> String {
         let mut kept = String::new();
         let mut rest = source;
-        while let Some(at) = rest.find("#[cfg(test)]") {
-            kept.push_str(&rest[..at]);
-            rest = &rest[at + "#[cfg(test)]".len()..];
-            rest = &rest[item_end(rest)..];
+        while let Some(at) = rest.find("#[cfg(") {
+            let end = at + rest[at..].find(")]").expect("a cfg attribute closes") + 2;
+            let attribute = &rest[at..end];
+            if names(attribute, "test") && !attribute.contains("not(test)") {
+                kept.push_str(&rest[..at]);
+                rest = &rest[end..];
+                rest = &rest[item_end(rest)..];
+            } else {
+                kept.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
         }
         kept.push_str(rest);
         kept
