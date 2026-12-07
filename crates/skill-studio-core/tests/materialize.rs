@@ -12,7 +12,7 @@ use proptest::prelude::*;
 
 use skill_studio_core::dto::{
     EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
-    RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest,
+    ParkRequest, RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use skill_studio_core::events::{EventDraft, EventKind};
 use skill_studio_core::harness::HarnessCatalog;
@@ -499,6 +499,86 @@ fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
     assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
     assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
     assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+}
+
+/// Parking an agent's own copy in a split folder must leave that name empty
+/// through reconcile, so Unpark can put the copy back. Without the park
+/// reservation, reconcile would fill the vacated path with a link to the
+/// shared skill and Unpark would refuse.
+#[test]
+fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must leave the parked agent slot empty"
+    );
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|row| row.kind != "reconcile_add_link" || row.skill.0 != "beta"),
+        "reconcile must not add a shared link over a parked agent copy"
+    );
+
+    let parked = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Parked)
+        })
+        .expect("parked beta");
+    ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked.id,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agent_beta.join("SKILL.md")).unwrap(),
+        "---\nname: beta\ndescription: agent own\n---\nown\n"
+    );
 }
 
 /// What stands at one name in the split folder before the pass.

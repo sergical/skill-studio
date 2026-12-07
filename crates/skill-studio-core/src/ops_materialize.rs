@@ -543,12 +543,54 @@ fn plan_root(
             || off.contains(&entry.name)
             || !has_skill_md
             || !is_absent(fs, &root.join(&entry.name))
+            || skill_parked_from_converted_root(rt, record, &entry.name)
         {
             continue;
         }
         plan.push((SkillName(entry.name.clone()), Some(shared_skill)));
     }
     Ok(plan)
+}
+
+/// True when an active parked copy of `skill` came from `record`'s folder.
+/// Reconcile must leave that path empty so Unpark can put the copy back.
+fn skill_parked_from_converted_root(rt: &Runtime, record: &ConvertedRoot, skill: &str) -> bool {
+    let fs = rt.ports.fs.as_ref();
+    let parked_root = rt
+        .scope
+        .home
+        .lexical
+        .join(crate::identity::PARKED_ROOT_RELATIVE);
+    for slot in parked_slots_for_converted_root(rt, record, &parked_root) {
+        let marker = slot.join(crate::park_layout::COPY_ORIGIN_DIR).join(skill);
+        let copy = slot.join(skill);
+        if fs.symlink_metadata(&marker).is_ok() && fs.symlink_metadata(&copy).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Parked slot directories that may hold a copy taken from `record.root`.
+fn parked_slots_for_converted_root(
+    rt: &Runtime,
+    record: &ConvertedRoot,
+    parked_root: &Path,
+) -> Vec<PathBuf> {
+    let mut slots = vec![parked_root.join(&record.harness)];
+    for project in &rt.scope.projects {
+        if record.root.starts_with(&project.lexical) || record.root.starts_with(&project.canonical)
+        {
+            let key = crate::park_layout::project_key(&project.canonical);
+            slots.push(
+                parked_root
+                    .join(crate::park_layout::PARKED_PROJECTS_DIR)
+                    .join(key)
+                    .join(&record.harness),
+            );
+        }
+    }
+    slots
 }
 
 /// Adds `root/skill` as a link to `add`, or with `None` removes the dead
