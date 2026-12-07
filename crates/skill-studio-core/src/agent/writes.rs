@@ -10,24 +10,23 @@
 //! first, joined by commas. A handle of one change is that change's id, the
 //! same `undo` the `history` and `skill` reads show. `undo` reverses the
 //! changes newest first: a park by turning the copy back on, a turn-on by
-//! parking the copy again, and every other change through its recorded
-//! undo (`ops::restore_event`).
+//! parking the copy again (`ops_undo_move`, the same moves `ops::restore_event`
+//! runs for the CLI and desktop), and every other change through its
+//! recorded undo (`ops::restore_event`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{
-    DeploymentDto, Inventory, ParkRequest, RestoreRequest, ScanRequest, UnparkRequest,
-};
+use crate::dto::{DeploymentDto, Inventory, RestoreRequest};
 use crate::error::{CoreError, ErrorCode};
-use crate::events::{EventKind, EventRecord, EventStatus};
-use crate::identity::{DeploymentId, EventId, RootKind, SkillName};
+use crate::events::{EventKind, EventRecord};
+use crate::identity::{DeploymentId, EventId, RootKind};
 use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops_undo_move;
 use crate::ports::{HistoryAccess, OpContext, Runtime};
 
 /// Most changes one undo handle names.
@@ -383,100 +382,46 @@ fn failed(failure: crate::dto::BatchFailure) -> Failed {
 enum Reverse {
     /// A later change already moved the copy back.
     Done,
-    /// Turn the copy parked at `parked` back on.
-    Unpark { parked: std::path::PathBuf },
-    /// Park the copy turned on at `live` again.
-    Park { live: std::path::PathBuf },
+    /// Move the parked or turned-on copy back (`ops_undo_move`).
+    Move,
     /// Apply the change's recorded undo.
     Restore,
 }
 
-/// Checks that `row` can be reversed, before anything changes. `later`
-/// holds the skill's changes recorded after it.
-fn reverse_of(row: &EventRecord, later: &[EventRecord]) -> Result<Reverse, CoreError> {
-    let path = |key: &str| {
-        row.payload
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(std::path::PathBuf::from)
-    };
+/// Checks that `row` can be reversed, before anything changes.
+fn reverse_of(
+    store: &dyn crate::ports::HistoryStore,
+    row: &EventRecord,
+) -> Result<Reverse, CoreError> {
     let refused = |why: &str| {
         CoreError::new(
             ErrorCode::Unsupported,
             format!("The {} of {} cannot be undone: {why}", row.kind, row.skill),
         )
     };
-    match row.kind() {
-        Some(kind @ (EventKind::Park | EventKind::Unpark)) => {
-            if row.status != EventStatus::Done {
-                return Err(refused("it did not finish."));
-            }
-            let to = path("to").ok_or_else(|| refused("its history row names no folder."))?;
-            // An old handle must not move a copy that a newer change put
-            // in the same place: the change it names is spent once a later
-            // opposite move took the copy from where it left it.
-            let opposite = if kind == EventKind::Park {
-                EventKind::Unpark
-            } else {
-                EventKind::Park
-            };
-            if row.reverted_by.is_some()
-                || later.iter().any(|newer| {
-                    newer.kind() == Some(opposite)
-                        && newer.status == EventStatus::Done
-                        && path_of(newer, "from").as_deref() == Some(to.as_path())
-                })
-            {
-                return Ok(Reverse::Done);
-            }
-            Ok(if kind == EventKind::Park {
-                Reverse::Unpark { parked: to }
-            } else {
-                Reverse::Park { live: to }
-            })
+    let moves = matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark));
+    match ops_undo_move::undo_capability(store, row)? {
+        crate::dto::RestoreCapability::Yes => Ok(if moves {
+            Reverse::Move
+        } else {
+            Reverse::Restore
+        }),
+        crate::dto::RestoreCapability::Reverted { .. } => Ok(if moves {
+            Reverse::Done
+        } else {
+            Reverse::Restore
+        }),
+        crate::dto::RestoreCapability::BackupExpired { .. } => Err(CoreError::new(
+            ErrorCode::BackupExpired,
+            crate::backup_retention::BACKUP_EXPIRED_REASON,
+        )),
+        crate::dto::RestoreCapability::NotCompleted { status } => {
+            Err(refused(&format!("it did not finish ({status}).")))
         }
-        _ => match row.restore_capability() {
-            crate::dto::RestoreCapability::Yes | crate::dto::RestoreCapability::Reverted { .. } => {
-                Ok(Reverse::Restore)
-            }
-            crate::dto::RestoreCapability::BackupExpired { .. } => Err(CoreError::new(
-                ErrorCode::BackupExpired,
-                crate::backup_retention::BACKUP_EXPIRED_REASON,
-            )),
-            crate::dto::RestoreCapability::NotCompleted { status } => {
-                Err(refused(&format!("it did not finish ({status}).")))
-            }
-            crate::dto::RestoreCapability::NoInverse
-            | crate::dto::RestoreCapability::UnknownKind => {
-                Err(refused("this build has no undo for it."))
-            }
-        },
+        crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
+            Err(refused("this build has no undo for it."))
+        }
     }
-}
-
-/// The scan of `skill`, to find the copy a change moved.
-fn scan_skill(rt: &Runtime, ctx: &OpContext, skill: &SkillName) -> Result<Inventory, CoreError> {
-    ops::scan(
-        rt,
-        ctx,
-        &ScanRequest {
-            skills: vec![skill.clone()],
-            timings: false,
-            ..Default::default()
-        },
-    )
-}
-
-fn find_by_path<'a>(
-    inventory: &'a Inventory,
-    path: &Path,
-    parked: bool,
-) -> Option<&'a DeploymentDto> {
-    inventory
-        .skills
-        .iter()
-        .flat_map(|skill| &skill.deployments)
-        .find(|copy| copy.path == path && (copy.root.kind == RootKind::Parked) == parked)
 }
 
 /// What reversing one change did.
@@ -493,77 +438,30 @@ fn reverse_one(
     force: bool,
     projects: &ProjectNames,
 ) -> Result<Reversed, CoreError> {
-    let gone = |what: &str| {
-        CoreError::new(
-            ErrorCode::NotFound,
-            format!(
-                "The copy of {} that this change {what} is not there any more.",
-                row.skill
-            ),
-        )
-    };
-    // A change whose copy is back where it came from was undone already.
-    let already = |inventory: &Inventory, parked: bool| {
-        path_of(row, "from").is_some_and(|from| find_by_path(inventory, &from, parked).is_some())
-    };
     match how {
         Reverse::Done => Ok(Reversed::Unchanged),
-        Reverse::Unpark { parked } => {
-            let inventory = scan_skill(rt, ctx, &row.skill)?;
-            let Some(copy) = find_by_path(&inventory, parked, true) else {
-                return if already(&inventory, false) {
-                    Ok(Reversed::Unchanged)
+        Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
+            ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
+            ops_undo_move::MoveBack::Moved { copy, event } => {
+                let to = if row.kind() == Some(EventKind::Park) {
+                    copy.parked_origin
+                        .as_ref()
+                        .map(|origin| projects.root_label(origin))
                 } else {
-                    Err(gone("parked"))
+                    Some(parked_label(&copy))
                 };
-            };
-            let change = Change {
-                skill: row.skill.0.clone(),
-                from: Some(projects.copy_label(copy)),
-                to: copy
-                    .parked_origin
-                    .as_ref()
-                    .map(|origin| projects.root_label(origin)),
-                undid: Some(row.kind.clone()),
-                ..Change::default()
-            };
-            let outcome = ops::unpark(
-                rt,
-                ctx,
-                &UnparkRequest {
-                    deployment_id: copy.id.clone(),
-                },
-            )?;
-            Ok(Reversed::Changed(Box::new(change), outcome.event_id))
-        }
-        Reverse::Park { live } => {
-            let inventory = scan_skill(rt, ctx, &row.skill)?;
-            let Some(copy) = find_by_path(&inventory, live, false) else {
-                return if already(&inventory, true) {
-                    Ok(Reversed::Unchanged)
-                } else {
-                    Err(gone("turned on"))
-                };
-            };
-            let change = Change {
-                skill: row.skill.0.clone(),
-                from: Some(projects.copy_label(copy)),
-                to: Some(parked_label(copy)),
-                undid: Some(row.kind.clone()),
-                ..Change::default()
-            };
-            let outcome = ops::park(
-                rt,
-                ctx,
-                &ParkRequest {
-                    deployment_id: copy.id.clone(),
-                },
-            )?;
-            Ok(match outcome.event_id {
-                Some(event) => Reversed::Changed(Box::new(change), event),
-                None => Reversed::Unchanged,
-            })
-        }
+                Ok(Reversed::Changed(
+                    Box::new(Change {
+                        skill: row.skill.0.clone(),
+                        from: Some(projects.copy_label(&copy)),
+                        to,
+                        undid: Some(row.kind.clone()),
+                        ..Change::default()
+                    }),
+                    event,
+                ))
+            }
+        },
         Reverse::Restore => {
             let outcome = ops::restore_event(
                 rt,
@@ -599,43 +497,6 @@ fn reverse_one(
     }
 }
 
-/// The changes to `row`'s skill recorded after it, newest first.
-fn later_changes(
-    store: &dyn crate::ports::HistoryStore,
-    row: &EventRecord,
-) -> Result<Vec<EventRecord>, CoreError> {
-    if !matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
-        return Ok(Vec::new());
-    }
-    let mut later = Vec::new();
-    let mut after = None;
-    loop {
-        let page = store.list(&crate::events::EventFilter {
-            skill: Some(row.skill.clone()),
-            limit: 200,
-            after: after.clone(),
-        })?;
-        let full = page.len() == 200;
-        for event in page {
-            if event.id.0 <= row.id.0 {
-                return Ok(later);
-            }
-            after = Some(event.id.clone());
-            later.push(event);
-        }
-        if !full {
-            return Ok(later);
-        }
-    }
-}
-
-fn path_of(row: &EventRecord, key: &str) -> Option<std::path::PathBuf> {
-    row.payload
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .map(std::path::PathBuf::from)
-}
-
 /// Reverses every change an undo handle names, newest first. Every change
 /// is checked before any is reversed. Its own answer carries the handle
 /// that redoes them.
@@ -653,7 +514,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         let mut errors = Vec::new();
         for id in &ids {
             match store.get(id)? {
-                Some(row) => match reverse_of(&row, &later_changes(store.as_ref(), &row)?) {
+                Some(row) => match reverse_of(store.as_ref(), &row) {
                     Ok(how) => rows.push((row, how)),
                     Err(error) => errors.push(error),
                 },
@@ -723,7 +584,7 @@ fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
     let mut kept = Vec::new();
     for id in ids {
         let Some(row) = store.get(id)? else { continue };
-        if reverse_of(&row, &later_changes(store.as_ref(), &row)?).is_ok() {
+        if reverse_of(store.as_ref(), &row).is_ok() {
             kept.push(id.clone());
         }
     }

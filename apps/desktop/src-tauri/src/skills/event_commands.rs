@@ -175,8 +175,12 @@ pub fn activity_at(
             after: None,
         })
         .map_err(|e| e.message)?;
+    let capabilities =
+        skill_studio_core::ops_undo_move::undo_capabilities(store.as_ref(), &rows, true)
+            .map_err(|e| e.message)?;
     Ok(rows
         .into_iter()
+        .zip(capabilities)
         .map(|row| {
             let fs = rt.ports.fs.as_ref();
             project_event(&full, store.as_ref(), fs, home, data_root, app_data, row)
@@ -191,7 +195,7 @@ fn project_event(
     home: &Path,
     data_root: &Path,
     app_data: &Path,
-    row: EventRecord,
+    (row, capability): (EventRecord, RestoreCapability),
 ) -> SkillEventDto {
     let core = || {
         full.get_or_init(|| {
@@ -204,7 +208,6 @@ fn project_event(
         .as_ref()
         .ok()
     };
-    let capability = row.restore_capability();
     let restorable = capability == RestoreCapability::Yes && !is_agent_config_event(store, &row);
     let backup_path = row.backup_dir.as_ref().map(|dir| {
         backup_root_for(app_data, data_root, dir)
@@ -213,7 +216,10 @@ fn project_event(
             .into_owned()
     });
     let force_restorable = restorable
-        && row.kind != "make_independent_copy"
+        && !matches!(
+            row.kind.as_str(),
+            "make_independent_copy" | "park" | "unpark"
+        )
         && (row.kind != "explode_shared_dir"
             || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, home, &row)
                 .is_ok_and(|refusal| refusal.is_none()));
@@ -255,7 +261,10 @@ fn project_event(
         force_restorable,
         restore_unavailable_reason: matches!(capability, RestoreCapability::BackupExpired { .. })
             .then(|| skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned()),
-        reverted_by: row.reverted_by.map(|id| id.0),
+        reverted_by: match capability {
+            RestoreCapability::Reverted { by } => Some(by.0),
+            _ => row.reverted_by.map(|id| id.0),
+        },
         backup_path,
     }
 }

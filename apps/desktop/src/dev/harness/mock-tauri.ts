@@ -767,6 +767,39 @@ export function installMockTauri(
     });
   }
 
+  /** The copies each park or unpark left in their new place, by event id. */
+  const movedCopies = new Map<string, Set<string>>();
+
+  /** Mirrors the core's park and unpark rows (`ops_undo_move`): each can be undone by the opposite
+   * move, until a later opposite move takes the same copies back. */
+  async function moveCopies(name: string, park: boolean, ids: Set<string>): Promise<SkillEvent> {
+    const copiesOf = () =>
+      currentSnapshot.skills.find((item) => item.name === name)?.deployments ?? [];
+    const before = new Set(copiesOf().map((d) => d.id));
+    await updateSkill(name, (item) => (park ? parkCopies : unparkCopies)(item, ids));
+    const event = recordEvent(park ? "park" : "unpark", name, true);
+    event.force_restorable = false;
+    for (const earlier of events) {
+      if (earlier.skill !== name || earlier.kind !== (park ? "unpark" : "park")) continue;
+      if (
+        earlier.reverted_by ||
+        ![...(movedCopies.get(earlier.id) ?? [])].some((id) => ids.has(id))
+      )
+        continue;
+      earlier.restorable = false;
+      earlier.reverted_by = event.id;
+    }
+    movedCopies.set(
+      event.id,
+      new Set(
+        copiesOf()
+          .filter((d) => !before.has(d.id))
+          .map((d) => d.id),
+      ),
+    );
+    return event;
+  }
+
   /** Resolves a `LifecycleTarget`-shaped payload (`deployment_id` or `owner_id`) to the skill it
    * names - every deployment/owner id this fixture mints ends in `/<name>`. */
   function skillNameForTarget(target: {
@@ -1458,9 +1491,8 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const name = skillNameForTarget({ deployment_id, owner_id });
-          await updateSkill(name, (item) => parkCopies(item, targetIdsOf(item, deployment_id)));
-          // A park has no inverse in the event store; unpark reverses it.
-          recordEvent("park", name, false);
+          const item = currentSnapshot.skills.find((each) => each.name === name);
+          if (item) await moveCopies(name, true, targetIdsOf(item, deployment_id));
           return undefined;
         }
         case "park_check":
@@ -1494,8 +1526,8 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const name = skillNameForTarget({ deployment_id, owner_id });
-          await updateSkill(name, (item) => unparkCopies(item, targetIdsOf(item, deployment_id)));
-          recordEvent("unpark", name, false);
+          const item = currentSnapshot.skills.find((each) => each.name === name);
+          if (item) await moveCopies(name, false, targetIdsOf(item, deployment_id));
           return undefined;
         }
 
@@ -1639,11 +1671,9 @@ export function installMockTauri(
             .parse(payload.targets);
           for (const target of targets) {
             const name = skillNameForTarget(target);
+            const item = currentSnapshot.skills.find((each) => each.name === name);
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each update publishes the snapshot the next one reads
-            await updateSkill(name, (item) =>
-              (parked ? parkCopies : unparkCopies)(item, targetIdsOf(item, target.deployment_id)),
-            );
-            recordEvent(parked ? "park" : "unpark", name, false);
+            if (item) await moveCopies(name, parked, targetIdsOf(item, target.deployment_id));
           }
           return targets.map(() => ({ error: null }));
         }
@@ -2028,6 +2058,14 @@ export function installMockTauri(
               return undefined;
           }
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
+          if (event.kind === "park" || event.kind === "unpark") {
+            await moveCopies(
+              event.skill,
+              event.kind === "unpark",
+              movedCopies.get(event.id) ?? new Set(),
+            );
+            return undefined;
+          }
           const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);
           // As the core's restore: a file edited since the event is not overwritten without force.

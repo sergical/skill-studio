@@ -63,35 +63,40 @@ fn cli_history_and_restore_remove_a_created_folder_that_was_unreadable_or_leave_
     );
 }
 
+/// Flow: park (or park then unpark) a skill, then `undo` or `restore` the
+/// latest change from the CLI. Expectation: the copy moves back the other
+/// way, as MCP `undo` and the desktop Activity page do, and the change then
+/// reads as undone. Failure: the CLI refuses with "Use unpark", or the copy
+/// stays where the change left it.
 #[test]
-fn cli_undo_and_restore_refuse_the_latest_park_or_unpark_or_revert_an_older_change() {
+fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it_was() {
     for unpark in [false, true] {
-        let home = tempfile::tempdir().unwrap();
-        let latest = undo_fixtures::parked_after_install(home.path(), unpark);
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], latest.0);
-        for result in [
-            cli(home.path(), &["undo"]),
-            cli(home.path(), &["restore", "--event-id", &latest.0]),
-        ] {
-            assert_eq!(result["status"], "error", "{result}");
-            assert_eq!(result["errors"][0]["code"], "unsupported", "{result}");
-            assert!(
-                result["errors"][0]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains(if unpark { "Use park " } else { "Use unpark " }),
-                "{result}"
-            );
+        for by_id in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let latest = undo_fixtures::parked_after_install(home.path(), unpark);
+            let result = if by_id {
+                cli(home.path(), &["restore", "--event-id", &latest.0])
+            } else {
+                cli(home.path(), &["undo"])
+            };
+            assert_eq!(result["status"], "ok", "{result}");
+            let location = if unpark {
+                ".agents/skills-parked/universal/alpha/SKILL.md"
+            } else {
+                ".agents/skills/alpha/SKILL.md"
+            };
+            assert!(std::fs::read_to_string(home.path().join(location))
+                .unwrap()
+                .contains("Keep this skill."));
+            let history = cli(home.path(), &["history"]);
+            let undone = history["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == latest.0.as_str())
+                .unwrap();
+            assert_eq!(undone["restore"]["restorable"], "reverted", "{history}");
         }
-        let location = if unpark {
-            ".agents/skills/alpha/SKILL.md"
-        } else {
-            ".agents/skills-parked/universal/alpha/SKILL.md"
-        };
-        assert!(std::fs::read_to_string(home.path().join(location))
-            .unwrap()
-            .contains("Keep this skill."));
     }
 }
 

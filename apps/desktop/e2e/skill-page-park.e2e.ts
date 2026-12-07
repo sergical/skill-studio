@@ -10,7 +10,7 @@ import {
 
 const SKILL = "code-review";
 
-test("Park for every agent turns every copy off and Activity lists it with no Restore; Turn on for every agent turns them back on", async ({
+test("Park for every agent turns every copy off and Restore in Activity turns them back on; Turn on for every agent does too", async ({
   page,
 }) => {
   await openApp(page);
@@ -29,12 +29,23 @@ test("Park for every agent turns every copy off and Activity lists it with no Re
   await expect(copies).not.toBeChecked();
 
   await openSidebarPage(page, "Activity");
-  const parked = page.getByRole("main").getByText("Parked", { exact: true });
+  const history = page.getByRole("main");
+  const parked = history.getByText("Parked", { exact: true });
   await expect(parked).toBeVisible();
-  await expect(page.getByRole("main").getByRole("button", { name: "Restore" })).toHaveCount(0);
-  const row = page.getByRole("group", { name: `${SKILL} Parked` });
-  await expect(row).toHaveAccessibleDescription("Unpark the skill to reverse this.");
+  // A History row shows Restore while the pointer is on the row.
+  await parked.hover();
+  await history.getByRole("button", { name: "Restore" }).click();
 
+  await expect(toasts(page).getByText("Restored")).toBeVisible();
+  await openSkillsPage(page, "Skills", SKILL);
+  await expect(skillRow(page, SKILL)).toHaveCount(1);
+  await openSkillPage(page, SKILL);
+  await expect(copies).toHaveCount(2);
+  for (const copy of await copies.all()) await expect(copy).toBeChecked();
+
+  await more.click();
+  await page.getByRole("menuitem", { name: "Park for every agent" }).click();
+  await expect(copies).toHaveCount(1);
   await openSkillsPage(page, "Skills", SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(0);
   await openSkillPage(page, SKILL, "Parked");
