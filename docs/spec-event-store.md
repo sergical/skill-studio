@@ -306,9 +306,11 @@ current contents. The reconcile pass
 
 Reconcile creates a per-skill link for every shared-root skill (a folder
 with a `SKILL.md`, not hidden) not listed in `materialized_disabled`, and
-removes dead links into the shared root named like the skill they point
-to. It never touches non-symlink entries (a real folder a user dropped in
-stays theirs), a link that leads anywhere but the shared root, or a link
+removes each link into the shared root, named like the skill it points
+to, that is dead or whose skill is listed in `materialized_disabled` (an
+`npx skills update` run outside Skill Studio links a skill into every agent
+folder). It never touches non-symlink entries (a real folder a user dropped
+in stays theirs), a link that leads anywhere but the shared root, or a link
 under another name. A root that is no longer
 a folder, sits outside the runtime's scope, or whose shared root is missing
 is skipped whole. This is what keeps a skill installed _after_
@@ -328,7 +330,8 @@ independent copy lives in the root, or while the root holds a link that the
 shared folder does not have (the whole-dir link would drop it). `force`
 does not bypass any of these. Links the pass added or removed since the
 conversion do not count as a change to the folder: while it holds only
-links the shared folder has, the conversion undoes without `force`. Undo of
+links written to the shared skill of the same name, the conversion undoes
+without `force`. Undo of
 `unlink_harness` puts the link back and clears its `materialized_disabled`
 entry, so the conversion can then be undone.
 

@@ -495,8 +495,10 @@ fn reconcile_root(
     Ok(())
 }
 
-/// The link changes `record`'s folder needs, read only: each dead link to
-/// remove (`None`), then each shared skill to link (`Some(shared folder)`).
+/// The link changes `record`'s folder needs, read only: each link to remove
+/// (`None`), then each shared skill to link (`Some(shared folder)`). A link
+/// to a turned-off skill is removed too: an `npx skills update` run outside
+/// Skill Studio links the skill into every agent folder.
 fn plan_root(
     rt: &Runtime,
     record: &ConvertedRoot,
@@ -519,17 +521,12 @@ fn plan_root(
         return Ok(plan);
     }
     for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
-        let link = root.join(&entry.name);
-        if entry.kind != FileKind::Symlink || fs.canonicalize(&link).is_ok() {
+        if entry.kind != FileKind::Symlink || !links_to_shared_skill(fs, root, &entry.name, &shared)
+        {
             continue;
         }
-        let target = root.join(fs.read_link(&link).map_err(|e| CoreError::io(&link, e))?);
-        let into_shared = target.file_name() == Some(std::ffi::OsStr::new(&entry.name))
-            && target
-                .parent()
-                .and_then(|parent| fs.canonicalize(parent).ok())
-                .is_some_and(|parent| parent == shared);
-        if into_shared {
+        let dead = fs.canonicalize(&root.join(&entry.name)).is_err();
+        if dead || off.contains(&entry.name) {
             plan.push((SkillName(entry.name.clone()), None));
         }
     }
@@ -1338,19 +1335,43 @@ fn links_the_shared_folder_lacks(
 }
 
 /// Whether the converted `folder` holds nothing the shared folder of
-/// `conversion` lacks: only links, each to the shared skill of its name.
-/// The reconcile pass keeps it so, so the links it added or removed since
-/// the conversion are no reason to refuse that conversion's Undo.
+/// `conversion` lacks: only links, each written to the shared skill of its
+/// name. The reconcile pass keeps it so, so the links it added or removed
+/// since the conversion are no reason to refuse that conversion's Undo.
 fn mirrors_shared_folder(
     fs: &dyn ScopeFs,
     folder: &Path,
     conversion: &EventRecord,
 ) -> Result<bool, CoreError> {
-    Ok(
-        fs.symlink_metadata(folder).map(|facts| facts.kind).ok() == Some(FileKind::Dir)
-            && only_links(fs, folder)?
-            && links_the_shared_folder_lacks(fs, folder, conversion)?.is_empty(),
-    )
+    let Ok(shared) = fs.canonicalize(&payload_path(conversion, "shared_root")?) else {
+        return Ok(false);
+    };
+    if fs.symlink_metadata(folder).map(|facts| facts.kind).ok() != Some(FileKind::Dir) {
+        return Ok(false);
+    }
+    Ok(fs
+        .read_dir(folder)
+        .map_err(|e| CoreError::io(folder, e))?
+        .iter()
+        .all(|entry| {
+            entry.kind == FileKind::Symlink
+                && links_to_shared_skill(fs, folder, &entry.name, &shared)
+        }))
+}
+
+/// Whether the link `folder/name` is written to point at the skill of the
+/// same name in the canonical `shared` folder. Reads the link's text, not
+/// where it resolves, so a dangling link to anywhere else never counts.
+fn links_to_shared_skill(fs: &dyn ScopeFs, folder: &Path, name: &str, shared: &Path) -> bool {
+    let Ok(target) = fs.read_link(&folder.join(name)) else {
+        return false;
+    };
+    let target = folder.join(target);
+    target.file_name() == Some(std::ffi::OsStr::new(name))
+        && target
+            .parent()
+            .and_then(|parent| fs.canonicalize(parent).ok())
+            .is_some_and(|parent| parent == shared)
 }
 
 fn only_links(fs: &dyn ScopeFs, folder: &Path) -> Result<bool, CoreError> {

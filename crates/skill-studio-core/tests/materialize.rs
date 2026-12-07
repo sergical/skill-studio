@@ -417,9 +417,11 @@ fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
 /// A skill installed into the shared folder after Claude Code's folder was
 /// split into one link per skill reaches Claude Code when that install
 /// finishes, and the skill turned off for Claude Code stays off. A real
-/// folder the user keeps in the split folder stays as it is. Once that
-/// folder is gone and the skill is back on, the split still undoes to the
-/// one whole-folder link without force.
+/// folder the user keeps in the split folder stays as it is, and a link an
+/// outside `npx skills update` puts back for the turned-off skill is taken
+/// out again. Once that folder is gone and the skill is back on, the split
+/// still undoes to the one whole-folder link without force, but not while
+/// the user's own link to a missing checkout is in it.
 #[test]
 fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_stays_off() {
     let home = linked_home();
@@ -446,9 +448,19 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     assert_eq!(row.skill.0, "delta");
     assert_eq!(row.restore, RestoreCapability::NoInverse);
 
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", root.join("alpha")).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+
     std::fs::remove_dir_all(&own).unwrap();
     undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
-    undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
+    let mine = root.join("mine");
+    std::os::unix::fs::symlink("../../code/missing", &mine).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    assert!(undo(&rt, &conversion).is_err());
+    assert_eq!(link_text(&mine), Some(PathBuf::from("../../code/missing")));
+    std::fs::remove_file(&mine).unwrap();
+    undo(&rt, &conversion).unwrap();
     assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
     assert!(root.join("delta/SKILL.md").is_file());
 }
