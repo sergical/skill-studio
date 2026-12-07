@@ -927,7 +927,7 @@ fn managed_ignore_artifacts(
         return Ok(ManagedIgnoreArtifacts {
             skills: Vec::new(),
             subagents: config_table_names(doc, "subagents"),
-            plugins: config_table_names(doc, "plugins"),
+            plugins: managed_plugin_names(doc, None),
         });
     };
     let lock = parse(&plan.lock, &text)?;
@@ -957,18 +957,56 @@ fn managed_ignore_artifacts(
         }
     }
     subagents.sort();
-    let mut plugins = lock_table_keys(&lock, "plugins");
-    for name in config_table_names(doc, "plugins") {
-        if !plugins.contains(&name) {
-            plugins.push(name);
-        }
-    }
-    plugins.sort();
     Ok(ManagedIgnoreArtifacts {
         skills,
         subagents,
-        plugins,
+        plugins: managed_plugin_names(doc, Some(&lock)),
     })
+}
+
+/// Plugin names `writeAgentsGitignore` would list. Dotagents skips
+/// project-owned plugins (`path:.agents/plugins/...`) so they stay
+/// tracked; only managed installs get an ignore line.
+fn managed_plugin_names(
+    doc: &toml_edit::DocumentMut,
+    lock: Option<&toml_edit::DocumentMut>,
+) -> Vec<String> {
+    let project_owned: std::collections::BTreeSet<String> = config_table_rows(doc, "plugins")
+        .filter_map(|row| {
+            let name = row_name(row)?;
+            let source = row_str(row, "source")?;
+            is_in_place_plugin_source(source).then(|| name.to_string())
+        })
+        .collect();
+    let mut plugins = Vec::new();
+    if let Some(lock) = lock {
+        if let Some(table) = lock.get("plugins").and_then(toml_edit::Item::as_table) {
+            for (name, item) in table {
+                if project_owned.contains(name) {
+                    continue;
+                }
+                let source = item.as_table().and_then(|row| row_str(row, "source"));
+                if source.is_some_and(is_in_place_plugin_source) {
+                    continue;
+                }
+                plugins.push(name.to_string());
+            }
+        }
+    }
+    for row in config_table_rows(doc, "plugins") {
+        let Some(name) = row_name(row) else {
+            continue;
+        };
+        let source = row_str(row, "source");
+        if source.is_some_and(is_in_place_plugin_source) {
+            continue;
+        }
+        if !plugins.iter().any(|existing| existing == name) {
+            plugins.push(name.to_string());
+        }
+    }
+    plugins.sort();
+    plugins
 }
 
 fn lock_table_keys(lock: &toml_edit::DocumentMut, key: &str) -> Vec<String> {
@@ -979,18 +1017,34 @@ fn lock_table_keys(lock: &toml_edit::DocumentMut, key: &str) -> Vec<String> {
 }
 
 fn config_table_names(doc: &toml_edit::DocumentMut, key: &str) -> Vec<String> {
+    config_table_rows(doc, key)
+        .filter_map(|row| row_name(row).map(str::to_string))
+        .collect()
+}
+
+fn config_table_rows<'a>(
+    doc: &'a toml_edit::DocumentMut,
+    key: &str,
+) -> impl Iterator<Item = &'a toml_edit::Table> {
     doc.get(key)
         .and_then(toml_edit::Item::as_array_of_tables)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row_name(row).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flat_map(toml_edit::ArrayOfTables::iter)
 }
 
 fn is_in_place_skill_source(source: &str) -> bool {
     source.starts_with("path:.agents/skills/") || source.starts_with("path:skills/")
+}
+
+/// Direct `path:.agents/plugins/...` sources live in the project tree and
+/// must not be listed in `.agents/.gitignore` (dotagents `isInPlacePluginSource`).
+fn is_in_place_plugin_source(source: &str) -> bool {
+    let Some(path) = source.strip_prefix("path:") else {
+        return false;
+    };
+    let normalized = path.replace('\\', "/");
+    let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
+    trimmed.starts_with(".agents/plugins/")
 }
 
 /// Dotagents refuses a lock whose skill rows fail its schema. Match that so
@@ -1029,6 +1083,17 @@ fn ensure_lock_loadable(
                 )
                 .at(&plan.lock));
             }
+            if let Some(path) = row.get("resolved_path").and_then(|v| v.as_str()) {
+                if !is_normalized_relative_lock_path(path) {
+                    return Err(CoreError::new(
+                        ErrorCode::Io,
+                        format!(
+                            "agents.lock skill {name} has an invalid resolved_path, so dotagents remove would refuse it"
+                        ),
+                    )
+                    .at(&plan.lock));
+                }
+            }
             continue;
         }
         let has_url = row
@@ -1044,8 +1109,82 @@ fn ensure_lock_loadable(
             )
             .at(&plan.lock));
         }
+        let resolved_path = row.get("resolved_path").and_then(|v| v.as_str());
+        if is_well_known_lock_source(source) {
+            if resolved_path.is_some() {
+                return Err(CoreError::new(
+                    ErrorCode::Io,
+                    format!(
+                        "agents.lock skill {name} is well-known and must not have resolved_path, so dotagents remove would refuse it"
+                    ),
+                )
+                .at(&plan.lock));
+            }
+            continue;
+        }
+        match resolved_path {
+            Some(path) if is_normalized_relative_lock_path(path) => {}
+            Some(_) => {
+                return Err(CoreError::new(
+                    ErrorCode::Io,
+                    format!(
+                        "agents.lock skill {name} needs a normalized relative resolved_path, so dotagents remove would refuse it"
+                    ),
+                )
+                .at(&plan.lock));
+            }
+            None => {
+                return Err(CoreError::new(
+                    ErrorCode::Io,
+                    format!(
+                        "agents.lock skill {name} needs resolved_path, so dotagents remove would refuse it"
+                    ),
+                )
+                .at(&plan.lock));
+            }
+        }
     }
     Ok(())
+}
+
+/// HTTPS sources that are not GitHub/GitLab URLs are well-known in
+/// dotagents-lib's `parseSource`; their lock rows must not carry
+/// `resolved_path`.
+fn is_well_known_lock_source(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    lower.starts_with("https://") && !lower.contains("github.com") && !lower.contains("gitlab.com")
+}
+
+/// Dotagents' `resolved_path` schema: non-empty, relative, already
+/// POSIX-normalized, and not a `..` escape.
+fn is_normalized_relative_lock_path(path: &str) -> bool {
+    if path.is_empty() || path == ".." || path.starts_with("../") {
+        return false;
+    }
+    if path.starts_with('/') || path.contains('\\') {
+        return false;
+    }
+    // Drive-letter absolute or relative Windows roots (`C:\...`, `C:foo`).
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    let normalized = {
+        let mut parts: Vec<&str> = Vec::new();
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if parts.pop().is_none() {
+                        return false;
+                    }
+                }
+                other => parts.push(other),
+            }
+        }
+        parts.join("/")
+    };
+    normalized == path
 }
 
 /// Whether `dotagents install` would no longer install the skill from `doc`.
