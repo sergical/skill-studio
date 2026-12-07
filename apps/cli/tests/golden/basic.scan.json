@@ -5,7 +5,6 @@
     "id": "-",
     "kind": "fixture",
     "home": "$HOME",
-    "projects": [],
     "history_root": "$HOME/.history"
   },
   "status": "ok",

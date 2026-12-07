@@ -568,7 +568,12 @@ fn home_flag_applies_the_saved_project_list() {
 
     let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
     assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-    let projects: Vec<PathBuf> = run.json["scope"]["projects"]
+    assert!(
+        run.json["scope"].get("projects").is_none(),
+        "envelope scope no longer repeats the project list: {:?}",
+        run.json["scope"]
+    );
+    let projects: Vec<PathBuf> = run.json["data"]["projects"]
         .as_array()
         .unwrap()
         .iter()
@@ -610,7 +615,12 @@ fn home_flag_applies_the_saved_discovery_switches() {
     let projects = |home: &Path| -> Vec<PathBuf> {
         let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
         assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-        run.json["scope"]["projects"]
+        assert!(
+            run.json["scope"].get("projects").is_none(),
+            "envelope scope no longer repeats the project list: {:?}",
+            run.json["scope"]
+        );
+        run.json["data"]["projects"]
             .as_array()
             .unwrap()
             .iter()
@@ -649,7 +659,12 @@ fn a_malformed_project_registry_still_scans_with_no_projects() {
 
     let run = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
     assert_eq!(run.json["status"], "ok", "{:?}", run.json);
-    assert_eq!(run.json["scope"]["projects"], serde_json::json!([]));
+    assert!(
+        run.json["scope"].get("projects").is_none(),
+        "envelope scope no longer repeats the project list: {:?}",
+        run.json["scope"]
+    );
+    assert_eq!(run.json["data"]["projects"], serde_json::json!([]));
 
     std::fs::remove_dir_all(&home).ok();
 }

@@ -484,7 +484,12 @@ async fn skill_studio_home_env_var_applies_the_saved_discovery_switches() {
     let scan = call_scan(&client, None).await;
     client.cancel().await.ok();
 
-    let projects: Vec<PathBuf> = scan["scope"]["projects"]
+    assert!(
+        scan["scope"].get("projects").is_none(),
+        "envelope scope no longer repeats the project list: {:?}",
+        scan["scope"]
+    );
+    let projects: Vec<PathBuf> = scan["data"]["projects"]
         .as_array()
         .unwrap()
         .iter()

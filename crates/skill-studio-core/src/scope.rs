@@ -508,7 +508,16 @@ pub struct EffectiveScope {
     pub kind: ScopeKind,
     /// Home as given.
     pub home: PathBuf,
-    /// Projects as given, sorted by canonical path.
+    /// Projects this scope covers, sorted by canonical path.
+    ///
+    /// Kept for in-process callers and for reading older envelopes. Not
+    /// written on the wire: repeating dozens of project paths on every CLI
+    /// and MCP answer was the bulk of `mcp.invocation_set` and the other
+    /// schema-1 replies. Scan still returns the list on
+    /// [`crate::dto::Inventory::projects`]; schema-2 answers never carried
+    /// it ([`crate::agent::agent_answer::AnswerScope`]).
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub projects: Vec<PathBuf>,
     /// History directory.
     pub history_root: PathBuf,
