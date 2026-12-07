@@ -36,8 +36,11 @@ use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest}
 use skill_studio_core::agent::skill_writes::{FixRequest, SetReviewRequest, SplitSkillsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
-use skill_studio_core::agent::writes::{SkillsWriteRequest, UndoRequest, WriteAnswer};
+use skill_studio_core::agent::writes::{
+    SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+};
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
+use skill_studio_core::dry_run::run_write;
 use skill_studio_core::error::FixCall;
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::Operation;
@@ -45,7 +48,7 @@ use skill_studio_core::ports::{CancelToken, NeverCancel, OpContext, Runtime};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_core::{CoreError, ErrorCode};
 
-use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+use skill_studio_host::read_through_lease::{DryRunLeases, ReadThroughLeases, BUSY_READ_NOTE};
 
 use crate::{build_runtime, scope, with_tool_progress, LookupCancellation, SkillStudioServer};
 
@@ -295,17 +298,25 @@ fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::
     })
 }
 
-/// Parses a write's arguments, then runs it.
-fn parsed_write<R: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any>(
+/// Parses a write's arguments, then runs it, or its dry run when asked.
+fn parsed_write<R>(
     tool: &'static str,
     operation: Operation,
     args: &JsonObject,
-    detail: impl FnOnce(&R) -> AnswerDetail,
     write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
-) -> CallToolResult {
+) -> CallToolResult
+where
+    R: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any + WriteOptions,
+{
     match parse_args::<R>(tool, args) {
-        Ok(request) => run_agent_write(tool, operation, detail(&request), |rt, ctx| {
-            write(rt, ctx, &request)
+        Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+            run_write(
+                rt,
+                ctx,
+                &request,
+                || Arc::new(DryRunLeases::new(scope::resolve().1)),
+                write,
+            )
         }),
         Err(error) => run_agent_write(tool, operation, AnswerDetail::Default, |_, _| Err(error)),
     }
@@ -586,7 +597,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Park skills",
-        description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it.",
+        description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
@@ -601,7 +612,6 @@ impl SkillStudioServer {
                 "park",
                 Operation::Park,
                 &args,
-                |req: &SkillsWriteRequest| req.detail,
                 skill_studio_core::agent::writes::park,
             )
         })
@@ -610,7 +620,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call.",
+        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "warnings"])
@@ -625,7 +635,6 @@ impl SkillStudioServer {
                 "turn_off",
                 Operation::TurnOffForAgent,
                 &args,
-                |req: &AgentWriteRequest| req.detail,
                 skill_studio_core::agent::agent_writes::turn_off,
             )
         })
@@ -634,7 +643,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills back on for one agent",
-        description = "Turn skills back on for one agent: brings back the copy parked from that agent's folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call.",
+        description = "Turn skills back on for one agent: brings back the copy parked from that agent's folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to"])
@@ -649,7 +658,6 @@ impl SkillStudioServer {
                 "turn_on",
                 Operation::Unpark,
                 &args,
-                |req: &AgentWriteRequest| req.detail,
                 skill_studio_core::agent::agent_writes::turn_on,
             )
         })
@@ -658,7 +666,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Set skill mode",
-        description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
+        description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SetModeRequest>(),
         output_schema = write_schema(&["where", "mode"])
@@ -673,7 +681,6 @@ impl SkillStudioServer {
                 "set_mode",
                 Operation::Invocation,
                 &args,
-                |req: &SetModeRequest| req.detail,
                 skill_studio_core::agent::agent_writes::set_mode,
             )
         })
@@ -682,7 +689,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Fix skills",
-        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Takes up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call.",
+        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Takes up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<FixRequest>(),
         output_schema = write_schema(&["where", "fixed", "left"])
@@ -697,7 +704,6 @@ impl SkillStudioServer {
                 "fix",
                 Operation::FixSkill,
                 &args,
-                |req: &FixRequest| req.detail,
                 skill_studio_core::agent::skill_writes::fix,
             )
         })
@@ -706,7 +712,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Split shared skills",
-        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call.",
+        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SplitSkillsRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
@@ -721,7 +727,6 @@ impl SkillStudioServer {
                 "split",
                 Operation::Split,
                 &args,
-                |req: &SplitSkillsRequest| req.detail,
                 skill_studio_core::agent::skill_writes::split,
             )
         })
@@ -730,7 +735,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Set review date",
-        description = "Set each skill's review date (YYYY-MM-DD), or clear it with date: none. review_due and skills list skills past their date. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call.",
+        description = "Set each skill's review date (YYYY-MM-DD), or clear it with date: none. review_due and skills list skills past their date. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SetReviewRequest>(),
         output_schema = write_schema(&["review"])
@@ -745,7 +750,6 @@ impl SkillStudioServer {
                 "set_review",
                 Operation::Review,
                 &args,
-                |req: &SetReviewRequest| req.detail,
                 skill_studio_core::agent::skill_writes::set_review,
             )
         })
@@ -754,7 +758,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Unpark skills",
-        description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again.",
+        description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
@@ -769,7 +773,6 @@ impl SkillStudioServer {
                 "unpark",
                 Operation::Unpark,
                 &args,
-                |req: &SkillsWriteRequest| req.detail,
                 skill_studio_core::agent::writes::unpark,
             )
         })
@@ -778,7 +781,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone.",
+        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = write_schema(&["from", "to", "where", "undid"])
@@ -793,7 +796,6 @@ impl SkillStudioServer {
                 "undo",
                 Operation::RestoreEvent,
                 &args,
-                |req: &UndoRequest| req.detail,
                 skill_studio_core::agent::writes::undo,
             )
         })

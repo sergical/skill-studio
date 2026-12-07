@@ -36,6 +36,9 @@ pub struct FixRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// Input of `split`.
@@ -47,6 +50,9 @@ pub struct SplitSkillsRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// Input of `set_review`.
@@ -60,6 +66,9 @@ pub struct SetReviewRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// What `fix` says it fixed.
