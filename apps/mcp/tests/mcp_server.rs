@@ -1913,7 +1913,7 @@ printf 'version = 1\n' > agents.lock
 }
 
 /// Flow: preview a park whose agents.lock has a Git-style source without
-/// resolved_url.
+/// `resolved_url`.
 /// Expectation: dry run refuses the same way real dotagents would.
 #[tokio::test]
 async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
