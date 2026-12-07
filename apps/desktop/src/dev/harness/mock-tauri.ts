@@ -2055,7 +2055,7 @@ export function installMockTauri(
           if (event?.reverted_by) {
             const receipt = events.find((each) => each.id === event.reverted_by);
             if (receipt?.kind === "restore" && receipt.status === "done" && !receipt.reverted_by)
-              return undefined;
+              return false;
           }
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
           if (event.kind === "park" || event.kind === "unpark") {
@@ -2064,7 +2064,7 @@ export function installMockTauri(
               event.kind === "unpark",
               movedCopies.get(event.id) ?? new Set(),
             );
-            return undefined;
+            return true;
           }
           const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);
@@ -2099,7 +2099,7 @@ export function installMockTauri(
           event.restorable = false;
           event.force_restorable = false;
           event.reverted_by = restore.id;
-          return undefined;
+          return true;
         }
 
         case "plugin:path|home_dir":

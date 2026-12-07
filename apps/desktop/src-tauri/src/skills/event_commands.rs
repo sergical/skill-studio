@@ -351,14 +351,15 @@ pub fn restore_event_with_runtime(
         .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
-/// See [`restore_event_with_runtime`].
+/// See [`restore_event_with_runtime`]. `false` when the change was already
+/// undone and nothing moved.
 #[tauri::command]
 pub async fn restore_skill_event(
     trace: crate::timing_log::IpcTrace,
     event_id: String,
     force: bool,
     app: tauri::AppHandle,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let timing_app = app.clone();
     crate::timing_log::time_core_command_blocking(
         &timing_app,
@@ -372,7 +373,7 @@ pub async fn restore_skill_event(
             if changed {
                 skill_refresh::request_snapshot_rebuild(&app);
             }
-            Ok(())
+            Ok(changed)
         },
     )
     .await
