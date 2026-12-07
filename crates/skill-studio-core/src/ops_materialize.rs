@@ -574,6 +574,12 @@ fn plan_root(
     if !is_dir(&shared) {
         return Ok(plan);
     }
+    // One park-slot walk per converted folder. Calling the per-skill check
+    // inside each link loop re-read every project marker for every live link.
+    let parked: std::collections::BTreeSet<String> =
+        parked_skills_from_root(fs, &rt.scope, root, &record.harness)
+            .into_iter()
+            .collect();
     for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
         if entry.kind != FileKind::Symlink || !links_to_shared_skill(fs, root, &entry.name, &shared)
         {
@@ -583,10 +589,7 @@ fn plan_root(
         // A same-name shared link that fills a parked agent slot must come
         // out again so Unpark can put the copy back (an outside update can
         // recreate that link).
-        if dead
-            || off.contains(&entry.name)
-            || skill_parked_from_converted_root(rt, record, &entry.name)
-        {
+        if dead || off.contains(&entry.name) || parked.contains(&entry.name) {
             plan.push((SkillName(entry.name.clone()), None));
         }
     }
@@ -603,42 +606,13 @@ fn plan_root(
             || off.contains(&entry.name)
             || !has_skill_md
             || !is_absent(fs, &root.join(&entry.name))
-            || skill_parked_from_converted_root(rt, record, &entry.name)
+            || parked.contains(&entry.name)
         {
             continue;
         }
         plan.push((SkillName(entry.name.clone()), Some(shared_skill)));
     }
     Ok(plan)
-}
-
-/// True when an active parked copy of `skill` came from `record`'s folder.
-/// Reconcile must leave that path empty so Unpark can put the copy back.
-/// Matches the park origin marker to this converted folder, not which
-/// projects the current write selected.
-fn skill_parked_from_converted_root(rt: &Runtime, record: &ConvertedRoot, skill: &str) -> bool {
-    let fs = rt.ports.fs.as_ref();
-    let parked_root = rt
-        .scope
-        .home
-        .lexical
-        .join(crate::identity::PARKED_ROOT_RELATIVE);
-    let Ok(want) = fs.canonicalize(&record.root) else {
-        return false;
-    };
-    for slot in parked_slots_for_harness(fs, &parked_root, &record.harness) {
-        let marker = slot.join(crate::park_layout::COPY_ORIGIN_DIR).join(skill);
-        let copy = slot.join(skill);
-        if fs.symlink_metadata(&marker).is_err() || fs.symlink_metadata(&copy).is_err() {
-            continue;
-        }
-        if let Some(origin) = origin_dir_for_park_slot(fs, &rt.scope, &slot, &marker) {
-            if fs.canonicalize(&origin).ok().as_ref() == Some(&want) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Global and every project parked slot for `harness`, regardless of which
