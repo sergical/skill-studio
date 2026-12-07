@@ -390,11 +390,17 @@ fn snake_case(variant: &str) -> String {
 /// Variants sit at one level of indentation and start with an upper-case
 /// letter; their fields, attributes, and doc comments do not.
 fn cli_subcommand_names(cli_main: &str) -> Vec<String> {
+    cli_enum_variants(cli_main, "Command")
+}
+
+/// Every variant of the enum `name` in `apps/cli/src/main.rs`, in snake case.
+fn cli_enum_variants(cli_main: &str, name: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_enum = false;
     let mut in_block_comment = false;
+    let start = format!("enum {name} {{");
     for line in cli_main.lines() {
-        if line.starts_with("enum Command {") {
+        if line.starts_with(&start) {
             in_enum = true;
             continue;
         }
@@ -641,7 +647,7 @@ mod app_map {
     use skill_studio_core::events::{EventKind, EventStatus};
     use skill_studio_core::ports::PlanStatus;
 
-    use super::{cli_subcommand_names, mcp_sources, mcp_tool_names, ops_rs_public_names};
+    use super::{cli_enum_variants, mcp_sources, mcp_tool_names, ops_rs_public_names};
 
     fn read(root: &Path, file: &str) -> String {
         std::fs::read_to_string(root.join(file)).unwrap_or_else(|_| panic!("{file} must exist"))
@@ -735,15 +741,15 @@ mod app_map {
             "apps/cli/src/",
             "apps/mcp/src/",
             "apps/desktop/src-tauri/src/",
-            "crates/skill-studio-core/src/",
+            "crates/",
         ];
         let _ = write!(
             out,
             "\n## Operations\n\nEach public function in `crates/skill-studio-core/src/ops.rs` and the \
              files whose code names it as `ops::name`, by caller: the CLI (`apps/cli/src`), the MCP server \
-             (`apps/mcp/src`), the desktop (`apps/desktop/src-tauri/src`) and the core itself \
-             (`crates/skill-studio-core/src`, where `agent/` holds the MCP agent tools).\n\n\
-             | `ops` function | CLI | MCP | Desktop | Core |\n| --- | --- | --- | --- | --- |\n"
+             (`apps/mcp/src`), the desktop (`apps/desktop/src-tauri/src`) and the crates \
+             (`crates`, where `skill-studio-core/src/agent/` holds the MCP agent tools).\n\n\
+             | `ops` function | CLI | MCP | Desktop | Crates |\n| --- | --- | --- | --- | --- |\n"
         );
         for op in &ops {
             let needle = format!("ops::{op}");
@@ -773,9 +779,58 @@ mod app_map {
         }
     }
 
+    /// The commands of the clap enum `name`, with the commands of each
+    /// `#[command(subcommand)]` field after their parent (`review set`).
+    fn cli_commands(cli_main: &str, name: &str, prefix: &str) -> Vec<String> {
+        let start = format!("enum {name} {{");
+        let body = cli_main
+            .lines()
+            .skip_while(|line| !line.starts_with(&start))
+            .skip(1)
+            .take_while(|line| *line != "}")
+            .collect::<Vec<_>>();
+        let mut nested = BTreeMap::new();
+        let mut variant = String::new();
+        let mut subcommand = false;
+        for line in &body {
+            let trimmed = line.trim();
+            if line.len() - line.trim_start().len() == 4
+                && trimmed.starts_with(|c: char| c.is_ascii_uppercase())
+            {
+                variant = trimmed
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+            } else if trimmed == "#[command(subcommand)]" {
+                subcommand = true;
+            } else if subcommand && !trimmed.starts_with("#[") {
+                subcommand = false;
+                let kind = trimmed
+                    .split(':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .trim_end_matches(',')
+                    .trim_start_matches("Option<")
+                    .trim_end_matches('>');
+                nested.insert(super::snake_case(&variant), kind.to_string());
+            }
+        }
+        let mut commands = Vec::new();
+        for command in cli_enum_variants(cli_main, name) {
+            let path = format!("{prefix}{}", command.replace('_', "-"));
+            commands.push(path.clone());
+            if let Some(kind) = nested.get(&command) {
+                commands.extend(cli_commands(cli_main, kind, &format!("{path} ")));
+            }
+        }
+        commands
+    }
+
     /// The CLI commands and the MCP tools, each from its own source.
     fn surfaces(root: &Path, out: &mut String) {
-        let mut cli = cli_subcommand_names(&read(root, "apps/cli/src/main.rs"));
+        let cli_main = read(root, "apps/cli/src/main.rs");
+        let mut cli = cli_commands(&cli_main, "Command", "");
         cli.sort();
         cli.dedup();
         let mut mcp = mcp_tool_names(&mcp_sources(root));
@@ -819,7 +874,7 @@ mod app_map {
              ## MCP tools\n\nThe {} tools `tools/list` publishes (`apps/mcp/src`): {}.\n\n\
              Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src/lib.rs`): {}.\n",
             cli.len(),
-            list(&cli, true),
+            list(&cli, false),
             published.len(),
             list(&published, false),
             list(&hidden, false)
@@ -1027,7 +1082,8 @@ mod app_map {
     }
 
     /// Every `.rs` file under `crates/*/src` and `apps/*/src` (and the desktop's
-    /// `src-tauri/src`), relative to the root, without its tests and comment lines.
+    /// `src-tauri/src`), relative to the root, without its tests, comments
+    /// and the text of its strings.
     fn source_files(root: &Path) -> Vec<(String, String)> {
         let mut files = Vec::new();
         let mut stack: Vec<std::path::PathBuf> = ["crates", "apps"]
@@ -1050,11 +1106,7 @@ mod app_map {
                         .unwrap()
                         .to_string_lossy()
                         .into_owned();
-                    let code: String = without_tests(&std::fs::read_to_string(&path).unwrap())
-                        .lines()
-                        .filter(|line| !line.trim_start().starts_with("//"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                    let code = without_tests(&code_only(&std::fs::read_to_string(&path).unwrap()));
                     files.push((relative, code));
                 }
             }
@@ -1076,47 +1128,88 @@ mod app_map {
         kept
     }
 
-    /// The byte just past the first item in `code`: its closing brace, or
-    /// its semicolon or comma when it has no body. Skips strings, chars and
-    /// comments.
-    fn item_end(code: &str) -> usize {
-        let bytes = code.as_bytes();
-        let mut depth = 0usize;
+    /// `source` with comments removed and each string or char literal
+    /// emptied, so a name inside a message does not count as code.
+    fn code_only(source: &str) -> String {
+        let bytes = source.as_bytes();
+        let mut code = String::new();
         let mut i = 0;
         while i < bytes.len() {
-            let tail = &code[i..];
+            let tail = &source[i..];
             if tail.starts_with("//") {
                 i += tail.find('\n').unwrap_or(tail.len());
+            } else if tail.starts_with("/*") {
+                i += tail.find("*/").map_or(tail.len(), |end| end + 2);
             } else if let Some(raw) = tail.strip_prefix("r#\"") {
                 i += 3 + raw.find("\"#").expect("raw string closes") + 2;
+                code.push_str("\"\"");
             } else if tail.starts_with('"') {
                 i += 1;
                 while bytes[i] != b'"' {
                     i += if bytes[i] == b'\\' { 2 } else { 1 };
                 }
                 i += 1;
+                code.push_str("\"\"");
             } else if let Some(escaped) = tail.strip_prefix("'\\") {
                 i += 2 + escaped.find('\'').expect("char closes") + 1;
+                code.push_str("' '");
             } else if tail.starts_with('\'') && tail[1..].chars().nth(1) == Some('\'') {
                 i += 1 + tail[1..].chars().next().unwrap().len_utf8() + 1;
+                code.push_str("' '");
             } else {
-                match bytes[i] {
-                    b'{' => depth += 1,
-                    // A field or arm ends at the enclosing block's brace.
-                    b'}' if depth == 0 => return i,
-                    b'}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return i + 1;
-                        }
-                    }
-                    b';' | b',' if depth == 0 => return i + 1,
-                    _ => {}
-                }
-                i += 1;
+                let c = tail.chars().next().unwrap();
+                code.push(c);
+                i += c.len_utf8();
             }
         }
-        bytes.len()
+        code
+    }
+
+    /// The byte just past the first item in `code`, which [`code_only`]
+    /// already cleared of strings and comments. An item (`fn`, `mod`,
+    /// `impl`, ...) ends at its closing brace or semicolon; a field, variant
+    /// or arm ends at its comma or at the brace that closes its block.
+    fn item_end(code: &str) -> usize {
+        const ITEMS: &[&str] = &[
+            "fn",
+            "mod",
+            "impl",
+            "struct",
+            "enum",
+            "use",
+            "const",
+            "static",
+            "type",
+            "trait",
+            "macro_rules!",
+            "async",
+            "unsafe",
+            "extern",
+        ];
+        let first_word = code
+            .split_whitespace()
+            .find(|word| !word.starts_with("#[") && !word.starts_with("pub"))
+            .unwrap_or("");
+        let is_item = ITEMS.iter().any(|item| first_word.starts_with(item));
+        let (mut braces, mut parens) = (0usize, 0usize);
+        for (i, byte) in code.bytes().enumerate() {
+            match byte {
+                b'(' | b'[' => parens += 1,
+                b')' | b']' => parens = parens.saturating_sub(1),
+                b'{' => braces += 1,
+                b'}' if braces == 0 => return i,
+                b'}' => {
+                    braces -= 1;
+                    if braces == 0 && parens == 0 && is_item {
+                        return i + 1;
+                    }
+                }
+                b';' if braces == 0 && parens == 0 => return i + 1,
+                b',' if braces == 0 && parens == 0 && !is_item => return i + 1,
+                _ => {}
+            }
+        }
+        code.len()
     }
 
     /// Every value of a status enum, from its JSON schema, in schema order.
