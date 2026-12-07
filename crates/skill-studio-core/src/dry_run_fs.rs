@@ -862,6 +862,27 @@ impl ScopeFs for DryRunFs {
         }
     }
 
+    fn check_file_write_access(&self, path: &Path) -> io::Result<()> {
+        let resolved = self.resolve(path, true)?;
+        match self.existing(&resolved)? {
+            Entry::Disk(DiskKind::File) => self.disk.check_file_write_access(&resolved),
+            Entry::Layer(Node::File { mode, .. }) => {
+                if mode & 0o222 == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("Permission denied: {}", path.display()),
+                    ));
+                }
+                Ok(())
+            }
+            Entry::Absent => Err(not_found(&resolved)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a file", path.display()),
+            )),
+        }
+    }
+
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileFacts> {
         let resolved = self.resolve(path, false)?;
         match self.existing(&resolved)? {

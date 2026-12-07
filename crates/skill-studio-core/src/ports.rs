@@ -434,6 +434,13 @@ pub trait ScopeFs: Send + Sync {
     fn check_dir_write_access(&self, _path: &Path) -> std::io::Result<()> {
         Ok(())
     }
+    /// Checks whether this process may open an existing file for an in-place
+    /// write, without touching it. Dotagents uses `writeFile` on manifests;
+    /// [`Self::write_atomic`] only needs the parent directory. In-memory
+    /// adapters have no operating-system ACLs.
+    fn check_file_write_access(&self, _path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Reads a symlink target without resolving it.
     fn read_link(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// Lists a directory. Order is unspecified; callers sort.

@@ -113,6 +113,12 @@ impl ScopeFs for RealFs {
         Ok(())
     }
 
+    fn check_file_write_access(&self, path: &Path) -> io::Result<()> {
+        use rustix::fs::{accessat, Access, AtFlags, CWD};
+        accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)?;
+        Ok(())
+    }
+
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileFacts> {
         fs::symlink_metadata(path).map(|m| to_facts(&m))
     }
