@@ -1913,60 +1913,218 @@ printf 'version = 1\n' > agents.lock
 }
 
 /// Flow: preview a park whose agents.lock has a Git-style source without
-/// `resolved_url`.
-/// Expectation: dry run refuses the same way real dotagents would.
+/// `resolved_url`, or with a URL but no `resolved_path`. A root skill
+/// (`resolved_path = "."`) is valid and must not be refused for the path.
+/// Expectation: dry run matches real dotagents' lock schema.
 #[tokio::test]
 async fn a_dry_run_refuses_an_incomplete_git_lock_entry() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().canonicalize().unwrap();
-    let agents = home.join(".agents");
-    let skill = agents.join("skills/alpha");
-    std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: alpha\ndescription: Incomplete lock.\n---\n",
-    )
-    .unwrap();
-    std::fs::write(
-        agents.join("agents.toml"),
-        "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"owner/alpha\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        agents.join("agents.lock"),
-        "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\n",
-    )
-    .unwrap();
-    let bin = home.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let command = bin.join("dotagents");
-    std::fs::write(
-        &command,
-        "#!/bin/sh\necho 'Invalid lockfile schema' >&2\nexit 1\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (client, _) = connect(&[
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-        ("PATH", bin.to_str().unwrap()),
-    ])
-    .await;
-    let (dry, _) = write_answer(
-        &client,
-        "park",
-        serde_json::json!({"skills": ["alpha"], "dry_run": true}),
-    )
-    .await;
-    assert!(dry.get("error").is_some(), "{dry}");
-    assert!(
-        dry["error"]["message"]
-            .as_str()
+    for (lock, expect_error) in [
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\n",
+            Some("resolved_url"),
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\n",
+            Some("resolved_path"),
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \".\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \"skills/alpha/\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"owner/alpha\"\nresolved_url = \"https://github.com/owner/alpha.git\"\nresolved_path = \"./\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"https://gitlab.com/group/subgroup/alpha\"\nresolved_url = \"https://gitlab.com/group/subgroup/alpha.git\"\nresolved_path = \".\"\n",
+            None,
+        ),
+        (
+            "version = 1\n\n[skills.alpha]\nsource = \"https://gitlab.com/group/subgroup/alpha\"\nresolved_url = \"https://gitlab.com/group/subgroup/alpha.git\"\n",
+            Some("resolved_path"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let agents = home.join(".agents");
+        let skill = agents.join("skills/alpha");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: alpha\ndescription: Incomplete lock.\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("agents.toml"),
+            "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"owner/alpha\"\n",
+        )
+        .unwrap();
+        std::fs::write(agents.join("agents.lock"), lock).unwrap();
+        let bin = home.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        // Dry-run never spawns remove; keep an executable stub for discovery.
+        let command = bin.join("dotagents");
+        std::fs::write(&command, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (client, _) = connect(&[
+            ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+            ("PATH", bin.to_str().unwrap()),
+        ])
+        .await;
+        let (dry, _) = write_answer(
+            &client,
+            "park",
+            serde_json::json!({"skills": ["alpha"], "dry_run": true}),
+        )
+        .await;
+        if let Some(needle) = expect_error {
+            assert!(dry.get("error").is_some(), "{dry}");
+            assert!(
+                dry["error"]["message"].as_str().unwrap().contains(needle),
+                "expected {needle} in {dry}"
+            );
+        } else {
+            assert!(
+                dry.get("error").is_none(),
+                "valid resolved_path must be accepted: {dry}"
+            );
+            assert_eq!(dry["changed"][0]["skill"], "alpha", "{dry}");
+        }
+        client.cancel().await.ok();
+    }
+}
+
+/// Flow: preview a project park that leaves project-owned plugins in place
+/// while a managed plugin stays listed in `.agents/.gitignore`.
+/// Covers `path:.agents/plugins/...`, `path:.` with the directory present,
+/// and `path:.` + `path = ".agents/plugins/..."` (same-project). A
+/// `path:.` + `path = "plugins/..."` plugin remains managed even when
+/// `.agents/plugins/<name>` exists.
+/// Expectation: dry run reports no ignore-file change when the file
+/// already matches (managed line kept, project-owned omitted).
+#[tokio::test]
+async fn a_dry_run_leaves_a_project_owned_plugin_gitignore_unchanged() {
+    let cases = [
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:.agents/plugins/demo"
+
+[[plugins]]
+name = "tools"
+source = "owner/tools"
+"#,
+            "[plugins.demo]\nsource = \"path:.agents/plugins/demo\"\n\n[plugins.tools]\nsource = \"owner/tools\"\nresolved_url = \"https://github.com/owner/tools.git\"\nresolved_path = \"tools\"\n",
+            "/plugins/tools/\n",
+        ),
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:."
+
+[[plugins]]
+name = "tools"
+source = "owner/tools"
+"#,
+            "[plugins.demo]\nsource = \"path:.\"\n\n[plugins.tools]\nsource = \"owner/tools\"\nresolved_url = \"https://github.com/owner/tools.git\"\nresolved_path = \"tools\"\n",
+            "/plugins/tools/\n",
+        ),
+        (
+            r#"[[plugins]]
+name = "demo"
+source = "path:."
+path = ".agents/plugins/demo"
+
+[[plugins]]
+name = "bundled"
+source = "path:."
+path = "plugins/bundled"
+"#,
+            "[plugins.demo]\nsource = \"path:.\"\n\n[plugins.bundled]\nsource = \"path:.\"\n",
+            "/plugins/bundled/\n",
+        ),
+    ];
+    for (plugins_toml, plugins_lock, managed_ignore) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let project = home.join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        let skill = project.join(".agents/skills/alpha");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(project.join("local/alpha")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/plugins/demo")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/plugins/tools")).unwrap();
+        std::fs::create_dir_all(project.join(".agents/plugins/bundled")).unwrap();
+        std::fs::create_dir_all(project.join("plugins/bundled")).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: alpha\ndescription: Project skill.\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("local/alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: Project skill.\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("agents.toml"),
+            format!(
+                "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"path:local/alpha\"\n\n{plugins_toml}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("agents.lock"),
+            format!("version = 1\n\n{}\n{plugins_lock}", local_lock_row("alpha")),
+        )
+        .unwrap();
+        // Managed plugins stay listed; project-owned `demo` does not.
+        let matching = format!(
+            "\
+# Auto-generated by dotagents. Do not edit.
+# Managed artifacts (installed by dotagents)
+/skills/.dotagents-managed/
+/plugin-data/
+/plugin-mcp/
+{managed_ignore}"
+        );
+        std::fs::write(project.join(".agents/.gitignore"), matching).unwrap();
+        let (client, _) = connect(&[
+            ("HOME", home.to_str().unwrap()),
+            ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+            ("SKILL_STUDIO_PROJECT", project.to_str().unwrap()),
+        ])
+        .await;
+        let before = complete_folder_tree(&home);
+        let (dry, _) = write_answer(
+            &client,
+            "park",
+            serde_json::json!({"skills": ["alpha"], "dry_run": true}),
+        )
+        .await;
+        assert_eq!(dry["changed"][0]["skill"], "alpha", "{plugins_toml}: {dry}");
+        let ignore_changes: Vec<_> = dry["files"]
+            .as_array()
             .unwrap()
-            .contains("resolved_url"),
-        "{dry}"
-    );
-    client.cancel().await.ok();
+            .iter()
+            .filter(|file| {
+                file["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(".agents/.gitignore"))
+            })
+            .collect();
+        assert!(
+            ignore_changes.is_empty(),
+            "project-owned demo must stay omitted and managed plugins kept: {plugins_toml}\n{dry}"
+        );
+        assert!(complete_folder_tree(&home) == before);
+        client.cancel().await.ok();
+    }
 }
 
 #[tokio::test]
