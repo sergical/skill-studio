@@ -1675,8 +1675,14 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     );
     assert!(home.join(".pi/agent/skills/solo/SKILL.md").is_file());
 
-    // Clear the deny: restoring OpenCode's own link would shadow a
-    // lower-precedence copy in Claude Code's folder.
+    // Park pi's copy again before adding another solo folder, then clear the
+    // deny: restoring OpenCode's own link would shadow Claude Code's copy.
+    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
+    assert_eq!(
+        parked["changed"].as_array().map(Vec::len),
+        Some(1),
+        "{parked}"
+    );
     std::fs::write(
         home.join(".config/opencode/opencode.json"),
         r#"{"permission":{"skill":{"hidden":"deny"}}}"#,
@@ -1689,12 +1695,6 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         "---\nname: solo\ndescription: fallback\n---\n\nFallback.\n",
     )
     .unwrap();
-    let (parked, _) = write_answer(&client, "park", serde_json::json!({"skills": ["solo"]})).await;
-    assert_eq!(
-        parked["changed"].as_array().map(Vec::len),
-        Some(1),
-        "{parked}"
-    );
     let (refused, _) = write_answer(
         &client,
         "turn_on",
