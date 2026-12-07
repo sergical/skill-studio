@@ -13,6 +13,10 @@
 //! hides what the disk holds there. Every path is resolved one name at a
 //! time, following links in the layer and on disk, so a link on disk that
 //! points into a moved folder reads what the move left there.
+//!
+//! The layer copies the disk's rules where a write depends on them: a move
+//! to another volume fails the way `rename(2)` does, so the write takes its
+//! cross-volume path, and a file written over another keeps its mode.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -23,22 +27,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use chrono::{DateTime, Utc};
 
 use crate::ports::{
-    DirEntryFacts, ExclusiveGuard, FileFacts, FileKind, OpenedFile, ScopeFs, ScopedPath,
+    DirEntryFacts, DirHandle, ExclusiveGuard, FileFacts, FileKind, OpenedFile, ScopeFs, ScopedPath,
 };
 
 /// Most bytes one dry run copies into memory to move folders.
 pub const MAX_COPIED_BYTES: u64 = 256 * 1024 * 1024;
 
 const MAX_LINK_HOPS: usize = 40;
-/// The device number of a path the layer made; no disk reports it.
-const LAYER_DEVICE: u64 = u64::MAX;
+/// Inode numbers of the paths the layer makes start here, far above any a
+/// disk hands out, so a new path never shares an identity with a real one.
+const FIRST_LAYER_INODE: u64 = 1 << 62;
 
 /// What a dry run would do to one path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathChange {
     /// A new file, folder or link.
     Added(PathBuf),
-    /// Removed.
+    /// Nothing is left at the path.
     Removed(PathBuf),
     /// Replaced by different contents.
     Changed(PathBuf),
@@ -46,6 +51,7 @@ pub enum PathChange {
     Moved(PathBuf, PathBuf),
 }
 
+/// A path the run wrote. `mode` holds permission bits only.
 #[derive(Debug, Clone)]
 enum Node {
     /// Nothing here, whatever the disk holds.
@@ -115,11 +121,6 @@ struct Layer {
 }
 
 impl Layer {
-    fn fresh_id(&mut self) -> (u64, u64) {
-        self.next_inode += 1;
-        (LAYER_DEVICE, self.next_inode)
-    }
-
     /// True when no layer node above `path` hides the disk below it.
     fn disk_visible(&self, path: &Path) -> bool {
         path.ancestors()
@@ -140,9 +141,9 @@ type Tree = Vec<(PathBuf, Node)>;
 /// A copy-on-write layer over `disk`. See the module doc.
 pub struct DryRunFs {
     disk: Arc<dyn ScopeFs>,
-    layer: Mutex<Layer>,
+    layer: Arc<Mutex<Layer>>,
     /// What the disk holds at a path, read once per dry run.
-    disk_kinds: Mutex<HashMap<PathBuf, DiskKind>>,
+    disk_kinds: Arc<Mutex<HashMap<PathBuf, DiskKind>>>,
 }
 
 impl DryRunFs {
@@ -150,8 +151,17 @@ impl DryRunFs {
     pub fn new(disk: Arc<dyn ScopeFs>) -> Self {
         DryRunFs {
             disk,
-            layer: Mutex::new(Layer::default()),
-            disk_kinds: Mutex::new(HashMap::new()),
+            layer: Arc::new(Mutex::new(Layer::default())),
+            disk_kinds: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// The same layer, for a folder handle to hold.
+    fn share(&self) -> DryRunFs {
+        DryRunFs {
+            disk: Arc::clone(&self.disk),
+            layer: Arc::clone(&self.layer),
+            disk_kinds: Arc::clone(&self.disk_kinds),
         }
     }
 
@@ -226,6 +236,11 @@ impl DryRunFs {
                 Component::Prefix(_) | Component::RootDir => out.push(component.as_os_str()),
                 Component::CurDir => {}
                 Component::ParentDir => {
+                    match self.entry(&out)?.kind() {
+                        Some(FileKind::Dir) => {}
+                        Some(_) => return Err(not_a_dir(&out)),
+                        None => return Err(not_found(&out)),
+                    }
                     out.pop();
                 }
                 Component::Normal(name) => {
@@ -262,12 +277,36 @@ impl DryRunFs {
         let parent = path.parent().ok_or_else(|| not_found(path))?;
         match self.entry(parent)?.kind() {
             Some(FileKind::Dir) => Ok(()),
-            Some(_) => Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                parent.display().to_string(),
-            )),
+            Some(_) => Err(not_a_dir(parent)),
             None => Err(not_found(parent)),
         }
+    }
+
+    /// The device of the volume that holds `path`, a resolved path.
+    fn device(&self, path: &Path) -> io::Result<u64> {
+        match self.existing(path)? {
+            Entry::Layer(Node::Dir { id, .. } | Node::File { id, .. } | Node::Link { id, .. }) => {
+                Ok(id.0)
+            }
+            _ => Ok(self.disk.fsops_device_inode(path)?.0),
+        }
+    }
+
+    /// A new identity for `path`, on the volume of the folder that holds it.
+    fn fresh_id(&self, path: &Path) -> io::Result<(u64, u64)> {
+        let device = self.device(path.parent().ok_or_else(|| not_found(path))?)?;
+        let mut layer = self.layer();
+        layer.next_inode += 1;
+        Ok((device, FIRST_LAYER_INODE + layer.next_inode))
+    }
+
+    /// The permission bits of what the disk holds at `path`.
+    fn disk_mode(&self, path: &Path, default: u32) -> io::Result<u32> {
+        Ok(self
+            .disk
+            .symlink_metadata(path)?
+            .mode
+            .map_or(default, |mode| mode & 0o7777))
     }
 
     /// The names in the folder at `dir`, a resolved path.
@@ -281,12 +320,7 @@ impl DryRunFs {
                     names.insert(item.name, item.kind);
                 }
             }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    dir.display().to_string(),
-                ))
-            }
+            _ => return Err(not_a_dir(dir)),
         }
         let layer = self.layer();
         for (path, node) in layer.below(dir) {
@@ -338,7 +372,7 @@ impl DryRunFs {
                 match kind {
                     DiskKind::Dir => Node::Dir {
                         id,
-                        mode: facts.mode.unwrap_or(0o755),
+                        mode: facts.mode.map_or(0o755, |mode| mode & 0o7777),
                     },
                     DiskKind::Link(target) => Node::Link { id, target },
                     DiskKind::File | DiskKind::Other => {
@@ -359,7 +393,7 @@ impl DryRunFs {
                         self.layer().copied_bytes += bytes.len() as u64;
                         Node::File {
                             id,
-                            mode: facts.mode.unwrap_or(0o644),
+                            mode: facts.mode.map_or(0o644, |mode| mode & 0o7777),
                             bytes: Arc::new(bytes),
                             modified: facts.modified,
                         }
@@ -421,12 +455,12 @@ impl DryRunFs {
     }
 
     fn new_dir(&self, path: &Path, mode: u32) -> io::Result<()> {
-        let id = self.layer().fresh_id();
+        let id = self.fresh_id(path)?;
         self.put(path, Node::Dir { id, mode })
     }
 
     fn new_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-        let id = self.layer().fresh_id();
+        let id = self.fresh_id(path)?;
         self.put(
             path,
             Node::File {
@@ -444,7 +478,7 @@ impl DryRunFs {
         if !matches!(self.entry(&link)?, Entry::Absent) {
             return Err(already_exists(&link));
         }
-        let id = self.layer().fresh_id();
+        let id = self.fresh_id(&link)?;
         self.put(
             &link,
             Node::Link {
@@ -483,6 +517,10 @@ impl DryRunFs {
             }
             _ => {}
         }
+        let to_parent = to.parent().ok_or_else(|| not_found(&to))?;
+        if self.device(&from)? != self.device(to_parent)? {
+            return Err(crosses_devices(&from));
+        }
         let tree = self.copy_tree(&from)?;
         let origin = {
             let layer = self.layer();
@@ -518,10 +556,7 @@ impl DryRunFs {
     fn remove_non_dir(&self, path: &Path) -> io::Result<()> {
         let path = self.resolve(path, false)?;
         match self.existing(&path)?.kind() {
-            Some(FileKind::Dir) => Err(io::Error::new(
-                io::ErrorKind::IsADirectory,
-                path.display().to_string(),
-            )),
+            Some(FileKind::Dir) => Err(is_a_dir(&path)),
             _ => self.clear(&path),
         }
     }
@@ -583,18 +618,157 @@ impl DryRunFs {
         Ok(changes)
     }
 
+    /// True when the layer's `node` at `path` holds what the disk holds
+    /// there: the same link target, or the same bytes and mode, down to
+    /// every path in a folder.
     fn same_as_disk(&self, path: &Path, node: &Node, disk: &DiskKind) -> io::Result<bool> {
         Ok(match (node, disk) {
             (Node::Link { target, .. }, DiskKind::Link(on_disk)) => target == on_disk,
-            (Node::File { bytes, .. }, DiskKind::File) => {
-                match self.disk.read_capped(path, bytes.len() as u64) {
-                    Ok(on_disk) => on_disk == **bytes,
-                    Err(error) if error.kind() == io::ErrorKind::InvalidData => false,
-                    Err(error) => return Err(error),
+            (Node::File { bytes, mode, .. }, DiskKind::File) => {
+                *mode == self.disk_mode(path, 0o644)?
+                    && match self.disk.read_capped(path, bytes.len() as u64) {
+                        Ok(on_disk) => on_disk == **bytes,
+                        Err(error) if error.kind() == io::ErrorKind::InvalidData => false,
+                        Err(error) => return Err(error),
+                    }
+            }
+            (Node::Dir { mode, .. }, DiskKind::Dir) => {
+                if *mode != self.disk_mode(path, 0o755)? {
+                    return Ok(false);
                 }
+                let on_disk = self.disk.read_dir(path)?;
+                let in_layer: Vec<(PathBuf, Node)> = {
+                    let layer = self.layer();
+                    layer
+                        .below(path)
+                        .filter(|(key, _)| key.parent() == Some(path))
+                        .map(|(key, node)| (key.clone(), node.clone()))
+                        .collect()
+                };
+                if on_disk.len() != in_layer.len() {
+                    return Ok(false);
+                }
+                for (child, node) in in_layer {
+                    let same = match self.disk_kind(&child)? {
+                        Some(kind) => self.same_as_disk(&child, &node, &kind)?,
+                        None => false,
+                    };
+                    if !same {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             _ => false,
         })
+    }
+}
+
+/// A folder of a [`DryRunFs`] held open. The layer changes only through
+/// the dry run's own writes, so the handle keeps the folder's path.
+struct LayerDir {
+    fs: DryRunFs,
+    path: PathBuf,
+}
+
+impl LayerDir {
+    fn child(&self, name: &str) -> io::Result<PathBuf> {
+        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} is not one name"),
+            ));
+        }
+        Ok(self.path.join(name))
+    }
+
+    fn open(&self, path: PathBuf) -> Box<dyn DirHandle> {
+        Box::new(LayerDir {
+            fs: self.fs.share(),
+            path,
+        })
+    }
+}
+
+impl DirHandle for LayerDir {
+    fn identity(&self) -> io::Result<(u64, u64)> {
+        match self.fs.existing(&self.path)? {
+            Entry::Layer(Node::Dir { id, .. }) => Ok(id),
+            Entry::Disk(DiskKind::Dir) => self.fs.disk.fsops_device_inode(&self.path),
+            _ => Err(not_a_dir(&self.path)),
+        }
+    }
+
+    fn entries(&self) -> io::Result<Vec<DirEntryFacts>> {
+        self.fs.children(&self.path)
+    }
+
+    fn open_dir(&self, name: &str) -> io::Result<Box<dyn DirHandle>> {
+        let path = self.child(name)?;
+        match self.fs.existing(&path)?.kind() {
+            Some(FileKind::Dir) => Ok(self.open(path)),
+            _ => Err(not_a_dir(&path)),
+        }
+    }
+
+    fn read_file(&self, name: &str, max_bytes: u64) -> io::Result<(Vec<u8>, u32)> {
+        let path = self.child(name)?;
+        let (bytes, mode) = match self.fs.existing(&path)? {
+            Entry::Layer(Node::File { bytes, mode, .. }) => (bytes.to_vec(), mode),
+            Entry::Disk(DiskKind::File) => (
+                self.fs.disk.read_capped(&path, max_bytes)?,
+                self.fs.disk_mode(&path, 0o644)?,
+            ),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} is a link, a folder or a device, not a file"),
+                ))
+            }
+        };
+        if bytes.len() as u64 > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{name} is over the {max_bytes} byte cap"),
+            ));
+        }
+        Ok((bytes, mode))
+    }
+
+    fn kind(&self, name: &str) -> io::Result<FileKind> {
+        let path = self.child(name)?;
+        self.fs
+            .existing(&path)?
+            .kind()
+            .ok_or_else(|| not_found(&path))
+    }
+
+    fn read_link(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.child(name)?;
+        match self.fs.existing(&path)?.link_target() {
+            Some(target) => Ok(target.to_path_buf()),
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} is not a link"),
+            )),
+        }
+    }
+
+    fn create_dir(&self, name: &str) -> io::Result<Box<dyn DirHandle>> {
+        let path = self.child(name)?;
+        if !matches!(self.fs.entry(&path)?, Entry::Absent) {
+            return Err(already_exists(&path));
+        }
+        self.fs.new_dir(&path, 0o755)?;
+        Ok(self.open(path))
+    }
+
+    fn write_new_file(&self, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+        let path = self.child(name)?;
+        if !matches!(self.fs.entry(&path)?, Entry::Absent) {
+            return Err(already_exists(&path));
+        }
+        self.fs.new_file(&path, bytes, mode & 0o7777)
     }
 }
 
@@ -606,6 +780,21 @@ fn already_exists(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, path.display().to_string())
 }
 
+fn not_a_dir(path: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::NotADirectory, path.display().to_string())
+}
+
+fn is_a_dir(path: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::IsADirectory, path.display().to_string())
+}
+
+fn crosses_devices(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::CrossesDevices,
+        format!("{} is on another volume", path.display()),
+    )
+}
+
 fn is_missing(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -613,9 +802,11 @@ fn is_missing(error: &io::Error) -> bool {
     )
 }
 
+/// What `lstat` reports for a layer path. `mode` carries the type bits, as
+/// on disk.
 fn layer_facts(node: &Node) -> FileFacts {
     let (kind, len, mode, inode, modified) = match node {
-        Node::Dir { id, mode } => (FileKind::Dir, 0, Some(*mode), id.1, None),
+        Node::Dir { id, mode } => (FileKind::Dir, 0, Some(0o040_000 | *mode), id.1, None),
         Node::File {
             id,
             mode,
@@ -624,11 +815,11 @@ fn layer_facts(node: &Node) -> FileFacts {
         } => (
             FileKind::File,
             bytes.len() as u64,
-            Some(*mode),
+            Some(0o100_000 | *mode),
             id.1,
             *modified,
         ),
-        Node::Link { id, .. } => (FileKind::Symlink, 0, Some(0o777), id.1, None),
+        Node::Link { id, .. } => (FileKind::Symlink, 0, Some(0o120_777), id.1, None),
         Node::Gone => (FileKind::Other, 0, None, 0, None),
     };
     FileFacts {
@@ -642,18 +833,6 @@ fn layer_facts(node: &Node) -> FileFacts {
 }
 
 impl ScopeFs for DryRunFs {
-    fn opencode_guidance(
-        &self,
-        home: &Path,
-        databases: Option<&[PathBuf]>,
-        project: Option<&Path>,
-        since: DateTime<Utc>,
-        limit: usize,
-    ) -> Vec<crate::skill_sessions::ParsedSession> {
-        self.disk
-            .opencode_guidance(home, databases, project, since, limit)
-    }
-
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let resolved = self.resolve(path, true)?;
         self.existing(&resolved)?;
@@ -727,16 +906,16 @@ impl ScopeFs for DryRunFs {
     ) -> io::Result<()> {
         let resolved = self.resolve(path.as_path(), false)?;
         self.parent_dir(&resolved)?;
-        let mode = match self.entry(&resolved)? {
-            Entry::Layer(Node::Dir { .. }) | Entry::Disk(DiskKind::Dir) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::IsADirectory,
-                    resolved.display().to_string(),
-                ))
-            }
-            Entry::Layer(Node::File { mode, .. }) => mode,
-            Entry::Disk(DiskKind::File) => {
-                self.disk.symlink_metadata(&resolved)?.mode.unwrap_or(0o644)
+        if self.entry(&resolved)?.kind() == Some(FileKind::Dir) {
+            return Err(is_a_dir(&resolved));
+        }
+        // The new file replaces a link, but keeps the mode of what the link
+        // points to, as the real write does.
+        let followed = self.resolve(path.as_path(), true).ok();
+        let mode = match followed.as_deref().map(|at| (at, self.entry(at))) {
+            Some((_, Ok(Entry::Layer(Node::File { mode, .. } | Node::Dir { mode, .. })))) => mode,
+            Some((at, Ok(Entry::Disk(DiskKind::File | DiskKind::Dir | DiskKind::Other)))) => {
+                self.disk_mode(at, 0o644)?
             }
             _ => 0o644,
         };
@@ -757,17 +936,24 @@ impl ScopeFs for DryRunFs {
     }
 
     fn create_dir_all(&self, _guard: &ExclusiveGuard, path: &ScopedPath) -> io::Result<()> {
-        let resolved = self.resolve(path.as_path(), true)?;
-        let mut missing = Vec::new();
-        for ancestor in resolved.ancestors() {
-            match self.entry(ancestor)?.kind() {
-                Some(FileKind::Dir) => break,
-                Some(_) => return Err(already_exists(ancestor)),
-                None => missing.push(ancestor.to_path_buf()),
+        let mut prefix = PathBuf::new();
+        for component in path.as_path().components() {
+            prefix.push(component);
+            if !matches!(component, Component::Normal(_)) {
+                continue;
             }
-        }
-        for dir in missing.into_iter().rev() {
-            self.new_dir(&dir, 0o755)?;
+            let at = self.resolve(&prefix, false)?;
+            let entry = self.entry(&at)?;
+            match entry.kind() {
+                None => self.new_dir(&at, 0o755)?,
+                Some(FileKind::Dir) => {}
+                // A link counts when it leads to a folder; a dangling one
+                // fails, as on disk.
+                Some(FileKind::Symlink)
+                    if self.entry(&self.resolve(&prefix, true)?)?.kind() == Some(FileKind::Dir) => {
+                }
+                Some(_) => return Err(already_exists(&at)),
+            }
         }
         Ok(())
     }
@@ -846,10 +1032,7 @@ impl ScopeFs for DryRunFs {
     fn fsops_remove_dir(&self, path: &Path) -> io::Result<()> {
         let resolved = self.resolve(path, false)?;
         if self.existing(&resolved)?.kind() != Some(FileKind::Dir) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                resolved.display().to_string(),
-            ));
+            return Err(not_a_dir(&resolved));
         }
         if !self.children(&resolved)?.is_empty() {
             return Err(io::Error::new(
@@ -878,6 +1061,9 @@ impl ScopeFs for DryRunFs {
                 "cannot swap a folder with one inside it",
             ));
         }
+        if self.device(&a)? != self.device(&b)? {
+            return Err(crosses_devices(&a));
+        }
         let tree_a = self.copy_tree(&a)?;
         let tree_b = self.copy_tree(&b)?;
         self.put_tree(&a, tree_b)?;
@@ -886,5 +1072,39 @@ impl ScopeFs for DryRunFs {
 
     fn fsops_bind_root(&self, _root: &Path) -> io::Result<Option<Box<dyn ScopeFs + '_>>> {
         Ok(None)
+    }
+
+    fn fsops_open_dir(&self, path: &Path) -> io::Result<Option<Box<dyn DirHandle>>> {
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not absolute", path.display()),
+            ));
+        }
+        let mut at = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => at.push(component.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{} holds `..`", path.display()),
+                    ))
+                }
+                Component::Normal(name) => {
+                    at.push(name);
+                    match self.entry(&at)?.kind() {
+                        Some(FileKind::Dir) => {}
+                        Some(_) => return Err(not_a_dir(&at)),
+                        None => return Err(not_found(&at)),
+                    }
+                }
+            }
+        }
+        Ok(Some(Box::new(LayerDir {
+            fs: self.share(),
+            path: at,
+        })))
     }
 }
