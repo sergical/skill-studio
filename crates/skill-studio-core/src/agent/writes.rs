@@ -442,7 +442,7 @@ fn reverse_one(
         Reverse::Done => Ok(Reversed::Unchanged),
         Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
             ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
-            ops_undo_move::MoveBack::Moved { copy, event } => {
+            ops_undo_move::MoveBack::Moved { copy, event, .. } => {
                 let to = if row.kind() == Some(EventKind::Park) {
                     copy.parked_origin
                         .as_ref()

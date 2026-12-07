@@ -26,6 +26,8 @@ pub enum MoveBack {
         copy: Box<DeploymentDto>,
         /// The park or unpark that moved it back.
         event: EventId,
+        /// Where the copy is now.
+        path: PathBuf,
     },
     /// The copy is already where the change took it from.
     AlreadyBack,
@@ -61,6 +63,7 @@ fn spends(row: &EventRecord, newer: &EventRecord) -> bool {
 /// than `row`.
 fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventId>, CoreError> {
     let mut after = None;
+    let mut spender = None;
     loop {
         let page = store.list(&EventFilter {
             skill: Some(row.skill.clone()),
@@ -68,17 +71,18 @@ fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventI
             after: after.clone(),
         })?;
         let full = page.len() == 200;
+        // Newest first: the last match before `row` is the move that spent it.
         for newer in page {
             if newer.id.0 <= row.id.0 {
-                return Ok(None);
+                return Ok(spender);
             }
             if spends(row, &newer) {
-                return Ok(Some(newer.id));
+                spender = Some(newer.id.clone());
             }
             after = Some(newer.id);
         }
         if !full {
-            return Ok(None);
+            return Ok(spender);
         }
     }
 }
@@ -198,31 +202,19 @@ pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Mov
             ))
         };
     };
-    let event = if parked {
-        Some(
-            crate::ops::unpark(
-                rt,
-                ctx,
-                &UnparkRequest {
-                    deployment_id: copy.id.clone(),
-                },
-            )?
-            .event_id,
-        )
+    let deployment_id = copy.id.clone();
+    let moved = if parked {
+        let outcome = crate::ops::unpark(rt, ctx, &UnparkRequest { deployment_id })?;
+        Some((outcome.event_id, outcome.restored_path))
     } else {
-        crate::ops::park(
-            rt,
-            ctx,
-            &ParkRequest {
-                deployment_id: copy.id.clone(),
-            },
-        )?
-        .event_id
+        let outcome = crate::ops::park(rt, ctx, &ParkRequest { deployment_id })?;
+        outcome.event_id.map(|event| (event, outcome.parked_path))
     };
-    Ok(match event {
-        Some(event) => MoveBack::Moved {
+    Ok(match moved {
+        Some((event, path)) => MoveBack::Moved {
             copy: Box::new(copy.clone()),
             event,
+            path,
         },
         None => MoveBack::AlreadyBack,
     })
@@ -270,7 +262,6 @@ pub(crate) fn restore_move(
                 ))
             }
             RestoreCapability::NoInverse | RestoreCapability::UnknownKind => {
-                // A dotagents park changes `agents.toml` and records no folder.
                 let way_back = if row.kind() == Some(EventKind::Park) {
                     "unpark"
                 } else {
@@ -288,19 +279,21 @@ pub(crate) fn restore_move(
         }
     };
     match move_back(rt, ctx, &row)? {
-        MoveBack::Moved { event, .. } => Ok(Some(RestoreOutcome {
+        MoveBack::Moved { event, path, .. } => Ok(Some(RestoreOutcome {
             pinned_commit: None,
             already_restored: false,
             restore_event_id: event,
             reverted_event_id: row.id.clone(),
-            restored_paths: path_of(&row, "from").into_iter().collect(),
+            restored_paths: vec![path],
         })),
-        MoveBack::AlreadyBack => Err(CoreError::new(
-            ErrorCode::AlreadyReverted,
-            format!(
-                "The copy of {} is already back where event {} took it from.",
-                row.skill, row.id.0
-            ),
-        )),
+        // No recorded move put it back (a hand move, or a quit before the
+        // move's row finished), so the receipt names the change itself.
+        MoveBack::AlreadyBack => Ok(Some(RestoreOutcome {
+            pinned_commit: None,
+            already_restored: true,
+            restore_event_id: row.id.clone(),
+            reverted_event_id: row.id,
+            restored_paths: Vec::new(),
+        })),
     }
 }

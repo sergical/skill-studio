@@ -80,7 +80,7 @@ npm install -g skill-studio
 | `outdated` / `update` | Find and apply skill updates                                             |
 | `remove`              | Remove a skill                                                           |
 | `events` / `restore`  | Show the change history and restore a change                             |
-| `undo`                | Undo the latest change. For a park or unpark, use the opposite command   |
+| `undo`                | Undo the latest change. Undoing a park turns the skill back on           |
 | `extras`              | List hook events, MCP server names and instruction file paths            |
 | `mcp`                 | Start the MCP server                                                     |
 

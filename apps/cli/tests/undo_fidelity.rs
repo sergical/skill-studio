@@ -100,6 +100,45 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
     }
 }
 
+/// Flow: turn a skill off and on a few times, then retry `restore` of the
+/// first turn-on. Expectation: it reports the park that undid it, the one
+/// `history` names. Failure: it names a later park, whose redo would reverse
+/// a newer change.
+#[test]
+fn cli_restore_of_an_undone_unpark_names_the_park_that_undid_it_or_a_later_one() {
+    let home = tempfile::tempdir().unwrap();
+    undo_fixtures::parked_after_install(home.path(), false);
+    let mut ids = Vec::new();
+    for command in ["unpark", "park", "unpark", "park"] {
+        let result = cli(home.path(), &[command, "alpha"]);
+        ids.push(result["event_id"].as_str().unwrap().to_owned());
+    }
+    let retry = cli(home.path(), &["restore", "--event-id", &ids[0]]);
+    assert_eq!(retry["data"]["already_restored"], true, "{retry}");
+    assert_eq!(
+        retry["data"]["restore_event_id"],
+        ids[1].as_str(),
+        "{retry}"
+    );
+}
+
+/// Flow: park a skill, move its folder back by hand, then `restore` the park.
+/// Expectation: the CLI reports it already undone, as MCP `undo` does.
+/// Failure: the CLI reports an error for a skill that is already on.
+#[test]
+fn cli_restore_of_a_park_whose_copy_is_already_back_reports_it_undone_or_fails() {
+    let home = tempfile::tempdir().unwrap();
+    let parked = undo_fixtures::parked_after_install(home.path(), false);
+    std::fs::rename(
+        home.path().join(".agents/skills-parked/universal/alpha"),
+        home.path().join(".agents/skills/alpha"),
+    )
+    .unwrap();
+    let result = cli(home.path(), &["restore", "--event-id", &parked.0]);
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(result["data"]["already_restored"], true, "{result}");
+}
+
 #[test]
 fn cli_history_and_restore_report_backup_expired_or_offer_a_missing_backup() {
     let home = tempfile::tempdir().unwrap();
