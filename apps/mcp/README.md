@@ -165,6 +165,14 @@ and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
 whether it tracks a folder, and run dotagents for the skills it manages.
 
+Every write, `undo` included, takes `dry_run: true`. The call runs as usual
+against a view of the disk that keeps its changes in memory, and answers what
+it would answer with `dry_run: true`, no `undo`, and `files`: each path it
+would add, remove, move or change, as `{change, path, to?}` with the home
+written `~`. Nothing on disk changes and no history row is written. A write
+that would start a process that writes, such as dotagents, refuses a dry run
+with `unsupported`.
+
 ## Bounded answers
 
 A read tool may return a `page` with an opaque `next_cursor`. Copy the

@@ -42,6 +42,9 @@ pub struct SkillsWriteRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// Input of `undo`.
@@ -57,6 +60,9 @@ pub struct UndoRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// The answer of every schema 2 write.
@@ -85,6 +91,12 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
+    /// A dry run: nothing changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// Dry run only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileChange>,
     /// Pass to `undo` to reverse everything this call changed. Absent when
     /// it changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +152,51 @@ pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<String>,
 }
+
+/// A path a dry run would change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileChange {
+    /// added, removed, changed or moved
+    pub change: String,
+    /// `~` is the home.
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: String,
+    /// Where `moved` goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub to: Option<String>,
+}
+
+/// The options every schema 2 write takes.
+pub trait WriteOptions {
+    /// The answer's size limit.
+    fn detail(&self) -> AnswerDetail;
+    /// Whether to show the change instead of making it.
+    fn dry_run(&self) -> bool;
+}
+
+macro_rules! write_options {
+    ($($request:ty),*) => {$(
+        impl WriteOptions for $request {
+            fn detail(&self) -> AnswerDetail {
+                self.detail
+            }
+            fn dry_run(&self) -> bool {
+                self.dry_run
+            }
+        }
+    )*};
+}
+
+write_options!(
+    SkillsWriteRequest,
+    UndoRequest,
+    crate::agent::agent_writes::AgentWriteRequest,
+    crate::agent::agent_writes::SetModeRequest,
+    crate::agent::skill_writes::FixRequest,
+    crate::agent::skill_writes::SplitSkillsRequest,
+    crate::agent::skill_writes::SetReviewRequest
+);
 
 /// A problem `fix` found and could not fix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -211,10 +268,11 @@ impl WriteAnswer {
         Ok(self.with_undo(ids).fit(detail))
     }
 
-    /// Cuts `unchanged`, then `left`, then `changed`, then `warnings` and `not_tried`,
-    /// from the end until the answer fits `detail`. The outcome, `failed`,
-    /// `undo` and the count of changes always stay.
-    fn fit(mut self, detail: AnswerDetail) -> Self {
+    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
+    /// `warnings` and `not_tried`, from the end until the answer fits
+    /// `detail`. The outcome, `failed`, `undo` and the count of changes
+    /// always stay.
+    pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
         if size(&self) <= budget {
@@ -226,6 +284,9 @@ impl WriteAnswer {
         }
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
+        }
+        while size(&self) > budget && !self.files.is_empty() {
+            self.files.pop();
         }
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();

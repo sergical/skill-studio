@@ -1049,7 +1049,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
             "untrusted": ["error.message", "error.fix.args"],
             "error": {
                 "code": "invalid_request",
-                "message": "park does not take `deployment_id`. It takes `skills`, `detail`.",
+                "message": "park does not take `deployment_id`. It takes `skills`, `detail`, `dry_run`.",
                 "fix": {"tool": "park", "args": {"skills": ["dep:v1/x"]}},
             },
         })
@@ -1325,6 +1325,141 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
 /// share it.
 /// A failure means an agent cannot turn a skill off for one agent, or back
 /// on, without losing it for the others.
+/// A dry run's answer without what only a dry run says, to compare with
+/// the real call's answer.
+fn as_real(mut dry: serde_json::Value) -> serde_json::Value {
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert!(dry.get("undo").is_none(), "{dry}");
+    let object = dry.as_object_mut().unwrap();
+    object.remove("dry_run");
+    object.remove("files");
+    object["untrusted"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|path| !path.as_str().unwrap().starts_with("files"));
+    dry
+}
+
+/// Flow: an agent previews a park of two skills and a turn-off for Codex
+/// with `dry_run`, then makes each change (#952).
+/// Expectation: each dry run leaves every byte under the home as it was,
+/// history included, lists the paths the change moves or removes, and
+/// answers what the real call then answers, without an undo handle.
+/// A failure means a preview changed the person's skills, or promised a
+/// change the write does not make.
+#[tokio::test]
+async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
+    let (_home_dir, home) = live_home();
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let mut undo = None;
+    for (tool, arguments) in [
+        (
+            "park",
+            serde_json::json!({"skills": ["gamma", "manual-only"]}),
+        ),
+        (
+            "turn_off",
+            serde_json::json!({"skills": ["gamma"], "agent": "codex"}),
+        ),
+    ] {
+        if let Some(handle) = undo.take() {
+            write_answer(&client, "undo", serde_json::json!({"handle": handle})).await;
+        }
+        let before = complete_folder_tree(&home);
+        let mut dry_arguments = arguments.clone();
+        dry_arguments["dry_run"] = true.into();
+        let (dry, none) = write_answer(&client, tool, dry_arguments).await;
+        assert_eq!(none, None);
+        assert!(
+            complete_folder_tree(&home) == before,
+            "the {tool} dry run changed the home"
+        );
+        let (mut real, handle) = write_answer(&client, tool, arguments).await;
+        assert_eq!(
+            real.as_object_mut().unwrap().remove("undo"),
+            Some("<undo>".into())
+        );
+        assert_files_match_the_real_run(&dry["files"], &before, &complete_folder_tree(&home));
+        assert_eq!(as_real(dry), real, "{tool}");
+        undo = handle;
+    }
+}
+
+/// Each file change a dry run listed happened in the real run, and the real
+/// run changed nothing outside them except Skill Studio's own data folder.
+fn assert_files_match_the_real_run(
+    files: &serde_json::Value,
+    before: &[(PathBuf, u64, Vec<u8>)],
+    after: &[(PathBuf, u64, Vec<u8>)],
+) {
+    let index = |tree: &[(PathBuf, u64, Vec<u8>)]| -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        tree.iter()
+            .map(|(path, _, bytes)| (path.clone(), bytes.clone()))
+            .collect()
+    };
+    let (before, after) = (index(before), index(after));
+    let at = |value: &serde_json::Value| -> PathBuf {
+        let path = value.as_str().unwrap();
+        PathBuf::from(path.strip_prefix("~/").unwrap())
+    };
+    let differs_under = |top: &Path| {
+        before
+            .keys()
+            .chain(after.keys())
+            .any(|path| path.starts_with(top) && before.get(path) != after.get(path))
+    };
+    let mut tops = Vec::new();
+    for file in files.as_array().unwrap() {
+        let path = at(&file["path"]);
+        let (was, is) = (before.contains_key(&path), after.contains_key(&path));
+        match file["change"].as_str().unwrap() {
+            "added" => assert!(!was && is, "{file} was not added"),
+            "removed" => assert!(was && !is, "{file} was not removed"),
+            "changed" => assert!(was && is && differs_under(&path), "{file} did not change"),
+            "moved" => {
+                let mut to = at(&file["to"]);
+                // A quarantine name ends in a new ULID on each run.
+                let name = to.file_name().unwrap().to_str().unwrap();
+                if let Some((stem, _ulid)) = name.rsplit_once('-').filter(|(_, id)| id.len() == 26)
+                {
+                    let prefix = to.with_file_name(format!("{stem}-"));
+                    to = after
+                        .keys()
+                        .find(|path| {
+                            path.parent() == to.parent()
+                                && path.to_str().unwrap().starts_with(prefix.to_str().unwrap())
+                        })
+                        .cloned()
+                        .unwrap_or(to);
+                }
+                assert!(was && !is, "{file} did not leave");
+                assert!(
+                    !before.contains_key(&to) && after.contains_key(&to),
+                    "{file} did not arrive"
+                );
+                tops.push(to);
+            }
+            other => panic!("unknown change {other}"),
+        }
+        tops.push(path);
+    }
+    let own = [
+        Path::new(".skill-studio"),
+        Path::new(".agents/skill-studio-journal"),
+    ];
+    for path in before.keys().chain(after.keys()) {
+        if before.get(path) != after.get(path)
+            && !own.iter().any(|folder| path.starts_with(folder))
+            && !tops.iter().any(|top| path.starts_with(top))
+        {
+            panic!(
+                "the real run changed {} but the dry run did not list it: {files}",
+                path.display()
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     let (_home_dir, home) = live_home();
