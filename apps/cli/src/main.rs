@@ -1042,6 +1042,7 @@ fn main() -> ExitCode {
     // `run_stdio` sets that up itself.
     let mut matches = Cli::command().get_matches();
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
+    let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
@@ -1053,7 +1054,9 @@ fn main() -> ExitCode {
         };
     }
 
-    // Consent lives on the real machine. `--home` does not move it.
+    // Consent lives on the real machine. `--home` / `--fixture` do not move
+    // it, and they must not write the one-time notice (or its lock) into the
+    // ambient home either - suppress sending for those isolated scopes.
     // `telemetry off` opts out before this process starts a client, so that
     // command does not send one last trace.
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
@@ -1064,6 +1067,7 @@ fn main() -> ExitCode {
         }
     );
     let allowed = !opting_out
+        && !isolated_home
         && skill_studio_host::telemetry::headless_consent(
             skill_studio_host::telemetry::consent_from_registry(&home),
             &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
@@ -1094,6 +1098,25 @@ fn main() -> ExitCode {
     let status = timing.span.enter(|| dispatch(cli));
     timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
     status
+}
+
+/// `--home` / `--fixture` select a disposable scope. Telemetry must not write
+/// the one-time notice (or its lock) into the ambient home for those runs.
+fn command_uses_isolated_home(matches: &clap::ArgMatches) -> bool {
+    // `try_get_one`: the root Cli has neither id; only ScopeArgs subcommands do.
+    let isolated = |id: &str| {
+        matches
+            .try_get_one::<PathBuf>(id)
+            .ok()
+            .flatten()
+            .is_some_and(|path| !path.as_os_str().is_empty())
+    };
+    if isolated("home") || isolated("fixture") {
+        return true;
+    }
+    matches
+        .subcommand()
+        .is_some_and(|(_, sub)| command_uses_isolated_home(sub))
 }
 
 fn dispatch(cli: Cli) -> ExitCode {

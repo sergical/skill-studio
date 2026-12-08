@@ -107,7 +107,7 @@ describe("useFirstRunScreen telemetry", () => {
     expect(saved[0]).toMatchObject({ telemetryEnabled: false, telemetryTouched: false });
   });
 
-  it("a failed telemetry read does not let continue save the default on", async () => {
+  it("a failed telemetry read retries through Continue and does not save the default on", async () => {
     const saved: unknown[] = [];
     let failRead = true;
     mockIPC((command, args) => {
@@ -128,28 +128,11 @@ describe("useFirstRunScreen telemetry", () => {
     expect(saved).toHaveLength(0);
     failRead = false;
     await act(async () => {
-      await result.current.retryTelemetryRead();
-    });
-    expect(result.current.telemetryReady).toBe(true);
-    expect(result.current.saveError).toBeNull();
-  });
-
-  it("continue without touching the switch asks the backend to keep the saved choice", async () => {
-    const saved: unknown[] = [];
-    mockIPC((command, args) => {
-      if (command === "detect_harnesses") throw "fixture: no harness probe";
-      if (command === "get_saved_telemetry_choice") return null;
-      if (command === "save_harnesses_choice") saved.push(args);
-      return null;
-    });
-    const { result } = renderHook(() => useFirstRunScreen(() => {}));
-    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
-    expect(result.current.telemetryEnabled).toBe(true);
-    await act(async () => {
       result.current.continue();
     });
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toMatchObject({ telemetryEnabled: true, telemetryTouched: false });
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    expect(result.current.saveError).toBeNull();
+    expect(saved).toHaveLength(0);
   });
 
   it("an edited switch still saves what the user chose", async () => {

@@ -115,8 +115,6 @@ interface FirstRunScreenState {
   saving: boolean;
   /** False until the saved telemetry choice has been read. Continue waits. */
   telemetryReady: boolean;
-  /** Retry a failed telemetry settings read without leaving the screen. */
-  retryTelemetryRead: () => Promise<void>;
   continue: () => void;
 }
 
@@ -303,7 +301,6 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     saveError,
     saving,
     telemetryReady,
-    retryTelemetryRead: loadTelemetryChoice,
     continue: continueToApp,
   };
 }

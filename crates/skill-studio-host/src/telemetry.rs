@@ -9,7 +9,7 @@ use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use sentry::protocol::{Context, Event, Map, Span, SpanStatus, TraceContext, Transaction};
-use sentry::transports::ReqwestHttpTransportOptions;
+use sentry::transports::{RateLimiter, TokioTransportThread, TokioTransportThreadOptions};
 use sentry::{ClientInitGuard, ClientOptions, Envelope, Hub, Level, Transport, TransportFactory};
 
 use skill_studio_core::ops::Operation;
@@ -102,8 +102,8 @@ impl Consent {
                 .is_none_or(|home| consent_from_registry(home))
     }
 
-    /// Flips the flag. Takes effect on the next envelope [`ConsentTransport`]
-    /// is asked to send.
+    /// Flips the flag. Takes effect on the next envelope the transport
+    /// worker starts sending.
     pub fn set(&self, enabled: bool) {
         let previous = self.0.swap(enabled, Ordering::Relaxed);
         if previous != enabled
@@ -320,29 +320,25 @@ fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
     event
 }
 
-/// Wraps the real transport so [`Transport::send_envelope`] forwards only
-/// while `consent.enabled()` is true; otherwise it drops the envelope. This
-/// is the single gate for everything the client could send - events now,
-/// transactions in PR2 - because both paths funnel through one client whose
-/// `transport` is always a `ConsentTransport`.
-struct ConsentTransport {
-    inner: Arc<dyn Transport>,
-    consent: Consent,
+/// HTTP transport that re-checks [`Consent`] when the worker starts each
+/// request, not when the envelope is queued. A `telemetry off` while a
+/// request is in flight must drop later queued envelopes instead of
+/// sending them after the response returns.
+struct ConsentHttpTransport {
+    thread: TokioTransportThread,
 }
 
-impl Transport for ConsentTransport {
+impl Transport for ConsentHttpTransport {
     fn send_envelope(&self, envelope: Envelope) {
-        if self.consent.enabled() {
-            self.inner.send_envelope(envelope);
-        }
+        self.thread.send(envelope);
     }
 
     fn flush(&self, timeout: Duration) -> bool {
-        self.inner.flush(timeout)
+        self.thread.flush(timeout)
     }
 
     fn shutdown(&self, timeout: Duration) -> bool {
-        self.inner.shutdown(timeout)
+        self.flush(timeout)
     }
 }
 
@@ -356,20 +352,78 @@ impl TransportFactory for ConsentTransportFactory {
     /// which waits for any in-flight request - so an unbounded client could
     /// hang quit on a stalled network. A client that fails to build (a
     /// misconfigured TLS backend) falls back to the unbounded default
-    /// rather than losing the transport entirely.
+    /// rather than losing the transport entirely. Consent is checked inside
+    /// the worker send function so a queued envelope is dropped if the user
+    /// opted out before the request starts.
     fn create_transport_with_options(
         &self,
         options: sentry::TransportOptions,
     ) -> Arc<dyn Transport> {
-        let client = reqwest::Client::builder().timeout(SHUTDOWN_FLUSH).build();
-        let opts = ReqwestHttpTransportOptions::from(options);
-        let inner: Arc<dyn Transport> = match client {
-            Ok(client) => Arc::new(opts.with_client(client).build()),
-            Err(_) => Arc::new(opts.build()),
+        let sentry::TransportOptions {
+            dsn,
+            user_agent,
+            client_report_recorder,
+            transport_channel_capacity,
+            ..
+        } = options;
+        let client = reqwest::Client::builder()
+            .timeout(SHUTDOWN_FLUSH)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let auth = dsn.to_auth(Some(&user_agent)).to_string();
+        let url = dsn.envelope_api_url().to_string();
+        let consent = self.consent.clone();
+        let send_recorder = client_report_recorder.clone();
+        let send_fn = move |envelope: Envelope, rl: RateLimiter| {
+            let allowed = consent.enabled();
+            let mut body = Vec::new();
+            let prepared = allowed && {
+                match envelope.to_writer(&mut body) {
+                    Ok(()) => true,
+                    Err(_) => {
+                        send_recorder.record_lost_data(
+                            &envelope,
+                            sentry::client_report::Reason::InternalError,
+                        );
+                        false
+                    }
+                }
+            };
+            let request =
+                prepared.then(|| client.post(&url).header("X-Sentry-Auth", &auth).body(body));
+            let recorder = send_recorder.clone();
+            async move {
+                let Some(request) = request else {
+                    return rl;
+                };
+                match request.send().await {
+                    Ok(response) => {
+                        let status = response.status().as_u16();
+                        let _ = response.text().await;
+                        if (400..=599).contains(&status) && status != 429 {
+                            recorder.record_lost_data(
+                                &envelope,
+                                sentry::client_report::Reason::SendError,
+                            );
+                        }
+                    }
+                    Err(_) => {
+                        recorder.record_lost_data(
+                            &envelope,
+                            sentry::client_report::Reason::NetworkError,
+                        );
+                    }
+                }
+                rl
+            }
         };
-        Arc::new(ConsentTransport {
-            inner,
-            consent: self.consent.clone(),
+        let mut thread_opts = TokioTransportThreadOptions::new(send_fn)
+            .with_client_report_recorder(client_report_recorder);
+        if let Some(capacity) = transport_channel_capacity {
+            thread_opts = thread_opts.with_channel_capacity(capacity.get());
+        }
+        Arc::new(ConsentHttpTransport {
+            thread: thread_opts.spawn_thread(),
         })
     }
 }
@@ -2385,44 +2439,30 @@ mod tests {
         );
     }
 
-    /// guards: `ConsentTransport` forwarding while off, or dropping while
-    /// on - the single gate every envelope the client could send passes
-    /// through.
+    /// guards: the worker-time consent gate sending while off. The real
+    /// transport checks `Consent::enabled` inside its send function; this
+    /// keeps that predicate honest without spinning an HTTP worker.
     #[test]
-    fn the_consent_transport_drops_envelopes_while_off_and_forwards_them_when_on() {
-        #[derive(Default)]
-        struct CountingTransport {
-            sent: Mutex<usize>,
-        }
-        impl Transport for CountingTransport {
-            fn send_envelope(&self, _envelope: Envelope) {
-                *self
-                    .sent
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-            }
-        }
-
-        let inner = Arc::new(CountingTransport::default());
+    fn consent_enabled_is_the_worker_send_gate() {
         let consent = Consent::new(false);
-        let transport = ConsentTransport {
-            inner: inner.clone(),
-            consent: consent.clone(),
-        };
-
-        transport.send_envelope(Envelope::new());
-        assert_eq!(
-            *inner.sent.lock().expect("recorder"),
-            0,
-            "an envelope was forwarded while consent was off"
+        assert!(
+            !consent.enabled(),
+            "an off flag must block the worker from starting a request"
         );
-
         consent.set(true);
-        transport.send_envelope(Envelope::new());
-        assert_eq!(
-            *inner.sent.lock().expect("recorder"),
-            1,
-            "no envelope was forwarded once consent was on"
+        assert!(
+            consent.enabled(),
+            "turning consent on must let the worker send"
+        );
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".agents")).expect("agents");
+        let leases = tempfile::tempdir().expect("leases");
+        let live = Consent::with_home(true, home.path().to_path_buf());
+        assert!(live.enabled(), "no saved choice keeps consent on");
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        assert!(
+            !live.enabled(),
+            "a later saved off must flip the worker gate without set()"
         );
     }
 

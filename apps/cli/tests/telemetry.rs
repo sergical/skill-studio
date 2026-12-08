@@ -23,11 +23,24 @@ struct Sink {
     traces: Arc<AtomicUsize>,
     crashes: Arc<AtomicUsize>,
     last_crash: Arc<std::sync::Mutex<String>>,
+    /// When set, each accepted POST waits here before the response is written,
+    /// so a test can opt out while envelopes are still queued behind an
+    /// in-flight request.
+    hold: Option<Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
+    in_flight: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
 }
 
 impl Sink {
     fn start() -> Self {
+        Self::start_with_hold(false)
+    }
+
+    fn start_holding_responses() -> Self {
+        Self::start_with_hold(true)
+    }
+
+    fn start_with_hold(hold_responses: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
@@ -35,11 +48,16 @@ impl Sink {
         let traces = Arc::new(AtomicUsize::new(0));
         let crashes = Arc::new(AtomicUsize::new(0));
         let last_crash = Arc::new(std::sync::Mutex::new(String::new()));
+        let hold = hold_responses
+            .then(|| Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())));
+        let in_flight = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_thread = Arc::clone(&hits);
         let traces_thread = Arc::clone(&traces);
         let crashes_thread = Arc::clone(&crashes);
         let last_crash_thread = Arc::clone(&last_crash);
+        let hold_thread = hold.clone();
+        let in_flight_thread = Arc::clone(&in_flight);
         let stop_thread = Arc::clone(&stop);
         std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
@@ -51,6 +69,8 @@ impl Sink {
                             &traces_thread,
                             &crashes_thread,
                             &last_crash_thread,
+                            hold_thread.as_ref(),
+                            &in_flight_thread,
                         );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -66,8 +86,30 @@ impl Sink {
             traces,
             crashes,
             last_crash,
+            hold,
+            in_flight,
             stop,
         }
+    }
+
+    fn release_hold(&self) {
+        let Some(hold) = &self.hold else {
+            return;
+        };
+        let (lock, cvar) = &**hold;
+        let mut held = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *held = false;
+        cvar.notify_all();
+    }
+
+    fn wait_for_in_flight(&self, timeout: Duration) -> bool {
+        let started = std::time::Instant::now();
+        while self.in_flight.load(Ordering::Relaxed) == 0 && started.elapsed() < timeout {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.in_flight.load(Ordering::Relaxed) > 0
     }
 
     fn dsn(&self) -> String {
@@ -108,6 +150,8 @@ fn count_post(
     traces: &AtomicUsize,
     crashes: &AtomicUsize,
     last_crash: &std::sync::Mutex<String>,
+    hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
+    in_flight: &AtomicUsize,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = Vec::new();
@@ -124,6 +168,7 @@ fn count_post(
         }
     }
     if buf.starts_with(b"POST ") {
+        in_flight.fetch_add(1, Ordering::Relaxed);
         hits.fetch_add(1, Ordering::Relaxed);
         let body = envelope_body(&buf);
         if body_has_item_type(body, "transaction") {
@@ -135,6 +180,22 @@ fn count_post(
                 *stored = String::from_utf8_lossy(body).into_owned();
             }
         }
+        if let Some(hold) = hold {
+            let (lock, cvar) = &**hold;
+            let mut held = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while *held {
+                let (next, _) = cvar
+                    .wait_timeout(held, Duration::from_secs(5))
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                held = next;
+                if !*held {
+                    break;
+                }
+            }
+        }
+        in_flight.fetch_sub(1, Ordering::Relaxed);
     }
     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
@@ -309,11 +370,7 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     );
     assert_eq!(text(&ci_false.stdout), "off (CI)\n");
     assert_eq!(settings(home)["telemetry_enabled"], true);
-    assert_eq!(
-        sink.traces(),
-        before_off_traces,
-        "CI=false must send nothing"
-    );
+    assert_eq!(sink.hits(), before_off_hits, "CI=false must send nothing");
 
     let ci_empty = run(
         home,
@@ -322,8 +379,8 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     );
     assert_eq!(text(&ci_empty.stdout), "off (CI)\n");
     assert_eq!(
-        sink.traces(),
-        before_off_traces,
+        sink.hits(),
+        before_off_hits,
         "an empty CI must send nothing"
     );
 
@@ -336,7 +393,7 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         ],
     );
     assert_eq!(text(&tracked.stdout), "off (DO_NOT_TRACK=1)\n");
-    assert_eq!(sink.traces(), before_off_traces);
+    assert_eq!(sink.hits(), before_off_hits);
 
     let env_off = run(
         home,
@@ -347,7 +404,7 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         ],
     );
     assert_eq!(text(&env_off.stdout), "off (SKILL_STUDIO_TELEMETRY=0)\n");
-    assert_eq!(sink.traces(), before_off_traces);
+    assert_eq!(sink.hits(), before_off_hits);
 
     let locked = test_home::TestHome::default();
     let locked_home = locked.0.path();
@@ -393,10 +450,15 @@ fn telemetry_off_stops_a_running_watch() {
         skill_studio_host::telemetry::compiled_dsn().is_none(),
         "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
     );
-    let sink = Sink::start();
+    // Hold HTTP responses open once watch is running so envelopes queue
+    // behind an in-flight request. Opting out must drop those queued
+    // envelopes, not send them after the held response returns.
+    let sink = Sink::start_holding_responses();
     let home = test_home::TestHome::default();
     let home = home.0.path();
     let dsn = sink.dsn();
+    // Priming must finish; hold is armed only after that.
+    sink.release_hold();
 
     let primed = run(
         home,
@@ -404,29 +466,32 @@ fn telemetry_off_stops_a_running_watch() {
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
     );
     assert!(primed.status.success(), "{}", text(&primed.stderr));
-    let before_watch = sink.traces();
-    assert!(before_watch > 0, "priming status must send a trace");
+    let before_watch = sink.hits();
+    assert!(before_watch > 0, "priming status must send");
+
+    if let Some(hold) = &sink.hold {
+        let (lock, _) = &**hold;
+        *lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+    }
 
     let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-        .args(["watch", "--max-seconds", "6", "--json", "--home"])
-        .arg(home)
+        .args(["watch", "--max-seconds", "8", "--json"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn watch");
 
-    let started = std::time::Instant::now();
-    while sink.traces() <= before_watch && started.elapsed() < Duration::from_secs(4) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
     assert!(
-        sink.traces() > before_watch,
-        "a running watch must send at least one scan trace"
+        sink.wait_for_in_flight(Duration::from_secs(5)),
+        "a running watch must open at least one envelope request"
     );
+    let hits_while_held = sink.hits.load(Ordering::Relaxed);
 
     let off = run(
         home,
@@ -434,16 +499,16 @@ fn telemetry_off_stops_a_running_watch() {
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
     );
     assert_eq!(text(&off.stdout), "off\n");
-    // Let any envelope already on the wire finish, then freeze the count.
-    std::thread::sleep(Duration::from_millis(400));
-    let after_off = sink.traces();
+    // Give the watch time to queue more envelopes behind the held request.
+    std::thread::sleep(Duration::from_millis(800));
+    sink.release_hold();
 
     let status = watch.wait().expect("wait for watch");
     assert!(status.success(), "watch should exit after max-seconds");
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(
-        sink.traces(),
-        after_off,
-        "telemetry off must stop a running watch from forwarding later scan traces"
+        sink.hits(),
+        hits_while_held,
+        "telemetry off must drop envelopes queued behind an in-flight request"
     );
 }
