@@ -510,7 +510,9 @@ pub fn recover_interrupted_conversions(
 /// Runs the reconcile pass for a host that sees the shared folder change
 /// outside a Skill Studio write: at startup, and when its file watcher
 /// fires. Plans each converted folder without the write lease, and takes
-/// the lease only when a link is missing or dead.
+/// the lease only when a link is missing or dead. A folder it cannot read
+/// is a warning; later folders are still planned so one bad folder does
+/// not leave another agent's missing link out of the next write's plan.
 pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     let Some(store) = rt
         .ports
@@ -521,10 +523,20 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     };
     let mut drift = false;
     for record in store.converted_roots()? {
-        let off = store.converted_skills_off(&record.root)?;
-        if !plan_root(rt, &record, &off)?.is_empty() {
-            drift = true;
-            break;
+        let off = match store.converted_skills_off(&record.root) {
+            Ok(off) => off,
+            Err(error) => {
+                note_folder_warning(rt, ctx, &record.root, &error);
+                continue;
+            }
+        };
+        match plan_root(rt, &record, &off) {
+            Ok(plan) if !plan.is_empty() => {
+                drift = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(error) => note_folder_warning(rt, ctx, &record.root, &error),
         }
     }
     drop(store);
@@ -532,6 +544,14 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
         MutationSession::begin_without_scan(rt, ctx)?.finish(rt, ctx);
     }
     Ok(())
+}
+
+fn note_folder_warning(rt: &Runtime, ctx: &OpContext, folder: &Path, error: &CoreError) {
+    ctx.note_warning(format!(
+        "Could not update the agent links in {}: {}",
+        rt.scope.display_path(folder),
+        error.message
+    ));
 }
 
 type UnlinkHook = Box<dyn Fn(&Path)>;
