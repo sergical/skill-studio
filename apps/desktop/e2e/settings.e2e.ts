@@ -60,14 +60,15 @@ test("an agent picked in Activity's filter and then turned off under Find projec
 
 test("the Telemetry switch keeps its new state after leaving Settings", async ({ page }) => {
   const telemetry = page.getByRole("switch", { name: "Telemetry" });
-  await expect(telemetry).not.toBeChecked();
+  // No saved choice: desktop shows the same default-on as the CLI and MCP.
+  await expect(telemetry).toBeChecked();
 
   await telemetry.click();
-  await expect(telemetry).toBeChecked();
+  await expect(telemetry).not.toBeChecked();
 
   await openSidebarPage(page, "Activity");
   await openSidebarPage(page, "Settings");
-  await expect(telemetry).toBeChecked();
+  await expect(telemetry).not.toBeChecked();
 });
 
 test("pausing automatic app updates persists across Settings visits and keeps manual checks available", async ({

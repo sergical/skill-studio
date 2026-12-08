@@ -203,14 +203,16 @@ bracketing around the call, not a step counter.
 
 ## Environment variables
 
-| Variable                     | Effect                                                                                                                                                    |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SKILL_STUDIO_FIXTURE`       | Read-only fixture. Looks for existing leases under `<dir>/.skill-studio/leases`. Takes precedence over `SKILL_STUDIO_HOME`.                               |
-| `SKILL_STUDIO_HOME`          | Alternate live home. History and leases are under `<dir>/.skill-studio/`.                                                                                 |
-| `SKILL_STUDIO_PROJECT`       | Explicit project directories. Use the platform path-list separator (`:` on Unix, `;` on Windows).                                                         |
-| `XDG_DATA_HOME`              | With the default home, a nonempty value puts history and leases under `$XDG_DATA_HOME/skill-studio`. Otherwise the root is `~/.local/share/skill-studio`. |
-| `SKILL_STUDIO_MCP_DEV_TOOLS` | Set to `1` to include the developer tools in `tools/list`.                                                                                                |
-| `SKILL_STUDIO_TELEMETRY`     | Set to `0` or `false` to turn telemetry off. Other values leave the host's saved setting in effect.                                                       |
+| Variable                     | Effect                                                                                                                                                         |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SKILL_STUDIO_FIXTURE`       | Read-only fixture. Looks for existing leases under `<dir>/.skill-studio/leases`. Takes precedence over `SKILL_STUDIO_HOME`.                                    |
+| `SKILL_STUDIO_HOME`          | Alternate live home. History and leases are under `<dir>/.skill-studio/`.                                                                                      |
+| `SKILL_STUDIO_PROJECT`       | Explicit project directories. Use the platform path-list separator (`:` on Unix, `;` on Windows).                                                              |
+| `XDG_DATA_HOME`              | With the default home, a nonempty value puts history and leases under `$XDG_DATA_HOME/skill-studio`. Otherwise the root is `~/.local/share/skill-studio`.      |
+| `SKILL_STUDIO_MCP_DEV_TOOLS` | Set to `1` to include the developer tools in `tools/list`.                                                                                                     |
+| `SKILL_STUDIO_TELEMETRY`     | Set to `0` or `false` to turn telemetry off. Other values leave the saved setting in effect. With no saved choice, crash reports and anonymized traces are on. |
+| `DO_NOT_TRACK`               | Set to `1` to turn telemetry off.                                                                                                                              |
+| `CI`                         | When set, including to an empty value or `false`, telemetry stays off.                                                                                         |
 
 ## Example client configuration
 

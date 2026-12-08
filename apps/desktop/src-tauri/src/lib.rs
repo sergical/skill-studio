@@ -286,14 +286,23 @@ pub fn run() {
             // first: a panic anywhere else in setup, including that
             // migration and `skill_refresh::init`, is still caught by the
             // hook `telemetry::init` installs.
-            let registry_telemetry_enabled = dirs::home_dir()
-                .and_then(|home| skills::skill_fork_registry::read_fork_registry(&home).ok())
+            let home = dirs::home_dir();
+            let registry_telemetry_enabled = home
+                .as_ref()
+                .and_then(|home| skills::skill_fork_registry::read_fork_registry(home).ok())
                 .is_some_and(|registry| registry.telemetry_enabled);
             let telemetry_enabled = skill_studio_host::telemetry::resolve_consent(
                 std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
                 registry_telemetry_enabled,
             );
-            let consent = skill_studio_host::telemetry::Consent::new(telemetry_enabled);
+            // Re-check a saved off before each send so a CLI `telemetry off`
+            // stops an already-open desktop session without a restart.
+            let consent = match home {
+                Some(home) => {
+                    skill_studio_host::telemetry::Consent::with_home(telemetry_enabled, home)
+                }
+                None => skill_studio_host::telemetry::Consent::new(telemetry_enabled),
+            };
             let telemetry_guard = skill_studio_host::telemetry::init(
                 skill_studio_host::telemetry::Surface::Desktop,
                 env!("CARGO_PKG_VERSION"),
@@ -410,6 +419,7 @@ pub fn run() {
             skills::commands::open_skill_path,
             skills::commands::get_editor_choices,
             skills::commands::set_preferred_editor,
+            skills::telemetry_commands::get_saved_telemetry_choice,
             skills::telemetry_commands::get_telemetry_enabled,
             skills::telemetry_commands::set_telemetry_enabled,
             skills::telemetry_commands::get_webview_telemetry,

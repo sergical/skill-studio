@@ -326,13 +326,19 @@ export async function connectMcp(harness: string): Promise<void> {
 
 /**
  * Saves the first-run screen's choice so the next launch skips it, along
- * with the same screen's telemetry switch.
+ * with the same screen's telemetry switch. When `telemetryTouched` is false,
+ * the backend keeps any newer saved choice under its write lock.
  */
 export async function saveHarnessesChoice(
   choice: HarnessesChoice,
   telemetryEnabled: boolean,
+  telemetryTouched: boolean,
 ): Promise<void> {
-  await callCommand("save_harnesses_choice", { choice, telemetryEnabled });
+  await callCommand("save_harnesses_choice", {
+    choice,
+    telemetryEnabled,
+    telemetryTouched,
+  });
   await syncWebviewTelemetry();
 }
 
@@ -470,6 +476,11 @@ export async function setPreferredEditor(value: string | null): Promise<void> {
 /** Reads the telemetry switch (crash reports, timings, WebView errors and screen timings) from the registry. */
 export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
+}
+
+/** The saved telemetry choice, or `null` when the user has not chosen yet. */
+export async function getSavedTelemetryChoice(): Promise<boolean | null> {
+  return callCommand("get_saved_telemetry_choice");
 }
 
 /** Saves the telemetry switch; takes effect without a restart - see the Rust `telemetry_commands`. */

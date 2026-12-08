@@ -17,6 +17,7 @@ import {
   checkRequirements,
   detectHarnesses,
   getHarnessesChoice,
+  getSavedTelemetryChoice,
   saveHarnessesChoice,
 } from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
@@ -112,6 +113,8 @@ interface FirstRunScreenState {
   /** Why the last save failed, kept apart from `error` so a save cannot hide or replace the detection reason. */
   saveError: string | null;
   saving: boolean;
+  /** False until the saved telemetry choice has been read. Continue waits. */
+  telemetryReady: boolean;
   continue: () => void;
 }
 
@@ -145,18 +148,23 @@ export function buildFirstRunSave(
   };
 }
 
-/** Continue waits only for detection still in flight or a save in
- * progress. Neither a detection error nor a save error blocks it: the
- * user continues with an empty or partial choice rather than being
+/** Continue waits for detection still in flight, the saved telemetry choice,
+ * or a save in progress. Neither a detection error nor a save error blocks
+ * it: the user continues with an empty or partial choice rather than being
  * trapped on a screen a failed probe or a failed write can never let
- * them leave. */
+ * them leave. A failed telemetry read leaves Continue clickable so it can
+ * retry without relaunching. */
 export function continueIsBlocked(state: {
   rows: HarnessDetection[] | null;
   error: string | null;
   saving: boolean;
+  telemetryReady: boolean;
+  saveError?: string | null;
 }): boolean {
   const detecting = state.rows == null && state.error == null;
-  return detecting || state.saving;
+  if (detecting || state.saving) return true;
+  if (!state.telemetryReady && state.saveError == null) return true;
+  return false;
 }
 
 /** Saves the welcome-screen choice and then opens the app. A save that fails keeps the
@@ -183,12 +191,39 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [searchProjectFolders, setSearchProjectFolders] = useState(true);
   const [telemetryEnabled, setTelemetryEnabled] = useState(FIRST_RUN_TELEMETRY_DEFAULT);
+  const [telemetryTouched, setTelemetryTouched] = useState(false);
+  const [telemetryReady, setTelemetryReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  function loadTelemetryChoice(): Promise<void> {
+    setSaveError(null);
+    setTelemetryReady(false);
+    return getSavedTelemetryChoice()
+      .then((saved) => {
+        if (saved !== null) setTelemetryEnabled(saved);
+        setTelemetryReady(true);
+      })
+      .catch((cause: unknown) => {
+        // Keep consent closed until a read succeeds. Continue stays clickable
+        // so the user can retry without relaunching.
+        setSaveError(`Couldn't read the telemetry setting. ${invokeErrorMessage(cause)}`);
+      });
+  }
+
   useEffect(() => {
     let cancelled = false;
+    void getSavedTelemetryChoice()
+      .then((saved) => {
+        if (cancelled) return;
+        if (saved !== null) setTelemetryEnabled(saved);
+        setTelemetryReady(true);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setSaveError(`Couldn't read the telemetry setting. ${invokeErrorMessage(cause)}`);
+      });
     detectAtLaunch()
       .then((report) => {
         if (cancelled) return;
@@ -219,7 +254,18 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     setKept(next);
   }
 
+  function setTelemetryEnabledByUser(value: boolean) {
+    setTelemetryTouched(true);
+    setTelemetryEnabled(value);
+  }
+
   function continueToApp() {
+    if (!telemetryReady) {
+      // A failed initial read leaves Continue blocked; retry keeps consent
+      // closed until the settings file can be read.
+      void loadTelemetryChoice();
+      return;
+    }
     setSaveError(null);
     setSaving(true);
     const { choice, telemetryEnabled: savedTelemetryEnabled } = buildFirstRunSave(
@@ -228,16 +274,19 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
       telemetryEnabled,
       new Date().toISOString(),
     );
-    void saveChoiceThenOpenApp(() => saveHarnessesChoice(choice, savedTelemetryEnabled), {
-      onSaved: () => {
-        setHarnessDetection({ choice });
-        onSaved();
+    void saveChoiceThenOpenApp(
+      () => saveHarnessesChoice(choice, savedTelemetryEnabled, telemetryTouched),
+      {
+        onSaved: () => {
+          setHarnessDetection({ choice });
+          onSaved();
+        },
+        onSaveFailed: (reason) => {
+          setSaveError(`Couldn't save your choice. ${reason}`);
+          setSaving(false);
+        },
       },
-      onSaveFailed: (reason) => {
-        setSaveError(`Couldn't save your choice. ${reason}`);
-        setSaving(false);
-      },
-    });
+    );
   }
 
   return {
@@ -247,10 +296,11 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     searchProjectFolders,
     setSearchProjectFolders,
     telemetryEnabled,
-    setTelemetryEnabled,
+    setTelemetryEnabled: setTelemetryEnabledByUser,
     error,
     saveError,
     saving,
+    telemetryReady,
     continue: continueToApp,
   };
 }

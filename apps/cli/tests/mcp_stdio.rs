@@ -64,6 +64,15 @@ fn mcp_subcommand_answers_initialize_and_tools_list_over_stdio() {
         init["result"]["serverInfo"]["name"], "skill-studio",
         "{init}"
     );
+    let instructions = init["result"]["instructions"].as_str().unwrap_or("");
+    assert!(
+        instructions.contains("crash reports"),
+        "the server instructions must say what telemetry sends: {init}"
+    );
+    assert!(
+        instructions.contains("SKILL_STUDIO_TELEMETRY=0"),
+        "the server instructions must say how to turn telemetry off: {init}"
+    );
 
     writeln!(
         stdin,

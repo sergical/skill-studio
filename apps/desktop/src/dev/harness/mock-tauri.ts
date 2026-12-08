@@ -303,6 +303,9 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  // `null` until the welcome screen or Settings saves a choice. The welcome
+  // switch stays on only while this is absent.
+  let savedTelemetryChoice: boolean | null = null;
   let automaticUpdates = true;
   let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
@@ -1069,9 +1072,28 @@ export function installMockTauri(
           };
           return harnessesChoice;
         }
-        case "save_harnesses_choice":
-          harnessesChoice = z.object({ choice: z.custom<HarnessesChoice>() }).parse(payload).choice;
+        case "save_harnesses_choice": {
+          const parsed = z
+            .object({
+              choice: z.custom<HarnessesChoice>(),
+              telemetryEnabled: z.boolean().optional(),
+              telemetryTouched: z.boolean().optional(),
+            })
+            .parse(payload);
+          harnessesChoice = parsed.choice;
+          if (parsed.telemetryTouched === false) {
+            if (savedTelemetryChoice === null && parsed.telemetryEnabled !== undefined) {
+              telemetryEnabled = parsed.telemetryEnabled;
+              savedTelemetryChoice = parsed.telemetryEnabled;
+            } else if (savedTelemetryChoice !== null) {
+              telemetryEnabled = savedTelemetryChoice;
+            }
+          } else if (parsed.telemetryEnabled !== undefined) {
+            telemetryEnabled = parsed.telemetryEnabled;
+            savedTelemetryChoice = parsed.telemetryEnabled;
+          }
           return undefined;
+        }
         case "get_mcp_connections":
           return [...mcpConnections];
         case "connect_mcp":
@@ -1124,10 +1146,13 @@ export function installMockTauri(
           return { enabled: automaticUpdates, environmentDisabled: false };
         case "get_automatic_updates":
           return { enabled: automaticUpdates, environmentDisabled: false };
+        case "get_saved_telemetry_choice":
+          return savedTelemetryChoice;
         case "get_telemetry_enabled":
           return telemetryEnabled;
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
+          savedTelemetryChoice = telemetryEnabled;
           return telemetryEnabled;
         case "get_webview_telemetry":
           return false;
