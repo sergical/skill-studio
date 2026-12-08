@@ -42,6 +42,9 @@ pub struct SkillsWriteRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// Input of `undo`.
@@ -57,6 +60,9 @@ pub struct UndoRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// The answer of every schema 2 write.
@@ -85,6 +91,15 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
+    /// A dry run: nothing changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// Dry run only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileChange>,
+    /// How many paths, when `files` was cut to fit the size limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_total: Option<usize>,
     /// Pass to `undo` to reverse everything this call changed. Absent when
     /// it changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,6 +156,51 @@ pub struct Change {
     pub review: Option<String>,
 }
 
+/// A path a dry run would change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileChange {
+    /// added, removed, changed or moved
+    pub change: String,
+    /// `~` is the home.
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: String,
+    /// Where `moved` goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub to: Option<String>,
+}
+
+/// The options every schema 2 write takes.
+pub trait WriteOptions {
+    /// The answer's size limit.
+    fn detail(&self) -> AnswerDetail;
+    /// Whether to show the change instead of making it.
+    fn dry_run(&self) -> bool;
+}
+
+macro_rules! write_options {
+    ($($request:ty),*) => {$(
+        impl WriteOptions for $request {
+            fn detail(&self) -> AnswerDetail {
+                self.detail
+            }
+            fn dry_run(&self) -> bool {
+                self.dry_run
+            }
+        }
+    )*};
+}
+
+write_options!(
+    SkillsWriteRequest,
+    UndoRequest,
+    crate::agent::agent_writes::AgentWriteRequest,
+    crate::agent::agent_writes::SetModeRequest,
+    crate::agent::skill_writes::FixRequest,
+    crate::agent::skill_writes::SplitSkillsRequest,
+    crate::agent::skill_writes::SetReviewRequest
+);
+
 /// A problem `fix` found and could not fix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Left {
@@ -181,6 +241,11 @@ pub struct Failed {
 pub const CUT_ROWS_NOTE: &str =
     "Some rows were cut to fit the size limit. history lists every change; detail: \"full\" shows more.";
 
+/// The note a dry run's answer carries when its rows were cut: it saved
+/// no history to list them.
+pub const DRY_RUN_CUT_ROWS_NOTE: &str =
+    "Some rows were cut to fit the size limit. detail: \"full\" shows more, and a smaller batch shows every path.";
+
 /// The note an undo's answer carries when some of what it reversed cannot
 /// be redone.
 pub const NO_REDO_NOTE: &str =
@@ -199,7 +264,12 @@ impl WriteAnswer {
     /// The answer, or the failure as the call's error when no item
     /// finished: a call that did nothing reads as a failed call, not as a
     /// success. The message keeps what the failed item says it did.
-    pub(crate) fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
+    pub(crate) fn finish(
+        self,
+        rt: &Runtime,
+        ids: &[EventId],
+        detail: AnswerDetail,
+    ) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
                 return Err(CoreError::new(
@@ -208,13 +278,19 @@ impl WriteAnswer {
                 ));
             }
         }
-        Ok(self.with_undo(ids).fit(detail))
+        // A preview still needs its file list before it can budget rows.
+        if rt.ports.fs.is_dry_run() {
+            Ok(self)
+        } else {
+            Ok(self.with_undo(ids).fit(detail))
+        }
     }
 
-    /// Cuts `unchanged`, then `left`, then `changed`, then `warnings` and `not_tried`,
-    /// from the end until the answer fits `detail`. The outcome, `failed`,
-    /// `undo` and the count of changes always stay.
-    fn fit(mut self, detail: AnswerDetail) -> Self {
+    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
+    /// `warnings` and `not_tried`, from the end until the answer fits
+    /// `detail`. The outcome, `failed`, `undo` and the count of changes
+    /// always stay.
+    pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
         if size(&self) <= budget {
@@ -227,6 +303,11 @@ impl WriteAnswer {
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
         }
+        let files = self.files.len();
+        while size(&self) > budget && !self.files.is_empty() {
+            self.files.pop();
+            self.files_total = Some(files);
+        }
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
             self.changed_total = Some(total);
@@ -237,7 +318,12 @@ impl WriteAnswer {
         while size(&self) > budget && !self.not_tried.is_empty() {
             self.not_tried.pop();
         }
-        self.notes.push(CUT_ROWS_NOTE.to_owned());
+        let note = if self.dry_run {
+            DRY_RUN_CUT_ROWS_NOTE
+        } else {
+            CUT_ROWS_NOTE
+        };
+        self.notes.push(note.to_owned());
         self
     }
 }
@@ -339,7 +425,7 @@ pub fn park(
         .collect();
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 /// Turns each parked skill (by name or a parked copy's ref) back on for
@@ -367,7 +453,7 @@ pub fn unpark(
     }
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 fn failed(failure: crate::dto::BatchFailure) -> Failed {
@@ -564,7 +650,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());
     }
-    answer.finish(&kept, req.detail)
+    answer.finish(rt, &kept, req.detail)
 }
 
 /// The changes an undo wrote that `undo` can reverse in turn. Some undos,

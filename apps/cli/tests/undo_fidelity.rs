@@ -100,6 +100,84 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
     }
 }
 
+/// Flow: turn a shared skill off for Codex from the CLI, then `undo` — both
+/// on a fresh turn-off and on a legacy turn-off whose park row predates the
+/// `agent_off_split` marker.
+/// Expectation: `restore` on the park row refuses and names the split event;
+/// `undo` reverses the whole turn-off: the shared copy is back and Codex has
+/// no copy of its own, parked or not. Failure: `undo` picks the turn-off's
+/// park step alone, which gives Codex its copy back and leaves the shared
+/// folder split.
+#[test]
+fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
+    for legacy_unmarked in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        undo_fixtures::parked_after_install(home.path(), true);
+        let off = cli(
+            home.path(),
+            &["turn-off", "alpha", "--agent", "codex", "--confirm"],
+        );
+        assert_eq!(off["status"], "ok", "{off}");
+        let split_id = off["event_id"].as_str().unwrap().to_owned();
+        assert!(!home.path().join(".agents/skills/alpha").exists());
+
+        let history = cli(home.path(), &["history", "--skill", "alpha"]);
+        let park_id = history["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "park")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        if legacy_unmarked {
+            // Simulate a v0.4.2 journal where the turn-off's park row had no
+            // `agent_off_split` key while the split row kept `agent_off.parked_to`.
+            let conn = rusqlite::Connection::open(
+                home.path().join(".skill-studio/history/events.sqlite3"),
+            )
+            .unwrap();
+            let raw: String = conn
+                .query_row(
+                    "SELECT payload FROM events WHERE id = ?1",
+                    [&park_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let mut payload: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            payload.as_object_mut().unwrap().remove("agent_off_split");
+            conn.execute(
+                "UPDATE events SET payload = ?1 WHERE id = ?2",
+                rusqlite::params![serde_json::to_string(&payload).unwrap(), &park_id],
+            )
+            .unwrap();
+        }
+
+        let refused = cli(home.path(), &["restore", "--event-id", &park_id]);
+        assert_eq!(refused["status"], "error", "{refused}");
+        let message = refused["errors"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&split_id) && !message.contains("Use unpark"),
+            "legacy={legacy_unmarked}: {refused}"
+        );
+
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "legacy={legacy_unmarked}: {undone}");
+        assert!(
+            std::fs::read_to_string(home.path().join(".agents/skills/alpha/SKILL.md"))
+                .unwrap()
+                .contains("Keep this skill.")
+        );
+        assert!(!home.path().join(".codex/skills/alpha").exists());
+        assert!(!home
+            .path()
+            .join(".agents/skills-parked/codex/alpha")
+            .exists());
+    }
+}
+
 /// Flow: turn a skill off and on a few times, then retry `restore` of the
 /// first turn-on. Expectation: it reports the park that undid it, the one
 /// `history` names. Failure: it names a later park, whose redo would reverse

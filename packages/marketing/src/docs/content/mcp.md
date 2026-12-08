@@ -50,3 +50,7 @@ Find my unused and broken skills and park the ones I don't need.
 ## Undo
 
 Changes with a restore action appear in the same history as app changes. Open **Activity** and select **Restore**, or use `restore_event` with the event ID. The CLI command `npx skill-studio@latest undo` tries the latest change. Undoing a park turns the skill back on; undoing an unpark parks it again.
+
+## Preview a change
+
+Every change your agent can make (park, unpark, turn off, turn on, set mode, fix, split, set a review date, undo) takes `dry_run: true`. Skill Studio then answers what the change would do and which files it would add, remove or move, and changes nothing, not even history. Ask your agent for a dry run before a large or unfamiliar change.

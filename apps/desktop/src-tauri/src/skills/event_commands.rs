@@ -183,7 +183,15 @@ pub fn activity_at(
         .zip(capabilities)
         .map(|row| {
             let fs = rt.ports.fs.as_ref();
-            project_event(&full, store.as_ref(), fs, home, data_root, app_data, row)
+            project_event(
+                &full,
+                store.as_ref(),
+                fs,
+                &rt.scope,
+                data_root,
+                app_data,
+                row,
+            )
         })
         .collect())
 }
@@ -192,11 +200,12 @@ fn project_event(
     full: &std::cell::OnceCell<Result<Runtime, String>>,
     store: &dyn HistoryStore,
     fs: &dyn skill_studio_core::ports::ScopeFs,
-    home: &Path,
+    scope: &skill_studio_core::scope::NormalizedScope,
     data_root: &Path,
     app_data: &Path,
     (row, capability): (EventRecord, RestoreCapability),
 ) -> SkillEventDto {
+    let home = scope.home.lexical.as_path();
     let core = || {
         full.get_or_init(|| {
             super::core_runtime::build_runtime_write_at_with_search_dirs(
@@ -221,7 +230,7 @@ fn project_event(
             "make_independent_copy" | "park" | "unpark"
         )
         && (row.kind != "explode_shared_dir"
-            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, home, &row)
+            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, scope, &row)
                 .is_ok_and(|refusal| refusal.is_none()));
     let drift = row
         .inverse
@@ -234,6 +243,20 @@ fn project_event(
                 })
                 .unwrap_or(skill_studio_core::dto::DriftState::Unchecked)
         });
+    let restore_unavailable_reason = match &capability {
+        RestoreCapability::BackupExpired { .. } => {
+            Some(skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned())
+        }
+        RestoreCapability::NoInverse
+            if skill_studio_core::ops_undo_move::turn_off_split_id(store, &row)
+                .ok()
+                .flatten()
+                .is_some() =>
+        {
+            Some(skill_studio_core::ops_undo_move::TURN_OFF_PARK_UNDO_REASON.to_owned())
+        }
+        _ => None,
+    };
     SkillEventDto {
         drift,
         method: row
@@ -259,8 +282,7 @@ fn project_event(
         status: row.status.as_str().to_owned(),
         restorable,
         force_restorable,
-        restore_unavailable_reason: matches!(capability, RestoreCapability::BackupExpired { .. })
-            .then(|| skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned()),
+        restore_unavailable_reason,
         reverted_by: match capability {
             RestoreCapability::Reverted { by } => Some(by.0),
             _ => row.reverted_by.map(|id| id.0),

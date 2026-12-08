@@ -58,10 +58,10 @@ proxy stops reading at the limit. The largest detail answer measured on
 The same app also runs as a public Cloudflare Worker (`src/worker.ts`), for
 release builds of the desktop app that don't have a local server to talk to
 (see `SKILL_STUDIO_SERVER_URL` in the root `apps/desktop` release build). It's
-hosted at `https://api.useskillstudio.com`. The Worker also has a
-`workers.dev` endpoint because `workers_dev` is enabled. That setting
-stays enabled pending owner review of the [deploy configuration](wrangler.jsonc)
-and any callers of the endpoint.
+hosted at `https://api.useskillstudio.com` only: `workers_dev` and
+`preview_urls` are off in the [deploy configuration](wrangler.jsonc), so after
+a deploy neither the Worker's `workers.dev` address nor its per-version
+`workers.dev` URLs answer.
 
 Set the secrets once, from `apps/server`, then deploy with the workflow:
 

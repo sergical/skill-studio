@@ -425,6 +425,22 @@ pub trait ScopeFs: Send + Sync {
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// `lstat` facts. Fails when the path does not exist.
     fn symlink_metadata(&self, path: &Path) -> std::io::Result<FileFacts>;
+    /// Whether operations should model external writes on this preview overlay.
+    fn is_dry_run(&self) -> bool {
+        false
+    }
+    /// Checks whether this process may create or remove entries in a directory,
+    /// without touching it. In-memory adapters have no operating-system ACLs.
+    fn check_dir_write_access(&self, _path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    /// Checks whether this process may open an existing file for an in-place
+    /// write, without touching it. Dotagents uses `writeFile` on manifests;
+    /// [`Self::write_atomic`] only needs the parent directory. In-memory
+    /// adapters have no operating-system ACLs.
+    fn check_file_write_access(&self, _path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Reads a symlink target without resolving it.
     fn read_link(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// Lists a directory. Order is unspecified; callers sort.
@@ -462,6 +478,19 @@ pub trait ScopeFs: Send + Sync {
         path: &ScopedPath,
         bytes: &[u8],
     ) -> std::io::Result<()>;
+    /// Overwrites an existing file the way `writeFile` does: needs the file
+    /// itself writable, not the parent directory. Creates the file when it
+    /// is missing (then the parent must be writable). Dotagents edits
+    /// manifests this way; [`Self::write_atomic`] models Skill Studio's
+    /// rename. The default uses [`Self::write_atomic`].
+    fn write_in_place(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        self.write_atomic(guard, path, bytes)
+    }
     /// Renames inside one filesystem.
     fn rename(
         &self,
@@ -959,6 +988,10 @@ pub trait HistoryStore: Send {
     /// The converted-folder record for `root`, if any.
     fn converted_root(&self, _root: &Path) -> Result<Option<ConvertedRoot>, CoreError> {
         Ok(None)
+    }
+    /// Every converted-folder record.
+    fn converted_roots(&self) -> Result<Vec<ConvertedRoot>, CoreError> {
+        Ok(Vec::new())
     }
     /// Records (or replaces) the converted-folder record for `root`.
     fn register_converted_root(
@@ -2019,8 +2052,18 @@ impl MutationSession {
         }
     }
 
-    /// Releases the lease and reports `Committed`.
-    pub fn finish(self, rt: &Runtime, ctx: &OpContext) {
+    /// Brings each converted agent folder in step with its shared folder
+    /// (the write may have added or removed a shared skill), then releases
+    /// the lease and reports `Committed`.
+    pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
+        let (relinked, _left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
+        if !relinked.is_empty() {
+            rt.ports.sink.notify(CoreNotice::Invalidated {
+                skills: relinked,
+                projects: Vec::new(),
+            });
+        }
         drop(self.store);
         drop(self.guard);
         rt.ports.sink.notify(CoreNotice::OpState {
