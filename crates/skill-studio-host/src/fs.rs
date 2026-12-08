@@ -91,6 +91,12 @@ fn clear_process_umask_cache() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
+/// Parent directory for the mkdir umask probe. Tests point this at a
+/// search-only folder so the probe fails without touching `TMPDIR` (which
+/// other tests share).
+#[cfg(test)]
+static UMASK_PROBE_PARENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 #[cfg(target_os = "linux")]
 fn umask_from_proc_status() -> Option<u32> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
@@ -105,6 +111,13 @@ fn umask_from_proc_status() -> Option<u32> {
 
 /// Infers the umask from a `mkdir` of mode `0777`, without calling `umask`.
 fn infer_umask_via_mkdir() -> Option<u32> {
+    #[cfg(test)]
+    let parent = UMASK_PROBE_PARENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(test))]
     let parent = std::env::temp_dir();
     let name = format!(
         "skill-studio-umask-{}-{}",
@@ -1020,7 +1033,7 @@ mod tests {
         NormalizedScope::normalize_with_discovery(&raw, &RealFs::new(), None).unwrap()
     }
 
-    /// Serializes tests that change TMPDIR or the umask cache.
+    /// Serializes tests that change the umask probe parent or cache.
     fn umask_test_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock()
@@ -1070,14 +1083,14 @@ mod tests {
         perms.set_mode(0o555);
         fs::set_permissions(&locked, perms).unwrap();
 
-        let previous_tmpdir = std::env::var_os("TMPDIR");
-        std::env::set_var("TMPDIR", &locked);
+        *UMASK_PROBE_PARENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(locked);
         clear_process_umask_cache();
         let result = process_umask();
-        match previous_tmpdir {
-            Some(value) => std::env::set_var("TMPDIR", value),
-            None => std::env::remove_var("TMPDIR"),
-        }
+        *UMASK_PROBE_PARENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         clear_process_umask_cache();
 
         let error = result.expect_err("probe failure must not clear the umask");
