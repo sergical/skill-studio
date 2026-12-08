@@ -4573,7 +4573,7 @@ async fn send_feedback_delivers_a_valid_report_over_loopback() {
                 break;
             }
             match tokio::time::timeout(remaining, socket.read(&mut chunk)).await {
-                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
                 Ok(Ok(n)) => {
                     buf.extend_from_slice(&chunk[..n]);
                     if let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -4605,7 +4605,6 @@ async fn send_feedback_delivers_a_valid_report_over_loopback() {
                         break;
                     }
                 }
-                Ok(Err(_)) => break,
             }
         }
         let body = b"{\"id\":\"ok\"}";
