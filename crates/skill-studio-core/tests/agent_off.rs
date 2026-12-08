@@ -144,7 +144,7 @@ const READERS_BESIDES_CODEX: [&str; 5] = [
 /// Universal catalog reader, so a pre-reconcile plan omits it). Turn `delta`
 /// off for Codex. Expect the first try to succeed and to leave Claude with
 /// a real `delta` copy. Catches a session-start reconcile that widens the
-/// reader set after the confirmed plan was built and returns DriftConflict
+/// reader set after the confirmed plan was built and returns `DriftConflict`
 /// on the first try.
 #[test]
 fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_folder() {

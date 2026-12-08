@@ -119,7 +119,7 @@ pub(crate) fn split_body(
             &req.deployment_id,
             hook.agent,
         )?;
-        harnesses = plan.harnesses.clone();
+        harnesses.clone_from(&plan.harnesses);
         *hook.plan_slot.borrow_mut() = Some(plan);
     } else {
         for harness in &req.harnesses {
