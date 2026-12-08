@@ -218,6 +218,10 @@ pub fn split(
     ctx: &OpContext,
     req: &SplitSkillsRequest,
 ) -> Result<WriteAnswer, CoreError> {
+    // Link outside installs into split folders before planning. The write's
+    // session also reconciles; this pass makes the plan's "does anyone read
+    // it?" check see Claude Code after an outside install.
+    crate::ops_materialize::reconcile(rt, ctx)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets
@@ -248,21 +252,22 @@ pub fn split(
                             ),
                         ));
                     }
-                    // An agent with the skill off in its own settings gets no copy.
-                    let agents: Vec<_> = crate::ops_agent_off::readers(rt, skill, copy)
+                    // Harnesses stay empty here: `split_body` fills them from
+                    // the inventory after session-start reconcile, so a Claude
+                    // Code link that begin just added is not dropped.
+                    let anyone_reads = crate::ops_agent_off::readers(rt, skill, copy)
                         .into_iter()
-                        .filter(|agent| {
+                        .any(|agent| {
                             rt.ports
                                 .catalog
-                                .get(agent)
+                                .get(&agent)
                                 .is_some_and(|facts| loads_files_of(skill, copy, facts))
-                        })
-                        .collect();
-                    Ok((!agents.is_empty()).then(|| {
+                        });
+                    Ok(anyone_reads.then(|| {
                         (
                             Step::Split {
                                 copy: copy.id.clone(),
-                                agents,
+                                agents: Vec::new(),
                             },
                             Change {
                                 skill: name.0.clone(),

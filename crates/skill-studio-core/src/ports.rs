@@ -1665,7 +1665,11 @@ impl OpContext {
     /// Records a warning the operation's answer should carry. The write
     /// still succeeded.
     pub(crate) fn note_warning(&self, warning: impl Into<String>) {
-        self.warnings().push(warning.into());
+        let warning = warning.into();
+        let mut warnings = self.warnings();
+        if !warnings.iter().any(|existing| existing == &warning) {
+            warnings.push(warning);
+        }
     }
 
     /// Takes the warnings [`Self::note_warning`] recorded, leaving none.

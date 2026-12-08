@@ -849,8 +849,29 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                     agent: agent.clone(),
                 },
             )?;
+            let names = ProjectNames::for_inventory(&targets.inventory);
+            let from = targets
+                .inventory
+                .skills
+                .iter()
+                .flat_map(|skill| &skill.deployments)
+                .find(|shared| shared.id == *copy)
+                .map(|shared| names.copy_label(shared));
+            let kept_by = outcome
+                .copies
+                .iter()
+                .filter(|made| &made.harness != agent)
+                .map(|made| label(rt, &made.harness))
+                .collect();
             Ran {
                 warning: Some(outcome.update_note),
+                changes: Some(vec![Change {
+                    skill: outcome.skill.0,
+                    from,
+                    to: Some(format!("parked/{agent}")),
+                    kept_by,
+                    ..Change::default()
+                }]),
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
@@ -1058,6 +1079,10 @@ pub fn turn_off(
     req: &AgentWriteRequest,
 ) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
+    // Link outside installs into split folders before planning who reads
+    // each skill. Without this, Claude Code (no Universal catalog root) looks
+    // already off for a new shared skill and the answer's `kept_by` omits it.
+    crate::ops_materialize::reconcile(rt, ctx)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets

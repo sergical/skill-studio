@@ -147,6 +147,10 @@ pub struct AgentErrorBody {
 pub struct AgentErrorAnswer {
     /// The error.
     pub error: AgentErrorBody,
+    /// Folder warnings collected before the write failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub warnings: Vec<String>,
 }
 
 /// Builds the answer for one call. `query_seed` is the tool name and its
@@ -187,14 +191,33 @@ pub fn fold_error_path(mut error: CoreError, scope: &impl ScopePathDisplay) -> C
 
 /// The `structuredContent` of an error answer.
 pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_id: &str) -> Value {
+    // `WriteAnswer::finish` stores reconcile folder warnings in `detail` as
+    // one line each, so a failed call still carries them.
+    let warnings = error
+        .detail
+        .as_ref()
+        .map(|text| {
+            text.lines()
+                .filter(|line| line.starts_with("Could not update"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|lines| !lines.is_empty())
+        .unwrap_or_default();
+    let message = if warnings.is_empty() {
+        error.text()
+    } else {
+        error.message.clone()
+    };
     let mut answer = AgentErrorAnswer {
         error: AgentErrorBody {
             correlation_id: correlation_id.to_owned(),
             code: error.code,
-            message: error.text(),
+            message,
             busy: error.busy.as_deref().copied(),
             fix: error.fix.as_deref().cloned(),
         },
+        warnings,
     };
     loop {
         let body = serde_json::to_value(&answer).unwrap_or(Value::Null);

@@ -66,10 +66,8 @@ pub fn split(rt: &Runtime, ctx: &OpContext, req: &SplitRequest) -> Result<SplitO
 pub(crate) struct AgentOffHook<'a> {
     pub agent: &'a AgentId,
     /// Parks the agent's new copy and returns where it went. An `Err` rolls
-    /// the whole split back.
+    /// the whole split back. Receives the plan built under the lease.
     pub park: &'a ParkHook<'a>,
-    /// Filled after session-start reconcile from the fresh inventory.
-    pub plan_slot: &'a std::cell::RefCell<Option<crate::ops_agent_off::Plan>>,
 }
 
 type ParkHook<'a> = dyn Fn(
@@ -77,6 +75,7 @@ type ParkHook<'a> = dyn Fn(
         &OpContext,
         &mut MutationSession,
         &crate::identity::EventId,
+        &crate::ops_agent_off::Plan,
     ) -> Result<crate::ops::ParkedCopy, CoreError>
     + 'a;
 
@@ -111,16 +110,26 @@ pub(crate) fn split_body(
         )
         .at(&deployment.path));
     }
-    let mut harnesses: Vec<AgentId> = Vec::new();
-    if let Some(hook) = agent_off {
-        let plan = crate::ops_agent_off::plan_under_lease(
+    let skill = crate::ops::resolve_skill(&session.fresh, &deployment.id)?.clone();
+    let agent_off_plan = if let Some(hook) = agent_off {
+        Some(crate::ops_agent_off::plan_under_lease(
             rt,
             &session.fresh,
             &req.deployment_id,
             hook.agent,
-        )?;
+        )?)
+    } else {
+        None
+    };
+    // Empty harnesses mean "every agent that reads this skill after
+    // session-start reconcile": MCP auto-split uses that so a Claude Code
+    // link this begin just added is not dropped. A non-empty list is the
+    // caller's explicit choice (CLI `split --harness`).
+    let mut harnesses: Vec<AgentId> = Vec::new();
+    if let Some(plan) = &agent_off_plan {
         harnesses.clone_from(&plan.harnesses);
-        *hook.plan_slot.borrow_mut() = Some(plan);
+    } else if req.harnesses.is_empty() {
+        harnesses = crate::ops_agent_off::readers(rt, &skill, &deployment);
     } else {
         for harness in &req.harnesses {
             if !harnesses.contains(harness) {
@@ -135,7 +144,6 @@ pub(crate) fn split_body(
         ));
     }
 
-    let skill = crate::ops::resolve_skill(&session.fresh, &deployment.id)?.clone();
     let fs = rt.ports.fs.as_ref();
     let registry_path = crate::ops_install::registry_path(&rt.scope.home.lexical);
     let registry_before = if let Some(hook) = agent_off {
@@ -324,8 +332,8 @@ pub(crate) fn split_body(
         .collect();
     let patch = crate::events::with_remove_copies(serde_json::json!({}), &written);
     let _ = session.store.patch_inverse(&session.guard, &id, patch);
-    let parked_path = match agent_off {
-        Some(hook) => match (hook.park)(rt, ctx, &mut session, &id) {
+    let parked_path = match (agent_off, agent_off_plan.as_ref()) {
+        (Some(hook), Some(plan)) => match (hook.park)(rt, ctx, &mut session, &id, plan) {
             Ok(path) => Some(path),
             Err(e) => {
                 let back =
@@ -359,7 +367,7 @@ pub(crate) fn split_body(
                 return Err(e);
             }
         },
-        None => None,
+        _ => None,
     };
     // The parked copy has left its folder, so it gets no registry row.
     let registered: Vec<SplitCopy> = copies

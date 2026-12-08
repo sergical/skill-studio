@@ -115,19 +115,15 @@ fn turn_off_for_agent_body(
     // skill through a link the session-start reconcile is about to add
     // (Claude Code has no Universal root in the catalog), and the under-lease
     // check then returns DriftConflict on the first try.
-    let plan_slot = std::cell::RefCell::new(None);
     let park =
-        |rt: &Runtime, ctx: &OpContext, session: &mut MutationSession, split_event: &EventId| {
-            let plan = plan_slot.borrow();
-            let plan = plan.as_ref().ok_or_else(|| {
-                CoreError::new(ErrorCode::Internal, "turn-off had no plan under the lease")
-            })?;
-            park_agent_copy(rt, ctx, session, split_event, plan, &req.agent)
-        };
+        |rt: &Runtime,
+         ctx: &OpContext,
+         session: &mut MutationSession,
+         split_event: &EventId,
+         plan: &Plan| { park_agent_copy(rt, ctx, session, split_event, plan, &req.agent) };
     let hook = AgentOffHook {
         agent: &req.agent,
         park: &park,
-        plan_slot: &plan_slot,
     };
     let (split, parked_path) = split_body(
         rt,
