@@ -15,7 +15,7 @@
 //! interrupted conversion also live here, so the desktop, CLI and MCP undo
 //! these rows the same way.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -1112,7 +1112,11 @@ fn undo_link(
             "post_fingerprint": Value::Null,
         })),
         (None, false) => None,
-    };
+    }
+    .map(|mirror| carry_recorded_parent(inverse, &link, mirror));
+    // Bind before the restore row. A refusal must leave the original change
+    // undoable; claiming first shows it as reverted until the next write.
+    let (handle, entry) = bind_link(fs, rt, &link, inverse)?;
     let restore_id = rt.ports.ids.next_event_id();
     store.record(
         guard,
@@ -1135,7 +1139,6 @@ fn undo_link(
             "this event was already reverted",
         ));
     }
-    let (handle, entry) = bind(fs, &rt.scope, &link)?;
     let written = (|| {
         match present {
             Some(FileKind::Symlink) => handle
@@ -1531,6 +1534,158 @@ fn recreate_inverse(link: &Path, target: &Path, pre: &str) -> Value {
         "pre_fingerprint": pre,
         "post_fingerprint": Value::Null,
     })
+}
+
+/// Binds a link Undo. A path inside the scope uses [`bind`]. A path whose
+/// parent resolves outside the home is bound only when the row recorded that
+/// parent and it is still the directory an agent skills folder resolves to.
+/// The opened root is that one directory. Acceptance uses the parent of the
+/// bound entry, the directory the write will use, so a skills folder that
+/// moves while binding cannot send the write to another checkout.
+fn bind_link<'a>(
+    fs: &'a dyn ScopeFs,
+    rt: &Runtime,
+    link: &Path,
+    inverse: &Value,
+) -> Result<(Root<'a>, PathBuf), CoreError> {
+    let bound = match bind(fs, &rt.scope, link) {
+        Ok(bound) => bound,
+        Err(error)
+            if error.code == ErrorCode::InvalidRequest
+                && error.message.contains("outside the scope") =>
+        {
+            match bind_recorded_skill_link(fs, rt, link, inverse)? {
+                Some(bound) => bound,
+                None => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    recorded_entry_parent(&bound.1, inverse, link)?;
+    Ok(bound)
+}
+
+/// The bound entry is the path about to be written. When the row recorded a
+/// real parent, that entry's parent must be that directory.
+fn recorded_entry_parent(entry: &Path, inverse: &Value, link: &Path) -> Result<(), CoreError> {
+    let Some(recorded) = recorded_parent(inverse, link) else {
+        return Ok(());
+    };
+    if entry.parent() == Some(recorded.as_path()) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::DriftConflict,
+        "the skills folder no longer points where this change was recorded",
+    )
+    .at(link))
+}
+
+/// The recorded real parent from an older desktop row, when it is exactly
+/// the directory `link`'s agent skills folder currently resolves to.
+fn bind_recorded_skill_link<'a>(
+    fs: &'a dyn ScopeFs,
+    rt: &Runtime,
+    link: &Path,
+    inverse: &Value,
+) -> Result<Option<(Root<'a>, PathBuf)>, CoreError> {
+    let Some(recorded) = recorded_parent(inverse, link) else {
+        return Ok(None);
+    };
+    let Some(parent) = link.parent() else {
+        return Ok(None);
+    };
+    let Some(leaf) = link.file_name() else {
+        return Ok(None);
+    };
+    let Some(root) = skill_root_holding(rt, link) else {
+        return Ok(None);
+    };
+    let Ok(relative) = parent.strip_prefix(&root) else {
+        return Ok(None);
+    };
+    if relative
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Ok(None);
+    }
+    let Ok(canonical_root) = fs.canonicalize(&root) else {
+        return Ok(None);
+    };
+    let home = &rt.scope.home.canonical;
+    if resolves_too_wide(&canonical_root, home) {
+        return Ok(None);
+    }
+    let expected = if relative.as_os_str().is_empty() {
+        canonical_root
+    } else {
+        canonical_root.join(relative)
+    };
+    let live = fs
+        .canonicalize(parent)
+        .map_err(|error| CoreError::io(parent, error))?;
+    if live != expected || resolves_too_wide(&live, home) {
+        return Ok(None);
+    }
+    if recorded != live {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "the skills folder no longer points where this change was recorded",
+        )
+        .at(link));
+    }
+    let handle = Root::open(fs, live)
+        .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(link))?;
+    let entry = handle
+        .confine(Path::new(leaf))
+        .map_err(|error| CoreError::new(ErrorCode::InvalidRequest, error.to_string()).at(link))?;
+    Ok(Some((handle, entry)))
+}
+
+fn recorded_parent(inverse: &Value, link: &Path) -> Option<PathBuf> {
+    let path = link.to_str()?;
+    inverse
+        .get("undo_linked_parents")?
+        .get(path)?
+        .as_str()
+        .map(PathBuf::from)
+}
+
+fn carry_recorded_parent(inverse: &Value, link: &Path, mut mirror: Value) -> Value {
+    let Some(parent) = recorded_parent(inverse, link) else {
+        return mirror;
+    };
+    let Some(path) = link.to_str() else {
+        return mirror;
+    };
+    if let Some(object) = mirror.as_object_mut() {
+        object.insert("undo_linked_parents".into(), json!({ path: parent }));
+    }
+    mirror
+}
+
+/// The longest catalog skills folder, global or in a selected project, that
+/// contains `link`.
+fn skill_root_holding(rt: &Runtime, link: &Path) -> Option<PathBuf> {
+    let mut best: Option<PathBuf> = None;
+    for root in crate::ops::skill_folder_paths(rt) {
+        if link == root || !link.starts_with(&root) {
+            continue;
+        }
+        let longer = best
+            .as_ref()
+            .is_none_or(|current| root.components().count() > current.components().count());
+        if longer {
+            best = Some(root);
+        }
+    }
+    best
+}
+
+/// `canonical` would contain the home, or is the filesystem root.
+fn resolves_too_wide(canonical: &Path, home: &Path) -> bool {
+    canonical.parent().is_none() || (canonical != home && home.starts_with(canonical))
 }
 
 /// Binds `path` inside the scope root that holds it, for writes.
