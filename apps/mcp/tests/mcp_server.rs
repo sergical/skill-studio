@@ -4552,7 +4552,8 @@ async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
 
 /// Flow: a valid `send_feedback` against a loopback Sentry that answers 200.
 /// Expectation: the tool returns a feedback id and the receiver gets one POST.
-/// A failure means the MCP path panics on Tokio or never delivers.
+/// A failure means the MCP path panics on Tokio or never delivers. Delivery
+/// awaits on the blocking pool so a worker stays free for other MCP traffic.
 #[tokio::test]
 async fn send_feedback_delivers_a_valid_report_over_loopback() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -1389,11 +1389,21 @@ impl SkillStudioServer {
             Ok(feedback) => feedback,
             Err(error) => return feedback_failure("invalid_request", error.message()),
         };
-        match skill_studio_host::telemetry::send_feedback(&feedback) {
-            Ok(feedback_id) => {
+        // Host delivery waits on HTTP. Run it on the blocking pool so a
+        // Tokio worker stays free for other MCP traffic (ping, cancel).
+        match tokio::task::spawn_blocking(move || {
+            skill_studio_host::telemetry::send_feedback(&feedback)
+        })
+        .await
+        {
+            Ok(Ok(feedback_id)) => {
                 CallToolResult::structured(serde_json::json!({ "feedback_id": feedback_id }))
             }
-            Err(error) => feedback_failure("unsupported", error.message()),
+            Ok(Err(error)) => feedback_failure("unsupported", error.message()),
+            Err(_) => feedback_failure(
+                "unsupported",
+                skill_studio_host::telemetry::FeedbackError::Unavailable.message(),
+            ),
         }
     }
 }

@@ -242,7 +242,10 @@ fn envelope_bytes(
     }
     message.push('\n');
     message.push_str(&feedback.description);
-    let message: String = scrub(&message).chars().take(DESCRIPTION_MAX).collect();
+    // Task, tool and description are already bounded in `try_new`. Do not
+    // re-apply DESCRIPTION_MAX here: that silently dropped the end of a
+    // valid description after the Task/Tool prefix.
+    let message = scrub(&message);
     let mut tags = serde_json::json!({
         "feedback.kind": feedback.kind,
         "feedback.impact": feedback.impact,
@@ -409,6 +412,9 @@ const SECRET_PREFIXES: &[&str] = &[
     "glpat-",
     "ghp_",
     "gho_",
+    "ghs_",
+    "ghu_",
+    "ghr_",
     "sntrys_",
     "sntryu_",
     "sk-",
@@ -646,20 +652,26 @@ mod tests {
         .is_err());
     }
 
-    /// Flow: paste a GitHub OAuth token and Authorization bearer variants
-    /// into feedback, then post through the real HTTP path to a loopback
+    /// Flow: paste GitHub tokens and Authorization bearer variants into
+    /// feedback, then post through the real HTTP path to a loopback
     /// receiver. Expectation: the body that leaves the process is scrubbed,
-    /// and a 503 is reported as failure rather than a delivered id.
+    /// a max-length description keeps its ending, and a 503 is reported as
+    /// failure rather than a delivered id.
     #[test]
     fn loopback_redacts_gho_and_lowercase_bearer_and_rejects_http_failure() {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/ada".to_owned());
         let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
+        let app_token = "ghs_abcdefghijklmnopqrstuvwxyz1234567890";
         let bearer = "authorization: bearer secretbearerTokenValue99";
         let spaced = "authorization: Bearer   short";
         let with_tilde = "Authorization: bearer abc~def+ghi=";
-        let description = format!(
-            "Called scan on {home}/skills. ada@example.com {bearer} {spaced} {with_tilde} {oauth} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj"
+        let marker = "END_DESC_MARKER";
+        let prefix = format!(
+            "Called scan on {home}/skills. ada@example.com {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
+        let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
+        let description = format!("{prefix}{}{marker}", "x".repeat(pad));
+        assert_eq!(description.chars().count(), DESCRIPTION_MAX);
         let feedback = report("Scan failed for this task", &description).unwrap();
 
         let (ok_port, ok_rx) = loopback_receiver("200 OK");
@@ -676,11 +688,21 @@ mod tests {
         assert!(text.contains("\"surface\":\"mcp\""), "{text}");
         assert!(text.contains("\"ip_address\":null"), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
+        assert!(text.contains(marker), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
+        assert!(text.contains("authorization: bearer [filtered]"), "{text}");
+        assert!(
+            text.contains("authorization: Bearer   [filtered]"),
+            "{text}"
+        );
+        assert!(text.contains("Authorization: bearer [filtered]"), "{text}");
         assert!(!text.contains("secretbearerTokenValue99"), "{text}");
+        assert!(!text.contains("~def"), "{text}");
+        assert!(!text.contains("def+ghi"), "{text}");
         assert!(!text.contains("short"), "{text}");
         assert!(!text.contains("abc~def+ghi="), "{text}");
         assert!(!text.contains(oauth), "{text}");
+        assert!(!text.contains(app_token), "{text}");
         assert!(!text.contains("ghp_abcdefghijklmnopqrstuvwxyz"), "{text}");
         assert!(!text.contains("/Users/other"), "{text}");
         if home.len() > 1 {
@@ -699,8 +721,10 @@ mod tests {
         let failed_text = String::from_utf8(failed_body).unwrap();
         assert!(
             !failed_text.contains(oauth)
+                && !failed_text.contains(app_token)
                 && !failed_text.contains("secretbearerTokenValue99")
-                && !failed_text.contains("abc~def+ghi="),
+                && !failed_text.contains("abc~def+ghi=")
+                && !failed_text.contains("~def"),
             "{failed_text}"
         );
     }

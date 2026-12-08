@@ -13,15 +13,15 @@ afterEach(async () => {
 });
 
 it("keeps the draft and shows the backend reason when feedback fails, then retries", async () => {
-  let sends = 0;
+  const payloads: unknown[] = [];
   mockIPC(
-    (command) => {
+    (command, args) => {
       if (command === "get_telemetry_enabled") return true;
       if (command === "feedback_available") return true;
       if (command === "get_webview_telemetry") return false;
       if (command === "send_feedback") {
-        sends += 1;
-        if (sends === 1) {
+        payloads.push(args);
+        if (payloads.length === 1) {
           throw new Error("Feedback could not be delivered. Try again.");
         }
         return "feedback-ok";
@@ -67,6 +67,15 @@ it("keeps the draft and shows the backend reason when feedback fails, then retri
 
   await user.click(within(form!).getByRole("button", { name: "Send feedback" }));
   await waitFor(() => expect(screen.getByText("Feedback sent")).toBeTruthy());
-  expect(sends).toBe(2);
+  expect(payloads).toHaveLength(2);
+  const expected = {
+    task: "Scanning my skills",
+    kind: "broken",
+    impact: "blocked",
+    description: "Scan returned nothing and I expected the skill list.",
+    tool: null,
+  };
+  expect(payloads[0]).toEqual(expected);
+  expect(payloads[1]).toEqual(expected);
   expect(screen.queryByLabelText("What you were doing")).toBeNull();
 });
