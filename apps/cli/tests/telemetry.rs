@@ -91,7 +91,7 @@ impl Sink {
     fn last_crash_body(&self) -> String {
         self.last_crash
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
