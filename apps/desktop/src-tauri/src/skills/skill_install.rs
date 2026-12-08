@@ -489,7 +489,11 @@ pub(crate) fn needs_trust_message(identity: &str) -> String {
 /// already succeeded and the skill is on disk and usable.
 ///
 /// `pub(crate)`: shared with `skill_add_operation.rs`'s batch worker.
-pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> InstallAdapterOutcome {
+pub(crate) fn finish_install(
+    method: AddMethod,
+    outcome: InstallOutcome,
+    reconcile_warnings: &[String],
+) -> InstallAdapterOutcome {
     let tool = match method {
         AddMethod::Copy => "copy",
         AddMethod::Dotagents => "dotagents",
@@ -509,7 +513,7 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
                 command: format!("ops::install ({tool})"),
                 already_installed: true,
                 deployments_created: Vec::new(),
-                warning: None,
+                warning: joined_warnings(reconcile_warnings),
             });
         }
         InstallOutcome::NeedsTrust { identity } => {
@@ -546,6 +550,7 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
             InstallHarnessResult::ReadsShared { .. } => {}
         }
     }
+    warnings.extend(reconcile_warnings.iter().cloned());
 
     InstallAdapterOutcome::Result(AddSkillResult {
         name: skill.0,
@@ -553,8 +558,12 @@ pub(crate) fn finish_install(method: AddMethod, outcome: InstallOutcome) -> Inst
         command: format!("ops::install ({tool})"),
         already_installed: false,
         deployments_created,
-        warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
+        warning: joined_warnings(&warnings),
     })
+}
+
+fn joined_warnings(warnings: &[String]) -> Option<String> {
+    (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
 // Review item 11: `add_skill_runs_on_a_blocking_thread_...` only proved
@@ -628,7 +637,7 @@ pub(crate) fn install_entries<'a>(
 ) -> Vec<Result<InstallAdapterOutcome, CommandError>> {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let mut ready = Vec::new();
-    let receipts: Vec<Result<Option<InstallOutcome>, CommandError>> = requests
+    let receipts: Vec<Result<Option<(InstallOutcome, Vec<String>)>, CommandError>> = requests
         .iter()
         .map(|request| {
             let mut input = build_install_request(request, Vec::new())?;
@@ -659,13 +668,13 @@ pub(crate) fn install_entries<'a>(
                             )
                         })
                     });
-                    return super::core_runtime::finish_core_command(
+                    return super::core_runtime::finish_core_command_reporting(
                         Operation::Install,
                         rt,
                         &ctx,
                         result,
                     )
-                    .map(Some);
+                    .map(|(outcome, warnings)| Some((outcome, warnings)));
                 }
                 input.files = gather()?;
             }
@@ -674,19 +683,28 @@ pub(crate) fn install_entries<'a>(
         })
         .collect();
     let mut installed = ops::install_batch(rt, &ctx, &ready).into_iter();
+    // `install_batch` reconciles once for the whole group. Take that warning
+    // before each row's envelope does, so every skill that landed keeps it.
+    let batch_warnings = ctx.take_warnings();
     requests
         .iter()
         .zip(receipts)
         .map(|(request, receipt)| {
-            let outcome = if let Some(receipt) = receipt? {
+            let (outcome, warnings) = if let Some(receipt) = receipt? {
                 receipt
             } else {
                 let result = installed
                     .next()
                     .ok_or("install_batch returned too few results")?;
-                super::core_runtime::finish_core_command(Operation::Install, rt, &ctx, result)?
+                let (outcome, _) = super::core_runtime::finish_core_command_reporting(
+                    Operation::Install,
+                    rt,
+                    &ctx,
+                    result,
+                )?;
+                (outcome, batch_warnings.clone())
             };
-            Ok(finish_install(request.method, outcome))
+            Ok(finish_install(request.method, outcome, &warnings))
         })
         .collect()
 }

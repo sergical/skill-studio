@@ -506,6 +506,11 @@ pub struct ResultEnvelope<T> {
     /// scope that failed to normalize), since every op that runs records its
     /// own timing before returning.
     pub timings: Option<crate::timing::OpTiming>,
+    /// The write succeeded, and these folders or steps still need a look.
+    /// A converted agent folder the commit could not update is named here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub warnings: Vec<String>,
 }
 
 impl<T: Outcome> ResultEnvelope<T> {
@@ -533,6 +538,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             event_id: None,
             event_ids: Vec::new(),
             timings: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -583,6 +589,7 @@ impl<T: Outcome> ResultEnvelope<T> {
             event_id,
             event_ids,
             timings: ctx.take_timing(),
+            warnings: ctx.take_warnings(),
         }
     }
 }

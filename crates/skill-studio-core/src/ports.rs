@@ -1604,6 +1604,9 @@ pub struct OpContext {
     /// `depth` goes `0` -> `1` and cleared when it returns to `0`. A nested
     /// run reads this to compute its own [`NestedOp::offset_ms`].
     pub(crate) root_start: std::sync::Mutex<Option<Duration>>,
+    /// Warnings a mutation's commit recorded for the answer, such as a
+    /// converted agent folder the reconcile pass could not update.
+    warnings: std::sync::Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -1631,7 +1634,25 @@ impl OpContext {
             depth: std::sync::atomic::AtomicUsize::new(0),
             observations: std::sync::Mutex::new(OpObservations::default()),
             root_start: std::sync::Mutex::new(None),
+            warnings: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// Records a warning the operation's answer should carry. The write
+    /// still succeeded.
+    pub(crate) fn note_warning(&self, warning: impl Into<String>) {
+        self.warnings().push(warning.into());
+    }
+
+    /// Takes the warnings [`Self::note_warning`] recorded, leaving none.
+    pub fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(&mut *self.warnings())
+    }
+
+    fn warnings(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.warnings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Appends one [`NestedOp`] a call nested through this context just
@@ -2054,10 +2075,23 @@ impl MutationSession {
 
     /// Brings each converted agent folder in step with its shared folder
     /// (the write may have added or removed a shared skill), then releases
-    /// the lease and reports `Committed`.
+    /// the lease and reports `Committed`. A folder the pass cannot update
+    /// does not fail the write: the answer carries a warning that names it.
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
-        let (relinked, _left) =
+        let (relinked, left) =
             crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
+        for (folder, error) in left {
+            let warning = if folder.as_os_str().is_empty() {
+                format!("Could not update agent links: {}", error.message)
+            } else {
+                format!(
+                    "Could not update the agent links in {}: {}",
+                    rt.scope.display_path(&folder),
+                    error.message
+                )
+            };
+            ctx.note_warning(warning);
+        }
         if !relinked.is_empty() {
             rt.ports.sink.notify(CoreNotice::Invalidated {
                 skills: relinked,
