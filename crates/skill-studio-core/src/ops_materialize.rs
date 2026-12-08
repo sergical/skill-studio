@@ -500,14 +500,17 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     Ok(())
 }
 
+type UnlinkHook = Box<dyn Fn(&Path)>;
+type UnlinkHookSlot = std::cell::RefCell<Option<UnlinkHook>>;
+
 thread_local! {
-    static BEFORE_UNLINK: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_UNLINK: UnlinkHookSlot = const { std::cell::RefCell::new(None) };
 }
 
 /// Installs a hook that runs after a stale-link removal is recorded and
 /// before that link is unlinked. `None` clears it. For the race test.
 #[doc(hidden)]
-pub fn set_reconcile_before_unlink(hook: Option<Box<dyn Fn(&Path)>>) {
+pub fn set_reconcile_before_unlink(hook: Option<UnlinkHook>) {
     BEFORE_UNLINK.with(|slot| *slot.borrow_mut() = hook);
 }
 
