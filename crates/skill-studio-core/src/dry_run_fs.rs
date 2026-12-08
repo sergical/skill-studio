@@ -42,6 +42,9 @@ const MAX_LINK_HOPS: usize = 40;
 /// disk hands out, so a new path never shares an identity with a real one.
 const FIRST_LAYER_INODE: u64 = 1 << 62;
 
+/// Disk folder listings cached for the life of a dry run.
+type DiskLists = HashMap<PathBuf, Option<Arc<[String]>>>;
+
 /// What a dry run would do to one path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathChange {
@@ -152,7 +155,7 @@ pub struct DryRunFs {
     /// Names the disk lists in a folder, read once per dry run. The run
     /// never writes the disk, so the listing stays true. Shared as `Arc` so
     /// lookups clone the handle, not every sibling name.
-    disk_lists: Arc<Mutex<HashMap<PathBuf, Option<Arc<[String]>>>>>,
+    disk_lists: Arc<Mutex<DiskLists>>,
     /// Whether the volume of a device folds case, probed once.
     case_fold: Arc<Mutex<HashMap<u64, bool>>>,
     /// Process file-creation mask. New folders are `0o777 & !umask` and new
