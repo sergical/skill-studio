@@ -267,6 +267,7 @@ impl WriteAnswer {
     pub(crate) fn finish(
         self,
         rt: &Runtime,
+        ctx: &OpContext,
         ids: &[EventId],
         detail: AnswerDetail,
     ) -> Result<Self, CoreError> {
@@ -278,12 +279,24 @@ impl WriteAnswer {
                 ));
             }
         }
+        let answer = self.with_reconcile_warnings(ctx);
         // A preview still needs its file list before it can budget rows.
         if rt.ports.fs.is_dry_run() {
-            Ok(self)
+            Ok(answer)
         } else {
-            Ok(self.with_undo(ids).fit(detail))
+            Ok(answer.with_undo(ids).fit(detail))
         }
+    }
+
+    /// A converted folder the commit could not update is part of this
+    /// answer, the same warning the CLI's envelope carries.
+    fn with_reconcile_warnings(mut self, ctx: &OpContext) -> Self {
+        for warning in ctx.take_warnings() {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+        self
     }
 
     /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
@@ -425,7 +438,7 @@ pub fn park(
         .collect();
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(rt, &ids, req.detail)
+    answer.finish(rt, ctx, &ids, req.detail)
 }
 
 /// Turns each parked skill (by name or a parked copy's ref) back on for
@@ -453,7 +466,7 @@ pub fn unpark(
     }
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(rt, &ids, req.detail)
+    answer.finish(rt, ctx, &ids, req.detail)
 }
 
 fn failed(failure: crate::dto::BatchFailure) -> Failed {
@@ -650,7 +663,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());
     }
-    answer.finish(rt, &kept, req.detail)
+    answer.finish(rt, ctx, &kept, req.detail)
 }
 
 /// The changes an undo wrote that `undo` can reverse in turn. Some undos,
