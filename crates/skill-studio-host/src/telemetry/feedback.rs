@@ -404,11 +404,19 @@ fn scrub_emails(text: &str) -> String {
             .last()
             .map_or(at, |(index, _)| index);
         let tail = &rest[at + 1..];
-        let domain_len = tail
+        let mut domain_len = tail
             .char_indices()
             .take_while(|(_, ch)| is_email_domain(*ch))
             .last()
             .map_or(0, |(index, ch)| index + ch.len_utf8());
+        // Sentence punctuation is a valid domain character, but a trailing
+        // period is the end of the sentence, not part of the host.
+        while domain_len > 0 && tail[..domain_len].ends_with('.') {
+            let Some((index, _)) = tail[..domain_len].char_indices().next_back() else {
+                break;
+            };
+            domain_len = index;
+        }
         let local = &rest[start..at];
         let domain = &tail[..domain_len];
         if !local.is_empty()
@@ -461,10 +469,12 @@ fn scrub_secrets(text: &str) -> String {
             .chars()
             .next_back()
             .is_some_and(|ch| ch.is_ascii_alphanumeric());
-        let tail = &rest[hit.at + hit.prefix_len..];
-        let token_len = tail
-            .find(|ch: char| !(hit.token_char)(ch))
-            .unwrap_or(tail.len());
+        let value = &rest[hit.at + hit.prefix_len..];
+        let token_len = hit.value_len.unwrap_or_else(|| {
+            value
+                .find(|ch: char| !(hit.token_char)(ch))
+                .unwrap_or(value.len())
+        });
         if preceded || token_len < hit.min_token {
             let skip = rest[hit.at..].chars().next().map_or(1, char::len_utf8);
             out.push_str(&rest[..hit.at + skip]);
@@ -473,7 +483,7 @@ fn scrub_secrets(text: &str) -> String {
         }
         out.push_str(&rest[..hit.at]);
         out.push_str("[filtered]");
-        rest = &tail[token_len..];
+        rest = &value[token_len + hit.suffix_len..];
     }
     out
 }
@@ -483,6 +493,10 @@ struct SecretHit {
     prefix_len: usize,
     min_token: usize,
     token_char: fn(char) -> bool,
+    /// When set, use this exact value length instead of scanning with token_char.
+    value_len: Option<usize>,
+    /// Bytes after the value to drop (a closing quote) without writing them.
+    suffix_len: usize,
 }
 
 /// Earliest secret start in `rest`.
@@ -494,7 +508,15 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
                 at,
                 prefix_len: prefix.len(),
                 min_token: secret_min(prefix),
-                token_char: is_token_char,
+                // npm_ tokens are alphanumeric; allowing `_` would erase
+                // ordinary names like `npm_config_registry`.
+                token_char: if *prefix == "npm_" {
+                    is_npm_token_char
+                } else {
+                    is_token_char
+                },
+                value_len: None,
+                suffix_len: 0,
             })
         })
         .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)));
@@ -504,20 +526,84 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
         .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
 }
 
-/// npmrc `:_authToken=` / `_auth=` assignments. The value is the credential
-/// even when it has no `npm_` prefix.
+/// npmrc `_authToken` / `_auth` assignments, including spaces around `=` and
+/// single- or double-quoted values (npm's INI parser accepts all of these).
 fn next_npm_auth(rest: &str) -> Option<SecretHit> {
-    ["_authToken=", "_auth="]
-        .into_iter()
-        .filter_map(|key| {
-            rest.find(key).map(|at| SecretHit {
+    let mut best: Option<SecretHit> = None;
+    for key in ["_authToken", "_auth"] {
+        let mut from = 0;
+        while let Some(rel) = rest[from..].find(key) {
+            let at = from + rel;
+            let preceded = rest[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric());
+            if preceded {
+                from = at + 1;
+                continue;
+            }
+            let after_key = &rest[at + key.len()..];
+            let mut offset = after_key
+                .chars()
+                .take_while(|ch| matches!(ch, ' ' | '\t'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+            if !after_key[offset..].starts_with('=') {
+                from = at + 1;
+                continue;
+            }
+            offset += 1;
+            offset += after_key[offset..]
+                .chars()
+                .take_while(|ch| matches!(ch, ' ' | '\t'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+            let value = &after_key[offset..];
+            let (value_len, suffix_len) = match value.chars().next() {
+                Some(quote) if quote == '"' || quote == '\'' => {
+                    let inner = &value[quote.len_utf8()..];
+                    match inner.find(quote) {
+                        Some(end) => (end, quote.len_utf8()),
+                        None => (inner.len(), 0),
+                    }
+                }
+                Some(_) => (
+                    value
+                        .find(|ch: char| ch.is_whitespace())
+                        .unwrap_or(value.len()),
+                    0,
+                ),
+                None => {
+                    from = at + 1;
+                    continue;
+                }
+            };
+            if value_len < 8 {
+                from = at + 1;
+                continue;
+            }
+            let hit = SecretHit {
                 at,
-                prefix_len: key.len(),
+                prefix_len: key.len()
+                    + offset
+                    + match value.chars().next() {
+                        Some(quote) if quote == '"' || quote == '\'' => quote.len_utf8(),
+                        _ => 0,
+                    },
                 min_token: 8,
                 token_char: is_token_char,
-            })
-        })
-        .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
+                value_len: Some(value_len),
+                suffix_len,
+            };
+            if best.as_ref().is_none_or(|current| {
+                hit.at < current.at || (hit.at == current.at && hit.prefix_len > current.prefix_len)
+            }) {
+                best = Some(hit);
+            }
+            from = at + 1;
+        }
+    }
+    best
 }
 
 /// RFC 6750 §2.1: `Bearer` 1*SP b64token, case-insensitive scheme.
@@ -551,6 +637,8 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
                 prefix_len: "bearer".len() + space_bytes,
                 min_token: 1,
                 token_char: is_bearer_token_char,
+                value_len: None,
+                suffix_len: 0,
             });
         }
         from = at + 1;
@@ -568,6 +656,10 @@ fn secret_min(prefix: &str) -> usize {
 
 fn is_token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '/' | '=')
+}
+
+fn is_npm_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
 }
 
 /// b64token from RFC 6750 §2.1, plus padding `=`.
@@ -696,13 +788,16 @@ mod tests {
         let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
         let app_token = "ghs_abcdefghijklmnopqrstuvwxyz1234567890";
         let npm_line = "//registry.npmjs.org/:_authToken=npm_0123456789abcdef";
+        let npm_spaced = "//registry.npmjs.org/:_authToken = \"npm_spacedtokenvalue99\"";
+        let npm_setting = "npm_config_registry was ignored.";
+        let sentence_email = "Contact ada@example.com.";
         let diagnostic = r#"{"code":"E404","contact":"ada@example.com","op":"install"}"#;
         let bearer = "authorization: bearer secretbearerTokenValue99";
         let spaced = "authorization: Bearer   short";
         let with_tilde = "Authorization: bearer abc~def+ghi=";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. ada@example.com {diagnostic} {npm_line} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_line} {npm_spaced} {npm_setting} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -726,10 +821,16 @@ mod tests {
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");
         assert!(text.contains("install"), "{text}");
-        assert!(text.contains("//registry.npmjs.org/:[filtered]"), "{text}");
-        assert!(!text.contains("_authToken="), "{text}");
+        assert!(text.contains("Contact [filtered]."), "{text}");
+        assert!(text.contains("npm_config_registry was ignored."), "{text}");
+        assert!(
+            text.matches("//registry.npmjs.org/:[filtered]").count() >= 2,
+            "{text}"
+        );
+        assert!(!text.contains("_authToken"), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
         assert!(!text.contains("npm_0123456789abcdef"), "{text}");
+        assert!(!text.contains("npm_spacedtokenvalue99"), "{text}");
         // Bearer scrubbing replaces the scheme word and token together, so
         // the header becomes `authorization: [filtered]` with no leftover
         // token characters (including a `~` suffix after a short prefix).

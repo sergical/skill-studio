@@ -58,10 +58,33 @@ test("an agent picked in Activity's filter and then turned off under Find projec
   await expect(page.getByRole("menuitemradio", { name: /^Codex/ })).not.toBeChecked();
 });
 
-test("a failed feedback send keeps the draft and the retry sends the same report", async ({
+test("feedback locks the draft while sending, keeps it after a failure, and retries the same report", async ({
   page,
 }) => {
   await page.getByRole("switch", { name: "Telemetry" }).click();
+  await page.evaluate(() => window.__harness?.setLatency(1500));
+
+  await page.getByRole("button", { name: "Send feedback" }).click();
+  await page.getByLabel("What you were doing").fill("Scanning my skills");
+  await page.getByRole("combobox", { name: "Kind" }).click();
+  await page.getByRole("option", { name: "Broken" }).click();
+  await page.getByRole("combobox", { name: "Impact" }).click();
+  await page.getByRole("option", { name: "Blocked" }).click();
+  await page.getByLabel("What happened").fill("Scan returned nothing and I expected the list.");
+
+  const form = page.locator("form");
+  await form.getByRole("button", { name: "Send feedback" }).click();
+  await expect(page.getByLabel("What you were doing")).toBeDisabled();
+  await expect(page.getByLabel("What happened")).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await page.getByLabel("What you were doing").fill("changed while sending");
+  await expect(page.getByLabel("What you were doing")).toHaveValue("Scanning my skills");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("What you were doing")).toBeVisible();
+  await expect(page.getByText("Feedback sent")).toBeVisible();
+  await expect(page.getByLabel("What you were doing")).toHaveCount(0);
+
+  await page.evaluate(() => window.__harness?.setLatency(0));
   await page.getByRole("button", { name: "Send feedback" }).click();
   await page.getByLabel("What you were doing").fill("Scanning my skills");
   await page.getByRole("combobox", { name: "Kind" }).click();
@@ -70,7 +93,6 @@ test("a failed feedback send keeps the draft and the retry sends the same report
   await page.getByRole("option", { name: "Blocked" }).click();
   await page.getByLabel("What happened").fill("fail once: scan returned nothing");
 
-  const form = page.locator("form");
   await form.getByRole("button", { name: "Send feedback" }).click();
   await expect(page.getByText("Couldn't send feedback")).toBeVisible();
   await expect(page.getByText("Feedback could not be delivered. Try again.")).toBeVisible();
@@ -82,14 +104,29 @@ test("a failed feedback send keeps the draft and the retry sends the same report
   await expect(page.getByLabel("What you were doing")).toHaveCount(0);
 
   const sends = await page.evaluate(() => window.__harness?.feedbackSends() ?? []);
-  const expected = {
-    task: "Scanning my skills",
-    kind: "broken",
-    impact: "blocked",
-    description: "fail once: scan returned nothing",
-    tool: null,
-  };
-  expect(sends).toEqual([expected, expected]);
+  expect(sends).toEqual([
+    {
+      task: "Scanning my skills",
+      kind: "broken",
+      impact: "blocked",
+      description: "Scan returned nothing and I expected the list.",
+      tool: null,
+    },
+    {
+      task: "Scanning my skills",
+      kind: "broken",
+      impact: "blocked",
+      description: "fail once: scan returned nothing",
+      tool: null,
+    },
+    {
+      task: "Scanning my skills",
+      kind: "broken",
+      impact: "blocked",
+      description: "fail once: scan returned nothing",
+      tool: null,
+    },
+  ]);
 });
 
 test("the Telemetry switch keeps its new state after leaving Settings", async ({ page }) => {
