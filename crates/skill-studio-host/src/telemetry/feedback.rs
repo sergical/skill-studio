@@ -493,7 +493,7 @@ struct SecretHit {
     prefix_len: usize,
     min_token: usize,
     token_char: fn(char) -> bool,
-    /// When set, use this exact value length instead of scanning with token_char.
+    /// When set, use this exact value length instead of scanning with `token_char`.
     value_len: Option<usize>,
     /// Bytes after the value to drop (a closing quote) without writing them.
     suffix_len: usize,
