@@ -1304,3 +1304,112 @@ proptest! {
         prop_assert_eq!(folder_listing(&root), listing);
     }
 }
+
+/// An unreadable first converted folder must not stop reconcile from linking
+/// a later healthy folder. Without the continue, the second agent stays dark.
+#[test]
+fn reconcile_links_a_later_folder_when_an_earlier_one_is_unreadable() {
+    let home = linked_home();
+    std::fs::create_dir_all(home.join(".pi")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".pi/skills")).unwrap();
+    let rt = runtime(&home);
+
+    for (root, harness) in [
+        (home.join(".claude/skills"), "claude-code"),
+        (home.join(".pi/skills"), "pi"),
+    ] {
+        ops_materialize::convert_root(
+            &rt,
+            &ctx(),
+            &ops_materialize::ConvertRootRequest {
+                root,
+                harness: AgentId::parse(harness).unwrap(),
+            },
+        )
+        .unwrap();
+    }
+
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside\n---\n",
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_err());
+
+    let claude = home.join(".claude/skills");
+    let _restore = RestoreWrite(claude.clone());
+    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+    perms.set_mode(0o000);
+    std::fs::set_permissions(&claude, perms).unwrap();
+
+    let ctx = ctx();
+    ops_materialize::reconcile(&rt, &ctx).unwrap();
+    assert!(
+        std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_ok(),
+        "pi must still get its delta link when Claude's folder is unreadable"
+    );
+    assert!(
+        ctx.take_warnings()
+            .iter()
+            .any(|warning| warning.contains(".claude/skills")),
+        "the unreadable folder must be named in a warning"
+    );
+}
+
+/// History from before the converted-folder table still lets writes that
+/// reconcile before planning run: zero converted folders, not a hard error.
+#[test]
+fn reconcile_before_a_write_accepts_history_without_converted_roots() {
+    let home = unique_temp_dir("materialize_old_history");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let skill = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        b"---\nname: delta\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    let db = history_db(&home);
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    // Create a current schema, then drop the converted-folder tables the way
+    // an older Skill Studio install left history.
+    {
+        let rt = runtime(&home);
+        let _ = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadWrite)
+            .unwrap();
+    }
+    let status = std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("DROP TABLE materialized_disabled; DROP TABLE materialized_roots;")
+        .status()
+        .expect("sqlite3");
+    assert!(status.success(), "sqlite3 drop failed: {status}");
+
+    let rt = runtime(&home);
+    let ctx = ctx();
+    ops_materialize::reconcile(&rt, &ctx)
+        .expect("missing converted-folder table is empty, not err");
+    let mode = skill_studio_core::agent::agent_writes::set_mode(
+        &rt,
+        &ctx,
+        &skill_studio_core::agent::agent_writes::SetModeRequest {
+            skills: vec!["delta".into()],
+            mode: skill_studio_core::agent::agent_writes::SkillMode::Manual,
+            agent: None,
+            detail: Default::default(),
+            dry_run: false,
+        },
+    );
+    assert!(
+        mode.is_ok(),
+        "set_mode after reconcile must not fail on old history: {mode:?}"
+    );
+}

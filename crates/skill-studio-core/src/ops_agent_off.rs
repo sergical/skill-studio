@@ -476,7 +476,24 @@ fn plan_from_inventory(
         )));
     }
 
-    let harnesses = readers(rt, skill, deployment);
+    let universal_root = deployment.path.parent().ok_or_else(|| {
+        CoreError::new(ErrorCode::Io, "a Universal folder copy path has no parent")
+            .at(&deployment.path)
+    })?;
+    let canonical_universal_root = fs
+        .canonicalize(universal_root)
+        .map_err(|e| CoreError::io(universal_root, e))?;
+    // Include agents reconcile would still link (Claude Code after an
+    // outside install) so `--check` matches the confirm path that links
+    // before it plans, without writing those links during the preview.
+    let mut harnesses = readers(rt, skill, deployment);
+    for agent in
+        crate::ops_materialize::pending_link_agents(rt, &canonical_universal_root, &skill.name)
+    {
+        if !harnesses.contains(&agent) {
+            harnesses.push(agent);
+        }
+    }
     if !harnesses.contains(&req.agent) {
         return Ok(Err(refusal(
             format!(
@@ -485,14 +502,6 @@ fn plan_from_inventory(
             false,
         )));
     }
-
-    let universal_root = deployment.path.parent().ok_or_else(|| {
-        CoreError::new(ErrorCode::Io, "a Universal folder copy path has no parent")
-            .at(&deployment.path)
-    })?;
-    let canonical_universal_root = fs
-        .canonicalize(universal_root)
-        .map_err(|e| CoreError::io(universal_root, e))?;
     for harness in &harnesses {
         let Some(root) = split_target_root(rt, &deployment.root.scope, harness) else {
             continue;
