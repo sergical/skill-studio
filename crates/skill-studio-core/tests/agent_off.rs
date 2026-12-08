@@ -19,7 +19,7 @@ use skill_studio_core::dto::{
 };
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind};
+use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
 use skill_studio_core::ops_materialize::{convert_root_then_turn_off, ConvertThenTurnOffRequest};
@@ -268,11 +268,12 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     };
 
     // Without reconcile-before-plan, Claude Code looks already off because it
-    // has no Universal catalog root and no link yet.
-    let (home_claude, rt_claude) = setup("agent_off_mcp_outside_claude");
-    let before = std::fs::read(home_claude.join(".agents/skills/delta/SKILL.md")).unwrap();
+    // has no Universal catalog root and no link yet. Separate homes so
+    // set_mode cannot create the link that turn_off is meant to prove alone.
+    let (home_mode, rt_mode) = setup("agent_off_mcp_outside_set_mode");
+    let before = std::fs::read(home_mode.join(".agents/skills/delta/SKILL.md")).unwrap();
     let mode = agent_writes::set_mode(
-        &rt_claude,
+        &rt_mode,
         &ctx(),
         &SetModeRequest {
             skills: vec!["delta".into()],
@@ -289,11 +290,40 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
         "expected a shared-copy refusal after reconcile linked Claude: {mode_err}"
     );
     assert_eq!(
-        std::fs::read(home_claude.join(".agents/skills/delta/SKILL.md")).unwrap(),
+        std::fs::read(home_mode.join(".agents/skills/delta/SKILL.md")).unwrap(),
         before,
         "a refused set_mode must leave the shared skill unchanged"
     );
 
+    let (home_check, rt_check) = setup("agent_off_mcp_outside_check");
+    let delta_id = ops::scan(
+        &rt_check,
+        &ctx(),
+        &ScanRequest {
+            skills: vec![SkillName("delta".into())],
+            timings: false,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .skills
+    .into_iter()
+    .flat_map(|skill| skill.deployments)
+    .find(|d| d.path.ends_with(".agents/skills/delta"))
+    .expect("shared delta")
+    .id;
+    let check =
+        turn_off_check(&rt_check, &ctx(), &request(delta_id.clone(), "claude-code")).unwrap();
+    assert!(
+        check.refusal.is_none(),
+        "turn-off --check must see Claude after a pending reconcile link: {check:?}"
+    );
+    assert!(
+        std::fs::symlink_metadata(home_check.join(".claude/skills/delta")).is_err(),
+        "--check must not write the pending Claude link"
+    );
+
+    let (home_claude, rt_claude) = setup("agent_off_mcp_outside_claude");
     let off_claude = agent_writes::turn_off(
         &rt_claude,
         &ctx(),
@@ -363,6 +393,8 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     );
     assert!(std::fs::symlink_metadata(home2.join(".agents/skills/delta")).is_err());
 
+    std::fs::remove_dir_all(&home_mode).ok();
+    std::fs::remove_dir_all(&home_check).ok();
     std::fs::remove_dir_all(&home_claude).ok();
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&home2).ok();

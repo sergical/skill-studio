@@ -124,11 +124,12 @@ fn write_invocation_target(
         .find(|d| d.path == Path::new(&deployment.path))
         .map(|d| d.id.clone())
         .ok_or("Invocation target is stale")?;
+    let ctx = skill_studio_core::OpContext::uncancellable(
+        skill_studio_core::identity::CorrelationId("desktop-invocation".into()),
+    );
     skill_studio_core::ops_invocation::invocation(
         &rt,
-        &skill_studio_core::OpContext::uncancellable(skill_studio_core::identity::CorrelationId(
-            "desktop-invocation".into(),
-        )),
+        &ctx,
         &skill_studio_core::ops_invocation::InvocationRequest {
             skill: Some(skill_studio_core::identity::SkillName(name.into())),
             policy: Some(policy),
@@ -136,7 +137,14 @@ fn write_invocation_target(
         },
     )
     .map(|_| ())
-    .map_err(|e| e.message)
+    .map_err(|e| {
+        let warnings = ctx.take_warnings();
+        if warnings.is_empty() {
+            e.message
+        } else {
+            format!("{}; {}", e.message, warnings.join("; "))
+        }
+    })
 }
 
 fn read_snapshot(state: &SkillRefreshState, path: &str) -> Result<SkillSnapshot, String> {

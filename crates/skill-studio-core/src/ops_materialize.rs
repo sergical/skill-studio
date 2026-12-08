@@ -513,6 +513,8 @@ pub fn recover_interrupted_conversions(
 /// the lease only when a link is missing or dead. A folder it cannot read
 /// is a warning; later folders are still planned so one bad folder does
 /// not leave another agent's missing link out of the next write's plan.
+/// An older history without the converted-folder table is zero folders,
+/// not a failed write: callers that reconcile before planning still run.
 pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     let Some(store) = rt
         .ports
@@ -521,8 +523,13 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     else {
         return Ok(());
     };
+    let roots = match store.converted_roots() {
+        Ok(roots) => roots,
+        // Missing or unreadable converted-folder storage: nothing to link.
+        Err(_) => return Ok(()),
+    };
     let mut drift = false;
-    for record in store.converted_roots()? {
+    for record in roots {
         let off = match store.converted_skills_off(&record.root) {
             Ok(off) => off,
             Err(error) => {
@@ -544,6 +551,55 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
         MutationSession::begin_without_scan(rt, ctx)?.finish(rt, ctx);
     }
     Ok(())
+}
+
+/// Agents that a reconcile pass would still link for `skill` under the
+/// shared folder at `shared_canonical`, without writing. Turn-off `--check`
+/// uses this so its preview matches the confirm path that links first.
+pub(crate) fn pending_link_agents(
+    rt: &Runtime,
+    shared_canonical: &Path,
+    skill: &SkillName,
+) -> Vec<AgentId> {
+    let Ok(Some(store)) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)
+    else {
+        return Vec::new();
+    };
+    let Ok(roots) = store.converted_roots() else {
+        return Vec::new();
+    };
+    let fs = rt.ports.fs.as_ref();
+    let mut agents = Vec::new();
+    for record in roots {
+        let Ok(shared) = fs.canonicalize(&record.shared_root) else {
+            continue;
+        };
+        if shared != shared_canonical {
+            continue;
+        }
+        let off = match store.converted_skills_off(&record.root) {
+            Ok(off) => off,
+            Err(_) => continue,
+        };
+        let Ok(plan) = plan_root(rt, &record, &off) else {
+            continue;
+        };
+        if !plan
+            .iter()
+            .any(|(name, change)| name == skill && matches!(change, LinkChange::Add(_)))
+        {
+            continue;
+        }
+        if let Ok(agent) = AgentId::parse(&record.harness) {
+            if !agents.contains(&agent) {
+                agents.push(agent);
+            }
+        }
+    }
+    agents
 }
 
 fn note_folder_warning(rt: &Runtime, ctx: &OpContext, folder: &Path, error: &CoreError) {
