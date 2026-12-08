@@ -1083,6 +1083,21 @@ mod tests {
         perms.set_mode(0o555);
         fs::set_permissions(&locked, perms).unwrap();
 
+        // Known restrictive mask: a cleared mask (0) would widen create modes.
+        let _restore = {
+            struct Restore(u32);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    let _ = set_process_umask(self.0);
+                }
+            }
+            Restore(set_process_umask(0o077))
+        };
+        clear_process_umask_cache();
+        let before_path = dir.path().join("before");
+        fs::create_dir(&before_path).unwrap();
+        let before = fs::metadata(&before_path).unwrap().permissions().mode() & 0o777;
+
         *UMASK_PROBE_PARENT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(locked);
@@ -1091,7 +1106,10 @@ mod tests {
         *UMASK_PROBE_PARENT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        clear_process_umask_cache();
+
+        let after_path = dir.path().join("after");
+        fs::create_dir(&after_path).unwrap();
+        let after = fs::metadata(&after_path).unwrap().permissions().mode() & 0o777;
 
         let error = result.expect_err("probe failure must not clear the umask");
         assert!(
@@ -1100,14 +1118,12 @@ mod tests {
                 .contains("could not read the process umask without changing it"),
             "unexpected error: {error}"
         );
-
-        // Creates under the real temp still see the unchanged process mask.
-        let check = tempfile::tempdir().unwrap();
-        let sample = check.path().join("sample");
-        fs::create_dir(&sample).unwrap();
-        let mode = fs::metadata(&sample).unwrap().permissions().mode() & 0o777;
-        let mask = process_umask().unwrap();
-        assert_eq!(mode, 0o777 & !mask);
+        assert_eq!(
+            before, after,
+            "a failed probe must leave the process mask alone; before={before:#o} after={after:#o}"
+        );
+        assert_eq!(before, 0o700, "setup must have applied umask 077");
+        clear_process_umask_cache();
     }
 
     #[test]

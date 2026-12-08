@@ -452,18 +452,25 @@ fn removing_composed_hides_decomposed_spelling() {
     if !volume_folds_case(&base) {
         return;
     }
-    // NFC École
-    let composed = "École";
-    // NFD: e + combining acute + cole
-    let decomposed = "e\u{0301}cole";
-    std::fs::write(base.join(composed), b"old").unwrap();
-    if std::fs::read(base.join(decomposed)).ok().as_deref() != Some(b"old".as_slice()) {
-        return;
+    let cases = [
+        // Latin-1 acute
+        ("École", "e\u{0301}cole"),
+        // Latin Extended Additional breve+acute (Vietnamese ắ), which the
+        // first local table missed.
+        ("Đắk", "đa\u{0306}\u{0301}k"),
+    ];
+    for (composed, decomposed) in cases {
+        std::fs::write(base.join(composed), b"old").unwrap();
+        if std::fs::read(base.join(decomposed)).ok().as_deref() != Some(b"old".as_slice()) {
+            let _ = std::fs::remove_file(base.join(composed));
+            continue;
+        }
+        let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
+        layer.fsops_remove_file(&base.join(composed)).unwrap();
+        assert!(
+            layer.read_capped(&base.join(decomposed), 64).is_err(),
+            "{decomposed} must not still read the removed {composed} file"
+        );
+        let _ = std::fs::remove_file(base.join(composed));
     }
-    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
-    layer.fsops_remove_file(&base.join(composed)).unwrap();
-    assert!(
-        layer.read_capped(&base.join(decomposed), 64).is_err(),
-        "decomposed spelling must not still read the removed composed file"
-    );
 }

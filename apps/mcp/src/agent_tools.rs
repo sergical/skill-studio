@@ -310,8 +310,14 @@ where
 {
     match parse_args::<R>(tool, args) {
         Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
-            let umask = skill_studio_host::process_umask()
-                .map_err(|error| CoreError::io(std::env::temp_dir(), error))?;
+            // Only a dry-run preview needs the process umask. A failed probe
+            // must not block a real write to a writable destination.
+            let umask = if request.dry_run() {
+                skill_studio_host::process_umask()
+                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
+            } else {
+                0
+            };
             run_write(
                 rt,
                 ctx,
