@@ -223,7 +223,7 @@ fn run_agent_call<T: AnswerPayload>(
         _ => None,
     };
     let result = if answer.is_error {
-        CallToolResult::structured_error(answer.structured)
+        super::tool_error(answer.structured)
     } else {
         CallToolResult::structured(answer.structured)
     };

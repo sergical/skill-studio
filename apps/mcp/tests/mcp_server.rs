@@ -4503,3 +4503,49 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
     }
     client.cancel().await.ok();
 }
+
+/// Flow: turn telemetry on with a DSN, list tools, and send filler.
+/// Expectation: `send_feedback` is listed, and `test` is refused before anything is sent.
+/// A failure means agents either cannot report a real problem, or a placeholder reaches Sentry.
+#[tokio::test]
+async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".agents")).unwrap();
+    std::fs::write(
+        home.path().join(".agents/skill-studio.json"),
+        r#"{"telemetry_enabled":true}"#,
+    )
+    .unwrap();
+    let (client, _) = connect(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("SKILL_STUDIO_TELEMETRY", "1"),
+        (
+            "SKILL_STUDIO_SENTRY_DSN",
+            "https://public@o0.ingest.sentry.io/0",
+        ),
+    ])
+    .await;
+    let tools = client.list_all_tools().await.expect("list tools");
+    assert!(
+        tools.iter().any(|tool| tool.name == "send_feedback"),
+        "send_feedback hidden while telemetry can send"
+    );
+    let result = call_tool_result(
+        &client,
+        "send_feedback",
+        serde_json::json!({
+            "task": "test",
+            "kind": "broken",
+            "impact": "blocked",
+            "description": "Scan returned nothing and I expected the skill list.",
+        }),
+    )
+    .await;
+    assert_eq!(result.is_error, Some(true));
+    let message = result.structured_content.unwrap()["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("none, na, test"), "{message}");
+    client.cancel().await.ok();
+}

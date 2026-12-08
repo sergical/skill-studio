@@ -724,6 +724,27 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Tell the maintainers something was missing, broken, or confusing.
+    Feedback {
+        /// What you were doing. 200 characters at most.
+        #[arg(long)]
+        task: Option<String>,
+        /// missing, broken, confusing, or idea.
+        #[arg(long, value_parser = ["missing", "broken", "confusing", "idea"])]
+        kind: Option<String>,
+        /// blocked, worked_around, or friction.
+        #[arg(long, value_parser = ["blocked", "worked_around", "friction"])]
+        impact: Option<String>,
+        /// What happened, and what you expected. 4096 characters at most.
+        #[arg(long)]
+        description: Option<String>,
+        /// The command or tool this is about.
+        #[arg(long)]
+        tool: Option<String>,
+        /// Print the feedback id as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Write one JSON Schema file per request/result DTO.
     #[command(hide = true)]
     Schema {
@@ -1429,6 +1450,14 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Schema { out } => output::write_schemas(out),
+        Command::Feedback {
+            task,
+            kind,
+            impact,
+            description,
+            tool,
+            json,
+        } => run_feedback(task, kind, impact, description, tool, json),
         Command::ReportProblem {
             correlation_id,
             operation,
@@ -2994,6 +3023,95 @@ fn print_watch_line(line: &WatchLine, json: bool) {
             line.inventory.skills.len()
         );
     }
+}
+
+fn run_feedback(
+    task: Option<String>,
+    kind: Option<String>,
+    impact: Option<String>,
+    description: Option<String>,
+    tool: Option<String>,
+    json: bool,
+) -> ExitCode {
+    if let Some(error) = skill_studio_host::telemetry::feedback_refusal() {
+        eprintln!("{}", error.message());
+        return ExitCode::FAILURE;
+    }
+    let task = match field_or_prompt(task, "What were you doing?", json) {
+        Some(value) => value,
+        None => return missing_feedback_flags(),
+    };
+    let kind = match field_or_prompt(kind, "Kind (missing, broken, confusing, idea)", json) {
+        Some(value) => value,
+        None => return missing_feedback_flags(),
+    };
+    let impact = match field_or_prompt(impact, "Impact (blocked, worked_around, friction)", json) {
+        Some(value) => value,
+        None => return missing_feedback_flags(),
+    };
+    let description = match field_or_prompt(description, "What happened?", json) {
+        Some(value) => value,
+        None => return missing_feedback_flags(),
+    };
+    let feedback = match skill_studio_host::telemetry::Feedback::try_new(
+        &task,
+        &kind,
+        &impact,
+        &description,
+        tool.as_deref(),
+        skill_studio_host::telemetry::FeedbackSource::Cli,
+    ) {
+        Ok(feedback) => feedback,
+        Err(error) => {
+            eprintln!("{}", error.message());
+            return ExitCode::FAILURE;
+        }
+    };
+    match skill_studio_host::telemetry::send_feedback(&feedback) {
+        Ok(id) if json => {
+            println!("{}", serde_json::json!({ "feedback_id": id }));
+            ExitCode::SUCCESS
+        }
+        Ok(id) => {
+            println!("Sent feedback {id}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}", error.message());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn field_or_prompt(value: Option<String>, label: &str, json: bool) -> Option<String> {
+    use std::io::{IsTerminal, Write};
+    if value.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+        return value;
+    }
+    if json {
+        return None;
+    }
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return None;
+    }
+    let mut stderr = std::io::stderr();
+    let _ = write!(stderr, "{label}: ");
+    let _ = stderr.flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return None;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+fn missing_feedback_flags() -> ExitCode {
+    eprintln!("Pass --task, --kind, --impact and --description.");
+    ExitCode::FAILURE
 }
 
 /// Shared tail for every `run_*`: prints JSON or the human table, then

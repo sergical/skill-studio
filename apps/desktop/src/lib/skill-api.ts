@@ -472,6 +472,23 @@ export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
 }
 
+/** Sends feedback to the maintainers. Refuses when telemetry is off. */
+export async function sendFeedback(input: {
+  task: string;
+  kind: string;
+  impact: string;
+  description: string;
+  tool?: string;
+}): Promise<string> {
+  return callCommand("send_feedback", {
+    task: input.task,
+    kind: input.kind,
+    impact: input.impact,
+    description: input.description,
+    tool: input.tool && input.tool.length > 0 ? input.tool : null,
+  });
+}
+
 /** Saves the telemetry switch; takes effect without a restart - see the Rust `telemetry_commands`. */
 export async function setTelemetryEnabled(enabled: boolean): Promise<boolean> {
   const saved = await callCommand<boolean>("set_telemetry_enabled", { enabled });
