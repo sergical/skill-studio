@@ -248,17 +248,16 @@ pub fn split(
                             ),
                         ));
                     }
-                    // Harnesses stay empty here: `split_body` fills them from
-                    // enabled readers after session-start reconcile, so a
-                    // Claude Code link begin just added is kept and a denied
-                    // reader is not given a copy.
-                    let anyone_reads =
-                        !crate::ops_agent_off::enabled_readers(rt, skill, copy).is_empty();
-                    Ok(anyone_reads.then(|| {
+                    // Pass enabled readers explicitly: an empty public split
+                    // list is refused. Session-start reconcile already ran in
+                    // `resolve_targets`, so Claude Code's new link is included
+                    // and a denied reader is not.
+                    let agents = crate::ops_agent_off::enabled_readers(rt, skill, copy);
+                    Ok((!agents.is_empty()).then(|| {
                         (
                             Step::Split {
                                 copy: copy.id.clone(),
-                                agents: Vec::new(),
+                                agents,
                             },
                             Change {
                                 skill: name.0.clone(),

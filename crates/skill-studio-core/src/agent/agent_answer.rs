@@ -191,23 +191,24 @@ pub fn fold_error_path(mut error: CoreError, scope: &impl ScopePathDisplay) -> C
 
 /// The `structuredContent` of an error answer.
 pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_id: &str) -> Value {
-    // `WriteAnswer::finish` stores reconcile folder warnings in `detail` as
-    // one line each, so a failed call still carries them.
-    let warnings = error
-        .detail
-        .as_ref()
-        .map(|text| {
-            text.lines()
-                .filter(|line| line.starts_with("Could not update"))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .filter(|lines| !lines.is_empty())
-        .unwrap_or_default();
-    let message = if warnings.is_empty() {
-        error.text()
-    } else {
+    // Folder warnings and other detail share `error.detail` (one line each).
+    // Keep non-warning detail on the message so a stale-ref explanation is
+    // not dropped when a folder warning is also present.
+    let mut warnings = Vec::new();
+    let mut other_detail = Vec::new();
+    if let Some(text) = error.detail.as_deref() {
+        for line in text.lines() {
+            if line.starts_with("Could not update") {
+                warnings.push(line.to_owned());
+            } else if !line.is_empty() {
+                other_detail.push(line);
+            }
+        }
+    }
+    let message = if other_detail.is_empty() {
         error.message.clone()
+    } else {
+        format!("{}: {}", error.message, other_detail.join("\n"))
     };
     let mut answer = AgentErrorAnswer {
         error: AgentErrorBody {
@@ -231,6 +232,11 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_
         if answer.error.fix.take().is_some() {
             continue;
         }
+        // Drop oversized folder warnings before shortening the primary message.
+        if !answer.warnings.is_empty() {
+            answer.warnings.pop();
+            continue;
+        }
         let before = answer.error.message.len();
         if before > 1 {
             let end = answer.error.message.floor_char_boundary(before / 2);
@@ -241,11 +247,6 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_
             }
             "…".clone_into(&mut answer.error.message);
         }
-        if !answer.warnings.is_empty() {
-            answer.warnings.pop();
-            continue;
-        }
-        // Still over budget with only the skeleton: return it anyway.
         let body = serde_json::to_value(&answer).unwrap_or(Value::Null);
         let labels =
             untrusted_paths_with_values(&body, untrusted_schema_paths_of::<AgentErrorAnswer>());
@@ -619,8 +620,8 @@ mod tests {
     }
 
     /// Flow: folder warnings alone exceed the 4 KB error budget. Expectation:
-    /// the payload still returns (no hang) and fits the budget after dropping
-    /// warnings.
+    /// the payload still returns, fits the budget, and keeps the primary
+    /// message after dropping a warning first.
     #[test]
     fn an_oversized_warning_list_on_an_error_still_fits() {
         let warning = format!(
@@ -636,5 +637,33 @@ mod tests {
             "{payload}"
         );
         assert_eq!(payload["error"]["code"], "not_found");
+        assert_eq!(payload["error"]["message"], "missing: gone");
+        assert!(
+            payload["warnings"]
+                .as_array()
+                .is_some_and(|warnings| !warnings.is_empty()),
+            "at least one folder warning should survive: {payload}"
+        );
+    }
+
+    /// Flow: a folder warning and a stale-ref explanation share `detail`.
+    /// Expectation: the answer keeps the explanation on the message and the
+    /// warning in `warnings`.
+    #[test]
+    fn a_folder_warning_keeps_other_error_detail_on_the_message() {
+        let error = CoreError::new(ErrorCode::NotFound, "missing: old-ref").with_detail(
+            "Could not update the agent links in /.claude/skills: read-only\nRefs change when a copy moves.",
+        );
+        let payload = agent_error_payload(&error, AnswerDetail::Default, "c");
+        assert!(
+            payload["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("Refs change when a copy moves.")),
+            "{payload}"
+        );
+        assert_eq!(
+            payload["warnings"],
+            serde_json::json!(["Could not update the agent links in /.claude/skills: read-only"])
+        );
     }
 }

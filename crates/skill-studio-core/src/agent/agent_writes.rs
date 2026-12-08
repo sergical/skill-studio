@@ -207,8 +207,24 @@ pub(crate) fn resolve_targets_or(
     known: impl Fn(&Inventory, &str) -> bool,
 ) -> Result<Targets, CoreError> {
     // Link outside installs into split folders before any reader-dependent
-    // plan (turn_off, set_mode, split, …) so Claude Code is not skipped.
-    crate::ops_materialize::reconcile(rt, ctx)?;
+    // plan (turn_off, set_mode, split, …) so Claude Code is not skipped. A
+    // converted folder we cannot read is a warning, as the write session does,
+    // not a hard failure that blocks an unrelated skill.
+    if let Err(error) = crate::ops_materialize::reconcile(rt, ctx) {
+        if error.code == ErrorCode::Io {
+            let folder = error
+                .path
+                .as_ref()
+                .map(|path| format!(" in {}", rt.scope.display_path(path)))
+                .unwrap_or_default();
+            ctx.note_warning(format!(
+                "Could not update the agent links{folder}: {}",
+                error.message
+            ));
+        } else {
+            return Err(error);
+        }
+    }
     if targets.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,

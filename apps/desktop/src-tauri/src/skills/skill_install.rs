@@ -1306,6 +1306,8 @@ mod tests {
     /// warning. Catches draining batch warnings before a `?` on the error.
     #[test]
     fn a_failed_batch_install_still_names_a_folder_warning() {
+        use std::os::unix::fs::PermissionsExt;
+
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         super::super::test_support::write_skill(&home.join(".agents/skills/alpha"), "alpha");
@@ -1332,13 +1334,21 @@ mod tests {
         )
         .unwrap();
         let claude = home.join(".claude/skills");
-        let mut perms = std::fs::metadata(&claude).unwrap().permissions();
-        perms.set_readonly(true);
-        std::fs::set_permissions(&claude, perms).unwrap();
         let shared = home.join(".agents/skills");
-        let mut shared_perms = std::fs::metadata(&shared).unwrap().permissions();
-        shared_perms.set_readonly(true);
-        std::fs::set_permissions(&shared, shared_perms).unwrap();
+        let claude_mode = std::fs::metadata(&claude).unwrap().permissions().mode();
+        let shared_mode = std::fs::metadata(&shared).unwrap().permissions().mode();
+        let restore = |path: &std::path::Path, mode: u32| {
+            let mut perms = std::fs::metadata(path).unwrap().permissions();
+            perms.set_mode(mode);
+            let _ = std::fs::set_permissions(path, perms);
+        };
+        let make_readonly = |path: &std::path::Path| {
+            let mut perms = std::fs::metadata(path).unwrap().permissions();
+            perms.set_mode(0o555);
+            std::fs::set_permissions(path, perms).unwrap();
+        };
+        make_readonly(&claude);
+        make_readonly(&shared);
 
         let source = tmp.path().join("src/epsilon");
         super::super::test_support::write_skill(&source, "epsilon");
@@ -1351,20 +1361,18 @@ mod tests {
         );
 
         let Err(err) = &results[0] else {
+            restore(&claude, claude_mode);
+            restore(&shared, shared_mode);
             panic!("expected a failed install with a folder warning");
         };
+        let ok = err.message.contains("Could not update") || err.message.contains(".claude/skills");
+        restore(&claude, claude_mode);
+        restore(&shared, shared_mode);
         assert!(
-            err.message.contains("Could not update") || err.message.contains(".claude/skills"),
+            ok,
             "failed install must keep the folder warning: {}",
             err.message
         );
-
-        let mut restore = std::fs::metadata(&claude).unwrap().permissions();
-        restore.set_readonly(false);
-        std::fs::set_permissions(&claude, restore).unwrap();
-        let mut restore_shared = std::fs::metadata(&shared).unwrap().permissions();
-        restore_shared.set_readonly(false);
-        std::fs::set_permissions(&shared, restore_shared).unwrap();
     }
 
     /// `install_many_adds_skills_sh_skills_of_one_repo_with_one_npx_call_or_names_the_extra_calls`
