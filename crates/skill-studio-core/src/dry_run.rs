@@ -755,6 +755,45 @@ impl HistoryStore for DryRunStore {
             None => Ok(Vec::new()),
         }
     }
+
+    fn finish_setting_converted_skill_off(
+        &mut self,
+        guard: &ExclusiveGuard,
+        id: &EventId,
+        root: &Path,
+        skill: &str,
+        off: bool,
+        before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        // Stage both changes, run the hook, then publish. A hook or settle
+        // error leaves the prior mark and status.
+        let was_off = self
+            .converted_skills_off(root)?
+            .iter()
+            .any(|name| name == skill);
+        let settled = {
+            let prior = self.get(id)?.ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "Activity event {} disappeared before it could be finished",
+                        id.0
+                    ),
+                )
+            })?;
+            prior.status.settle(EventStatus::Done)?
+        };
+        before_commit()?;
+        self.set_converted_skill_off(guard, root, skill, off)?;
+        if let Err(error) = self.change_row(id, |row| {
+            row.status = settled;
+            Ok(true)
+        }) {
+            self.set_converted_skill_off(guard, root, skill, was_off)?;
+            return Err(error);
+        }
+        Ok(())
+    }
 }
 
 fn merge_keys(target: &mut serde_json::Value, patch: serde_json::Value) {

@@ -1022,19 +1022,18 @@ pub trait HistoryStore: Send {
     /// Finishes `id` as done and marks `skill` off or on in one commit.
     /// `before_commit` runs after both changes are staged. If it returns an
     /// error, neither is kept. A crash cannot leave the skill's off mark
-    /// changed while `id` is still unfinished.
+    /// changed while `id` is still unfinished. Stores that cannot keep both
+    /// writes in one commit must leave this default, which refuses.
     fn finish_setting_converted_skill_off(
         &mut self,
-        guard: &ExclusiveGuard,
-        id: &EventId,
-        root: &Path,
-        skill: &str,
-        off: bool,
-        before_commit: &dyn Fn() -> Result<(), CoreError>,
+        _guard: &ExclusiveGuard,
+        _id: &EventId,
+        _root: &Path,
+        _skill: &str,
+        _off: bool,
+        _before_commit: &dyn Fn() -> Result<(), CoreError>,
     ) -> Result<(), CoreError> {
-        before_commit()?;
-        self.set_converted_skill_off(guard, root, skill, off)?;
-        self.finish(guard, id, EventStatus::Done, None)
+        Err(converted_root_unsupported())
     }
     /// The skills turned off inside the converted folder `root`.
     fn converted_skills_off(&self, _root: &Path) -> Result<Vec<String>, CoreError> {

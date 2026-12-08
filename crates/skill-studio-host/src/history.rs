@@ -4,6 +4,7 @@
 //! (`apps/desktop/src-tauri/src/skills/event_store.rs`), so a user
 //! upgrading from the shipped app keeps every existing event restorable.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -1095,12 +1096,42 @@ fn settle_event_status(
     Ok(status)
 }
 
+thread_local! {
+    static FAIL_CONVERTED_SKILL_OFF: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes the next converted-skill off-mark write fail, then clears itself.
+/// For tests that check the write stays in the same commit as finishing Undo.
+#[doc(hidden)]
+pub struct FailConvertedSkillOff {
+    previous: bool,
+}
+
+impl Drop for FailConvertedSkillOff {
+    fn drop(&mut self) {
+        FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.set(self.previous));
+    }
+}
+
+#[doc(hidden)]
+pub fn fail_next_converted_skill_off() -> FailConvertedSkillOff {
+    FailConvertedSkillOff {
+        previous: FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(true)),
+    }
+}
+
 fn set_converted_skill_off_sql(
     conn: &rusqlite::Connection,
     root: &Path,
     skill: &str,
     off: bool,
 ) -> Result<(), CoreError> {
+    if FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(false)) {
+        return Err(CoreError::new(
+            ErrorCode::Internal,
+            "injected converted-skill off-mark failure",
+        ));
+    }
     let sql = if off {
         "INSERT OR IGNORE INTO materialized_disabled (root_path, skill) VALUES (?1, ?2)"
     } else {

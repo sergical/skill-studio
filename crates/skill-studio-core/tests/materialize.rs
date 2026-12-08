@@ -30,7 +30,7 @@ use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_core::{CoreError, ErrorCode};
-use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{fail_next_converted_skill_off, FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
     runtime_with_projects(home, &[])
@@ -334,6 +334,40 @@ fn a_crash_before_undo_of_a_turn_off_commits_can_be_retried() {
         event_of(&rt, "unlink_harness").restore,
         RestoreCapability::Reverted { .. }
     ));
+}
+
+/// If clearing the off mark fails inside the Undo finish commit, the restore
+/// row must stay unfinished. A store that finishes first and clears the mark
+/// afterward would leave Activity done while the skill stayed off.
+#[test]
+fn a_failed_off_mark_clear_leaves_the_undo_unfinished() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let turn_off = event_of(&rt, "unlink_harness").id;
+
+    let failed = {
+        let _fail = fail_next_converted_skill_off();
+        undo(&rt, &turn_off)
+    };
+    assert!(
+        failed
+            .unwrap_err()
+            .message
+            .contains("injected converted-skill off-mark failure"),
+        "expected the injected off-mark failure"
+    );
+    assert_eq!(
+        event_of(&rt, "restore").status,
+        "pending",
+        "the restore row finished even though clearing the off mark failed"
+    );
+    let off = skills_off(&rt, &root);
+    assert!(
+        off.iter().any(|name| name == "alpha"),
+        "the off mark was cleared even though the write failed: {off:?}"
+    );
 }
 
 fn skills_off(rt: &Runtime, root: &Path) -> Vec<String> {
