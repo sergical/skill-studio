@@ -388,17 +388,10 @@ impl TransportFactory for ConsentTransportFactory {
             let request =
                 prepared.then(|| client.post(&url).header("X-Sentry-Auth", &auth).body(body));
             let recorder = send_recorder.clone();
-            // Check again at the socket. The worker is blocked on the previous
-            // request for up to the client timeout; a `telemetry off` in that
-            // window must drop this envelope instead of sending it.
-            let consent_at_send = consent.clone();
             async move {
                 let Some(request) = request else {
                     return rl;
                 };
-                if !consent_at_send.enabled() {
-                    return rl;
-                }
                 match request.send().await {
                     Ok(response) => {
                         // Same order as sentry's reqwest transport: the
