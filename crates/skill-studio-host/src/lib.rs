@@ -96,8 +96,9 @@ pub use gh_currency::{
 pub use gh_unavailable::NoGhLookup;
 pub use harness_detect::{child_path, resolve_program, spawn_retrying_busy, RealProcessSpawner};
 pub use history::{
-    hash_entry, park_event_times, reimport_event_as_legacy, GuardedHistoryConnection,
-    GuardedNoHistoryOpener, NoHistoryOpener, SqliteHistoryOpener,
+    fail_next_converted_skill_off, hash_entry, park_event_times, reimport_event_as_legacy,
+    FailConvertedSkillOff, GuardedHistoryConnection, GuardedNoHistoryOpener, NoHistoryOpener,
+    SqliteHistoryOpener,
 };
 pub use ids::UlidIds;
 pub use lease::FileLease;
