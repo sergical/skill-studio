@@ -237,10 +237,10 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     let before_crash = sink.crashes();
     let crashed = run(
         home,
-        &["telemetry", "self-test-panic"],
+        &["telemetry", "status"],
         &[
             ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
-            ("SKILL_STUDIO_TELEMETRY_SELF_TEST", "1"),
+            ("SKILL_STUDIO_TELEMETRY_SELF_TEST_PANIC", "1"),
         ],
     );
     assert!(

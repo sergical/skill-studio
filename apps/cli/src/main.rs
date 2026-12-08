@@ -802,10 +802,6 @@ enum TelemetryCommand {
     Off,
     /// Say whether crash reports and traces are sent.
     Status,
-    /// Intentionally panic so a local receiver can check the crash path.
-    /// Refused unless `SKILL_STUDIO_TELEMETRY_SELF_TEST=1`.
-    #[command(hide = true)]
-    SelfTestPanic,
 }
 
 #[derive(clap::Subcommand)]
@@ -2894,7 +2890,7 @@ fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
     let leases = scope::machine_lease_root();
     let env = skill_studio_host::telemetry::TelemetryProcessEnv::from_process();
     let saved = match action {
-        TelemetryCommand::Status | TelemetryCommand::SelfTestPanic => Ok(()),
+        TelemetryCommand::Status => Ok(()),
         TelemetryCommand::On => {
             skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, true)
         }
@@ -2906,17 +2902,12 @@ fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
         eprintln!("Could not save the telemetry setting: {error}");
         return ExitCode::FAILURE;
     }
-    if matches!(action, TelemetryCommand::SelfTestPanic) {
-        if std::env::var_os("SKILL_STUDIO_TELEMETRY_SELF_TEST").as_deref()
-            != Some(std::ffi::OsStr::new("1"))
-        {
-            eprintln!(
-                "Refused: set SKILL_STUDIO_TELEMETRY_SELF_TEST=1 to run the crash self-test."
-            );
-            return ExitCode::FAILURE;
-        }
-        // Fixture panic for the CLI crash-report path. The payload quotes a
-        // path and skill name that must never reach the receiver.
+    // Fixture panic for the CLI crash-report path. Only the integration
+    // receiver test sets this; the payload quotes a path and skill name that
+    // must never reach the receiver.
+    if std::env::var_os("SKILL_STUDIO_TELEMETRY_SELF_TEST_PANIC").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
         #[allow(clippy::panic)]
         {
             panic!("secret /Users/someone/.claude/skills/my-skill");
