@@ -42,7 +42,7 @@ impl Sink {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        count_post(stream, &hits_thread, &traces_thread, &crashes_thread)
+                        count_post(stream, &hits_thread, &traces_thread, &crashes_thread);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(20));
@@ -122,8 +122,7 @@ fn envelope_body(request: &[u8]) -> &[u8] {
     request
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
-        .map(|index| &request[index + 4..])
-        .unwrap_or(request)
+        .map_or(request, |index| &request[index + 4..])
 }
 
 fn body_has_item_type(body: &[u8], item_type: &str) -> bool {
