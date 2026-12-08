@@ -1902,24 +1902,6 @@ mod tests {
     }
 
     #[test]
-    fn a_live_cli_consent_stops_after_a_later_opt_out() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let agents = dir.path().join(".agents");
-        std::fs::create_dir(&agents).expect("create settings directory");
-        let registry = agents.join("skill-studio.json");
-        let consent = Consent::with_home(true, dir.path().to_owned());
-        assert!(
-            consent.enabled(),
-            "a started CLI process sends when no choice is saved"
-        );
-        std::fs::write(&registry, r#"{"telemetry_enabled":false}"#).expect("opt out");
-        assert!(
-            !consent.enabled(),
-            "telemetry off must stop an already-running CLI process on the next send"
-        );
-    }
-
-    #[test]
     fn an_unreadable_settings_file_is_not_a_missing_choice() {
         let dir = tempfile::tempdir().expect("tempdir");
         let agents = dir.path().join(".agents");

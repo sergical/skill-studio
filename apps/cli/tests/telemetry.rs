@@ -22,6 +22,7 @@ struct Sink {
     hits: Arc<AtomicUsize>,
     traces: Arc<AtomicUsize>,
     crashes: Arc<AtomicUsize>,
+    last_crash: Arc<std::sync::Mutex<String>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -33,16 +34,24 @@ impl Sink {
         let hits = Arc::new(AtomicUsize::new(0));
         let traces = Arc::new(AtomicUsize::new(0));
         let crashes = Arc::new(AtomicUsize::new(0));
+        let last_crash = Arc::new(std::sync::Mutex::new(String::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_thread = Arc::clone(&hits);
         let traces_thread = Arc::clone(&traces);
         let crashes_thread = Arc::clone(&crashes);
+        let last_crash_thread = Arc::clone(&last_crash);
         let stop_thread = Arc::clone(&stop);
         std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        count_post(stream, &hits_thread, &traces_thread, &crashes_thread);
+                        count_post(
+                            stream,
+                            &hits_thread,
+                            &traces_thread,
+                            &crashes_thread,
+                            &last_crash_thread,
+                        );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(20));
@@ -56,6 +65,7 @@ impl Sink {
             hits,
             traces,
             crashes,
+            last_crash,
             stop,
         }
     }
@@ -77,6 +87,13 @@ impl Sink {
     fn crashes(&self) -> usize {
         self.crashes.load(Ordering::Relaxed)
     }
+
+    fn last_crash_body(&self) -> String {
+        self.last_crash
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
 }
 
 impl Drop for Sink {
@@ -90,6 +107,7 @@ fn count_post(
     hits: &AtomicUsize,
     traces: &AtomicUsize,
     crashes: &AtomicUsize,
+    last_crash: &std::sync::Mutex<String>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = Vec::new();
@@ -113,6 +131,9 @@ fn count_post(
         }
         if body_has_item_type(body, "event") {
             crashes.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut stored) = last_crash.lock() {
+                *stored = String::from_utf8_lossy(body).into_owned();
+            }
         }
     }
     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -211,6 +232,45 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     assert!(
         sink.traces() > sent_traces,
         "later runs still send a command trace"
+    );
+
+    let before_crash = sink.crashes();
+    let crashed = run(
+        home,
+        &["telemetry", "self-test-panic"],
+        &[
+            ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
+            ("SKILL_STUDIO_TELEMETRY_SELF_TEST", "1"),
+        ],
+    );
+    assert!(
+        !crashed.status.success(),
+        "the crash self-test must panic: {}",
+        text(&crashed.stderr)
+    );
+    let crash_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sink.crashes() == before_crash && std::time::Instant::now() < crash_deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        sink.crashes() > before_crash,
+        "a fresh-home panic must send a fatal crash envelope"
+    );
+    assert!(
+        !sink.last_crash_body().contains("/Users/someone"),
+        "crash payload paths must be redacted: {}",
+        sink.last_crash_body()
+    );
+    assert!(
+        !sink.last_crash_body().contains("my-skill"),
+        "crash payload skill names must be redacted: {}",
+        sink.last_crash_body()
+    );
+    assert!(
+        sink.last_crash_body().contains("\"level\":\"fatal\"")
+            || sink.last_crash_body().contains("\"level\": \"fatal\""),
+        "crash envelope must be fatal: {}",
+        sink.last_crash_body()
     );
 
     let before_off_traces = sink.traces();
@@ -325,11 +385,65 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         sink.traces() > before_off_traces,
         "once the notice can be saved, the next run sends a command trace"
     );
-    // A clean `telemetry status` run has no panic; crash envelopes are covered
-    // by the host unit tests. Opt-out paths above must keep this at zero.
+}
+
+#[test]
+fn telemetry_off_stops_a_running_watch() {
+    assert!(
+        skill_studio_host::telemetry::compiled_dsn().is_none(),
+        "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
+    );
+    let sink = Sink::start();
+    let home = test_home::TestHome::default();
+    let home = home.0.path();
+    let dsn = sink.dsn();
+
+    let primed = run(
+        home,
+        &["telemetry", "status"],
+        &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
+    );
+    assert!(primed.status.success(), "{}", text(&primed.stderr));
+    let before_watch = sink.traces();
+    assert!(before_watch > 0, "priming status must send a trace");
+
+    let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
+        .args(["watch", "--max-seconds", "6", "--json", "--home"])
+        .arg(home)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn watch");
+
+    let started = std::time::Instant::now();
+    while sink.traces() <= before_watch && started.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        sink.traces() > before_watch,
+        "a running watch must send at least one scan trace"
+    );
+
+    let off = run(
+        home,
+        &["telemetry", "off"],
+        &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
+    );
+    assert_eq!(text(&off.stdout), "off\n");
+    // Let any envelope already on the wire finish, then freeze the count.
+    std::thread::sleep(Duration::from_millis(400));
+    let after_off = sink.traces();
+
+    let status = watch.wait().expect("wait for watch");
+    assert!(status.success(), "watch should exit after max-seconds");
+    std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
-        sink.crashes(),
-        0,
-        "telemetry status must not invent a crash event"
+        sink.traces(),
+        after_off,
+        "telemetry off must stop a running watch from forwarding later scan traces"
     );
 }

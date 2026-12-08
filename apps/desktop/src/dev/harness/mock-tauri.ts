@@ -1077,10 +1077,18 @@ export function installMockTauri(
             .object({
               choice: z.custom<HarnessesChoice>(),
               telemetryEnabled: z.boolean().optional(),
+              telemetryTouched: z.boolean().optional(),
             })
             .parse(payload);
           harnessesChoice = parsed.choice;
-          if (parsed.telemetryEnabled !== undefined) {
+          if (parsed.telemetryTouched === false) {
+            if (savedTelemetryChoice === null && parsed.telemetryEnabled !== undefined) {
+              telemetryEnabled = parsed.telemetryEnabled;
+              savedTelemetryChoice = parsed.telemetryEnabled;
+            } else if (savedTelemetryChoice !== null) {
+              telemetryEnabled = savedTelemetryChoice;
+            }
+          } else if (parsed.telemetryEnabled !== undefined) {
             telemetryEnabled = parsed.telemetryEnabled;
             savedTelemetryChoice = parsed.telemetryEnabled;
           }

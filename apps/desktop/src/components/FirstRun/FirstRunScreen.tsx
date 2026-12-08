@@ -196,7 +196,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
             <Button
               onClick={onContinue}
               busy={saving}
-              disabled={continueIsBlocked({ rows, error, saving, telemetryReady })}
+              disabled={continueIsBlocked({ rows, error, saving, telemetryReady, saveError })}
               className="w-full"
             >
               Continue

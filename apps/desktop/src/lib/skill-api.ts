@@ -326,13 +326,19 @@ export async function connectMcp(harness: string): Promise<void> {
 
 /**
  * Saves the first-run screen's choice so the next launch skips it, along
- * with the same screen's telemetry switch.
+ * with the same screen's telemetry switch. When `telemetryTouched` is false,
+ * the backend keeps any newer saved choice under its write lock.
  */
 export async function saveHarnessesChoice(
   choice: HarnessesChoice,
   telemetryEnabled: boolean,
+  telemetryTouched: boolean,
 ): Promise<void> {
-  await callCommand("save_harnesses_choice", { choice, telemetryEnabled });
+  await callCommand("save_harnesses_choice", {
+    choice,
+    telemetryEnabled,
+    telemetryTouched,
+  });
   await syncWebviewTelemetry();
 }
 
