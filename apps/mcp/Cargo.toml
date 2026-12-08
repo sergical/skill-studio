@@ -33,3 +33,11 @@ anyhow = "1"
 skill-studio-core = { path = "../../crates/skill-studio-core", features = ["testing"] }
 tempfile = "3"
 rmcp = { version = "3.5", features = ["client", "transport-child-process"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "net",
+  "io-util",
+  "time",
+  "sync",
+] }

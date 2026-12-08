@@ -4549,3 +4549,115 @@ async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
     assert!(message.contains("none, na, test"), "{message}");
     client.cancel().await.ok();
 }
+
+/// Flow: a valid `send_feedback` against a loopback Sentry that answers 200.
+/// Expectation: the tool returns a feedback id and the receiver gets one POST.
+/// A failure means the MCP path panics on Tokio or never delivers.
+#[tokio::test]
+async fn send_feedback_delivers_a_valid_report_over_loopback() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, socket.read(&mut chunk)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header_end = header_end + 4;
+                        let headers = String::from_utf8_lossy(&buf[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    value.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < header_end + content_length {
+                            let n = socket.read(&mut chunk).await.unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        let body = buf
+                            .get(header_end..header_end + content_length)
+                            .unwrap_or(&[])
+                            .to_vec();
+                        let _ = tx.send(body);
+                        break;
+                    }
+                }
+                Ok(Err(_)) => break,
+            }
+        }
+        let body = b"{\"id\":\"ok\"}";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            String::from_utf8_lossy(body)
+        );
+        let _ = socket.write_all(response.as_bytes()).await;
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".agents")).unwrap();
+    std::fs::write(
+        home.path().join(".agents/skill-studio.json"),
+        r#"{"telemetry_enabled":true}"#,
+    )
+    .unwrap();
+    let dsn = format!("http://public@127.0.0.1:{port}/1");
+    let (client, _) = connect(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("SKILL_STUDIO_TELEMETRY", "1"),
+        ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
+    ])
+    .await;
+    let result = call_tool_result(
+        &client,
+        "send_feedback",
+        serde_json::json!({
+            "task": "Scanning my skills",
+            "kind": "broken",
+            "impact": "blocked",
+            "description": "Scan returned nothing and I expected the skill list.",
+        }),
+    )
+    .await;
+    assert_ne!(
+        result.is_error,
+        Some(true),
+        "{:?}",
+        result.structured_content
+    );
+    let feedback_id = result.structured_content.as_ref().unwrap()["feedback_id"]
+        .as_str()
+        .expect("feedback_id");
+    assert!(!feedback_id.is_empty(), "{feedback_id}");
+    let body = tokio::time::timeout(std::time::Duration::from_secs(5), rx)
+        .await
+        .expect("loopback received a POST")
+        .expect("loopback body");
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.contains("\"type\":\"feedback\""), "{text}");
+    assert!(text.contains(feedback_id), "{text}");
+    client.cancel().await.ok();
+}

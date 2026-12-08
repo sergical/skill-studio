@@ -303,6 +303,7 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  let feedbackFailOnceUsed = false;
   let automaticUpdates = true;
   let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
@@ -1131,11 +1132,19 @@ export function installMockTauri(
           return telemetryEnabled;
         case "feedback_available":
           return telemetryEnabled;
-        case "send_feedback":
+        case "send_feedback": {
           if (!telemetryEnabled) {
             throw new Error("Telemetry is off, so feedback is not sent.");
           }
+          // One-shot failure for Settings regression coverage: a description
+          // that starts with "fail once:" refuses the first matching send.
+          const description = z.string().parse(payload.description ?? "");
+          if (description.startsWith("fail once:") && !feedbackFailOnceUsed) {
+            feedbackFailOnceUsed = true;
+            throw new Error("Feedback could not be delivered. Try again.");
+          }
           return "feedback-mock-id";
+        }
         case "get_webview_telemetry":
           return false;
         case "send_webview_envelope":

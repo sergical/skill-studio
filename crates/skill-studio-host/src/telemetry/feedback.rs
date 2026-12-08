@@ -195,6 +195,23 @@ fn deliver(feedback: &Feedback, client: &Client) -> Result<String, FeedbackError
     )?;
     let auth = dsn.to_auth(Some(options.user_agent.as_ref())).to_string();
     let url = dsn.envelope_api_url().to_string();
+    // Blocking HTTP runs on a dedicated OS thread so MCP and Tauri callers
+    // already on a Tokio worker do not panic.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("feedback-send".into())
+        .spawn(move || {
+            let _ = tx.send(post_envelope(&url, &auth, bytes));
+        })
+        .map_err(|_| FeedbackError::Unavailable)?;
+    match rx.recv_timeout(SHUTDOWN_FLUSH + std::time::Duration::from_secs(1)) {
+        Ok(Ok(())) => Ok(id),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(FeedbackError::SendFailed),
+    }
+}
+
+fn post_envelope(url: &str, auth: &str, bytes: Vec<u8>) -> Result<(), FeedbackError> {
     let response = reqwest::blocking::Client::builder()
         .timeout(SHUTDOWN_FLUSH)
         .build()
@@ -204,10 +221,11 @@ fn deliver(feedback: &Feedback, client: &Client) -> Result<String, FeedbackError
         .body(bytes)
         .send()
         .map_err(|_| FeedbackError::SendFailed)?;
-    if !response.status().is_success() {
-        return Err(FeedbackError::SendFailed);
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(FeedbackError::SendFailed)
     }
-    Ok(id)
 }
 
 fn envelope_bytes(
@@ -403,57 +421,102 @@ const SECRET_PREFIXES: &[&str] = &[
     "eyJ",
 ];
 
-const BEARER_PREFIX: &str = "bearer ";
-
 fn scrub_secrets(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while !rest.is_empty() {
-        let found = next_secret(rest);
-        let Some((at, prefix_len, min_token)) = found else {
+        let Some(hit) = next_secret(rest) else {
             out.push_str(rest);
             break;
         };
-        let preceded = rest[..at]
+        let preceded = rest[..hit.at]
             .chars()
             .next_back()
             .is_some_and(|ch| ch.is_ascii_alphanumeric());
-        let tail = &rest[at + prefix_len..];
+        let tail = &rest[hit.at + hit.prefix_len..];
         let token_len = tail
-            .find(|ch: char| !is_token_char(ch))
+            .find(|ch: char| !(hit.token_char)(ch))
             .unwrap_or(tail.len());
-        if preceded || token_len < min_token {
-            let skip = rest[at..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&rest[..at + skip]);
-            rest = &rest[at + skip..];
+        if preceded || token_len < hit.min_token {
+            let skip = rest[hit.at..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&rest[..hit.at + skip]);
+            rest = &rest[hit.at + skip..];
             continue;
         }
-        out.push_str(&rest[..at]);
+        out.push_str(&rest[..hit.at]);
         out.push_str("[filtered]");
         rest = &tail[token_len..];
     }
     out
 }
 
-/// Earliest secret start in `rest`: `(byte index, prefix length, min token chars)`.
-fn next_secret(rest: &str) -> Option<(usize, usize, usize)> {
-    let lower = rest.to_ascii_lowercase();
-    let bearer = lower
-        .find(BEARER_PREFIX)
-        .map(|at| (at, BEARER_PREFIX.len(), 8_usize));
+struct SecretHit {
+    at: usize,
+    prefix_len: usize,
+    min_token: usize,
+    token_char: fn(char) -> bool,
+}
+
+/// Earliest secret start in `rest`.
+fn next_secret(rest: &str) -> Option<SecretHit> {
+    let bearer = next_bearer(rest);
     let typed = SECRET_PREFIXES
         .iter()
         .filter_map(|prefix| {
-            rest.find(prefix)
-                .map(|at| (at, prefix.len(), secret_min(prefix)))
+            rest.find(prefix).map(|at| SecretHit {
+                at,
+                prefix_len: prefix.len(),
+                min_token: secret_min(prefix),
+                token_char: is_token_char,
+            })
         })
-        .min_by_key(|(at, len, _)| (*at, std::cmp::Reverse(*len)));
+        .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)));
     match (bearer, typed) {
-        (Some(b), Some(t)) if b.0 < t.0 || (b.0 == t.0 && b.1 >= t.1) => Some(b),
+        (Some(b), Some(t)) if b.at < t.at || (b.at == t.at && b.prefix_len >= t.prefix_len) => {
+            Some(b)
+        }
         (Some(_) | None, Some(t)) => Some(t),
         (Some(b), None) => Some(b),
         (None, None) => None,
     }
+}
+
+/// RFC 6750 §2.1: `Bearer` 1*SP b64token, case-insensitive scheme.
+fn next_bearer(rest: &str) -> Option<SecretHit> {
+    let lower = rest.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find("bearer") {
+        let at = from + rel;
+        let preceded = rest[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+        if preceded {
+            from = at + 1;
+            continue;
+        }
+        let after = &rest[at + "bearer".len()..];
+        let space_bytes = after
+            .chars()
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if space_bytes == 0 {
+            from = at + 1;
+            continue;
+        }
+        let token = &after[space_bytes..];
+        if token.chars().next().is_some_and(is_bearer_token_char) {
+            return Some(SecretHit {
+                at,
+                prefix_len: "bearer".len() + space_bytes,
+                min_token: 1,
+                token_char: is_bearer_token_char,
+            });
+        }
+        from = at + 1;
+    }
+    None
 }
 
 fn secret_min(prefix: &str) -> usize {
@@ -466,6 +529,11 @@ fn secret_min(prefix: &str) -> usize {
 
 fn is_token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '/' | '=')
+}
+
+/// b64token from RFC 6750 §2.1, plus padding `=`.
+fn is_bearer_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '~' | '+' | '/' | '=')
 }
 
 #[cfg(test)]
@@ -578,7 +646,7 @@ mod tests {
         .is_err());
     }
 
-    /// Flow: paste a GitHub OAuth token and a lowercase Authorization bearer
+    /// Flow: paste a GitHub OAuth token and Authorization bearer variants
     /// into feedback, then post through the real HTTP path to a loopback
     /// receiver. Expectation: the body that leaves the process is scrubbed,
     /// and a 503 is reported as failure rather than a delivered id.
@@ -587,8 +655,10 @@ mod tests {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/ada".to_owned());
         let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
         let bearer = "authorization: bearer secretbearerTokenValue99";
+        let spaced = "authorization: Bearer   short";
+        let with_tilde = "Authorization: bearer abc~def+ghi=";
         let description = format!(
-            "Called scan on {home}/skills. ada@example.com {bearer} {oauth} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj"
+            "Called scan on {home}/skills. ada@example.com {bearer} {spaced} {with_tilde} {oauth} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj"
         );
         let feedback = report("Scan failed for this task", &description).unwrap();
 
@@ -608,6 +678,8 @@ mod tests {
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
         assert!(!text.contains("secretbearerTokenValue99"), "{text}");
+        assert!(!text.contains("short"), "{text}");
+        assert!(!text.contains("abc~def+ghi="), "{text}");
         assert!(!text.contains(oauth), "{text}");
         assert!(!text.contains("ghp_abcdefghijklmnopqrstuvwxyz"), "{text}");
         assert!(!text.contains("/Users/other"), "{text}");
@@ -626,7 +698,9 @@ mod tests {
         let failed_body = fail_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let failed_text = String::from_utf8(failed_body).unwrap();
         assert!(
-            !failed_text.contains(oauth) && !failed_text.contains("secretbearerTokenValue99"),
+            !failed_text.contains(oauth)
+                && !failed_text.contains("secretbearerTokenValue99")
+                && !failed_text.contains("abc~def+ghi="),
             "{failed_text}"
         );
     }
