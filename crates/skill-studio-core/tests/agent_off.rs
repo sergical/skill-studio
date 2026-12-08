@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
+use skill_studio_core::agent::skill_writes::{self, SplitSkillsRequest};
 use skill_studio_core::dto::{
     AgentOffRequest, DeploymentDto, ListEventsRequest, RestoreCapability, RestoreRequest,
     ScanRequest, UnparkRequest,
@@ -19,6 +21,7 @@ use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind};
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
+use skill_studio_core::ops_materialize::{convert_root_then_turn_off, ConvertThenTurnOffRequest};
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -137,6 +140,203 @@ const READERS_BESIDES_CODEX: [&str; 5] = [
     ".cursor/skills/gamma",
     ".grok/skills/gamma",
 ];
+
+/// Flow: Claude Code's folder is already split. Another tool drops `delta`
+/// into the shared folder (Claude has no link yet; Claude Code is not a
+/// Universal catalog reader, so a pre-reconcile plan omits it). Turn `delta`
+/// off for Codex. Expect the first try to succeed and to leave Claude with
+/// a real `delta` copy. Catches a session-start reconcile that widens the
+/// reader set after the confirmed plan was built and returns `DriftConflict`
+/// on the first try.
+#[test]
+fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_folder() {
+    let home = unique_temp_dir("agent_off_outside_reconcile");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let alpha = home.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("SKILL.md"),
+        b"---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    let claude_root = home.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: claude_root.join("alpha"),
+            root: claude_root,
+            shared_root: home.join(".agents/skills"),
+            skill: skill_studio_core::identity::SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
+    )
+    .unwrap();
+    assert!(
+        std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err(),
+        "the outside install must still be missing from Claude's split folder"
+    );
+
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let id = inventory
+        .skills
+        .into_iter()
+        .find(|s| s.name.0 == "delta")
+        .unwrap()
+        .deployments
+        .into_iter()
+        .find(|d| d.root.kind == RootKind::Universal)
+        .unwrap()
+        .id;
+    turn_off_for_agent(&rt, &ctx(), &request(id, "codex")).unwrap();
+
+    assert!(
+        is_real_dir(&home.join(".claude/skills/delta")),
+        "Claude must get a real delta copy once the turn-off includes it as a reader"
+    );
+    assert!(std::fs::symlink_metadata(home.join(".agents/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(home.join(".codex/skills/delta")).is_err());
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Same layout as the core turn-off regression: Claude's folder is split, an
+/// outside install of `delta` sits in the shared folder. The schema-2
+/// `turn_off` and `split` entry points (MCP) must plan after reconcile so
+/// Claude is not skipped and `kept_by` names it.
+#[test]
+fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
+    let home = unique_temp_dir("agent_off_mcp_outside_reconcile");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let alpha = home.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("SKILL.md"),
+        b"---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    let claude_root = home.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: claude_root.join("alpha"),
+            root: claude_root,
+            shared_root: home.join(".agents/skills"),
+            skill: skill_studio_core::identity::SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
+    )
+    .unwrap();
+
+    let off = agent_writes::turn_off(
+        &rt,
+        &ctx(),
+        &AgentWriteRequest {
+            skills: vec!["delta".into()],
+            agent: "codex".into(),
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        off.changed.iter().any(|change| {
+            change.skill == "delta" && change.kept_by.iter().any(|id| id == "claude-code")
+        }),
+        "kept_by must include claude-code after reconcile: {off:?}"
+    );
+    assert!(
+        is_real_dir(&home.join(".claude/skills/delta")),
+        "Claude must receive a real delta copy"
+    );
+
+    // Restore a shared delta for the split check.
+    let home2 = unique_temp_dir("agent_off_mcp_outside_split");
+    std::fs::create_dir_all(&home2).unwrap();
+    let home2 = std::fs::canonicalize(&home2).unwrap();
+    let alpha2 = home2.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&alpha2).unwrap();
+    std::fs::write(
+        alpha2.join("SKILL.md"),
+        b"---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home2.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home2.join(".claude/skills")).unwrap();
+    let rt2 = runtime(&home2, &[]);
+    let claude_root2 = home2.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt2,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: claude_root2.join("alpha"),
+            root: claude_root2,
+            shared_root: home2.join(".agents/skills"),
+            skill: skill_studio_core::identity::SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    let delta2 = home2.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta2).unwrap();
+    std::fs::write(
+        delta2.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
+    )
+    .unwrap();
+
+    skill_writes::split(
+        &rt2,
+        &ctx(),
+        &SplitSkillsRequest {
+            skills: vec!["delta".into()],
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        is_real_dir(&home2.join(".claude/skills/delta")),
+        "MCP split must keep a Claude Code copy after reconcile linked it"
+    );
+    assert!(std::fs::symlink_metadata(home2.join(".agents/skills/delta")).is_err());
+
+    std::fs::remove_dir_all(&home).ok();
+    std::fs::remove_dir_all(&home2).ok();
+}
 
 /// Flow: `gamma` sits in the shared folder, linked from Claude Code and pi.
 /// Turn it off for Codex. Expect a real copy for every other reader

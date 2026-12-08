@@ -91,9 +91,9 @@ pub fn turn_off_check(
     })
 }
 
-struct Plan {
+pub(crate) struct Plan {
     skill: SkillName,
-    harnesses: Vec<AgentId>,
+    pub(crate) harnesses: Vec<AgentId>,
     agent_copy: PathBuf,
 }
 
@@ -110,16 +110,17 @@ fn turn_off_for_agent_body(
     req: &AgentOffRequest,
 ) -> Result<AgentOffOutcome, CoreError> {
     ctx.checkpoint()?;
-    let plan = match plan(rt, ctx, req)? {
-        Ok(plan) => plan,
-        Err(refused) => {
-            return Err(CoreError::new(ErrorCode::Unsupported, refused.reason));
-        }
-    };
+    // Plan after `MutationSession::begin` reconciles split folders. A plan
+    // built from a pre-begin scan can miss an agent that only reaches the
+    // skill through a link the session-start reconcile is about to add
+    // (Claude Code has no Universal root in the catalog), and the under-lease
+    // check then returns DriftConflict on the first try.
     let park =
-        |rt: &Runtime, ctx: &OpContext, session: &mut MutationSession, split_event: &EventId| {
-            park_agent_copy(rt, ctx, session, split_event, &plan, &req.agent)
-        };
+        |rt: &Runtime,
+         ctx: &OpContext,
+         session: &mut MutationSession,
+         split_event: &EventId,
+         plan: &Plan| { park_agent_copy(rt, ctx, session, split_event, plan, &req.agent) };
     let hook = AgentOffHook {
         agent: &req.agent,
         park: &park,
@@ -129,7 +130,8 @@ fn turn_off_for_agent_body(
         ctx,
         &SplitRequest {
             deployment_id: req.deployment_id.clone(),
-            harnesses: plan.harnesses.clone(),
+            // Filled from the post-reconcile inventory inside `split_body`.
+            harnesses: Vec::new(),
         },
         Some(&hook),
     )?;
@@ -375,28 +377,22 @@ fn plan(
     plan_from_inventory(rt, &inventory, req)
 }
 
-pub(crate) fn validate_split_under_lease(
+/// Plans the turn-off from the inventory taken after session-start reconcile.
+pub(crate) fn plan_under_lease(
     rt: &Runtime,
     inventory: &Inventory,
-    req: &SplitRequest,
+    deployment_id: &crate::identity::DeploymentId,
     agent: &AgentId,
-) -> Result<(), CoreError> {
-    let current = plan_from_inventory(
+) -> Result<Plan, CoreError> {
+    plan_from_inventory(
         rt,
         inventory,
         &AgentOffRequest {
-            deployment_id: req.deployment_id.clone(),
+            deployment_id: deployment_id.clone(),
             agent: agent.clone(),
         },
     )?
-    .map_err(|refused| CoreError::new(ErrorCode::Unsupported, refused.reason))?;
-    if current.harnesses != req.harnesses {
-        return Err(CoreError::new(
-            ErrorCode::DriftConflict,
-            "the agents that read this skill changed; check its Locations and try again",
-        ));
-    }
-    Ok(())
+    .map_err(|refused| CoreError::new(ErrorCode::Unsupported, refused.reason))
 }
 
 /// The refusal `turn_off_for_agent` would give, read from `inventory`.
