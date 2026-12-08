@@ -690,13 +690,18 @@ mod tests {
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
-        assert!(text.contains("authorization: bearer [filtered]"), "{text}");
-        assert!(
-            text.contains("authorization: Bearer   [filtered]"),
+        // Bearer scrubbing replaces the scheme word and token together, so
+        // the header becomes `authorization: [filtered]` with no leftover
+        // token characters (including a `~` suffix after a short prefix).
+        assert_eq!(
+            text.matches("authorization: [filtered]").count(),
+            2,
             "{text}"
         );
-        assert!(text.contains("Authorization: bearer [filtered]"), "{text}");
+        assert!(text.contains("Authorization: [filtered]"), "{text}");
         assert!(!text.contains("secretbearerTokenValue99"), "{text}");
+        assert!(!text.contains("bearer "), "{text}");
+        assert!(!text.contains("Bearer "), "{text}");
         assert!(!text.contains("~def"), "{text}");
         assert!(!text.contains("def+ghi"), "{text}");
         assert!(!text.contains("short"), "{text}");
