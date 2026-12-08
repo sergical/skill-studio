@@ -121,15 +121,16 @@ pub(crate) fn split_body(
     } else {
         None
     };
-    // Empty harnesses mean "every agent that reads this skill after
+    // Empty harnesses mean "every agent that still loads this skill after
     // session-start reconcile": MCP auto-split uses that so a Claude Code
-    // link this begin just added is not dropped. A non-empty list is the
-    // caller's explicit choice (CLI `split --harness`).
+    // link this begin just added is not dropped, and a denied reader is not
+    // given a copy. A non-empty list is the caller's explicit choice
+    // (CLI `split --harness`).
     let mut harnesses: Vec<AgentId> = Vec::new();
     if let Some(plan) = &agent_off_plan {
         harnesses.clone_from(&plan.harnesses);
     } else if req.harnesses.is_empty() {
-        harnesses = crate::ops_agent_off::readers(rt, &skill, &deployment);
+        harnesses = crate::ops_agent_off::enabled_readers(rt, &skill, &deployment);
     } else {
         for harness in &req.harnesses {
             if !harnesses.contains(harness) {

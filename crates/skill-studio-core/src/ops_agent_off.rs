@@ -212,6 +212,33 @@ pub(crate) fn readers(
         .collect()
 }
 
+fn files_of(copy: &DeploymentDto) -> &Path {
+    copy.resolved_path.as_deref().unwrap_or(&copy.path)
+}
+
+/// [`readers`] that still load the skill: a deny, a parked copy, or a
+/// `disabled_readers` row drops the agent so auto-split does not create a
+/// copy it would never use.
+pub(crate) fn enabled_readers(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    deployment: &DeploymentDto,
+) -> Vec<AgentId> {
+    let target = files_of(deployment);
+    readers(rt, skill, deployment)
+        .into_iter()
+        .filter(|agent| {
+            rt.ports.catalog.get(agent).is_some_and(|facts| {
+                skill.deployments.iter().any(|other| {
+                    other.root.kind != RootKind::Parked
+                        && files_of(other) == target
+                        && crate::ops_skill_links::agent_loads_copy(other, facts)
+                })
+            })
+        })
+        .collect()
+}
+
 /// The harnesses whose skills folder `agent` also reads, and where the
 /// split would leave a copy of the skill: it writes one for every reader,
 /// and a real copy already there stays. `agent` would still load that copy

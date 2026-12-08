@@ -192,7 +192,21 @@ fn run_agent_call<T: AnswerPayload>(
                     }
                     payload
                 })
-                .map_err(|error| fold_error_path(error, &rt.scope));
+                .map_err(|mut error| {
+                    // Planning can fail after session-start reconcile recorded
+                    // folder warnings; attach them before the answer is built.
+                    let warnings = ctx.take_warnings();
+                    if !warnings.is_empty() {
+                        let joined = warnings.join("\n");
+                        error.detail = Some(match error.detail.take() {
+                            Some(existing) if !existing.is_empty() => {
+                                format!("{joined}\n{existing}")
+                            }
+                            _ => joined,
+                        });
+                    }
+                    fold_error_path(error, &rt.scope)
+                });
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {

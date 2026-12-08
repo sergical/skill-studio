@@ -228,14 +228,28 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_
             return payload;
         }
         // Keep a suggested call executable. A shortened argument could name a different copy.
-        if answer.error.fix.take().is_none() {
-            let end = answer
-                .error
-                .message
-                .floor_char_boundary(answer.error.message.len() / 2);
+        if answer.error.fix.take().is_some() {
+            continue;
+        }
+        let before = answer.error.message.len();
+        if before > 1 {
+            let end = answer.error.message.floor_char_boundary(before / 2);
             answer.error.message.truncate(end);
             answer.error.message.push('…');
+            if answer.error.message.len() < before {
+                continue;
+            }
+            answer.error.message = "…".to_owned();
         }
+        if !answer.warnings.is_empty() {
+            answer.warnings.pop();
+            continue;
+        }
+        // Still over budget with only the skeleton: return it anyway.
+        let body = serde_json::to_value(&answer).unwrap_or(Value::Null);
+        let labels =
+            untrusted_paths_with_values(&body, untrusted_schema_paths_of::<AgentErrorAnswer>());
+        return with_untrusted_first(labels, body);
     }
 }
 
@@ -602,5 +616,25 @@ mod tests {
             page["untrusted"],
             serde_json::json!(["skills[].name", "notes"])
         );
+    }
+
+    /// Flow: folder warnings alone exceed the 4 KB error budget. Expectation:
+    /// the payload still returns (no hang) and fits the budget after dropping
+    /// warnings.
+    #[test]
+    fn an_oversized_warning_list_on_an_error_still_fits() {
+        let warning = format!(
+            "Could not update the agent links in {}: {}",
+            "/home/.claude/skills",
+            "x".repeat(3_000)
+        );
+        let error = CoreError::new(ErrorCode::NotFound, "missing: gone")
+            .with_detail(format!("{warning}\n{warning}"));
+        let payload = agent_error_payload(&error, AnswerDetail::Default, "c");
+        assert!(
+            payload.to_string().len() <= DEFAULT_ANSWER_BYTES,
+            "{payload}"
+        );
+        assert_eq!(payload["error"]["code"], "not_found");
     }
 }

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
+use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::skill_writes::{self, SplitSkillsRequest};
+use skill_studio_core::error::ErrorCode;
 use skill_studio_core::dto::{
     AgentOffRequest, DeploymentDto, ListEventsRequest, RestoreCapability, RestoreRequest,
     ScanRequest, UnparkRequest,
@@ -219,7 +220,7 @@ fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_f
 /// outside install of `delta` sits in the shared folder. Schema-2 `turn_off`
 /// and `split` (MCP) must plan after reconcile: turning Claude off must not
 /// look already-off, Codex's `kept_by` must name Claude, and split must keep
-/// Claude's copy.
+/// Claude's copy. Agent-scoped `set_mode` must refuse the shared copy.
 #[test]
 fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     let setup = |label: &str| {
@@ -269,6 +270,30 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     // Without reconcile-before-plan, Claude Code looks already off because it
     // has no Universal catalog root and no link yet.
     let (home_claude, rt_claude) = setup("agent_off_mcp_outside_claude");
+    let before = std::fs::read(home_claude.join(".agents/skills/delta/SKILL.md")).unwrap();
+    let mode = agent_writes::set_mode(
+        &rt_claude,
+        &ctx(),
+        &SetModeRequest {
+            skills: vec!["delta".into()],
+            mode: SkillMode::Manual,
+            agent: Some("claude-code".into()),
+            detail: Default::default(),
+            dry_run: false,
+        },
+    );
+    let mode_err = mode.expect_err("set_mode for Claude on a shared delta must refuse");
+    assert_eq!(mode_err.code, ErrorCode::Unsupported, "{mode_err}");
+    assert!(
+        mode_err.message.contains("also read the copy"),
+        "expected a shared-copy refusal after reconcile linked Claude: {mode_err}"
+    );
+    assert_eq!(
+        std::fs::read(home_claude.join(".agents/skills/delta/SKILL.md")).unwrap(),
+        before,
+        "a refused set_mode must leave the shared skill unchanged"
+    );
+
     let off_claude = agent_writes::turn_off(
         &rt_claude,
         &ctx(),
@@ -286,6 +311,12 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
             .iter()
             .any(|change| change.skill == "delta"),
         "turn_off for Claude must not report already-off before its link exists: {off_claude:?}"
+    );
+    assert!(
+        home_claude
+            .join(".agents/skills-parked/claude-code/delta/SKILL.md")
+            .is_file(),
+        "Claude's delta copy must be parked on the first turn_off"
     );
     assert!(
         std::fs::symlink_metadata(home_claude.join(".claude/skills/delta")).is_err(),
@@ -335,6 +366,95 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     std::fs::remove_dir_all(&home_claude).ok();
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&home2).ok();
+}
+
+/// Flow: `OpenCode` denies `gamma` in its config. MCP auto-split must not
+/// create an `OpenCode` copy or report `global/opencode` as changed.
+#[test]
+fn mcp_split_skips_an_agent_that_denies_the_skill() {
+    let home = unique_temp_dir("agent_off_mcp_split_deny");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let gamma = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    std::fs::write(gamma.join("SKILL.md"), SKILL_MD).unwrap();
+    std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{"permission":{"skill":{"gamma":"deny"}}}"#,
+    )
+    .unwrap();
+    let rt = runtime(&home, &[]);
+
+    let split = skill_writes::split(
+        &rt,
+        &ctx(),
+        &SplitSkillsRequest {
+            skills: vec!["gamma".into()],
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+
+    assert!(
+        std::fs::symlink_metadata(home.join(".config/opencode/skills/gamma")).is_err(),
+        "OpenCode deny must leave no gamma copy"
+    );
+    assert!(
+        !split.changed.iter().any(|change| {
+            change
+                .to
+                .as_deref()
+                .is_some_and(|to| to.contains("opencode"))
+                || change
+                    .from
+                    .as_deref()
+                    .is_some_and(|from| from.contains("opencode"))
+        }),
+        "split answer must not name an OpenCode copy: {split:?}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: pi already has its own `gamma` copy. Turning gamma off for Codex
+/// must list `pi` in `kept_by` even though the split creates no new pi copy.
+#[test]
+fn turn_off_kept_by_names_an_agent_that_already_has_its_own_copy() {
+    let home = unique_temp_dir("agent_off_kept_by_existing");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let gamma = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    std::fs::write(gamma.join("SKILL.md"), SKILL_MD).unwrap();
+    let pi = home.join(".pi/agent/skills/gamma");
+    std::fs::create_dir_all(&pi).unwrap();
+    std::fs::write(pi.join("SKILL.md"), SKILL_MD).unwrap();
+    let rt = runtime(&home, &[]);
+
+    let off = agent_writes::turn_off(
+        &rt,
+        &ctx(),
+        &AgentWriteRequest {
+            skills: vec!["gamma".into()],
+            agent: "codex".into(),
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+
+    assert!(
+        off.changed.iter().any(|change| {
+            change.skill == "gamma" && change.kept_by.iter().any(|id| id == "pi")
+        }),
+        "kept_by must include pi's existing copy: {off:?}"
+    );
+    assert!(
+        is_real_dir(&home.join(".pi/agent/skills/gamma")),
+        "pi's own copy must stay"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: `gamma` sits in the shared folder, linked from Claude Code and pi.
