@@ -2409,6 +2409,20 @@ fn catalog_skill_targets(rt: &Runtime) -> Vec<ScanTarget> {
     targets
 }
 
+/// Catalog skills folders scan walks, plus the parked root. Link Undo uses
+/// the same folders, including ones under a selected project.
+pub(crate) fn skill_folder_paths(rt: &Runtime) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| target.path)
+        .collect();
+    let parked = rt.scope.home.lexical.join(PARKED_ROOT_RELATIVE);
+    if !paths.contains(&parked) {
+        paths.push(parked);
+    }
+    paths
+}
+
 /// One target per parked slot directory (see [`crate::park_layout`]), each
 /// carrying the origin its copies return to, plus the old flat root, whose
 /// copies all came from the global Universal root.
