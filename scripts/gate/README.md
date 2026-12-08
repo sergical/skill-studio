@@ -114,3 +114,5 @@ runs only after it merges. Unit and contract jobs run PR code with read-only
 permissions. The private-repo fetch uses a one-time auth header.
 
 Main CI metrics count push runs from this repository and the configured `ci_workflows` only. Historical merge ancestry supports squash and merge commits; rebase-merge history needs a separate base reconstruction and is not supported. `--last` refuses a window with too few PRs; widen `--since`. Main-commit and PR follow-up windows both extend 14 days past the reporting period, and merged PR commits are counted once.
+
+After #978, Trusted merge risk concurrency no longer reads `github.event.changes`.
