@@ -1083,7 +1083,9 @@ fn main() -> ExitCode {
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
-        skill_studio_host::telemetry::Consent::new(send),
+        // Re-check a saved off before each send so `telemetry off` stops an
+        // already-running `watch` without waiting for process exit.
+        skill_studio_host::telemetry::Consent::with_home(send, home),
     );
 
     let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {

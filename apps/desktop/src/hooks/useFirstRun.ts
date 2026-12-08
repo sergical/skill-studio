@@ -187,6 +187,7 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [searchProjectFolders, setSearchProjectFolders] = useState(true);
   const [telemetryEnabled, setTelemetryEnabled] = useState(FIRST_RUN_TELEMETRY_DEFAULT);
+  const [telemetryTouched, setTelemetryTouched] = useState(false);
   const [telemetryReady, setTelemetryReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -236,26 +237,46 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     setKept(next);
   }
 
+  function setTelemetryEnabledByUser(value: boolean) {
+    setTelemetryTouched(true);
+    setTelemetryEnabled(value);
+  }
+
   function continueToApp() {
     if (!telemetryReady) return;
     setSaveError(null);
     setSaving(true);
-    const { choice, telemetryEnabled: savedTelemetryEnabled } = buildFirstRunSave(
-      kept,
-      searchProjectFolders,
-      telemetryEnabled,
-      new Date().toISOString(),
-    );
-    void saveChoiceThenOpenApp(() => saveHarnessesChoice(choice, savedTelemetryEnabled), {
-      onSaved: () => {
-        setHarnessDetection({ choice });
-        onSaved();
-      },
-      onSaveFailed: (reason) => {
-        setSaveError(`Couldn't save your choice. ${reason}`);
-        setSaving(false);
-      },
-    });
+    void (async () => {
+      // If the user left the switch alone, keep whatever is saved now so a
+      // CLI `telemetry off` while this screen was open is not overwritten.
+      let valueToSave = telemetryEnabled;
+      if (!telemetryTouched) {
+        try {
+          const current = await getSavedTelemetryChoice();
+          if (current !== null) valueToSave = current;
+        } catch (cause: unknown) {
+          setSaveError(`Couldn't read the telemetry setting. ${invokeErrorMessage(cause)}`);
+          setSaving(false);
+          return;
+        }
+      }
+      const { choice, telemetryEnabled: savedTelemetryEnabled } = buildFirstRunSave(
+        kept,
+        searchProjectFolders,
+        valueToSave,
+        new Date().toISOString(),
+      );
+      await saveChoiceThenOpenApp(() => saveHarnessesChoice(choice, savedTelemetryEnabled), {
+        onSaved: () => {
+          setHarnessDetection({ choice });
+          onSaved();
+        },
+        onSaveFailed: (reason) => {
+          setSaveError(`Couldn't save your choice. ${reason}`);
+          setSaving(false);
+        },
+      });
+    })();
   }
 
   return {
@@ -265,7 +286,7 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     searchProjectFolders,
     setSearchProjectFolders,
     telemetryEnabled,
-    setTelemetryEnabled,
+    setTelemetryEnabled: setTelemetryEnabledByUser,
     error,
     saveError,
     saving,

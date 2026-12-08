@@ -109,6 +109,42 @@ describe("useFirstRunScreen telemetry", () => {
     act(() => result.current.continue());
     expect(saved).toHaveLength(0);
   });
+
+  it("continue without touching the switch keeps a newer opt-out", async () => {
+    let choice: boolean | null = null;
+    const saved: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") return choice;
+      if (command === "save_harnesses_choice") saved.push(args);
+      return null;
+    });
+    const { result } = renderHook(() => useFirstRunScreen(() => {}));
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    expect(result.current.telemetryEnabled).toBe(true);
+    choice = false;
+    act(() => result.current.continue());
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: false });
+  });
+
+  it("an edited switch still saves what the user chose over a later opt-out", async () => {
+    let choice: boolean | null = null;
+    const saved: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") return choice;
+      if (command === "save_harnesses_choice") saved.push(args);
+      return null;
+    });
+    const { result } = renderHook(() => useFirstRunScreen(() => {}));
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    act(() => result.current.setTelemetryEnabled(true));
+    choice = false;
+    act(() => result.current.continue());
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: true });
+  });
 });
 
 describe("saveChoiceThenOpenApp", () => {

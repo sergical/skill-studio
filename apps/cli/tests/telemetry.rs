@@ -20,6 +20,8 @@ use std::time::Duration;
 struct Sink {
     port: u16,
     hits: Arc<AtomicUsize>,
+    traces: Arc<AtomicUsize>,
+    crashes: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
 }
 
@@ -29,13 +31,19 @@ impl Sink {
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
         let hits = Arc::new(AtomicUsize::new(0));
+        let traces = Arc::new(AtomicUsize::new(0));
+        let crashes = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_thread = Arc::clone(&hits);
+        let traces_thread = Arc::clone(&traces);
+        let crashes_thread = Arc::clone(&crashes);
         let stop_thread = Arc::clone(&stop);
         std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => count_post(stream, &hits_thread),
+                    Ok((stream, _)) => {
+                        count_post(stream, &hits_thread, &traces_thread, &crashes_thread)
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(20));
                     }
@@ -43,7 +51,13 @@ impl Sink {
                 }
             }
         });
-        Self { port, hits, stop }
+        Self {
+            port,
+            hits,
+            traces,
+            crashes,
+            stop,
+        }
     }
 
     fn dsn(&self) -> String {
@@ -54,6 +68,15 @@ impl Sink {
         std::thread::sleep(Duration::from_millis(300));
         self.hits.load(Ordering::Relaxed)
     }
+
+    fn traces(&self) -> usize {
+        std::thread::sleep(Duration::from_millis(300));
+        self.traces.load(Ordering::Relaxed)
+    }
+
+    fn crashes(&self) -> usize {
+        self.crashes.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Sink {
@@ -62,7 +85,12 @@ impl Drop for Sink {
     }
 }
 
-fn count_post(mut stream: TcpStream, hits: &AtomicUsize) {
+fn count_post(
+    mut stream: TcpStream,
+    hits: &AtomicUsize,
+    traces: &AtomicUsize,
+    crashes: &AtomicUsize,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 4096];
@@ -71,7 +99,7 @@ fn count_post(mut stream: TcpStream, hits: &AtomicUsize) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|window| window == b"\r\n\r\n") || buf.len() > 65_536 {
+                if buf.len() > 65_536 {
                     break;
                 }
             }
@@ -79,8 +107,28 @@ fn count_post(mut stream: TcpStream, hits: &AtomicUsize) {
     }
     if buf.starts_with(b"POST ") {
         hits.fetch_add(1, Ordering::Relaxed);
+        let body = envelope_body(&buf);
+        if body_has_item_type(body, "transaction") {
+            traces.fetch_add(1, Ordering::Relaxed);
+        }
+        if body_has_item_type(body, "event") {
+            crashes.fetch_add(1, Ordering::Relaxed);
+        }
     }
     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
+fn envelope_body(request: &[u8]) -> &[u8] {
+    request
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| &request[index + 4..])
+        .unwrap_or(request)
+}
+
+fn body_has_item_type(body: &[u8], item_type: &str) -> bool {
+    let needle = format!("\"type\":\"{item_type}\"");
+    String::from_utf8_lossy(body).contains(&needle)
 }
 
 fn run(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -140,8 +188,16 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         text(&first.stderr)
     );
     assert!(!text(&first.stdout).contains("Skill Studio sends"));
-    let sent = sink.hits();
-    assert!(sent > 0, "a fresh home with a destination must send");
+    let sent_traces = sink.traces();
+    assert!(
+        sent_traces > 0,
+        "a fresh home with a destination must send a command trace, not only metrics"
+    );
+    let first_body_ok = sink.hits();
+    assert!(
+        first_body_ok > 0,
+        "a fresh home with a destination must send"
+    );
 
     let second = run(
         home,
@@ -153,9 +209,13 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         "the notice prints once: {}",
         text(&second.stderr)
     );
-    assert!(sink.hits() > sent, "later runs still send");
+    assert!(
+        sink.traces() > sent_traces,
+        "later runs still send a command trace"
+    );
 
-    let before_off = sink.hits();
+    let before_off_traces = sink.traces();
+    let before_off_hits = sink.hits();
     let off = run(
         home,
         &["telemetry", "off"],
@@ -164,9 +224,14 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     assert_eq!(text(&off.stdout), "off\n");
     assert_eq!(settings(home)["telemetry_enabled"], false);
     assert_eq!(
-        sink.hits(),
-        before_off,
+        sink.traces(),
+        before_off_traces,
         "telemetry off must not send one last trace"
+    );
+    assert_eq!(
+        sink.hits(),
+        before_off_hits,
+        "telemetry off must not send one last request"
     );
 
     let still = run(
@@ -175,7 +240,8 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
     );
     assert_eq!(text(&still.stdout), "off\n");
-    assert_eq!(sink.hits(), before_off);
+    assert_eq!(sink.traces(), before_off_traces);
+    assert_eq!(sink.hits(), before_off_hits);
 
     let ci_false = run(
         home,
@@ -184,7 +250,11 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
     );
     assert_eq!(text(&ci_false.stdout), "off (CI)\n");
     assert_eq!(settings(home)["telemetry_enabled"], true);
-    assert_eq!(sink.hits(), before_off, "CI=false must send nothing");
+    assert_eq!(
+        sink.traces(),
+        before_off_traces,
+        "CI=false must send nothing"
+    );
 
     let ci_empty = run(
         home,
@@ -192,7 +262,11 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()), ("CI", "")],
     );
     assert_eq!(text(&ci_empty.stdout), "off (CI)\n");
-    assert_eq!(sink.hits(), before_off, "an empty CI must send nothing");
+    assert_eq!(
+        sink.traces(),
+        before_off_traces,
+        "an empty CI must send nothing"
+    );
 
     let tracked = run(
         home,
@@ -203,7 +277,7 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         ],
     );
     assert_eq!(text(&tracked.stdout), "off (DO_NOT_TRACK=1)\n");
-    assert_eq!(sink.hits(), before_off);
+    assert_eq!(sink.traces(), before_off_traces);
 
     let env_off = run(
         home,
@@ -214,7 +288,7 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         ],
     );
     assert_eq!(text(&env_off.stdout), "off (SKILL_STUDIO_TELEMETRY=0)\n");
-    assert_eq!(sink.hits(), before_off);
+    assert_eq!(sink.traces(), before_off_traces);
 
     let locked = test_home::TestHome::default();
     let locked_home = locked.0.path();
@@ -233,8 +307,8 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         text(&blocked.stderr)
     );
     assert_eq!(
-        sink.hits(),
-        before_off,
+        sink.traces(),
+        before_off_traces,
         "a run that cannot record the notice must not send"
     );
     std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -249,7 +323,14 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         text(&unlocked.stderr)
     );
     assert!(
-        sink.hits() > before_off,
-        "once the notice can be saved, the next run sends"
+        sink.traces() > before_off_traces,
+        "once the notice can be saved, the next run sends a command trace"
+    );
+    // A clean `telemetry status` run has no panic; crash envelopes are covered
+    // by the host unit tests. Opt-out paths above must keep this at zero.
+    assert_eq!(
+        sink.crashes(),
+        0,
+        "telemetry status must not invent a crash event"
     );
 }

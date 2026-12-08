@@ -45,7 +45,8 @@ pub fn read_webview_bundle<R: tauri::Runtime>(assets: &tauri::AssetResolver<R>) 
 }
 
 /// The saved switch when the user has chosen, or `None` when the key is
-/// absent. The welcome screen starts on only in that absent case, so a CLI
+/// absent. An unreadable settings file is an error, not a missing choice.
+/// The welcome screen starts on only in the absent case, so a CLI
 /// `telemetry off` is not shown as on and then written back.
 #[tauri::command]
 pub async fn get_saved_telemetry_choice(
@@ -59,7 +60,7 @@ pub async fn get_saved_telemetry_choice(
         "get_saved_telemetry_choice",
         move || {
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
-            Ok(skill_studio_host::telemetry::saved_telemetry_choice(&home))
+            skill_studio_host::telemetry::saved_telemetry_choice(&home)
         },
     )
     .await

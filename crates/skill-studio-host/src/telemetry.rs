@@ -79,14 +79,18 @@ impl Consent {
         Self(Arc::new(AtomicBool::new(enabled)), None)
     }
 
+    /// Same as [`new`], and re-checks a saved off under `home` before each
+    /// send so a later `telemetry off` stops an already-running CLI `watch`
+    /// or an open desktop session.
+    pub fn with_home(enabled: bool, home: std::path::PathBuf) -> Self {
+        Self(Arc::new(AtomicBool::new(enabled)), Some(Arc::new(home)))
+    }
+
     /// MCP outlives the desktop switch. Check the shared setting again before sending.
     /// `env` can force the process off for its whole life; a saved off still
     /// wins on each check, and a missing choice does not.
     pub fn for_server(home: std::path::PathBuf, env: &TelemetryProcessEnv) -> Self {
-        Self(
-            Arc::new(AtomicBool::new(headless_consent(true, env))),
-            Some(Arc::new(home)),
-        )
+        Self::with_home(headless_consent(true, env), home)
     }
 
     /// The current value.
@@ -1104,11 +1108,13 @@ pub enum NoticeRecord {
 }
 
 /// The saved `telemetry_enabled` value, or `None` when the key is absent.
-/// The desktop welcome switch uses this so a CLI opt-out is not shown as on.
-pub fn saved_telemetry_choice(home: &Path) -> Option<bool> {
+/// An unreadable settings file is an error, not "no choice", so the welcome
+/// screen does not offer its default on over a choice it failed to see.
+pub fn saved_telemetry_choice(home: &Path) -> Result<Option<bool>, String> {
     match saved_telemetry(home) {
-        SavedTelemetry::Chosen(enabled) => Some(enabled),
-        SavedTelemetry::Unset | SavedTelemetry::Unreadable => None,
+        SavedTelemetry::Chosen(enabled) => Ok(Some(enabled)),
+        SavedTelemetry::Unset => Ok(None),
+        SavedTelemetry::Unreadable => Err("Could not read the telemetry setting.".to_string()),
     }
 }
 
@@ -1895,6 +1901,37 @@ mod tests {
         assert!(!consent.enabled());
     }
 
+    #[test]
+    fn a_live_cli_consent_stops_after_a_later_opt_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        let registry = agents.join("skill-studio.json");
+        let consent = Consent::with_home(true, dir.path().to_owned());
+        assert!(
+            consent.enabled(),
+            "a started CLI process sends when no choice is saved"
+        );
+        std::fs::write(&registry, r#"{"telemetry_enabled":false}"#).expect("opt out");
+        assert!(
+            !consent.enabled(),
+            "telemetry off must stop an already-running CLI process on the next send"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_not_a_missing_choice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        std::fs::write(agents.join("skill-studio.json"), "not json").expect("write");
+        let error = saved_telemetry_choice(dir.path()).expect_err("unreadable");
+        assert!(
+            error.contains("Could not read"),
+            "unreadable settings must not look like no choice: {error}"
+        );
+    }
+
     /// guards: the rc-era `error_reporting_enabled` key silently losing an
     /// opted-in user's consent once the switch was renamed to
     /// `telemetry_enabled`.
@@ -1999,7 +2036,7 @@ mod tests {
             assert_eq!(telemetry_status_line(home.path(), &env), line);
         }
 
-        assert_eq!(saved_telemetry_choice(home.path()), None);
+        assert_eq!(saved_telemetry_choice(home.path()).expect("readable"), None);
         assert_eq!(
             record_cli_notice(home.path(), leases.path()),
             NoticeRecord::Recorded
@@ -2025,7 +2062,10 @@ mod tests {
         let saved = std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
             .expect("read settings");
         let document: serde_json::Value = serde_json::from_str(&saved).expect("json");
-        assert_eq!(saved_telemetry_choice(home.path()), Some(false));
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(false)
+        );
         assert_eq!(document["telemetry_enabled"], false);
         assert_eq!(document["forks"]["kept"]["repo"], "acme/skills");
         assert_eq!(document["future"]["keep"], true);
@@ -2046,7 +2086,10 @@ mod tests {
         )
         .expect("json");
         assert_eq!(saved["forks"]["kept"]["repo"], "acme/skills");
-        assert_eq!(saved_telemetry_choice(home.path()), Some(true));
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(true)
+        );
     }
 
     use std::sync::Mutex;
