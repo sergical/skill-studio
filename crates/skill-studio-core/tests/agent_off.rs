@@ -216,48 +216,83 @@ fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_f
 }
 
 /// Same layout as the core turn-off regression: Claude's folder is split, an
-/// outside install of `delta` sits in the shared folder. The schema-2
-/// `turn_off` and `split` entry points (MCP) must plan after reconcile so
-/// Claude is not skipped and `kept_by` names it.
+/// outside install of `delta` sits in the shared folder. Schema-2 `turn_off`
+/// and `split` (MCP) must plan after reconcile: turning Claude off must not
+/// look already-off, Codex's `kept_by` must name Claude, and split must keep
+/// Claude's copy.
 #[test]
 fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
-    let home = unique_temp_dir("agent_off_mcp_outside_reconcile");
-    std::fs::create_dir_all(&home).unwrap();
-    let home = std::fs::canonicalize(&home).unwrap();
-    let alpha = home.join(".agents/skills/alpha");
-    std::fs::create_dir_all(&alpha).unwrap();
-    std::fs::write(
-        alpha.join("SKILL.md"),
-        b"---\nname: alpha\ndescription: d\n---\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    let rt = runtime(&home, &[]);
-    let claude_root = home.join(".claude/skills");
-    convert_root_then_turn_off(
-        &rt,
+    let setup = |label: &str| {
+        let home = unique_temp_dir(label);
+        std::fs::create_dir_all(&home).unwrap();
+        let home = std::fs::canonicalize(&home).unwrap();
+        let alpha = home.join(".agents/skills/alpha");
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::write(
+            alpha.join("SKILL.md"),
+            b"---\nname: alpha\ndescription: d\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+        let rt = runtime(&home, &[]);
+        let claude_root = home.join(".claude/skills");
+        convert_root_then_turn_off(
+            &rt,
+            &ctx(),
+            &ConvertThenTurnOffRequest {
+                deployment_path: claude_root.join("alpha"),
+                root: claude_root,
+                shared_root: home.join(".agents/skills"),
+                skill: skill_studio_core::identity::SkillName("alpha".into()),
+                harness: AgentId::parse("claude-code").unwrap(),
+                deployment_id: "test:alpha".into(),
+                scope: "global".into(),
+                project_path: None,
+            },
+        )
+        .unwrap();
+        let delta = home.join(".agents/skills/delta");
+        std::fs::create_dir_all(&delta).unwrap();
+        std::fs::write(
+            delta.join("SKILL.md"),
+            b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
+        )
+        .unwrap();
+        assert!(
+            std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err(),
+            "the outside install must still be missing from Claude's split folder"
+        );
+        (home, rt)
+    };
+
+    // Without reconcile-before-plan, Claude Code looks already off because it
+    // has no Universal catalog root and no link yet.
+    let (home_claude, rt_claude) = setup("agent_off_mcp_outside_claude");
+    let off_claude = agent_writes::turn_off(
+        &rt_claude,
         &ctx(),
-        &ConvertThenTurnOffRequest {
-            deployment_path: claude_root.join("alpha"),
-            root: claude_root,
-            shared_root: home.join(".agents/skills"),
-            skill: skill_studio_core::identity::SkillName("alpha".into()),
-            harness: AgentId::parse("claude-code").unwrap(),
-            deployment_id: "test:alpha".into(),
-            scope: "global".into(),
-            project_path: None,
+        &AgentWriteRequest {
+            skills: vec!["delta".into()],
+            agent: "claude-code".into(),
+            detail: Default::default(),
+            dry_run: false,
         },
     )
     .unwrap();
-    let delta = home.join(".agents/skills/delta");
-    std::fs::create_dir_all(&delta).unwrap();
-    std::fs::write(
-        delta.join("SKILL.md"),
-        b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
-    )
-    .unwrap();
+    assert!(
+        off_claude
+            .changed
+            .iter()
+            .any(|change| change.skill == "delta"),
+        "turn_off for Claude must not report already-off before its link exists: {off_claude:?}"
+    );
+    assert!(
+        std::fs::symlink_metadata(home_claude.join(".claude/skills/delta")).is_err(),
+        "Claude's live delta copy must be parked"
+    );
 
+    let (home, rt) = setup("agent_off_mcp_outside_codex");
     let off = agent_writes::turn_off(
         &rt,
         &ctx(),
@@ -280,44 +315,7 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
         "Claude must receive a real delta copy"
     );
 
-    // Restore a shared delta for the split check.
-    let home2 = unique_temp_dir("agent_off_mcp_outside_split");
-    std::fs::create_dir_all(&home2).unwrap();
-    let home2 = std::fs::canonicalize(&home2).unwrap();
-    let alpha2 = home2.join(".agents/skills/alpha");
-    std::fs::create_dir_all(&alpha2).unwrap();
-    std::fs::write(
-        alpha2.join("SKILL.md"),
-        b"---\nname: alpha\ndescription: d\n---\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(home2.join(".claude")).unwrap();
-    std::os::unix::fs::symlink("../.agents/skills", home2.join(".claude/skills")).unwrap();
-    let rt2 = runtime(&home2, &[]);
-    let claude_root2 = home2.join(".claude/skills");
-    convert_root_then_turn_off(
-        &rt2,
-        &ctx(),
-        &ConvertThenTurnOffRequest {
-            deployment_path: claude_root2.join("alpha"),
-            root: claude_root2,
-            shared_root: home2.join(".agents/skills"),
-            skill: skill_studio_core::identity::SkillName("alpha".into()),
-            harness: AgentId::parse("claude-code").unwrap(),
-            deployment_id: "test:alpha".into(),
-            scope: "global".into(),
-            project_path: None,
-        },
-    )
-    .unwrap();
-    let delta2 = home2.join(".agents/skills/delta");
-    std::fs::create_dir_all(&delta2).unwrap();
-    std::fs::write(
-        delta2.join("SKILL.md"),
-        b"---\nname: delta\ndescription: outside install\n---\nBody.\n",
-    )
-    .unwrap();
-
+    let (home2, rt2) = setup("agent_off_mcp_outside_split");
     skill_writes::split(
         &rt2,
         &ctx(),
@@ -334,6 +332,7 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     );
     assert!(std::fs::symlink_metadata(home2.join(".agents/skills/delta")).is_err());
 
+    std::fs::remove_dir_all(&home_claude).ok();
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&home2).ok();
 }
