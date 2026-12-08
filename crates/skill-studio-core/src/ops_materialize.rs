@@ -15,7 +15,7 @@
 //! interrupted conversion also live here, so the desktop, CLI and MCP undo
 //! these rows the same way.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -500,6 +500,30 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     Ok(())
 }
 
+type UnlinkHook = Box<dyn Fn(&Path)>;
+type UnlinkHookSlot = std::cell::RefCell<Option<UnlinkHook>>;
+
+thread_local! {
+    static BEFORE_UNLINK: UnlinkHookSlot = const { std::cell::RefCell::new(None) };
+}
+
+/// Installs a hook that runs after a stale-link removal is recorded and
+/// before that link is unlinked. `None` clears it. For the race test.
+#[doc(hidden)]
+pub fn set_reconcile_before_unlink(hook: Option<UnlinkHook>) {
+    BEFORE_UNLINK.with(|slot| *slot.borrow_mut() = hook);
+}
+
+fn run_before_unlink(link: &Path) {
+    BEFORE_UNLINK.with(|slot| {
+        let hook = slot.borrow_mut().take();
+        if let Some(hook) = hook.as_ref() {
+            hook(link);
+        }
+        *slot.borrow_mut() = hook;
+    });
+}
+
 /// Keeps each converted agent folder in step with its shared folder
 /// (spec-event-store.md "Reconciliation"): a link for every shared skill
 /// the agent does not have turned off, and no link left to a shared skill
@@ -542,22 +566,32 @@ fn reconcile_root(
         return Ok(());
     }
     let harness = AgentId::parse(&record.harness)?;
-    for (skill, add) in plan {
-        reconcile_link(rt, guard, store, record, &skill, &harness, add.as_deref())?;
-        changed.push(skill);
+    for (skill, change) in plan {
+        if reconcile_link(rt, guard, store, record, &skill, &harness, &change)? {
+            changed.push(skill);
+        }
     }
     Ok(())
 }
 
-/// The link changes `record`'s folder needs, read only: each link to remove
-/// (`None`), then each shared skill to link (`Some(shared folder)`). A link
-/// to a turned-off skill is removed too: an `npx skills update` run outside
-/// Skill Studio links the skill into every agent folder.
+/// One link change [`plan_root`] read. A removal keeps the link text it saw,
+/// so the remove can refuse when that entry was replaced since.
+enum LinkChange {
+    /// Remove the link only while its text is still this.
+    Remove(PathBuf),
+    /// Create a link to this shared skill folder.
+    Add(PathBuf),
+}
+
+/// The link changes `record`'s folder needs, read only: each link to remove,
+/// then each shared skill to link. A link to a turned-off skill is removed
+/// too: an `npx skills update` run outside Skill Studio links the skill into
+/// every agent folder.
 fn plan_root(
     rt: &Runtime,
     record: &ConvertedRoot,
     off: &[String],
-) -> Result<Vec<(SkillName, Option<PathBuf>)>, CoreError> {
+) -> Result<Vec<(SkillName, LinkChange)>, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let root = &record.root;
     let is_dir = |path: &Path| {
@@ -581,8 +615,13 @@ fn plan_root(
             .into_iter()
             .collect();
     for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
-        if entry.kind != FileKind::Symlink || !links_to_shared_skill(fs, root, &entry.name, &shared)
-        {
+        if entry.kind != FileKind::Symlink {
+            continue;
+        }
+        let Ok(seen) = fs.read_link(&root.join(&entry.name)) else {
+            continue;
+        };
+        if !link_names_shared_skill(fs, root, &entry.name, &shared, &seen) {
             continue;
         }
         let dead = fs.canonicalize(&root.join(&entry.name)).is_err();
@@ -590,7 +629,7 @@ fn plan_root(
         // out again so Unpark can put the copy back (an outside update can
         // recreate that link).
         if dead || off.contains(&entry.name) || parked.contains(&entry.name) {
-            plan.push((SkillName(entry.name.clone()), None));
+            plan.push((SkillName(entry.name.clone()), LinkChange::Remove(seen)));
         }
     }
     for entry in fs
@@ -610,7 +649,7 @@ fn plan_root(
         {
             continue;
         }
-        plan.push((SkillName(entry.name.clone()), Some(shared_skill)));
+        plan.push((SkillName(entry.name.clone()), LinkChange::Add(shared_skill)));
     }
     Ok(plan)
 }
@@ -660,10 +699,11 @@ fn origin_dir_for_park_slot(
     Some(scope.global_root_path(Path::new(relative)))
 }
 
-/// Adds `root/skill` as a link to `add`, or with `None` removes the dead
-/// link there. Neither row has an undo of its own: the pass only follows
-/// the shared folder, so undoing the install or removal that changed it
-/// reverses the link too, and turning a skill off for one agent is its own
+/// Adds `root/skill` as a link, or removes the stale link there when its
+/// text is still the one the plan read. Neither row has an undo of its own:
+/// the pass only follows the shared folder, so undoing the install or
+/// removal that changed it reverses the link too, and turning a skill off
+/// for one agent is its own
 /// action. An undo handle here would also be the newest one after every
 /// install, where an agent asked to undo the last change would pick it.
 fn reconcile_link(
@@ -673,16 +713,19 @@ fn reconcile_link(
     record: &ConvertedRoot,
     skill: &SkillName,
     harness: &AgentId,
-    add: Option<&Path>,
-) -> Result<(), CoreError> {
+    change: &LinkChange,
+) -> Result<bool, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let link = record.root.join(&skill.0);
-    let (kind, target) = match add {
-        Some(target) => (EventKind::ReconcileAddLink, target.to_path_buf()),
-        None => (
-            EventKind::ReconcileRemoveStaleLink,
-            read_link_entry(fs, &link)?,
-        ),
+    let (handle, entry) = bind(fs, &rt.scope, &link)?;
+    let (kind, target) = match change {
+        LinkChange::Add(target) => (EventKind::ReconcileAddLink, target.clone()),
+        LinkChange::Remove(seen) => {
+            if !planned_link_remains(fs, &entry, seen)? {
+                return Ok(false);
+            }
+            (EventKind::ReconcileRemoveStaleLink, seen.clone())
+        }
     };
     let id = rt.ports.ids.next_event_id();
     store.record(
@@ -699,12 +742,28 @@ fn reconcile_link(
             backup_dir: None,
         },
     )?;
-    let (handle, entry) = bind(fs, &rt.scope, &link)?;
-    let written = match add {
-        Some(target) => handle
+    if let LinkChange::Remove(seen) = change {
+        // The row is pending and nothing is removed yet. Read the entry
+        // again here, immediately before the unlink: the database write
+        // above is long enough for an outside tool to replace the link.
+        run_before_unlink(&link);
+        match planned_link_remains(fs, &entry, seen) {
+            Ok(true) => {}
+            Ok(false) => {
+                store.forget_pending(guard, &id)?;
+                return Ok(false);
+            }
+            Err(error) => {
+                store.forget_pending(guard, &id)?;
+                return Err(error);
+            }
+        }
+    }
+    let written = match change {
+        LinkChange::Add(target) => handle
             .writer()
             .fsops_symlink(&relative_link_target(fs, &record.root, target), &entry),
-        None => handle.writer().fsops_remove_file(&entry),
+        LinkChange::Remove(_) => handle.writer().fsops_remove_file(&entry),
     }
     .map_err(|e| CoreError::io(&link, e));
     let status = if written.is_ok() {
@@ -713,7 +772,19 @@ fn reconcile_link(
         EventStatus::Failed
     };
     store.finish(guard, &id, status, None)?;
-    written
+    written?;
+    Ok(true)
+}
+
+fn planned_link_remains(fs: &dyn ScopeFs, link: &Path, seen: &Path) -> Result<bool, CoreError> {
+    crate::fsops::link_text_unchanged(fs, link, seen).map_err(|error| fsops_error(link, error))
+}
+
+fn fsops_error(path: &Path, error: crate::fsops::FsOpsError) -> CoreError {
+    match error {
+        crate::fsops::FsOpsError::Io { path, source } => CoreError::io(path, source),
+        other => CoreError::new(ErrorCode::Io, other.to_string()).at(path),
+    }
 }
 
 /// Settles a reconcile row a crash left `interrupted` by whether its link
@@ -1112,7 +1183,11 @@ fn undo_link(
             "post_fingerprint": Value::Null,
         })),
         (None, false) => None,
-    };
+    }
+    .map(|mirror| carry_recorded_parent(inverse, &link, mirror));
+    // Bind before the restore row. A refusal must leave the original change
+    // undoable; claiming first shows it as reverted until the next write.
+    let (handle, entry) = bind_link(fs, rt, &link, inverse)?;
     let restore_id = rt.ports.ids.next_event_id();
     store.record(
         guard,
@@ -1135,7 +1210,6 @@ fn undo_link(
             "this event was already reverted",
         ));
     }
-    let (handle, entry) = bind(fs, &rt.scope, &link)?;
     let written = (|| {
         match present {
             Some(FileKind::Symlink) => handle
@@ -1475,6 +1549,16 @@ fn links_to_shared_skill(fs: &dyn ScopeFs, folder: &Path, name: &str, shared: &P
     let Ok(target) = fs.read_link(&folder.join(name)) else {
         return false;
     };
+    link_names_shared_skill(fs, folder, name, shared, &target)
+}
+
+fn link_names_shared_skill(
+    fs: &dyn ScopeFs,
+    folder: &Path,
+    name: &str,
+    shared: &Path,
+    target: &Path,
+) -> bool {
     let target = folder.join(target);
     target.file_name() == Some(std::ffi::OsStr::new(name))
         && target
@@ -1531,6 +1615,158 @@ fn recreate_inverse(link: &Path, target: &Path, pre: &str) -> Value {
         "pre_fingerprint": pre,
         "post_fingerprint": Value::Null,
     })
+}
+
+/// Binds a link Undo. A path inside the scope uses [`bind`]. A path whose
+/// parent resolves outside the home is bound only when the row recorded that
+/// parent and it is still the directory an agent skills folder resolves to.
+/// The opened root is that one directory. Acceptance uses the parent of the
+/// bound entry, the directory the write will use, so a skills folder that
+/// moves while binding cannot send the write to another checkout.
+fn bind_link<'a>(
+    fs: &'a dyn ScopeFs,
+    rt: &Runtime,
+    link: &Path,
+    inverse: &Value,
+) -> Result<(Root<'a>, PathBuf), CoreError> {
+    let bound = match bind(fs, &rt.scope, link) {
+        Ok(bound) => bound,
+        Err(error)
+            if error.code == ErrorCode::InvalidRequest
+                && error.message.contains("outside the scope") =>
+        {
+            match bind_recorded_skill_link(fs, rt, link, inverse)? {
+                Some(bound) => bound,
+                None => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    recorded_entry_parent(&bound.1, inverse, link)?;
+    Ok(bound)
+}
+
+/// The bound entry is the path about to be written. When the row recorded a
+/// real parent, that entry's parent must be that directory.
+fn recorded_entry_parent(entry: &Path, inverse: &Value, link: &Path) -> Result<(), CoreError> {
+    let Some(recorded) = recorded_parent(inverse, link) else {
+        return Ok(());
+    };
+    if entry.parent() == Some(recorded.as_path()) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::DriftConflict,
+        "the skills folder no longer points where this change was recorded",
+    )
+    .at(link))
+}
+
+/// The recorded real parent from an older desktop row, when it is exactly
+/// the directory `link`'s agent skills folder currently resolves to.
+fn bind_recorded_skill_link<'a>(
+    fs: &'a dyn ScopeFs,
+    rt: &Runtime,
+    link: &Path,
+    inverse: &Value,
+) -> Result<Option<(Root<'a>, PathBuf)>, CoreError> {
+    let Some(recorded) = recorded_parent(inverse, link) else {
+        return Ok(None);
+    };
+    let Some(parent) = link.parent() else {
+        return Ok(None);
+    };
+    let Some(leaf) = link.file_name() else {
+        return Ok(None);
+    };
+    let Some(root) = skill_root_holding(rt, link) else {
+        return Ok(None);
+    };
+    let Ok(relative) = parent.strip_prefix(&root) else {
+        return Ok(None);
+    };
+    if relative
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Ok(None);
+    }
+    let Ok(canonical_root) = fs.canonicalize(&root) else {
+        return Ok(None);
+    };
+    let home = &rt.scope.home.canonical;
+    if resolves_too_wide(&canonical_root, home) {
+        return Ok(None);
+    }
+    let expected = if relative.as_os_str().is_empty() {
+        canonical_root
+    } else {
+        canonical_root.join(relative)
+    };
+    let live = fs
+        .canonicalize(parent)
+        .map_err(|error| CoreError::io(parent, error))?;
+    if live != expected || resolves_too_wide(&live, home) {
+        return Ok(None);
+    }
+    if recorded != live {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "the skills folder no longer points where this change was recorded",
+        )
+        .at(link));
+    }
+    let handle = Root::open(fs, live)
+        .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(link))?;
+    let entry = handle
+        .confine(Path::new(leaf))
+        .map_err(|error| CoreError::new(ErrorCode::InvalidRequest, error.to_string()).at(link))?;
+    Ok(Some((handle, entry)))
+}
+
+fn recorded_parent(inverse: &Value, link: &Path) -> Option<PathBuf> {
+    let path = link.to_str()?;
+    inverse
+        .get("undo_linked_parents")?
+        .get(path)?
+        .as_str()
+        .map(PathBuf::from)
+}
+
+fn carry_recorded_parent(inverse: &Value, link: &Path, mut mirror: Value) -> Value {
+    let Some(parent) = recorded_parent(inverse, link) else {
+        return mirror;
+    };
+    let Some(path) = link.to_str() else {
+        return mirror;
+    };
+    if let Some(object) = mirror.as_object_mut() {
+        object.insert("undo_linked_parents".into(), json!({ path: parent }));
+    }
+    mirror
+}
+
+/// The longest catalog skills folder, global or in a selected project, that
+/// contains `link`.
+fn skill_root_holding(rt: &Runtime, link: &Path) -> Option<PathBuf> {
+    let mut best: Option<PathBuf> = None;
+    for root in crate::ops::skill_folder_paths(rt) {
+        if link == root || !link.starts_with(&root) {
+            continue;
+        }
+        let longer = best
+            .as_ref()
+            .is_none_or(|current| root.components().count() > current.components().count());
+        if longer {
+            best = Some(root);
+        }
+    }
+    best
+}
+
+/// `canonical` would contain the home, or is the filesystem root.
+fn resolves_too_wide(canonical: &Path, home: &Path) -> bool {
+    canonical.parent().is_none() || (canonical != home && home.starts_with(canonical))
 }
 
 /// Binds `path` inside the scope root that holds it, for writes.

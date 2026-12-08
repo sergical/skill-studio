@@ -1043,12 +1043,12 @@ pub(crate) fn apply(
                         message: entry.message,
                     });
                     answer.not_tried = items.map(|((name, _), _)| name.0.clone()).collect();
-                    return answer.finish(rt, &ids, detail);
+                    return answer.finish(rt, ctx, &ids, detail);
                 }
             }
         }
     }
-    answer.finish(rt, &ids, detail)
+    answer.finish(rt, ctx, &ids, detail)
 }
 
 /// Turns each skill off for one agent. Other agents keep reading it.

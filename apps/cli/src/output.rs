@@ -85,6 +85,9 @@ pub fn print_json<T: Serialize + Outcome>(
 }
 
 pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
+    for warning in &envelope.warnings {
+        eprintln!("warning: {warning}");
+    }
     for error in &envelope.errors {
         eprintln!("{}: {error}", error.code.as_str());
     }

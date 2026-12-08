@@ -304,6 +304,9 @@ current contents. The reconcile pass
   link is missing or dead): this covers startup and a change the file
   watcher sees, such as an `npx skills add` run outside Skill Studio.
 
+A folder the pass cannot update does not fail the write. The operation's
+answer includes a warning that names that folder.
+
 Reconcile creates a per-skill link for every shared-root skill (a folder
 with a `SKILL.md`, not hidden) not listed in `materialized_disabled`, and
 removes each link into the shared root, named like the skill it points

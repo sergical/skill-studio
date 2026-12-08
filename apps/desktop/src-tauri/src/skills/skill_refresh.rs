@@ -804,17 +804,30 @@ pub(crate) fn rebuild_snapshot_now(
 /// own write): the core lease does not nest, and that write's own commit
 /// runs the same pass.
 fn reconcile_converted_folders() {
+    reconcile_converted_folders_with(super::core_runtime::build_runtime_write);
+}
+
+/// [`reconcile_converted_folders`] with the runtime builder given, so a test
+/// can root the pass at a temp home. Both refresh call sites use
+/// [`reconcile_converted_folders`]; deleting the call inside this function
+/// leaves a skill added outside the app invisible to a split agent.
+fn reconcile_converted_folders_with(
+    build_runtime: impl FnOnce() -> Result<skill_studio_core::ports::Runtime, String>,
+) {
     if super::write_lease::current_thread_holds_home_lease() {
         return;
     }
-    let result = super::core_runtime::build_runtime_write().and_then(|rt| {
-        let ctx = skill_studio_core::ports::OpContext::uncancellable(
-            skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
-        );
+    let ctx = skill_studio_core::ports::OpContext::uncancellable(
+        skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
+    );
+    let result = build_runtime().and_then(|rt| {
         skill_studio_core::ops_materialize::reconcile(&rt, &ctx).map_err(|error| error.to_string())
     });
     if let Err(error) = result {
         eprintln!("skill refresh: converted agent folders were not reconciled: {error}");
+    }
+    for warning in ctx.take_warnings() {
+        eprintln!("skill refresh: {warning}");
     }
 }
 
@@ -7506,5 +7519,68 @@ resolved_commit = "old"
             "the fixture was not readable when enabled"
         );
         assert!(enabled.bytes_read >= transcript.len() as u64);
+    }
+
+    /// A skill written into the shared folder outside the app reaches an
+    /// agent whose folder was split into one link per skill. Startup and a
+    /// file-watcher refresh both run this pass (`reconcile_converted_folders`).
+    /// Fails if that pass stops writing the link.
+    #[test]
+    fn a_skill_added_outside_the_app_reaches_a_split_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let shared = home.join(".agents/skills/alpha");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(
+            shared.join("SKILL.md"),
+            "---\nname: alpha\ndescription: d\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+        let data = home.join(".skill-studio");
+        let build = || {
+            crate::skills::core_runtime::build_runtime_write_at_with_search_dirs(
+                &home,
+                &data,
+                crate::skills::core_runtime::process_path_search_dirs(),
+            )
+        };
+        let rt = build().expect("runtime");
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId("split-refresh".into()),
+        );
+        skill_studio_core::ops_materialize::convert_root(
+            &rt,
+            &ctx,
+            &skill_studio_core::ops_materialize::ConvertRootRequest {
+                root: home.join(".claude/skills"),
+                harness: skill_studio_core::identity::AgentId::parse("claude-code").unwrap(),
+            },
+        )
+        .unwrap();
+        let added = home.join(".agents/skills/delta");
+        fs::create_dir_all(&added).unwrap();
+        fs::write(
+            added.join("SKILL.md"),
+            "---\nname: delta\ndescription: d\n---\n",
+        )
+        .unwrap();
+        let link = home.join(".claude/skills/delta");
+        assert!(
+            fs::symlink_metadata(&link).is_err(),
+            "the skill was linked before refresh"
+        );
+
+        super::reconcile_converted_folders_with(build);
+
+        let target = fs::read_link(&link).unwrap_or_else(|error| {
+            panic!("refresh did not link the skill added outside the app: {error}")
+        });
+        assert!(
+            target.ends_with("delta"),
+            "the split agent link does not point at the new skill: {}",
+            target.display()
+        );
     }
 }
