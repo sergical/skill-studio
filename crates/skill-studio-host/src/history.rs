@@ -1365,6 +1365,23 @@ impl HistoryStore for SqliteHistoryStore {
         Ok(())
     }
 
+    fn forget_pending(&mut self, _guard: &ExclusiveGuard, id: &EventId) -> Result<(), CoreError> {
+        let deleted = self
+            .conn
+            .execute(
+                "DELETE FROM events WHERE id = ?1 AND status = 'pending'",
+                params![id.0],
+            )
+            .map_err(sql_err)?;
+        if deleted != 1 {
+            return Err(CoreError::new(
+                ErrorCode::Internal,
+                "Activity could not drop a row that is not still pending",
+            ));
+        }
+        Ok(())
+    }
+
     fn finish(
         &mut self,
         guard: &ExclusiveGuard,

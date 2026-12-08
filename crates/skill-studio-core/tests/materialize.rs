@@ -709,6 +709,44 @@ fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
     assert!(std::fs::canonicalize(root.join("delta")).is_ok());
 }
 
+/// An outside installer can replace a stale per-skill link after reconcile
+/// has recorded the removal and before it unlinks. The pass leaves that
+/// new entry in place and keeps no Activity row.
+#[test]
+fn a_replaced_stale_link_is_left_in_place() {
+    let home = linked_home();
+    let link = home.join(".claude/skills/beta");
+    let replacement = PathBuf::from("../../kept");
+    let rt = runtime(&home);
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
+
+    struct ClearHook;
+    impl Drop for ClearHook {
+        fn drop(&mut self) {
+            ops_materialize::set_reconcile_before_unlink(None);
+        }
+    }
+    let _clear = ClearHook;
+    let watched = link.clone();
+    let new_target = replacement.clone();
+    ops_materialize::set_reconcile_before_unlink(Some(Box::new(move |path| {
+        if path == watched {
+            std::fs::remove_file(path).unwrap();
+            std::os::unix::fs::symlink(&new_target, path).unwrap();
+        }
+    })));
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+    assert_eq!(link_text(&link), Some(replacement));
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|event| event.kind != "reconcile_remove_stale_link"),
+        "replacing the link before the remove records nothing"
+    );
+}
+
 /// Parking an agent's own copy in a split folder must leave that name empty
 /// through reconcile, so Unpark can put the copy back. Without the park
 /// reservation, reconcile would fill the vacated path with a link to the

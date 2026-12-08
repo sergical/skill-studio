@@ -881,6 +881,14 @@ pub trait HistoryStore: Send {
         id: &EventId,
         draft: &EventDraft,
     ) -> Result<(), CoreError>;
+    /// Deletes a row that is still `pending` and whose write did not start.
+    /// A row in any other state is left as it is, and this returns an error.
+    fn forget_pending(&mut self, _guard: &ExclusiveGuard, _id: &EventId) -> Result<(), CoreError> {
+        Err(CoreError::new(
+            crate::error::ErrorCode::Unsupported,
+            "The selected history store cannot drop a pending Activity row",
+        ))
+    }
     /// Sets the final status and the post-mutation fingerprint.
     fn finish(
         &mut self,
