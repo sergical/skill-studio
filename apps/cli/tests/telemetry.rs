@@ -33,18 +33,18 @@ struct Sink {
 
 impl Sink {
     fn start() -> Self {
-        Self::start_with(false, false)
+        Self::start_with(false, None)
     }
 
     fn start_holding_responses() -> Self {
-        Self::start_with(true, false)
+        Self::start_with(true, None)
     }
 
-    fn start_rate_limiting_first() -> Self {
-        Self::start_with(false, true)
+    fn start_rate_limiting(first: RateLimitReply) -> Self {
+        Self::start_with(false, Some(first))
     }
 
-    fn start_with(hold_responses: bool, rate_limit_first: bool) -> Self {
+    fn start_with(hold_responses: bool, rate_limit_first: Option<RateLimitReply>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
@@ -69,8 +69,8 @@ impl Sink {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let limit_this =
-                            rate_limit_first && !rate_limited_thread.swap(true, Ordering::Relaxed);
+                        let reply = rate_limit_first
+                            .filter(|_| !rate_limited_thread.swap(true, Ordering::Relaxed));
                         count_post(
                             stream,
                             &PostCounts {
@@ -81,7 +81,7 @@ impl Sink {
                                 in_flight: &in_flight_thread,
                             },
                             hold_thread.as_ref(),
-                            limit_this,
+                            reply,
                         );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -176,11 +176,35 @@ struct PostCounts<'a> {
     in_flight: &'a AtomicUsize,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum RateLimitReply {
+    /// `200` with `X-Sentry-Rate-Limits`. A bare `429` path must not cover this.
+    SentryHeader,
+    /// `503` with `Retry-After`. Ignoring the header leaves the limiter open.
+    RetryAfter,
+    /// Bare `429` with no rate-limit headers.
+    Bare429,
+}
+
+fn rate_limit_response(reply: RateLimitReply) -> &'static [u8] {
+    match reply {
+        RateLimitReply::SentryHeader => {
+            b"HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60::organization\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+        RateLimitReply::RetryAfter => {
+            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+        RateLimitReply::Bare429 => {
+            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+    }
+}
+
 fn count_post(
     mut stream: TcpStream,
     counts: &PostCounts<'_>,
     hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
-    rate_limit: bool,
+    rate_limit: Option<RateLimitReply>,
 ) {
     // Read the body by Content-Length so a held response is acknowledged as
     // in flight before the client's two-second timeout starts another POST.
@@ -244,11 +268,9 @@ fn count_post(
         }
         counts.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
-    let response = if rate_limit {
-        b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            .as_slice()
-    } else {
-        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
+    let response = match rate_limit {
+        Some(reply) => rate_limit_response(reply),
+        None => b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     };
     let _ = stream.write_all(response);
 }
@@ -564,29 +586,36 @@ fn a_rate_limit_response_stops_later_sends() {
         skill_studio_host::telemetry::compiled_dsn().is_none(),
         "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
     );
-    let sink = Sink::start_rate_limiting_first();
-    let home = test_home::TestHome::default();
-    let home = home.0.path();
-    let dsn = sink.dsn();
-    // One process, many scans. The limit lives in that process: separate
-    // CLI runs would each start with a fresh limiter.
-    let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-        .args(["watch", "--max-seconds", "3", "--json"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn watch");
-    let status = watch.wait().expect("wait for watch");
-    assert!(status.success(), "watch should exit after max-seconds");
-    assert_eq!(
-        sink.hits(),
-        1,
-        "a 429 with Retry-After must stop later envelopes from the same process"
-    );
+    // Each reply shape covers one update path. A bare 429 alone must not
+    // make the header cases pass.
+    for reply in [
+        RateLimitReply::SentryHeader,
+        RateLimitReply::RetryAfter,
+        RateLimitReply::Bare429,
+    ] {
+        let sink = Sink::start_rate_limiting(reply);
+        let home = test_home::TestHome::default();
+        let home = home.0.path();
+        let dsn = sink.dsn();
+        // One process, many scans. The limit lives in that process.
+        let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
+            .args(["watch", "--max-seconds", "3", "--json"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn watch");
+        let status = watch.wait().expect("wait for watch");
+        assert!(status.success(), "watch should exit after max-seconds");
+        assert_eq!(
+            sink.hits(),
+            1,
+            "{reply:?} must stop later envelopes from the same process"
+        );
+    }
 }
 
 #[test]
