@@ -16,9 +16,13 @@
 //!
 //! The layer copies the disk's rules where a write depends on them: a move
 //! to another volume fails the way `rename(2)` does, so the write takes its
-//! cross-volume path, and a file written over another keeps its mode.
+//! cross-volume path, and a file written over another keeps its mode. On a
+//! case-insensitive volume a name matches the sibling stored beside it and
+//! keeps that sibling's spelling. A new file or folder takes the mode the
+//! process umask would leave; the host reads that mask once and passes it in.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io;
 use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};
@@ -37,6 +41,9 @@ const MAX_LINK_HOPS: usize = 40;
 /// Inode numbers of the paths the layer makes start here, far above any a
 /// disk hands out, so a new path never shares an identity with a real one.
 const FIRST_LAYER_INODE: u64 = 1 << 62;
+
+/// Disk folder listings cached for the life of a dry run.
+type DiskLists = HashMap<PathBuf, Option<Arc<[String]>>>;
 
 /// What a dry run would do to one path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,15 +152,31 @@ pub struct DryRunFs {
     layer: Arc<Mutex<Layer>>,
     /// What the disk holds at a path, read once per dry run.
     disk_kinds: Arc<Mutex<HashMap<PathBuf, DiskKind>>>,
+    /// Names the disk lists in a folder, read once per dry run. The run
+    /// never writes the disk, so the listing stays true. Shared as `Arc` so
+    /// lookups clone the handle, not every sibling name.
+    disk_lists: Arc<Mutex<DiskLists>>,
+    /// Whether the volume of a device folds case, probed once.
+    case_fold: Arc<Mutex<HashMap<u64, bool>>>,
+    /// Process file-creation mask. New folders are `0o777 & !umask` and new
+    /// files are `0o666 & !umask`, which is what `mkdir` and `open` leave.
+    umask: u32,
 }
 
 impl DryRunFs {
     /// A layer over `disk` that holds no change yet.
-    pub fn new(disk: Arc<dyn ScopeFs>) -> Self {
+    ///
+    /// `umask` is the process file-creation mask, read once by the host.
+    /// New folders and files take the bits `mkdir` and `open` would leave
+    /// under that mask. A mode passed in explicitly is stored as given.
+    pub fn new(disk: Arc<dyn ScopeFs>, umask: u32) -> Self {
         DryRunFs {
             disk,
             layer: Arc::new(Mutex::new(Layer::default())),
             disk_kinds: Arc::new(Mutex::new(HashMap::new())),
+            disk_lists: Arc::new(Mutex::new(HashMap::new())),
+            case_fold: Arc::new(Mutex::new(HashMap::new())),
+            umask: umask & 0o777,
         }
     }
 
@@ -163,7 +186,18 @@ impl DryRunFs {
             disk: Arc::clone(&self.disk),
             layer: Arc::clone(&self.layer),
             disk_kinds: Arc::clone(&self.disk_kinds),
+            disk_lists: Arc::clone(&self.disk_lists),
+            case_fold: Arc::clone(&self.case_fold),
+            umask: self.umask,
         }
+    }
+
+    fn created_dir_mode(&self) -> u32 {
+        0o777 & !self.umask
+    }
+
+    fn created_file_mode(&self) -> u32 {
+        0o666 & !self.umask
     }
 
     fn layer(&self) -> MutexGuard<'_, Layer> {
@@ -198,22 +232,239 @@ impl DryRunFs {
         Ok(Some(kind))
     }
 
+    /// Names the disk lists in `parent`, or `None` when `parent` is not a folder.
+    ///
+    /// `PermissionDenied` is returned as-is: a search-only folder can still
+    /// be probed by name (see [`Self::disk_listed_name`]) without a listing.
+    fn disk_children(&self, parent: &Path) -> io::Result<Option<Arc<[String]>>> {
+        if let Some(cached) = self
+            .disk_lists
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(parent)
+        {
+            return Ok(cached.clone());
+        }
+        let listed = match self.disk.read_dir(parent) {
+            Ok(entries) => {
+                let names: Arc<[String]> = entries.into_iter().map(|entry| entry.name).collect();
+                Some(names)
+            }
+            Err(error) if is_missing(&error) => None,
+            Err(error) => return Err(error),
+        };
+        self.disk_lists
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(parent.to_path_buf(), listed.clone());
+        Ok(listed)
+    }
+
+    /// A directory that exists on the disk at `path` or above it, for probing
+    /// the volume. The layer is not consulted: the probe is about the disk.
+    fn existing_dir(&self, path: &Path) -> io::Result<PathBuf> {
+        let mut at = if path.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            path.to_path_buf()
+        };
+        loop {
+            match self.disk.symlink_metadata(&at) {
+                Ok(facts) if facts.kind == FileKind::Dir => return Ok(at),
+                Ok(_) => {}
+                Err(error) if is_missing(&error) => {}
+                Err(error) => return Err(error),
+            }
+            if !at.pop() {
+                return Ok(at);
+            }
+        }
+    }
+
+    /// True when the volume that holds `path` treats names that differ only
+    /// in case as the same sibling.
+    fn folds_case_at(&self, path: &Path) -> io::Result<bool> {
+        let anchor = self.existing_dir(path)?;
+        let device = self.disk.fsops_device_inode(&anchor)?.0;
+        if let Some(known) = self
+            .case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&device)
+            .copied()
+        {
+            return Ok(known);
+        }
+        let folds = self.probe_case_fold(&anchor)?;
+        self.case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device, folds);
+        Ok(folds)
+    }
+
+    /// True when flipping one letter of a real name still names that entry.
+    fn probe_case_fold(&self, dir: &Path) -> io::Result<bool> {
+        match self.disk_children(dir) {
+            Ok(Some(entries)) => {
+                for name in entries.iter() {
+                    if let Some(flipped) = flip_ascii_case(name) {
+                        return self.same_entry(&dir.join(name), &dir.join(flipped));
+                    }
+                }
+            }
+            Ok(None) => {}
+            // Search-only ancestors cannot be listed; fall through to the
+            // directory's own name in its parent.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            Err(error) => return Err(error),
+        }
+        if let Some(name) = dir.file_name().and_then(|name| name.to_str()) {
+            if let Some(flipped) = flip_ascii_case(name) {
+                if let Some(parent) = dir.parent() {
+                    return self.same_entry(dir, &parent.join(flipped));
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn same_entry(&self, left: &Path, right: &Path) -> io::Result<bool> {
+        let left_id = match self.disk.fsops_device_inode(left) {
+            Ok(id) => id,
+            Err(error) if is_missing(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match self.disk.fsops_device_inode(right) {
+            Ok(right_id) => Ok(left_id == right_id),
+            Err(error) if is_missing(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The disk's spelling of `name` in `parent`, when the disk's own listing
+    /// is still visible and holds that slot.
+    fn disk_slot_name(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<std::ffi::OsString>> {
+        {
+            let layer = self.layer();
+            // A layer node at `parent`, including a removal, hides the disk
+            // folder. `disk_visible` only checks ancestors.
+            if !layer.disk_visible(parent) || layer.nodes.contains_key(parent) {
+                return Ok(None);
+            }
+        }
+        self.disk_listed_name(parent, name)
+    }
+
+    /// The disk's spelling of `name` in `parent`, ignoring what the layer hides.
+    fn disk_listed_name(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<std::ffi::OsString>> {
+        let fold = self.folds_case_at(parent)?;
+        match self.disk_children(parent) {
+            Ok(None) => Ok(None),
+            Ok(Some(entries)) => {
+                let mut folded = None;
+                for entry in entries.iter() {
+                    let child = OsStr::new(entry);
+                    if child == name {
+                        return Ok(Some(child.to_os_string()));
+                    }
+                    if fold && eq_ignore_case(child, name) {
+                        folded = Some(child.to_os_string());
+                    }
+                }
+                Ok(folded)
+            }
+            // A search-only parent still lets the volume resolve the name.
+            // Prefer a spelling already used under `parent` in the layer so
+            // `locked/Demo` and `locked/DEMO` stay one slot when listing is
+            // denied; otherwise keep the caller's bytes.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                match self.disk.symlink_metadata(&parent.join(name)) {
+                    Ok(_) => {
+                        if fold {
+                            let layer = self.layer();
+                            if let Some(spelling) =
+                                layer_descendant_spelling(&layer, parent, name, fold)
+                            {
+                                return Ok(Some(spelling));
+                            }
+                        }
+                        Ok(Some(name.to_os_string()))
+                    }
+                    Err(error) if is_missing(&error) => Ok(None),
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Spelling of the layer or disk sibling that already occupies `name`.
+    /// The caller's spelling when the slot is free.
+    fn child_spelling(&self, parent: &Path, name: &OsStr) -> io::Result<std::ffi::OsString> {
+        let fold = self.folds_case_at(parent)?;
+        let stored = {
+            let layer = self.layer();
+            layer_slot_key(&layer, parent, name, fold)
+                .and_then(|key| key.file_name().map(OsStr::to_os_string))
+                .or_else(|| layer_descendant_spelling(&layer, parent, name, fold))
+        };
+        if let Some(stored) = stored {
+            return Ok(stored);
+        }
+        if !fold {
+            return Ok(name.to_os_string());
+        }
+        if let Some(disk) = self.disk_slot_name(parent, name)? {
+            return Ok(disk);
+        }
+        Ok(name.to_os_string())
+    }
+
+    /// `path` with its last name rewritten to the sibling that occupies it.
+    fn spelled_leaf(&self, path: &Path) -> io::Result<PathBuf> {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(path.to_path_buf());
+        };
+        Ok(parent.join(self.child_spelling(parent, name)?))
+    }
+
+    /// True when `path`'s last name is the spelling of a disk entry in that slot.
+    fn disk_name_matches(&self, path: &Path) -> io::Result<bool> {
+        let Some(name) = path.file_name() else {
+            return Ok(false);
+        };
+        let parent = path.parent().unwrap_or(Path::new(""));
+        // Compare with the disk even when the layer has replaced the parent:
+        // a swapped-in folder can still sit where the disk had that name.
+        Ok(self.disk_listed_name(parent, name)?.as_deref() == Some(name))
+    }
+
     /// What the view holds at `path`, a path with no link above its last name.
     fn entry(&self, path: &Path) -> io::Result<Entry> {
+        let path = self.spelled_leaf(path)?;
         let visible = {
             let layer = self.layer();
-            if let Some(node) = layer.nodes.get(path) {
+            if let Some(node) = layer.nodes.get(&path) {
                 return Ok(match node {
                     Node::Gone => Entry::Absent,
                     node => Entry::Layer(node.clone()),
                 });
             }
-            layer.disk_visible(path)
+            layer.disk_visible(&path)
         };
         if !visible {
             return Ok(Entry::Absent);
         }
-        Ok(self.disk_kind(path)?.map_or(Entry::Absent, Entry::Disk))
+        Ok(self.disk_kind(&path)?.map_or(Entry::Absent, Entry::Disk))
     }
 
     /// `path` with every link above its last name followed, and the last
@@ -245,7 +496,8 @@ impl DryRunFs {
                     out.pop();
                 }
                 Component::Normal(name) => {
-                    out.push(name);
+                    let spelled = self.child_spelling(&out, name)?;
+                    out.push(spelled);
                     if index + 1 == components.len() && !follow_last {
                         break;
                     }
@@ -330,7 +582,12 @@ impl DryRunFs {
             }
             _ => return Err(not_a_dir(dir)),
         }
+        let fold = self.folds_case_at(dir)?;
         let layer = self.layer();
+        // Removals first, then live nodes: a Gone at `h` must not wipe a
+        // later `H` that reuses the slot after a case-insensitive rename.
+        let mut removals = Vec::new();
+        let mut additions = Vec::new();
         for (path, node) in layer.below(dir) {
             if path.parent() != Some(dir) {
                 continue;
@@ -342,9 +599,26 @@ impl DryRunFs {
                 continue;
             };
             match Entry::Layer(node.clone()).kind() {
-                Some(kind) => names.insert(name, kind),
-                None => names.remove(&name),
-            };
+                Some(kind) => additions.push((name, kind)),
+                None => removals.push(name),
+            }
+        }
+        for name in removals {
+            if fold {
+                names
+                    .retain(|existing, _| !eq_ignore_case(OsStr::new(existing), OsStr::new(&name)));
+            } else {
+                names.remove(&name);
+            }
+        }
+        for (name, kind) in additions {
+            if fold {
+                // A live spelling replaces every disk sibling that occupies
+                // the same case-folded slot.
+                names
+                    .retain(|existing, _| !eq_ignore_case(OsStr::new(existing), OsStr::new(&name)));
+            }
+            names.insert(name, kind);
         }
         Ok(names
             .into_iter()
@@ -421,24 +695,49 @@ impl DryRunFs {
         Ok(())
     }
 
-    /// Makes `path` hold nothing: drops the layer's nodes there and below,
-    /// and hides what the disk holds there.
+    /// Makes `path` hold nothing: drops the layer's nodes in that slot and
+    /// below them, and hides what the disk holds there. On a case-insensitive
+    /// volume the slot is every sibling whose name matches, and the tombstone
+    /// keeps the disk's spelling so a later listing drops that name.
     fn clear(&self, path: &Path) -> io::Result<()> {
-        let on_disk = {
-            let layer = self.layer();
-            layer.disk_visible(path)
-        } && self.disk_kind(path)?.is_some();
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let Some(name) = path.file_name() else {
+            return Err(not_found(path));
+        };
+        let fold = self.folds_case_at(path)?;
+        let disk_name = self.disk_slot_name(parent, name)?;
         let mut layer = self.layer();
-        let below: Vec<PathBuf> = layer.below(path).map(|(key, _)| key.clone()).collect();
-        for key in below {
+        let roots: Vec<PathBuf> = layer
+            .nodes
+            .keys()
+            .filter(|key| {
+                key.parent() == Some(parent)
+                    && key
+                        .file_name()
+                        .is_some_and(|child| child == name || (fold && eq_ignore_case(child, name)))
+            })
+            .cloned()
+            .collect();
+        // Children of a directory can sit in the layer while the directory
+        // itself is still only on disk. Clearing the directory drops those
+        // children too, under every spelling of the slot.
+        let mut covers = roots;
+        covers.push(path.to_path_buf());
+        if let Some(name) = disk_name.clone() {
+            covers.push(parent.join(name));
+        }
+        let remove: Vec<PathBuf> = layer
+            .nodes
+            .keys()
+            .filter(|key| covers.iter().any(|root| key.starts_with(root)))
+            .cloned()
+            .collect();
+        for key in remove {
             layer.nodes.remove(&key);
             layer.moved_from.remove(&key);
         }
-        layer.moved_from.remove(path);
-        if on_disk {
-            layer.nodes.insert(path.to_path_buf(), Node::Gone);
-        } else {
-            layer.nodes.remove(path);
+        if let Some(disk_name) = disk_name {
+            layer.nodes.insert(parent.join(disk_name), Node::Gone);
         }
         Ok(())
     }
@@ -489,10 +788,11 @@ impl DryRunFs {
     }
 
     fn new_link(&self, target: &Path, link: &Path) -> io::Result<()> {
-        let link = self.resolve(link, false)?;
-        if !matches!(self.entry(&link)?, Entry::Absent) {
-            return Err(already_exists(&link));
+        let resolved = self.resolve(link, false)?;
+        if !matches!(self.entry(&resolved)?, Entry::Absent) {
+            return Err(already_exists(&resolved));
         }
+        let link = with_requested_leaf(resolved, link);
         let id = self.fresh_id(&link)?;
         self.put(
             &link,
@@ -506,9 +806,33 @@ impl DryRunFs {
     /// Moves `from` to `to`, replacing what `to` holds when `replace` is
     /// set, with the checks `rename(2)` makes.
     fn move_entry(&self, from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+        let from_leaf = from.file_name().map(OsStr::to_os_string);
+        let to_leaf = to.file_name().map(OsStr::to_os_string);
         let from = self.resolve(from, false)?;
-        let to = self.resolve(to, false)?;
+        let folded_to = self.resolve(to, false)?;
         let source = self.existing(&from)?;
+        // A free name, including one whose disk entry is only hidden, takes
+        // the spelling the caller wrote. Renaming an entry onto itself
+        // stores the destination's spelling only when the two paths name it
+        // differently (`mv File FILE`); `mv FILE FILE` leaves the stored
+        // spelling alone. Replacing a different entry keeps the spelling
+        // already stored there.
+        let same_entry = from == folded_to;
+        let to = if same_entry && from_leaf != to_leaf {
+            match to_leaf {
+                Some(leaf) => folded_to.with_file_name(leaf),
+                None => folded_to,
+            }
+        } else if same_entry {
+            from.clone()
+        } else if matches!(self.entry(&folded_to)?, Entry::Absent) {
+            match to_leaf {
+                Some(leaf) => folded_to.with_file_name(leaf),
+                None => folded_to,
+            }
+        } else {
+            folded_to
+        };
         self.writable_parent(&from)?;
         self.writable_parent(&to)?;
         if from == to {
@@ -528,16 +852,20 @@ impl DryRunFs {
             ));
         }
         let refused = |kind: io::ErrorKind| Err(io::Error::new(kind, to.display().to_string()));
-        match self.entry(&to)?.kind() {
-            Some(_) if !replace => return Err(already_exists(&to)),
-            Some(FileKind::Dir) if !source_is_dir => return refused(io::ErrorKind::IsADirectory),
-            Some(FileKind::Dir) if !self.children(&to)?.is_empty() => {
-                return refused(io::ErrorKind::DirectoryNotEmpty)
+        if !same_entry {
+            match self.entry(&to)?.kind() {
+                Some(_) if !replace => return Err(already_exists(&to)),
+                Some(FileKind::Dir) if !source_is_dir => {
+                    return refused(io::ErrorKind::IsADirectory)
+                }
+                Some(FileKind::Dir) if !self.children(&to)?.is_empty() => {
+                    return refused(io::ErrorKind::DirectoryNotEmpty)
+                }
+                Some(kind) if source_is_dir && kind != FileKind::Dir => {
+                    return refused(io::ErrorKind::NotADirectory)
+                }
+                _ => {}
             }
-            Some(kind) if source_is_dir && kind != FileKind::Dir => {
-                return refused(io::ErrorKind::NotADirectory)
-            }
-            _ => {}
         }
         let to_parent = to.parent().ok_or_else(|| not_found(&to))?;
         if self.device(&from)? != self.device(to_parent)? {
@@ -585,11 +913,13 @@ impl DryRunFs {
     }
 
     fn write_new(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-        let path = self.resolve(path, false)?;
-        if !matches!(self.entry(&path)?, Entry::Absent) {
-            return Err(already_exists(&path));
+        let resolved = self.resolve(path, false)?;
+        if !matches!(self.entry(&resolved)?, Entry::Absent) {
+            return Err(already_exists(&resolved));
         }
-        self.new_file(&path, bytes, mode)
+        // The slot is free, so the new entry keeps the caller's spelling
+        // rather than the spelling of a name this run already removed.
+        self.new_file(&with_requested_leaf(resolved, path), bytes, mode)
     }
 
     /// Lists every new path. A moved tree is one move, including when
@@ -615,7 +945,11 @@ impl DryRunFs {
             }
             // A new directory can replace a symlink. Its children did not
             // exist here, even if the old link's target has the same names.
-            let disk = if path.parent().is_some_and(|p| new_directories.contains(p)) {
+            // A different spelling is not the disk's entry, even when the
+            // volume folds case: that entry belongs to its own key.
+            let disk = if path.parent().is_some_and(|p| new_directories.contains(p))
+                || !self.disk_name_matches(path)?
+            {
                 None
             } else {
                 self.disk_kind(path)?
@@ -706,7 +1040,10 @@ impl DirHandle for LayerDir {
     }
 
     fn open_dir(&self, name: &str) -> io::Result<Box<dyn DirHandle>> {
-        let path = self.child(name)?;
+        let requested = self.child(name)?;
+        // Keep the stored spelling (Scripts after Demo→Scripts), not the
+        // caller's (SCRIPTS), so later listings and opens match the layer.
+        let path = self.fs.spelled_leaf(&requested)?;
         match self.fs.existing(&path)?.kind() {
             Some(FileKind::Dir) => Ok(self.open(path)),
             _ => Err(not_a_dir(&path)),
@@ -761,7 +1098,7 @@ impl DirHandle for LayerDir {
         if !matches!(self.fs.entry(&path)?, Entry::Absent) {
             return Err(already_exists(&path));
         }
-        self.fs.new_dir(&path, 0o755)?;
+        self.fs.new_dir(&path, self.fs.created_dir_mode())?;
         Ok(self.open(path))
     }
 
@@ -816,6 +1153,638 @@ fn is_missing(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
     )
+}
+
+/// `resolved` with its last name replaced by the leaf `requested` names.
+fn with_requested_leaf(resolved: PathBuf, requested: &Path) -> PathBuf {
+    match requested.file_name() {
+        Some(leaf) => resolved.with_file_name(leaf),
+        None => resolved,
+    }
+}
+
+/// The layer key of the sibling of `parent` named `name`, preferring a live
+/// node over a tombstone. An exact live spelling wins immediately.
+fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Option<PathBuf> {
+    let mut exact_gone = None;
+    let mut folded_live = None;
+    let mut folded_gone = None;
+    for key in layer.nodes.keys() {
+        if key.parent() != Some(parent) {
+            continue;
+        }
+        let Some(child) = key.file_name() else {
+            continue;
+        };
+        let gone = matches!(layer.nodes.get(key), Some(Node::Gone));
+        if child == name {
+            if gone {
+                exact_gone = Some(key.clone());
+            } else {
+                return Some(key.clone());
+            }
+        } else if fold && eq_ignore_case(child, name) {
+            if gone {
+                folded_gone.get_or_insert_with(|| key.clone());
+            } else {
+                folded_live.get_or_insert_with(|| key.clone());
+            }
+        }
+    }
+    // A removed name can sit beside the new spelling of that slot. A lookup
+    // finds the live entry, not the tombstone.
+    folded_live.or(exact_gone).or(folded_gone)
+}
+
+fn eq_ignore_ascii_case(left: &OsStr, right: &OsStr) -> bool {
+    let left = left.as_encoded_bytes();
+    let right = right.as_encoded_bytes();
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+/// True when the volume would treat `left` and `right` as the same name.
+///
+/// ASCII letters compare with the cheap byte fold. Non-ASCII UTF-8 names
+/// compare equal when their Latin-NFD lowercase forms match, so a macOS
+/// volume that folds `École` / `école` / `e`+U+0301+`cole` does not leave a
+/// stale read after a remove under another spelling of the same name.
+fn eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
+    if left == right || eq_ignore_ascii_case(left, right) {
+        return true;
+    }
+    match (left.to_str(), right.to_str()) {
+        (Some(left), Some(right)) if !left.is_ascii() || !right.is_ascii() => {
+            fold_key(left) == fold_key(right)
+        }
+        _ => false,
+    }
+}
+
+/// Lowercase NFD form used to compare case-insensitive UTF-8 names.
+///
+/// Latin letters with diacritics (through Latin Extended Additional) are
+/// decomposed so NFC and NFD spellings of the same name match, without a
+/// normalizer package. Non-Latin scripts keep their code points and only
+/// case-fold.
+fn fold_key(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if let Some(nfd) = latin_canonical_nfd(c) {
+            out.push_str(nfd);
+        } else {
+            out.push(c);
+        }
+    }
+    out.to_lowercase()
+}
+
+/// First path component under `parent` that occupies `name`'s slot, taken
+/// from any layer key beneath `parent` (including deeper descendants).
+fn layer_descendant_spelling(
+    layer: &Layer,
+    parent: &Path,
+    name: &OsStr,
+    fold: bool,
+) -> Option<std::ffi::OsString> {
+    for key in layer.nodes.keys() {
+        let Ok(relative) = key.strip_prefix(parent) else {
+            continue;
+        };
+        let mut components = relative.components();
+        let Some(Component::Normal(child)) = components.next() else {
+            continue;
+        };
+        if child == name || (fold && eq_ignore_case(child, name)) {
+            return Some(child.to_os_string());
+        }
+    }
+    None
+}
+
+/// Canonical NFD pieces for Latin letters that have them, including
+/// Latin Extended Additional (for example Vietnamese `ắ`). Enough for
+/// macOS volume case-folding of Latin skill names without a normalizer
+/// package.
+fn latin_canonical_nfd(c: char) -> Option<&'static str> {
+    const TABLE: &[(char, &str)] = &[
+        ('\u{00C0}', "A\u{0300}"),
+        ('\u{00C1}', "A\u{0301}"),
+        ('\u{00C2}', "A\u{0302}"),
+        ('\u{00C3}', "A\u{0303}"),
+        ('\u{00C4}', "A\u{0308}"),
+        ('\u{00C5}', "A\u{030A}"),
+        ('\u{00C7}', "C\u{0327}"),
+        ('\u{00C8}', "E\u{0300}"),
+        ('\u{00C9}', "E\u{0301}"),
+        ('\u{00CA}', "E\u{0302}"),
+        ('\u{00CB}', "E\u{0308}"),
+        ('\u{00CC}', "I\u{0300}"),
+        ('\u{00CD}', "I\u{0301}"),
+        ('\u{00CE}', "I\u{0302}"),
+        ('\u{00CF}', "I\u{0308}"),
+        ('\u{00D1}', "N\u{0303}"),
+        ('\u{00D2}', "O\u{0300}"),
+        ('\u{00D3}', "O\u{0301}"),
+        ('\u{00D4}', "O\u{0302}"),
+        ('\u{00D5}', "O\u{0303}"),
+        ('\u{00D6}', "O\u{0308}"),
+        ('\u{00D9}', "U\u{0300}"),
+        ('\u{00DA}', "U\u{0301}"),
+        ('\u{00DB}', "U\u{0302}"),
+        ('\u{00DC}', "U\u{0308}"),
+        ('\u{00DD}', "Y\u{0301}"),
+        ('\u{00E0}', "a\u{0300}"),
+        ('\u{00E1}', "a\u{0301}"),
+        ('\u{00E2}', "a\u{0302}"),
+        ('\u{00E3}', "a\u{0303}"),
+        ('\u{00E4}', "a\u{0308}"),
+        ('\u{00E5}', "a\u{030A}"),
+        ('\u{00E7}', "c\u{0327}"),
+        ('\u{00E8}', "e\u{0300}"),
+        ('\u{00E9}', "e\u{0301}"),
+        ('\u{00EA}', "e\u{0302}"),
+        ('\u{00EB}', "e\u{0308}"),
+        ('\u{00EC}', "i\u{0300}"),
+        ('\u{00ED}', "i\u{0301}"),
+        ('\u{00EE}', "i\u{0302}"),
+        ('\u{00EF}', "i\u{0308}"),
+        ('\u{00F1}', "n\u{0303}"),
+        ('\u{00F2}', "o\u{0300}"),
+        ('\u{00F3}', "o\u{0301}"),
+        ('\u{00F4}', "o\u{0302}"),
+        ('\u{00F5}', "o\u{0303}"),
+        ('\u{00F6}', "o\u{0308}"),
+        ('\u{00F9}', "u\u{0300}"),
+        ('\u{00FA}', "u\u{0301}"),
+        ('\u{00FB}', "u\u{0302}"),
+        ('\u{00FC}', "u\u{0308}"),
+        ('\u{00FD}', "y\u{0301}"),
+        ('\u{00FF}', "y\u{0308}"),
+        ('\u{0100}', "A\u{0304}"),
+        ('\u{0101}', "a\u{0304}"),
+        ('\u{0102}', "A\u{0306}"),
+        ('\u{0103}', "a\u{0306}"),
+        ('\u{0104}', "A\u{0328}"),
+        ('\u{0105}', "a\u{0328}"),
+        ('\u{0106}', "C\u{0301}"),
+        ('\u{0107}', "c\u{0301}"),
+        ('\u{0108}', "C\u{0302}"),
+        ('\u{0109}', "c\u{0302}"),
+        ('\u{010A}', "C\u{0307}"),
+        ('\u{010B}', "c\u{0307}"),
+        ('\u{010C}', "C\u{030C}"),
+        ('\u{010D}', "c\u{030C}"),
+        ('\u{010E}', "D\u{030C}"),
+        ('\u{010F}', "d\u{030C}"),
+        ('\u{0112}', "E\u{0304}"),
+        ('\u{0113}', "e\u{0304}"),
+        ('\u{0114}', "E\u{0306}"),
+        ('\u{0115}', "e\u{0306}"),
+        ('\u{0116}', "E\u{0307}"),
+        ('\u{0117}', "e\u{0307}"),
+        ('\u{0118}', "E\u{0328}"),
+        ('\u{0119}', "e\u{0328}"),
+        ('\u{011A}', "E\u{030C}"),
+        ('\u{011B}', "e\u{030C}"),
+        ('\u{011C}', "G\u{0302}"),
+        ('\u{011D}', "g\u{0302}"),
+        ('\u{011E}', "G\u{0306}"),
+        ('\u{011F}', "g\u{0306}"),
+        ('\u{0120}', "G\u{0307}"),
+        ('\u{0121}', "g\u{0307}"),
+        ('\u{0122}', "G\u{0327}"),
+        ('\u{0123}', "g\u{0327}"),
+        ('\u{0124}', "H\u{0302}"),
+        ('\u{0125}', "h\u{0302}"),
+        ('\u{0128}', "I\u{0303}"),
+        ('\u{0129}', "i\u{0303}"),
+        ('\u{012A}', "I\u{0304}"),
+        ('\u{012B}', "i\u{0304}"),
+        ('\u{012C}', "I\u{0306}"),
+        ('\u{012D}', "i\u{0306}"),
+        ('\u{012E}', "I\u{0328}"),
+        ('\u{012F}', "i\u{0328}"),
+        ('\u{0130}', "I\u{0307}"),
+        ('\u{0134}', "J\u{0302}"),
+        ('\u{0135}', "j\u{0302}"),
+        ('\u{0136}', "K\u{0327}"),
+        ('\u{0137}', "k\u{0327}"),
+        ('\u{0139}', "L\u{0301}"),
+        ('\u{013A}', "l\u{0301}"),
+        ('\u{013B}', "L\u{0327}"),
+        ('\u{013C}', "l\u{0327}"),
+        ('\u{013D}', "L\u{030C}"),
+        ('\u{013E}', "l\u{030C}"),
+        ('\u{0143}', "N\u{0301}"),
+        ('\u{0144}', "n\u{0301}"),
+        ('\u{0145}', "N\u{0327}"),
+        ('\u{0146}', "n\u{0327}"),
+        ('\u{0147}', "N\u{030C}"),
+        ('\u{0148}', "n\u{030C}"),
+        ('\u{014C}', "O\u{0304}"),
+        ('\u{014D}', "o\u{0304}"),
+        ('\u{014E}', "O\u{0306}"),
+        ('\u{014F}', "o\u{0306}"),
+        ('\u{0150}', "O\u{030B}"),
+        ('\u{0151}', "o\u{030B}"),
+        ('\u{0154}', "R\u{0301}"),
+        ('\u{0155}', "r\u{0301}"),
+        ('\u{0156}', "R\u{0327}"),
+        ('\u{0157}', "r\u{0327}"),
+        ('\u{0158}', "R\u{030C}"),
+        ('\u{0159}', "r\u{030C}"),
+        ('\u{015A}', "S\u{0301}"),
+        ('\u{015B}', "s\u{0301}"),
+        ('\u{015C}', "S\u{0302}"),
+        ('\u{015D}', "s\u{0302}"),
+        ('\u{015E}', "S\u{0327}"),
+        ('\u{015F}', "s\u{0327}"),
+        ('\u{0160}', "S\u{030C}"),
+        ('\u{0161}', "s\u{030C}"),
+        ('\u{0162}', "T\u{0327}"),
+        ('\u{0163}', "t\u{0327}"),
+        ('\u{0164}', "T\u{030C}"),
+        ('\u{0165}', "t\u{030C}"),
+        ('\u{0168}', "U\u{0303}"),
+        ('\u{0169}', "u\u{0303}"),
+        ('\u{016A}', "U\u{0304}"),
+        ('\u{016B}', "u\u{0304}"),
+        ('\u{016C}', "U\u{0306}"),
+        ('\u{016D}', "u\u{0306}"),
+        ('\u{016E}', "U\u{030A}"),
+        ('\u{016F}', "u\u{030A}"),
+        ('\u{0170}', "U\u{030B}"),
+        ('\u{0171}', "u\u{030B}"),
+        ('\u{0172}', "U\u{0328}"),
+        ('\u{0173}', "u\u{0328}"),
+        ('\u{0174}', "W\u{0302}"),
+        ('\u{0175}', "w\u{0302}"),
+        ('\u{0176}', "Y\u{0302}"),
+        ('\u{0177}', "y\u{0302}"),
+        ('\u{0178}', "Y\u{0308}"),
+        ('\u{0179}', "Z\u{0301}"),
+        ('\u{017A}', "z\u{0301}"),
+        ('\u{017B}', "Z\u{0307}"),
+        ('\u{017C}', "z\u{0307}"),
+        ('\u{017D}', "Z\u{030C}"),
+        ('\u{017E}', "z\u{030C}"),
+        ('\u{01A0}', "O\u{031B}"),
+        ('\u{01A1}', "o\u{031B}"),
+        ('\u{01AF}', "U\u{031B}"),
+        ('\u{01B0}', "u\u{031B}"),
+        ('\u{01CD}', "A\u{030C}"),
+        ('\u{01CE}', "a\u{030C}"),
+        ('\u{01CF}', "I\u{030C}"),
+        ('\u{01D0}', "i\u{030C}"),
+        ('\u{01D1}', "O\u{030C}"),
+        ('\u{01D2}', "o\u{030C}"),
+        ('\u{01D3}', "U\u{030C}"),
+        ('\u{01D4}', "u\u{030C}"),
+        ('\u{01D5}', "U\u{0308}\u{0304}"),
+        ('\u{01D6}', "u\u{0308}\u{0304}"),
+        ('\u{01D7}', "U\u{0308}\u{0301}"),
+        ('\u{01D8}', "u\u{0308}\u{0301}"),
+        ('\u{01D9}', "U\u{0308}\u{030C}"),
+        ('\u{01DA}', "u\u{0308}\u{030C}"),
+        ('\u{01DB}', "U\u{0308}\u{0300}"),
+        ('\u{01DC}', "u\u{0308}\u{0300}"),
+        ('\u{01DE}', "A\u{0308}\u{0304}"),
+        ('\u{01DF}', "a\u{0308}\u{0304}"),
+        ('\u{01E0}', "A\u{0307}\u{0304}"),
+        ('\u{01E1}', "a\u{0307}\u{0304}"),
+        ('\u{01E2}', "\u{00C6}\u{0304}"),
+        ('\u{01E3}', "\u{00E6}\u{0304}"),
+        ('\u{01E6}', "G\u{030C}"),
+        ('\u{01E7}', "g\u{030C}"),
+        ('\u{01E8}', "K\u{030C}"),
+        ('\u{01E9}', "k\u{030C}"),
+        ('\u{01EA}', "O\u{0328}"),
+        ('\u{01EB}', "o\u{0328}"),
+        ('\u{01EC}', "O\u{0328}\u{0304}"),
+        ('\u{01ED}', "o\u{0328}\u{0304}"),
+        ('\u{01EE}', "\u{01B7}\u{030C}"),
+        ('\u{01EF}', "\u{0292}\u{030C}"),
+        ('\u{01F0}', "j\u{030C}"),
+        ('\u{01F4}', "G\u{0301}"),
+        ('\u{01F5}', "g\u{0301}"),
+        ('\u{01F8}', "N\u{0300}"),
+        ('\u{01F9}', "n\u{0300}"),
+        ('\u{01FA}', "A\u{030A}\u{0301}"),
+        ('\u{01FB}', "a\u{030A}\u{0301}"),
+        ('\u{01FC}', "\u{00C6}\u{0301}"),
+        ('\u{01FD}', "\u{00E6}\u{0301}"),
+        ('\u{01FE}', "\u{00D8}\u{0301}"),
+        ('\u{01FF}', "\u{00F8}\u{0301}"),
+        ('\u{0200}', "A\u{030F}"),
+        ('\u{0201}', "a\u{030F}"),
+        ('\u{0202}', "A\u{0311}"),
+        ('\u{0203}', "a\u{0311}"),
+        ('\u{0204}', "E\u{030F}"),
+        ('\u{0205}', "e\u{030F}"),
+        ('\u{0206}', "E\u{0311}"),
+        ('\u{0207}', "e\u{0311}"),
+        ('\u{0208}', "I\u{030F}"),
+        ('\u{0209}', "i\u{030F}"),
+        ('\u{020A}', "I\u{0311}"),
+        ('\u{020B}', "i\u{0311}"),
+        ('\u{020C}', "O\u{030F}"),
+        ('\u{020D}', "o\u{030F}"),
+        ('\u{020E}', "O\u{0311}"),
+        ('\u{020F}', "o\u{0311}"),
+        ('\u{0210}', "R\u{030F}"),
+        ('\u{0211}', "r\u{030F}"),
+        ('\u{0212}', "R\u{0311}"),
+        ('\u{0213}', "r\u{0311}"),
+        ('\u{0214}', "U\u{030F}"),
+        ('\u{0215}', "u\u{030F}"),
+        ('\u{0216}', "U\u{0311}"),
+        ('\u{0217}', "u\u{0311}"),
+        ('\u{0218}', "S\u{0326}"),
+        ('\u{0219}', "s\u{0326}"),
+        ('\u{021A}', "T\u{0326}"),
+        ('\u{021B}', "t\u{0326}"),
+        ('\u{021E}', "H\u{030C}"),
+        ('\u{021F}', "h\u{030C}"),
+        ('\u{0226}', "A\u{0307}"),
+        ('\u{0227}', "a\u{0307}"),
+        ('\u{0228}', "E\u{0327}"),
+        ('\u{0229}', "e\u{0327}"),
+        ('\u{022A}', "O\u{0308}\u{0304}"),
+        ('\u{022B}', "o\u{0308}\u{0304}"),
+        ('\u{022C}', "O\u{0303}\u{0304}"),
+        ('\u{022D}', "o\u{0303}\u{0304}"),
+        ('\u{022E}', "O\u{0307}"),
+        ('\u{022F}', "o\u{0307}"),
+        ('\u{0230}', "O\u{0307}\u{0304}"),
+        ('\u{0231}', "o\u{0307}\u{0304}"),
+        ('\u{0232}', "Y\u{0304}"),
+        ('\u{0233}', "y\u{0304}"),
+        ('\u{1E00}', "A\u{0325}"),
+        ('\u{1E01}', "a\u{0325}"),
+        ('\u{1E02}', "B\u{0307}"),
+        ('\u{1E03}', "b\u{0307}"),
+        ('\u{1E04}', "B\u{0323}"),
+        ('\u{1E05}', "b\u{0323}"),
+        ('\u{1E06}', "B\u{0331}"),
+        ('\u{1E07}', "b\u{0331}"),
+        ('\u{1E08}', "C\u{0327}\u{0301}"),
+        ('\u{1E09}', "c\u{0327}\u{0301}"),
+        ('\u{1E0A}', "D\u{0307}"),
+        ('\u{1E0B}', "d\u{0307}"),
+        ('\u{1E0C}', "D\u{0323}"),
+        ('\u{1E0D}', "d\u{0323}"),
+        ('\u{1E0E}', "D\u{0331}"),
+        ('\u{1E0F}', "d\u{0331}"),
+        ('\u{1E10}', "D\u{0327}"),
+        ('\u{1E11}', "d\u{0327}"),
+        ('\u{1E12}', "D\u{032D}"),
+        ('\u{1E13}', "d\u{032D}"),
+        ('\u{1E14}', "E\u{0304}\u{0300}"),
+        ('\u{1E15}', "e\u{0304}\u{0300}"),
+        ('\u{1E16}', "E\u{0304}\u{0301}"),
+        ('\u{1E17}', "e\u{0304}\u{0301}"),
+        ('\u{1E18}', "E\u{032D}"),
+        ('\u{1E19}', "e\u{032D}"),
+        ('\u{1E1A}', "E\u{0330}"),
+        ('\u{1E1B}', "e\u{0330}"),
+        ('\u{1E1C}', "E\u{0327}\u{0306}"),
+        ('\u{1E1D}', "e\u{0327}\u{0306}"),
+        ('\u{1E1E}', "F\u{0307}"),
+        ('\u{1E1F}', "f\u{0307}"),
+        ('\u{1E20}', "G\u{0304}"),
+        ('\u{1E21}', "g\u{0304}"),
+        ('\u{1E22}', "H\u{0307}"),
+        ('\u{1E23}', "h\u{0307}"),
+        ('\u{1E24}', "H\u{0323}"),
+        ('\u{1E25}', "h\u{0323}"),
+        ('\u{1E26}', "H\u{0308}"),
+        ('\u{1E27}', "h\u{0308}"),
+        ('\u{1E28}', "H\u{0327}"),
+        ('\u{1E29}', "h\u{0327}"),
+        ('\u{1E2A}', "H\u{032E}"),
+        ('\u{1E2B}', "h\u{032E}"),
+        ('\u{1E2C}', "I\u{0330}"),
+        ('\u{1E2D}', "i\u{0330}"),
+        ('\u{1E2E}', "I\u{0308}\u{0301}"),
+        ('\u{1E2F}', "i\u{0308}\u{0301}"),
+        ('\u{1E30}', "K\u{0301}"),
+        ('\u{1E31}', "k\u{0301}"),
+        ('\u{1E32}', "K\u{0323}"),
+        ('\u{1E33}', "k\u{0323}"),
+        ('\u{1E34}', "K\u{0331}"),
+        ('\u{1E35}', "k\u{0331}"),
+        ('\u{1E36}', "L\u{0323}"),
+        ('\u{1E37}', "l\u{0323}"),
+        ('\u{1E38}', "L\u{0323}\u{0304}"),
+        ('\u{1E39}', "l\u{0323}\u{0304}"),
+        ('\u{1E3A}', "L\u{0331}"),
+        ('\u{1E3B}', "l\u{0331}"),
+        ('\u{1E3C}', "L\u{032D}"),
+        ('\u{1E3D}', "l\u{032D}"),
+        ('\u{1E3E}', "M\u{0301}"),
+        ('\u{1E3F}', "m\u{0301}"),
+        ('\u{1E40}', "M\u{0307}"),
+        ('\u{1E41}', "m\u{0307}"),
+        ('\u{1E42}', "M\u{0323}"),
+        ('\u{1E43}', "m\u{0323}"),
+        ('\u{1E44}', "N\u{0307}"),
+        ('\u{1E45}', "n\u{0307}"),
+        ('\u{1E46}', "N\u{0323}"),
+        ('\u{1E47}', "n\u{0323}"),
+        ('\u{1E48}', "N\u{0331}"),
+        ('\u{1E49}', "n\u{0331}"),
+        ('\u{1E4A}', "N\u{032D}"),
+        ('\u{1E4B}', "n\u{032D}"),
+        ('\u{1E4C}', "O\u{0303}\u{0301}"),
+        ('\u{1E4D}', "o\u{0303}\u{0301}"),
+        ('\u{1E4E}', "O\u{0303}\u{0308}"),
+        ('\u{1E4F}', "o\u{0303}\u{0308}"),
+        ('\u{1E50}', "O\u{0304}\u{0300}"),
+        ('\u{1E51}', "o\u{0304}\u{0300}"),
+        ('\u{1E52}', "O\u{0304}\u{0301}"),
+        ('\u{1E53}', "o\u{0304}\u{0301}"),
+        ('\u{1E54}', "P\u{0301}"),
+        ('\u{1E55}', "p\u{0301}"),
+        ('\u{1E56}', "P\u{0307}"),
+        ('\u{1E57}', "p\u{0307}"),
+        ('\u{1E58}', "R\u{0307}"),
+        ('\u{1E59}', "r\u{0307}"),
+        ('\u{1E5A}', "R\u{0323}"),
+        ('\u{1E5B}', "r\u{0323}"),
+        ('\u{1E5C}', "R\u{0323}\u{0304}"),
+        ('\u{1E5D}', "r\u{0323}\u{0304}"),
+        ('\u{1E5E}', "R\u{0331}"),
+        ('\u{1E5F}', "r\u{0331}"),
+        ('\u{1E60}', "S\u{0307}"),
+        ('\u{1E61}', "s\u{0307}"),
+        ('\u{1E62}', "S\u{0323}"),
+        ('\u{1E63}', "s\u{0323}"),
+        ('\u{1E64}', "S\u{0301}\u{0307}"),
+        ('\u{1E65}', "s\u{0301}\u{0307}"),
+        ('\u{1E66}', "S\u{030C}\u{0307}"),
+        ('\u{1E67}', "s\u{030C}\u{0307}"),
+        ('\u{1E68}', "S\u{0323}\u{0307}"),
+        ('\u{1E69}', "s\u{0323}\u{0307}"),
+        ('\u{1E6A}', "T\u{0307}"),
+        ('\u{1E6B}', "t\u{0307}"),
+        ('\u{1E6C}', "T\u{0323}"),
+        ('\u{1E6D}', "t\u{0323}"),
+        ('\u{1E6E}', "T\u{0331}"),
+        ('\u{1E6F}', "t\u{0331}"),
+        ('\u{1E70}', "T\u{032D}"),
+        ('\u{1E71}', "t\u{032D}"),
+        ('\u{1E72}', "U\u{0324}"),
+        ('\u{1E73}', "u\u{0324}"),
+        ('\u{1E74}', "U\u{0330}"),
+        ('\u{1E75}', "u\u{0330}"),
+        ('\u{1E76}', "U\u{032D}"),
+        ('\u{1E77}', "u\u{032D}"),
+        ('\u{1E78}', "U\u{0303}\u{0301}"),
+        ('\u{1E79}', "u\u{0303}\u{0301}"),
+        ('\u{1E7A}', "U\u{0304}\u{0308}"),
+        ('\u{1E7B}', "u\u{0304}\u{0308}"),
+        ('\u{1E7C}', "V\u{0303}"),
+        ('\u{1E7D}', "v\u{0303}"),
+        ('\u{1E7E}', "V\u{0323}"),
+        ('\u{1E7F}', "v\u{0323}"),
+        ('\u{1E80}', "W\u{0300}"),
+        ('\u{1E81}', "w\u{0300}"),
+        ('\u{1E82}', "W\u{0301}"),
+        ('\u{1E83}', "w\u{0301}"),
+        ('\u{1E84}', "W\u{0308}"),
+        ('\u{1E85}', "w\u{0308}"),
+        ('\u{1E86}', "W\u{0307}"),
+        ('\u{1E87}', "w\u{0307}"),
+        ('\u{1E88}', "W\u{0323}"),
+        ('\u{1E89}', "w\u{0323}"),
+        ('\u{1E8A}', "X\u{0307}"),
+        ('\u{1E8B}', "x\u{0307}"),
+        ('\u{1E8C}', "X\u{0308}"),
+        ('\u{1E8D}', "x\u{0308}"),
+        ('\u{1E8E}', "Y\u{0307}"),
+        ('\u{1E8F}', "y\u{0307}"),
+        ('\u{1E90}', "Z\u{0302}"),
+        ('\u{1E91}', "z\u{0302}"),
+        ('\u{1E92}', "Z\u{0323}"),
+        ('\u{1E93}', "z\u{0323}"),
+        ('\u{1E94}', "Z\u{0331}"),
+        ('\u{1E95}', "z\u{0331}"),
+        ('\u{1E96}', "h\u{0331}"),
+        ('\u{1E97}', "t\u{0308}"),
+        ('\u{1E98}', "w\u{030A}"),
+        ('\u{1E99}', "y\u{030A}"),
+        ('\u{1E9B}', "\u{017F}\u{0307}"),
+        ('\u{1EA0}', "A\u{0323}"),
+        ('\u{1EA1}', "a\u{0323}"),
+        ('\u{1EA2}', "A\u{0309}"),
+        ('\u{1EA3}', "a\u{0309}"),
+        ('\u{1EA4}', "A\u{0302}\u{0301}"),
+        ('\u{1EA5}', "a\u{0302}\u{0301}"),
+        ('\u{1EA6}', "A\u{0302}\u{0300}"),
+        ('\u{1EA7}', "a\u{0302}\u{0300}"),
+        ('\u{1EA8}', "A\u{0302}\u{0309}"),
+        ('\u{1EA9}', "a\u{0302}\u{0309}"),
+        ('\u{1EAA}', "A\u{0302}\u{0303}"),
+        ('\u{1EAB}', "a\u{0302}\u{0303}"),
+        ('\u{1EAC}', "A\u{0323}\u{0302}"),
+        ('\u{1EAD}', "a\u{0323}\u{0302}"),
+        ('\u{1EAE}', "A\u{0306}\u{0301}"),
+        ('\u{1EAF}', "a\u{0306}\u{0301}"),
+        ('\u{1EB0}', "A\u{0306}\u{0300}"),
+        ('\u{1EB1}', "a\u{0306}\u{0300}"),
+        ('\u{1EB2}', "A\u{0306}\u{0309}"),
+        ('\u{1EB3}', "a\u{0306}\u{0309}"),
+        ('\u{1EB4}', "A\u{0306}\u{0303}"),
+        ('\u{1EB5}', "a\u{0306}\u{0303}"),
+        ('\u{1EB6}', "A\u{0323}\u{0306}"),
+        ('\u{1EB7}', "a\u{0323}\u{0306}"),
+        ('\u{1EB8}', "E\u{0323}"),
+        ('\u{1EB9}', "e\u{0323}"),
+        ('\u{1EBA}', "E\u{0309}"),
+        ('\u{1EBB}', "e\u{0309}"),
+        ('\u{1EBC}', "E\u{0303}"),
+        ('\u{1EBD}', "e\u{0303}"),
+        ('\u{1EBE}', "E\u{0302}\u{0301}"),
+        ('\u{1EBF}', "e\u{0302}\u{0301}"),
+        ('\u{1EC0}', "E\u{0302}\u{0300}"),
+        ('\u{1EC1}', "e\u{0302}\u{0300}"),
+        ('\u{1EC2}', "E\u{0302}\u{0309}"),
+        ('\u{1EC3}', "e\u{0302}\u{0309}"),
+        ('\u{1EC4}', "E\u{0302}\u{0303}"),
+        ('\u{1EC5}', "e\u{0302}\u{0303}"),
+        ('\u{1EC6}', "E\u{0323}\u{0302}"),
+        ('\u{1EC7}', "e\u{0323}\u{0302}"),
+        ('\u{1EC8}', "I\u{0309}"),
+        ('\u{1EC9}', "i\u{0309}"),
+        ('\u{1ECA}', "I\u{0323}"),
+        ('\u{1ECB}', "i\u{0323}"),
+        ('\u{1ECC}', "O\u{0323}"),
+        ('\u{1ECD}', "o\u{0323}"),
+        ('\u{1ECE}', "O\u{0309}"),
+        ('\u{1ECF}', "o\u{0309}"),
+        ('\u{1ED0}', "O\u{0302}\u{0301}"),
+        ('\u{1ED1}', "o\u{0302}\u{0301}"),
+        ('\u{1ED2}', "O\u{0302}\u{0300}"),
+        ('\u{1ED3}', "o\u{0302}\u{0300}"),
+        ('\u{1ED4}', "O\u{0302}\u{0309}"),
+        ('\u{1ED5}', "o\u{0302}\u{0309}"),
+        ('\u{1ED6}', "O\u{0302}\u{0303}"),
+        ('\u{1ED7}', "o\u{0302}\u{0303}"),
+        ('\u{1ED8}', "O\u{0323}\u{0302}"),
+        ('\u{1ED9}', "o\u{0323}\u{0302}"),
+        ('\u{1EDA}', "O\u{031B}\u{0301}"),
+        ('\u{1EDB}', "o\u{031B}\u{0301}"),
+        ('\u{1EDC}', "O\u{031B}\u{0300}"),
+        ('\u{1EDD}', "o\u{031B}\u{0300}"),
+        ('\u{1EDE}', "O\u{031B}\u{0309}"),
+        ('\u{1EDF}', "o\u{031B}\u{0309}"),
+        ('\u{1EE0}', "O\u{031B}\u{0303}"),
+        ('\u{1EE1}', "o\u{031B}\u{0303}"),
+        ('\u{1EE2}', "O\u{031B}\u{0323}"),
+        ('\u{1EE3}', "o\u{031B}\u{0323}"),
+        ('\u{1EE4}', "U\u{0323}"),
+        ('\u{1EE5}', "u\u{0323}"),
+        ('\u{1EE6}', "U\u{0309}"),
+        ('\u{1EE7}', "u\u{0309}"),
+        ('\u{1EE8}', "U\u{031B}\u{0301}"),
+        ('\u{1EE9}', "u\u{031B}\u{0301}"),
+        ('\u{1EEA}', "U\u{031B}\u{0300}"),
+        ('\u{1EEB}', "u\u{031B}\u{0300}"),
+        ('\u{1EEC}', "U\u{031B}\u{0309}"),
+        ('\u{1EED}', "u\u{031B}\u{0309}"),
+        ('\u{1EEE}', "U\u{031B}\u{0303}"),
+        ('\u{1EEF}', "u\u{031B}\u{0303}"),
+        ('\u{1EF0}', "U\u{031B}\u{0323}"),
+        ('\u{1EF1}', "u\u{031B}\u{0323}"),
+        ('\u{1EF2}', "Y\u{0300}"),
+        ('\u{1EF3}', "y\u{0300}"),
+        ('\u{1EF4}', "Y\u{0323}"),
+        ('\u{1EF5}', "y\u{0323}"),
+        ('\u{1EF6}', "Y\u{0309}"),
+        ('\u{1EF7}', "y\u{0309}"),
+        ('\u{1EF8}', "Y\u{0303}"),
+        ('\u{1EF9}', "y\u{0303}"),
+    ];
+    TABLE
+        .binary_search_by_key(&c, |&(key, _)| key)
+        .ok()
+        .map(|index| TABLE[index].1)
+}
+
+/// `name` with its first ASCII letter's case flipped, when it has one.
+fn flip_ascii_case(name: &str) -> Option<String> {
+    let mut chars: Vec<char> = name.chars().collect();
+    let index = chars.iter().position(char::is_ascii_alphabetic)?;
+    chars[index] = if chars[index].is_ascii_uppercase() {
+        chars[index].to_ascii_lowercase()
+    } else {
+        chars[index].to_ascii_uppercase()
+    };
+    Some(chars.into_iter().collect())
 }
 
 /// What `lstat` reports for a layer path. `mode` carries the type bits, as
@@ -965,9 +1934,14 @@ impl ScopeFs for DryRunFs {
             Some((at, Ok(Entry::Disk(DiskKind::File | DiskKind::Dir | DiskKind::Other)))) => {
                 self.disk_mode(at, 0o644)?
             }
-            _ => 0o644,
+            _ => self.created_file_mode(),
         };
-        self.new_file(&resolved, bytes, mode)
+        let dest = if entry.kind().is_none() {
+            with_requested_leaf(resolved, path.as_path())
+        } else {
+            resolved
+        };
+        self.new_file(&dest, bytes, mode)
     }
 
     fn write_in_place(
@@ -1032,7 +2006,7 @@ impl ScopeFs for DryRunFs {
             let at = self.resolve(&prefix, false)?;
             let entry = self.entry(&at)?;
             match entry.kind() {
-                None => self.new_dir(&at, 0o755)?,
+                None => self.new_dir(&with_requested_leaf(at, &prefix), self.created_dir_mode())?,
                 Some(FileKind::Dir) => {}
                 // A link counts when it leads to a folder; a dangling one
                 // fails, as on disk.
@@ -1087,11 +2061,14 @@ impl ScopeFs for DryRunFs {
         if !matches!(self.entry(&resolved)?, Entry::Absent) {
             return Err(already_exists(&resolved));
         }
-        self.new_dir(&resolved, 0o755)
+        self.new_dir(
+            &with_requested_leaf(resolved, path),
+            self.created_dir_mode(),
+        )
     }
 
     fn fsops_write_new_file(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        self.write_new(path, bytes, 0o644)
+        self.write_new(path, bytes, self.created_file_mode())
     }
 
     fn fsops_write_new_file_with_mode(
@@ -1135,12 +2112,21 @@ impl ScopeFs for DryRunFs {
     }
 
     fn fsops_exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+        let a_leaf = a.file_name().map(OsStr::to_os_string);
+        let b_leaf = b.file_name().map(OsStr::to_os_string);
         let a = self.resolve(a, false)?;
         let b = self.resolve(b, false)?;
         self.existing(&a)?;
         self.existing(&b)?;
         if a == b {
-            return Ok(());
+            // Swapping one entry with itself is a no-op when both paths name
+            // it the same way. A second path that differs only in case fails
+            // the way `RENAME_SWAP` does: the name is not a second entry.
+            return if a_leaf == b_leaf {
+                Ok(())
+            } else {
+                Err(not_found(&b))
+            };
         }
         if a.starts_with(&b) || b.starts_with(&a) {
             return Err(io::Error::new(
@@ -1182,7 +2168,8 @@ impl ScopeFs for DryRunFs {
                     ))
                 }
                 Component::Normal(name) => {
-                    at.push(name);
+                    let spelled = self.child_spelling(&at, name)?;
+                    at.push(spelled);
                     match self.entry(&at)?.kind() {
                         Some(FileKind::Dir) => {}
                         Some(_) => return Err(not_a_dir(&at)),
