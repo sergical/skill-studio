@@ -591,44 +591,13 @@ fn next_npm_auth(rest: &str) -> Option<SecretHit> {
                 .map(char::len_utf8)
                 .sum::<usize>();
             let value = &after_key[offset..];
-            let (value_len, suffix_len) = match value.chars().next() {
-                Some(quote) if quote == '"' || quote == '\'' => {
-                    let inner = &value[quote.len_utf8()..];
-                    match inner.find(quote) {
-                        Some(end) => (end, quote.len_utf8()),
-                        None => (inner.len(), 0),
-                    }
-                }
-                Some(_) => (
-                    // Stop before whitespace or a JSON/string delimiter so a
-                    // credential pasted inside a compact diagnostic does not
-                    // swallow the following fields.
-                    value
-                        .find(|ch: char| {
-                            ch.is_whitespace()
-                                || matches!(ch, '"' | '\'' | ',' | '}' | ']' | '{' | '[')
-                        })
-                        .unwrap_or(value.len()),
-                    0,
-                ),
-                None => {
-                    from = at + 1;
-                    continue;
-                }
-            };
-            // Every nonempty assignment value is a credential.
-            if value_len == 0 {
+            let Some((open_len, value_len, suffix_len)) = parse_npm_auth_value(value) else {
                 from = at + 1;
                 continue;
-            }
+            };
             let hit = SecretHit {
                 at,
-                prefix_len: key.len()
-                    + offset
-                    + match value.chars().next() {
-                        Some(quote) if quote == '"' || quote == '\'' => quote.len_utf8(),
-                        _ => 0,
-                    },
+                prefix_len: key.len() + offset + open_len,
                 min_token: 1,
                 token_char: is_token_char,
                 value_len: Some(value_len),
@@ -643,6 +612,34 @@ fn next_npm_auth(rest: &str) -> Option<SecretHit> {
         }
     }
     best
+}
+
+/// Opens and measures an npmrc auth value: bare, `'…'`, `"…"`, or the
+/// JSON-escaped forms `\'…\'` / `\"…\"` that appear in `JSON.stringify` output.
+fn parse_npm_auth_value(value: &str) -> Option<(usize, usize, usize)> {
+    let (open_len, close, inner) = if let Some(inner) = value.strip_prefix("\\\"") {
+        (2, "\\\"", inner)
+    } else if let Some(inner) = value.strip_prefix("\\'") {
+        (2, "\\'", inner)
+    } else if let Some(inner) = value.strip_prefix('"') {
+        (1, "\"", inner)
+    } else if let Some(inner) = value.strip_prefix('\'') {
+        (1, "'", inner)
+    } else if value.is_empty() {
+        return None;
+    } else {
+        let end = value
+            .find(|ch: char| {
+                ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | '}' | ']' | '{' | '[' | '\\')
+            })
+            .unwrap_or(value.len());
+        return (end > 0).then_some((0, end, 0));
+    };
+    match inner.find(close) {
+        Some(end) if end > 0 => Some((open_len, end, close.len())),
+        None if !inner.is_empty() => Some((open_len, inner.len(), 0)),
+        _ => None,
+    }
 }
 
 /// RFC 6750 §2.1: `Bearer` 1*SP b64token, case-insensitive scheme.
@@ -830,6 +827,7 @@ mod tests {
         let npm_spaced = "//registry.npmjs.org/:_authToken = \"npm_spacedtokenvalue99\"";
         let npm_short = "//registry.example.org/:_authToken = 'abc1234'";
         let npm_json = r#"{"token":_authToken=abc12345xyz,"code":"E401","op":"install"}"#;
+        let npm_stringified = r#"{"line":"//registry.npmjs.org/:_authToken=\"npm_jsonescapedtoken99\"","code":"E401","op":"install"}"#;
         let npm_setting = "npm_config_registry was ignored.";
         let npm_lifecycle = "npm_lifecycle_event and npm_lifecycle_script are unset.";
         let sentence_email = "Contact ada@example.com.";
@@ -839,7 +837,7 @@ mod tests {
         let with_tilde = "Authorization: bearer abc~def+ghi=";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -888,6 +886,11 @@ mod tests {
         assert!(!text.contains("npm_spacedtokenvalue99"), "{text}");
         assert!(!text.contains("abc1234"), "{text}");
         assert!(!text.contains("abc12345xyz"), "{text}");
+        assert!(!text.contains("npm_jsonescapedtoken99"), "{text}");
+        assert!(
+            text.contains(r#"{\"line\":\"//registry.npmjs.org/:[filtered]\",\"code\":\"E401\""#),
+            "{text}"
+        );
         // Bearer scrubbing replaces the scheme word and token together, so
         // the header becomes `authorization: [filtered]` with no leftover
         // token characters (including a `~` suffix after a short prefix).

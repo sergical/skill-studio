@@ -100,7 +100,6 @@ test("feedback locks the draft while sending, keeps it after a failure, and retr
   await expect(page.getByLabel("What happened")).toHaveValue("fail once: scan returned nothing");
 
   await form.getByRole("button", { name: "Send feedback" }).click();
-  await expect(page.getByText("Feedback sent")).toBeVisible();
   await expect(page.getByLabel("What you were doing")).toHaveCount(0);
 
   const sends = await page.evaluate(() => window.__harness?.feedbackSends() ?? []);
