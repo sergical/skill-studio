@@ -271,9 +271,9 @@ fn mcp_turn_off_and_split_include_claude_after_an_outside_install() {
     .unwrap();
     assert!(
         off.changed.iter().any(|change| {
-            change.skill == "delta" && change.kept_by.iter().any(|name| name.contains("Claude"))
+            change.skill == "delta" && change.kept_by.iter().any(|id| id == "claude-code")
         }),
-        "kept_by must name Claude Code after reconcile: {off:?}"
+        "kept_by must include claude-code after reconcile: {off:?}"
     );
     assert!(
         is_real_dir(&home.join(".claude/skills/delta")),

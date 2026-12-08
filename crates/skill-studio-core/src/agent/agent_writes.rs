@@ -857,11 +857,12 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 .flat_map(|skill| &skill.deployments)
                 .find(|shared| shared.id == *copy)
                 .map(|shared| names.copy_label(shared));
+            // Same shape as `keepers`: agent ids, not display names.
             let kept_by = outcome
                 .copies
                 .iter()
                 .filter(|made| &made.harness != agent)
-                .map(|made| label(rt, &made.harness))
+                .map(|made| made.harness.to_string())
                 .collect();
             Ran {
                 warning: Some(outcome.update_note),
