@@ -1565,12 +1565,39 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     json: bool,
     extra_project: Option<&std::path::Path>,
 ) -> Result<Runtime, ExitCode> {
+    build_runtime_with_project_and_history::<T>(scope, operation, json, extra_project, false)
+}
+
+/// Read runtime with a real SQLite history opener for previews that need
+/// converted-folder rows (`turn-off --check`). Unlike
+/// [`build_runtime_write`], fixture scope stays allowed: the preview only
+/// opens history read-if-exists and writes nothing.
+fn build_runtime_history_read<T: ops::Outcome + serde::Serialize>(
+    scope: &ScopeArgs,
+    operation: Operation,
+    json: bool,
+) -> Result<Runtime, ExitCode> {
+    build_runtime_with_project_and_history::<T>(scope, operation, json, None, true)
+}
+
+fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
+    scope: &ScopeArgs,
+    operation: Operation,
+    json: bool,
+    extra_project: Option<&std::path::Path>,
+    sqlite_history: bool,
+) -> Result<Runtime, ExitCode> {
     let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
     let catalog = Arc::new(HarnessCatalog::builtin());
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
-    ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
-        runtime_scope.history_root.clone(),
-    ));
+    if sqlite_history {
+        let db_path = runtime_scope.history_root.join("events.sqlite3");
+        ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+    } else {
+        ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
+            runtime_scope.history_root.clone(),
+        ));
+    }
     ports.telemetry = skill_studio_host::telemetry::port(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
@@ -3079,13 +3106,11 @@ fn run_turn_off(
     use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
-    // Check also needs the real history opener: pending Claude links after
-    // an outside install live in the converted-folder table. The no-op
-    // opener used by plain reads cannot see them, so --check would refuse
-    // an agent that --confirm would turn off. Check still writes nothing;
-    // it only opens history read-if-exists for the pending-link preview.
+    // Check needs SQLite history for pending converted-folder links, but
+    // must stay fixture-safe (unlike build_runtime_write). Confirm still
+    // uses the write runtime.
     let rt = if mode == TurnOffMode::Check {
-        build_runtime_write::<AgentOffCheck>(scope, operation, json)
+        build_runtime_history_read::<AgentOffCheck>(scope, operation, json)
     } else if mode == TurnOffMode::Apply {
         build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     } else {
