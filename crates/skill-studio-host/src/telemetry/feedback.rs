@@ -503,7 +503,7 @@ mod tests {
             let mut chunk = [0u8; 4096];
             loop {
                 match stream.read(&mut chunk) {
-                    Ok(0) => break,
+                    Ok(0) | Err(_) => break,
                     Ok(n) => {
                         buf.extend_from_slice(&chunk[..n]);
                         if let Some(header_end) = find_header_end(&buf) {
@@ -531,7 +531,6 @@ mod tests {
                             break;
                         }
                     }
-                    Err(_) => break,
                 }
             }
             let body = b"{\"id\":\"ok\"}";
