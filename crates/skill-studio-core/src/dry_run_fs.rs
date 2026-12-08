@@ -16,9 +16,13 @@
 //!
 //! The layer copies the disk's rules where a write depends on them: a move
 //! to another volume fails the way `rename(2)` does, so the write takes its
-//! cross-volume path, and a file written over another keeps its mode.
+//! cross-volume path, and a file written over another keeps its mode. On a
+//! case-insensitive volume a name matches the sibling stored beside it and
+//! keeps that sibling's spelling. A new file or folder takes the mode the
+//! process umask would leave; the host reads that mask once and passes it in.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io;
 use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};
@@ -145,15 +149,30 @@ pub struct DryRunFs {
     layer: Arc<Mutex<Layer>>,
     /// What the disk holds at a path, read once per dry run.
     disk_kinds: Arc<Mutex<HashMap<PathBuf, DiskKind>>>,
+    /// Names the disk lists in a folder, read once per dry run. The run
+    /// never writes the disk, so the listing stays true.
+    disk_lists: Arc<Mutex<HashMap<PathBuf, Option<Vec<String>>>>>,
+    /// Whether the volume of a device folds ASCII case, probed once.
+    case_fold: Arc<Mutex<HashMap<u64, bool>>>,
+    /// Process file-creation mask. New folders are `0o777 & !umask` and new
+    /// files are `0o666 & !umask`, which is what `mkdir` and `open` leave.
+    umask: u32,
 }
 
 impl DryRunFs {
     /// A layer over `disk` that holds no change yet.
-    pub fn new(disk: Arc<dyn ScopeFs>) -> Self {
+    ///
+    /// `umask` is the process file-creation mask, read once by the host.
+    /// New folders and files take the bits `mkdir` and `open` would leave
+    /// under that mask. A mode passed in explicitly is stored as given.
+    pub fn new(disk: Arc<dyn ScopeFs>, umask: u32) -> Self {
         DryRunFs {
             disk,
             layer: Arc::new(Mutex::new(Layer::default())),
             disk_kinds: Arc::new(Mutex::new(HashMap::new())),
+            disk_lists: Arc::new(Mutex::new(HashMap::new())),
+            case_fold: Arc::new(Mutex::new(HashMap::new())),
+            umask: umask & 0o777,
         }
     }
 
@@ -163,7 +182,18 @@ impl DryRunFs {
             disk: Arc::clone(&self.disk),
             layer: Arc::clone(&self.layer),
             disk_kinds: Arc::clone(&self.disk_kinds),
+            disk_lists: Arc::clone(&self.disk_lists),
+            case_fold: Arc::clone(&self.case_fold),
+            umask: self.umask,
         }
+    }
+
+    fn created_dir_mode(&self) -> u32 {
+        0o777 & !self.umask
+    }
+
+    fn created_file_mode(&self) -> u32 {
+        0o666 & !self.umask
     }
 
     fn layer(&self) -> MutexGuard<'_, Layer> {
@@ -198,22 +228,201 @@ impl DryRunFs {
         Ok(Some(kind))
     }
 
+    /// Names the disk lists in `parent`, or `None` when `parent` is not a folder.
+    fn disk_children(&self, parent: &Path) -> io::Result<Option<Vec<String>>> {
+        if let Some(cached) = self
+            .disk_lists
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(parent)
+        {
+            return Ok(cached.clone());
+        }
+        let listed = match self.disk.read_dir(parent) {
+            Ok(entries) => Some(entries.into_iter().map(|entry| entry.name).collect()),
+            Err(error) if is_missing(&error) => None,
+            Err(error) => return Err(error),
+        };
+        self.disk_lists
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(parent.to_path_buf(), listed.clone());
+        Ok(listed)
+    }
+
+    /// A directory that exists on the disk at `path` or above it, for probing
+    /// the volume. The layer is not consulted: the probe is about the disk.
+    fn existing_dir(&self, path: &Path) -> io::Result<PathBuf> {
+        let mut at = if path.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            path.to_path_buf()
+        };
+        loop {
+            match self.disk.symlink_metadata(&at) {
+                Ok(facts) if facts.kind == FileKind::Dir => return Ok(at),
+                Ok(_) => {}
+                Err(error) if is_missing(&error) => {}
+                Err(error) => return Err(error),
+            }
+            if !at.pop() {
+                return Ok(at);
+            }
+        }
+    }
+
+    /// True when the volume that holds `path` treats names that differ only
+    /// in ASCII case as the same sibling.
+    fn folds_case_at(&self, path: &Path) -> io::Result<bool> {
+        let anchor = self.existing_dir(path)?;
+        let device = self.disk.fsops_device_inode(&anchor)?.0;
+        if let Some(known) = self
+            .case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&device)
+            .copied()
+        {
+            return Ok(known);
+        }
+        let folds = self.probe_case_fold(&anchor)?;
+        self.case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device, folds);
+        Ok(folds)
+    }
+
+    /// True when flipping one letter of a real name still names that entry.
+    fn probe_case_fold(&self, dir: &Path) -> io::Result<bool> {
+        if let Some(entries) = self.disk_children(dir)? {
+            for name in entries {
+                if let Some(flipped) = flip_ascii_case(&name) {
+                    return self.same_entry(&dir.join(&name), &dir.join(flipped));
+                }
+            }
+        }
+        if let Some(name) = dir.file_name().and_then(|name| name.to_str()) {
+            if let Some(flipped) = flip_ascii_case(name) {
+                if let Some(parent) = dir.parent() {
+                    return self.same_entry(dir, &parent.join(flipped));
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn same_entry(&self, left: &Path, right: &Path) -> io::Result<bool> {
+        let left_id = match self.disk.fsops_device_inode(left) {
+            Ok(id) => id,
+            Err(error) if is_missing(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match self.disk.fsops_device_inode(right) {
+            Ok(right_id) => Ok(left_id == right_id),
+            Err(error) if is_missing(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The disk's spelling of `name` in `parent`, when the disk's own listing
+    /// is still visible and holds that slot.
+    fn disk_slot_name(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<std::ffi::OsString>> {
+        {
+            let layer = self.layer();
+            // A layer node at `parent`, including a removal, hides the disk
+            // folder. `disk_visible` only checks ancestors.
+            if !layer.disk_visible(parent) || layer.nodes.contains_key(parent) {
+                return Ok(None);
+            }
+        }
+        self.disk_listed_name(parent, name)
+    }
+
+    /// The disk's spelling of `name` in `parent`, ignoring what the layer hides.
+    fn disk_listed_name(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+    ) -> io::Result<Option<std::ffi::OsString>> {
+        let Some(entries) = self.disk_children(parent)? else {
+            return Ok(None);
+        };
+        let fold = self.folds_case_at(parent)?;
+        let mut folded = None;
+        for entry in entries {
+            let child = OsStr::new(&entry);
+            if child == name {
+                return Ok(Some(child.to_os_string()));
+            }
+            if fold && eq_ignore_ascii_case(child, name) {
+                folded = Some(child.to_os_string());
+            }
+        }
+        Ok(folded)
+    }
+
+    /// Spelling of the layer or disk sibling that already occupies `name`.
+    /// The caller's spelling when the slot is free.
+    fn child_spelling(&self, parent: &Path, name: &OsStr) -> io::Result<std::ffi::OsString> {
+        let fold = self.folds_case_at(parent)?;
+        let stored = {
+            let layer = self.layer();
+            layer_slot_key(&layer, parent, name, fold)
+                .and_then(|key| key.file_name().map(OsStr::to_os_string))
+        };
+        if let Some(stored) = stored {
+            return Ok(stored);
+        }
+        if !fold {
+            return Ok(name.to_os_string());
+        }
+        if let Some(disk) = self.disk_slot_name(parent, name)? {
+            return Ok(disk);
+        }
+        Ok(name.to_os_string())
+    }
+
+    /// `path` with its last name rewritten to the sibling that occupies it.
+    fn spelled_leaf(&self, path: &Path) -> io::Result<PathBuf> {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(path.to_path_buf());
+        };
+        Ok(parent.join(self.child_spelling(parent, name)?))
+    }
+
+    /// True when `path`'s last name is the spelling of a disk entry in that slot.
+    fn disk_name_matches(&self, path: &Path) -> io::Result<bool> {
+        let Some(name) = path.file_name() else {
+            return Ok(false);
+        };
+        let parent = path.parent().unwrap_or(Path::new(""));
+        // Compare with the disk even when the layer has replaced the parent:
+        // a swapped-in folder can still sit where the disk had that name.
+        Ok(self.disk_listed_name(parent, name)?.as_deref() == Some(name))
+    }
+
     /// What the view holds at `path`, a path with no link above its last name.
     fn entry(&self, path: &Path) -> io::Result<Entry> {
+        let path = self.spelled_leaf(path)?;
         let visible = {
             let layer = self.layer();
-            if let Some(node) = layer.nodes.get(path) {
+            if let Some(node) = layer.nodes.get(&path) {
                 return Ok(match node {
                     Node::Gone => Entry::Absent,
                     node => Entry::Layer(node.clone()),
                 });
             }
-            layer.disk_visible(path)
+            layer.disk_visible(&path)
         };
         if !visible {
             return Ok(Entry::Absent);
         }
-        Ok(self.disk_kind(path)?.map_or(Entry::Absent, Entry::Disk))
+        Ok(self.disk_kind(&path)?.map_or(Entry::Absent, Entry::Disk))
     }
 
     /// `path` with every link above its last name followed, and the last
@@ -245,7 +454,8 @@ impl DryRunFs {
                     out.pop();
                 }
                 Component::Normal(name) => {
-                    out.push(name);
+                    let spelled = self.child_spelling(&out, name)?;
+                    out.push(spelled);
                     if index + 1 == components.len() && !follow_last {
                         break;
                     }
@@ -421,24 +631,49 @@ impl DryRunFs {
         Ok(())
     }
 
-    /// Makes `path` hold nothing: drops the layer's nodes there and below,
-    /// and hides what the disk holds there.
+    /// Makes `path` hold nothing: drops the layer's nodes in that slot and
+    /// below them, and hides what the disk holds there. On a case-insensitive
+    /// volume the slot is every sibling whose name matches, and the tombstone
+    /// keeps the disk's spelling so a later listing drops that name.
     fn clear(&self, path: &Path) -> io::Result<()> {
-        let on_disk = {
-            let layer = self.layer();
-            layer.disk_visible(path)
-        } && self.disk_kind(path)?.is_some();
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let Some(name) = path.file_name() else {
+            return Err(not_found(path));
+        };
+        let fold = self.folds_case_at(path)?;
+        let disk_name = self.disk_slot_name(parent, name)?;
         let mut layer = self.layer();
-        let below: Vec<PathBuf> = layer.below(path).map(|(key, _)| key.clone()).collect();
-        for key in below {
+        let roots: Vec<PathBuf> = layer
+            .nodes
+            .keys()
+            .filter(|key| {
+                key.parent() == Some(parent)
+                    && key.file_name().is_some_and(|child| {
+                        child == name || (fold && eq_ignore_ascii_case(child, name))
+                    })
+            })
+            .cloned()
+            .collect();
+        // Children of a directory can sit in the layer while the directory
+        // itself is still only on disk. Clearing the directory drops those
+        // children too, under every spelling of the slot.
+        let mut covers = roots;
+        covers.push(path.to_path_buf());
+        if let Some(name) = disk_name.clone() {
+            covers.push(parent.join(name));
+        }
+        let remove: Vec<PathBuf> = layer
+            .nodes
+            .keys()
+            .filter(|key| covers.iter().any(|root| key.starts_with(root)))
+            .cloned()
+            .collect();
+        for key in remove {
             layer.nodes.remove(&key);
             layer.moved_from.remove(&key);
         }
-        layer.moved_from.remove(path);
-        if on_disk {
-            layer.nodes.insert(path.to_path_buf(), Node::Gone);
-        } else {
-            layer.nodes.remove(path);
+        if let Some(disk_name) = disk_name {
+            layer.nodes.insert(parent.join(disk_name), Node::Gone);
         }
         Ok(())
     }
@@ -489,10 +724,11 @@ impl DryRunFs {
     }
 
     fn new_link(&self, target: &Path, link: &Path) -> io::Result<()> {
-        let link = self.resolve(link, false)?;
-        if !matches!(self.entry(&link)?, Entry::Absent) {
-            return Err(already_exists(&link));
+        let resolved = self.resolve(link, false)?;
+        if !matches!(self.entry(&resolved)?, Entry::Absent) {
+            return Err(already_exists(&resolved));
         }
+        let link = with_requested_leaf(resolved, link);
         let id = self.fresh_id(&link)?;
         self.put(
             &link,
@@ -506,9 +742,33 @@ impl DryRunFs {
     /// Moves `from` to `to`, replacing what `to` holds when `replace` is
     /// set, with the checks `rename(2)` makes.
     fn move_entry(&self, from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+        let from_leaf = from.file_name().map(OsStr::to_os_string);
+        let to_leaf = to.file_name().map(OsStr::to_os_string);
         let from = self.resolve(from, false)?;
-        let to = self.resolve(to, false)?;
+        let folded_to = self.resolve(to, false)?;
         let source = self.existing(&from)?;
+        // A free name, including one whose disk entry is only hidden, takes
+        // the spelling the caller wrote. Renaming an entry onto itself
+        // stores the destination's spelling only when the two paths name it
+        // differently (`mv File FILE`); `mv FILE FILE` leaves the stored
+        // spelling alone. Replacing a different entry keeps the spelling
+        // already stored there.
+        let same_entry = from == folded_to;
+        let to = if same_entry && from_leaf != to_leaf {
+            match to_leaf {
+                Some(leaf) => folded_to.with_file_name(leaf),
+                None => folded_to,
+            }
+        } else if same_entry {
+            from.clone()
+        } else if matches!(self.entry(&folded_to)?, Entry::Absent) {
+            match to_leaf {
+                Some(leaf) => folded_to.with_file_name(leaf),
+                None => folded_to,
+            }
+        } else {
+            folded_to
+        };
         self.writable_parent(&from)?;
         self.writable_parent(&to)?;
         if from == to {
@@ -528,16 +788,20 @@ impl DryRunFs {
             ));
         }
         let refused = |kind: io::ErrorKind| Err(io::Error::new(kind, to.display().to_string()));
-        match self.entry(&to)?.kind() {
-            Some(_) if !replace => return Err(already_exists(&to)),
-            Some(FileKind::Dir) if !source_is_dir => return refused(io::ErrorKind::IsADirectory),
-            Some(FileKind::Dir) if !self.children(&to)?.is_empty() => {
-                return refused(io::ErrorKind::DirectoryNotEmpty)
+        if !same_entry {
+            match self.entry(&to)?.kind() {
+                Some(_) if !replace => return Err(already_exists(&to)),
+                Some(FileKind::Dir) if !source_is_dir => {
+                    return refused(io::ErrorKind::IsADirectory)
+                }
+                Some(FileKind::Dir) if !self.children(&to)?.is_empty() => {
+                    return refused(io::ErrorKind::DirectoryNotEmpty)
+                }
+                Some(kind) if source_is_dir && kind != FileKind::Dir => {
+                    return refused(io::ErrorKind::NotADirectory)
+                }
+                _ => {}
             }
-            Some(kind) if source_is_dir && kind != FileKind::Dir => {
-                return refused(io::ErrorKind::NotADirectory)
-            }
-            _ => {}
         }
         let to_parent = to.parent().ok_or_else(|| not_found(&to))?;
         if self.device(&from)? != self.device(to_parent)? {
@@ -585,11 +849,13 @@ impl DryRunFs {
     }
 
     fn write_new(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-        let path = self.resolve(path, false)?;
-        if !matches!(self.entry(&path)?, Entry::Absent) {
-            return Err(already_exists(&path));
+        let resolved = self.resolve(path, false)?;
+        if !matches!(self.entry(&resolved)?, Entry::Absent) {
+            return Err(already_exists(&resolved));
         }
-        self.new_file(&path, bytes, mode)
+        // The slot is free, so the new entry keeps the caller's spelling
+        // rather than the spelling of a name this run already removed.
+        self.new_file(&with_requested_leaf(resolved, path), bytes, mode)
     }
 
     /// Lists every new path. A moved tree is one move, including when
@@ -615,7 +881,11 @@ impl DryRunFs {
             }
             // A new directory can replace a symlink. Its children did not
             // exist here, even if the old link's target has the same names.
-            let disk = if path.parent().is_some_and(|p| new_directories.contains(p)) {
+            // A different spelling is not the disk's entry, even when the
+            // volume folds case: that entry belongs to its own key.
+            let disk = if path.parent().is_some_and(|p| new_directories.contains(p))
+                || !self.disk_name_matches(path)?
+            {
                 None
             } else {
                 self.disk_kind(path)?
@@ -761,7 +1031,7 @@ impl DirHandle for LayerDir {
         if !matches!(self.fs.entry(&path)?, Entry::Absent) {
             return Err(already_exists(&path));
         }
-        self.fs.new_dir(&path, 0o755)?;
+        self.fs.new_dir(&path, self.fs.created_dir_mode())?;
         Ok(self.open(path))
     }
 
@@ -816,6 +1086,69 @@ fn is_missing(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
     )
+}
+
+/// `resolved` with its last name replaced by the leaf `requested` names.
+fn with_requested_leaf(resolved: PathBuf, requested: &Path) -> PathBuf {
+    match requested.file_name() {
+        Some(leaf) => resolved.with_file_name(leaf),
+        None => resolved,
+    }
+}
+
+/// The layer key of the sibling of `parent` named `name`, preferring a live
+/// node over a tombstone. An exact live spelling wins immediately.
+fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Option<PathBuf> {
+    let mut exact_gone = None;
+    let mut folded_live = None;
+    let mut folded_gone = None;
+    for key in layer.nodes.keys() {
+        if key.parent() != Some(parent) {
+            continue;
+        }
+        let Some(child) = key.file_name() else {
+            continue;
+        };
+        let gone = matches!(layer.nodes.get(key), Some(Node::Gone));
+        if child == name {
+            if gone {
+                exact_gone = Some(key.clone());
+            } else {
+                return Some(key.clone());
+            }
+        } else if fold && eq_ignore_ascii_case(child, name) {
+            if gone {
+                folded_gone.get_or_insert_with(|| key.clone());
+            } else {
+                folded_live.get_or_insert_with(|| key.clone());
+            }
+        }
+    }
+    // A removed name can sit beside the new spelling of that slot. A lookup
+    // finds the live entry, not the tombstone.
+    folded_live.or(exact_gone).or(folded_gone)
+}
+
+fn eq_ignore_ascii_case(left: &OsStr, right: &OsStr) -> bool {
+    let left = left.as_encoded_bytes();
+    let right = right.as_encoded_bytes();
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+/// `name` with its first ASCII letter's case flipped, when it has one.
+fn flip_ascii_case(name: &str) -> Option<String> {
+    let mut chars: Vec<char> = name.chars().collect();
+    let index = chars.iter().position(|c| c.is_ascii_alphabetic())?;
+    chars[index] = if chars[index].is_ascii_uppercase() {
+        chars[index].to_ascii_lowercase()
+    } else {
+        chars[index].to_ascii_uppercase()
+    };
+    Some(chars.into_iter().collect())
 }
 
 /// What `lstat` reports for a layer path. `mode` carries the type bits, as
@@ -965,9 +1298,14 @@ impl ScopeFs for DryRunFs {
             Some((at, Ok(Entry::Disk(DiskKind::File | DiskKind::Dir | DiskKind::Other)))) => {
                 self.disk_mode(at, 0o644)?
             }
-            _ => 0o644,
+            _ => self.created_file_mode(),
         };
-        self.new_file(&resolved, bytes, mode)
+        let dest = if matches!(entry.kind(), None) {
+            with_requested_leaf(resolved, path.as_path())
+        } else {
+            resolved
+        };
+        self.new_file(&dest, bytes, mode)
     }
 
     fn write_in_place(
@@ -1032,7 +1370,7 @@ impl ScopeFs for DryRunFs {
             let at = self.resolve(&prefix, false)?;
             let entry = self.entry(&at)?;
             match entry.kind() {
-                None => self.new_dir(&at, 0o755)?,
+                None => self.new_dir(&with_requested_leaf(at, &prefix), self.created_dir_mode())?,
                 Some(FileKind::Dir) => {}
                 // A link counts when it leads to a folder; a dangling one
                 // fails, as on disk.
@@ -1087,11 +1425,14 @@ impl ScopeFs for DryRunFs {
         if !matches!(self.entry(&resolved)?, Entry::Absent) {
             return Err(already_exists(&resolved));
         }
-        self.new_dir(&resolved, 0o755)
+        self.new_dir(
+            &with_requested_leaf(resolved, path),
+            self.created_dir_mode(),
+        )
     }
 
     fn fsops_write_new_file(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        self.write_new(path, bytes, 0o644)
+        self.write_new(path, bytes, self.created_file_mode())
     }
 
     fn fsops_write_new_file_with_mode(
@@ -1135,12 +1476,21 @@ impl ScopeFs for DryRunFs {
     }
 
     fn fsops_exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+        let a_leaf = a.file_name().map(OsStr::to_os_string);
+        let b_leaf = b.file_name().map(OsStr::to_os_string);
         let a = self.resolve(a, false)?;
         let b = self.resolve(b, false)?;
         self.existing(&a)?;
         self.existing(&b)?;
         if a == b {
-            return Ok(());
+            // Swapping one entry with itself is a no-op when both paths name
+            // it the same way. A second path that differs only in case fails
+            // the way `RENAME_SWAP` does: the name is not a second entry.
+            return if a_leaf == b_leaf {
+                Ok(())
+            } else {
+                Err(not_found(&b))
+            };
         }
         if a.starts_with(&b) || b.starts_with(&a) {
             return Err(io::Error::new(
@@ -1182,7 +1532,8 @@ impl ScopeFs for DryRunFs {
                     ))
                 }
                 Component::Normal(name) => {
-                    at.push(name);
+                    let spelled = self.child_spelling(&at, name)?;
+                    at.push(spelled);
                     match self.entry(&at)?.kind() {
                         Some(FileKind::Dir) => {}
                         Some(_) => return Err(not_a_dir(&at)),

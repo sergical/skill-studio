@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 20fbd327818668960dd08c6b73e27ae9652053135e338a70414de0d503cb37c0 # shrinks to writes = [Rename("A/F", "A/F"), CreateDir("a")]
+cc 4fe6423c4785482aad05338fb24c56b8ab44e4095b88e695cea4c7aa59ab6aa6 # shrinks to writes = [Atomic("a/f", 0), RenameNew("a", "new")]
+cc 9b638d2ed7b7feb33a1535da4fc6b727db42403063a69ab07942d80d97640f8e # shrinks to writes = [Exchange("C", "a"), Link("a", "a/b")]

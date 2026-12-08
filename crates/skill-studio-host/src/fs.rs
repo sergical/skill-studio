@@ -33,6 +33,36 @@ impl RealFs {
     }
 }
 
+/// The process file-creation mask.
+///
+/// Unix has no read-only `umask` call, so this clears the mask and puts the
+/// previous value back. A file another thread creates in that gap is mode
+/// `0666` or `0777`. Read it once, when a dry run starts, and pass that value
+/// to [`skill_studio_core::dry_run_fs::DryRunFs::new`].
+pub fn process_umask() -> u32 {
+    let previous = set_process_umask(0);
+    let _ = set_process_umask(previous);
+    previous
+}
+
+/// Sets the process file-creation mask and returns the previous one.
+pub fn set_process_umask(mask: u32) -> u32 {
+    let previous = rustix::process::umask(rustix::fs::Mode::from_bits_truncate(mask as _));
+    mode_bits(previous)
+}
+
+fn mode_bits(mode: rustix::fs::Mode) -> u32 {
+    // `mode_t` is `u16` on macOS and `u32` on Linux.
+    #[cfg(target_os = "macos")]
+    {
+        u32::from(mode.bits())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        mode.bits()
+    }
+}
+
 fn open_root(path: &ScopedPath) -> io::Result<Dir> {
     Dir::open_ambient_dir(path.root(), ambient_authority())
 }

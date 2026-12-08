@@ -314,6 +314,7 @@ where
                 rt,
                 ctx,
                 &request,
+                skill_studio_host::process_umask(),
                 || Arc::new(DryRunLeases::new(scope::resolve().1)),
                 write,
             )

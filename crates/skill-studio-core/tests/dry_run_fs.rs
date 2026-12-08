@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -26,7 +26,22 @@ use skill_studio_core::ports::{
 };
 use skill_studio_core::scope::{NormalizedScope, RuntimeScope};
 use skill_studio_core::testing::FakeLease;
-use skill_studio_host::RealFs;
+use skill_studio_host::{process_umask, set_process_umask, RealFs};
+
+/// The dry-run cases share the process umask. One holds this while it changes
+/// the mask so the other does not create a file in the gap.
+fn umask_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct UmaskRestore(u32);
+
+impl Drop for UmaskRestore {
+    fn drop(&mut self) {
+        let _ = set_process_umask(self.0);
+    }
+}
 
 /// One path, with its permission bits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +127,7 @@ enum Write {
     CreateAll(&'static str),
 }
 
-const PATHS: [&str; 19] = [
+const PATHS: [&str; 27] = [
     "a",
     "a/b",
     "a/f",
@@ -132,6 +147,16 @@ const PATHS: [&str; 19] = [
     "to-a/../h",
     "new/../h",
     "a/to-c/../a",
+    // The same names in another case. On a case-insensitive volume these are
+    // the names above; on a case-sensitive one they are different entries.
+    "A",
+    "A/F",
+    "a/F",
+    "a/b/G",
+    "C",
+    "H",
+    "To-a",
+    "a/New",
 ];
 
 fn path() -> impl Strategy<Value = &'static str> {
@@ -280,6 +305,10 @@ proptest! {
     fn a_dry_run_reads_like_the_disk_after_the_same_writes_and_leaves_the_disk_as_it_was(
         writes in prop::collection::vec(write(), 1..8),
     ) {
+        let _lock = umask_lock();
+        // `077` is not the mask these trees are usually created under, so a
+        // layer that always stores `0755` and `0644` disagrees with the copy.
+        let _restore = UmaskRestore(set_process_umask(0o077));
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();
         let (disk, copy) = (root.join("disk"), root.join("copy"));
@@ -287,7 +316,7 @@ proptest! {
         seed(&copy);
         let real: Arc<dyn ScopeFs> = Arc::new(RealFs::new());
         let before = read_tree(real.as_ref(), &disk);
-        let layer = DryRunFs::new(real.clone());
+        let layer = DryRunFs::new(real.clone(), process_umask());
         let dry = Side::new(&layer, &disk);
         let wet = Side::new(real.as_ref(), &copy);
 
@@ -337,10 +366,11 @@ proptest! {
 /// the answer of a dry-run park says where each skill went.
 #[test]
 fn a_renamed_folder_shows_as_one_move() {
+    let _lock = umask_lock();
     let temp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(temp.path()).unwrap();
     seed(&base);
-    let layer = DryRunFs::new(Arc::new(RealFs::new()));
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
     layer
         .fsops_rename(&base.join("a/b"), &base.join("c/b"))
         .unwrap();

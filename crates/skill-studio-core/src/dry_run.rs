@@ -55,9 +55,11 @@ impl IdSource for NewIds {
 impl DryRun {
     /// `rt` on dry-run ports. `leases` must take no exclusive lock and
     /// create no lock file: a dry run waits for a running write and blocks
-    /// none.
-    pub fn runtime(rt: &Runtime, leases: Arc<dyn LeaseProvider>) -> (Runtime, DryRun) {
-        let fs = Arc::new(DryRunFs::new(rt.ports.fs.clone()));
+    /// none. `umask` is the process file-creation mask, read once by the
+    /// host; new files and folders in the preview take the mode the real
+    /// write would leave under it.
+    pub fn runtime(rt: &Runtime, leases: Arc<dyn LeaseProvider>, umask: u32) -> (Runtime, DryRun) {
+        let fs = Arc::new(DryRunFs::new(rt.ports.fs.clone(), umask));
         let mut ports = rt.ports.clone();
         ports.fs = fs.clone();
         ports.history = Arc::new(DryRunHistory {
@@ -766,16 +768,18 @@ fn merge_keys(target: &mut serde_json::Value, patch: serde_json::Value) {
 
 /// Runs a schema 2 write, or its dry run when the request asks for one.
 /// `leases` builds the dry run's leases (see [`DryRun::runtime`]).
+/// `umask` is the process file-creation mask, read once by the host.
 pub fn run_write<R: WriteOptions>(
     rt: &Runtime,
     ctx: &OpContext,
     request: &R,
+    umask: u32,
     leases: impl FnOnce() -> Arc<dyn LeaseProvider>,
     write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
 ) -> Result<WriteAnswer, CoreError> {
     if !request.dry_run() {
         return write(rt, ctx, request);
     }
-    let (dry_rt, dry) = DryRun::runtime(rt, leases());
+    let (dry_rt, dry) = DryRun::runtime(rt, leases(), umask);
     write(&dry_rt, ctx, request).map(|answer| dry.answer(answer, request.detail()))
 }
