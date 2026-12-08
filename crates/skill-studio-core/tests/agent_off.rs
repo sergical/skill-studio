@@ -1380,3 +1380,73 @@ fn turn_off_check_refuses_claude_when_reconcile_would_remove_its_link() {
     );
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// A pending Claude link that cannot be written must not make --check refuse
+/// `OpenCode` for "also reads Claude's folder" when --confirm would succeed.
+#[test]
+fn turn_off_check_for_opencode_ignores_an_unwritable_pending_claude_link() {
+    let home = unique_temp_dir("agent_off_check_opencode_readonly_claude");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let shared = home.join(".agents/skills");
+    let alpha = shared.join("alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("SKILL.md"),
+        b"---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: home.join(".claude/skills/alpha"),
+            root: home.join(".claude/skills"),
+            shared_root: shared.clone(),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    let delta = shared.join("delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside\n---\n",
+    )
+    .unwrap();
+    let claude = home.join(".claude/skills");
+    let _restore = RestoreWrite(claude.clone());
+    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+    perms.set_mode(0o555);
+    std::fs::set_permissions(&claude, perms).unwrap();
+
+    let id = ops::scan(
+        &rt,
+        &ctx(),
+        &ScanRequest {
+            skills: vec![SkillName("delta".into())],
+            timings: false,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .skills
+    .into_iter()
+    .flat_map(|skill| skill.deployments)
+    .find(|d| d.path.ends_with(".agents/skills/delta"))
+    .expect("shared delta")
+    .id;
+    let check = turn_off_check(&rt, &ctx(), &request(id, "opencode")).unwrap();
+    assert!(
+        check.refusal.is_none(),
+        "OpenCode --check must not invent a Claude reader from an unwritable pending link: {check:?}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}

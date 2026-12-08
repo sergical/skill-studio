@@ -523,10 +523,9 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     else {
         return Ok(());
     };
-    let roots = match store.converted_roots() {
-        Ok(roots) => roots,
-        // Missing or unreadable converted-folder storage: nothing to link.
-        Err(_) => return Ok(()),
+    // Missing or unreadable converted-folder storage: nothing to link.
+    let Ok(roots) = store.converted_roots() else {
+        return Ok(());
     };
     let mut drift = false;
     for record in roots {
@@ -592,9 +591,8 @@ pub(crate) fn pending_link_adjustments(
         if shared != shared_canonical {
             continue;
         }
-        let off = match store.converted_skills_off(&record.root) {
-            Ok(off) => off,
-            Err(_) => continue,
+        let Ok(off) = store.converted_skills_off(&record.root) else {
+            continue;
         };
         let Ok(plan) = plan_root(rt, &record, &off) else {
             continue;
@@ -602,12 +600,20 @@ pub(crate) fn pending_link_adjustments(
         let Ok(agent) = AgentId::parse(&record.harness) else {
             continue;
         };
+        // A pending Add only counts when confirm could actually create the
+        // link. A read-only converted folder must not invent a reader that
+        // makes --check refuse an agent --confirm would still turn off.
+        let can_add = fs
+            .symlink_metadata(&record.root)
+            .ok()
+            .and_then(|facts| facts.mode)
+            .is_some_and(|mode| mode & 0o200 != 0);
         for (name, change) in &plan {
             if name != skill {
                 continue;
             }
             match change {
-                LinkChange::Add(_) if !add.contains(&agent) => add.push(agent.clone()),
+                LinkChange::Add(_) if can_add && !add.contains(&agent) => add.push(agent.clone()),
                 LinkChange::Remove(_) if !remove.contains(&agent) => remove.push(agent.clone()),
                 _ => {}
             }
