@@ -242,6 +242,18 @@ pub(crate) fn finish_core_command<T: Outcome>(
     ctx: &OpContext,
     result: Result<T, CoreError>,
 ) -> Result<T, CommandError> {
+    Ok(finish_core_command_reporting(operation, rt, ctx, result)?.0)
+}
+
+/// [`finish_core_command`], plus warnings the commit recorded. An install
+/// that could not update a split agent folder still succeeds; the warning
+/// names that folder.
+pub(crate) fn finish_core_command_reporting<T: Outcome>(
+    operation: Operation,
+    rt: &Runtime,
+    ctx: &OpContext,
+    result: Result<T, CoreError>,
+) -> Result<(T, Vec<String>), CommandError> {
     let failure = result
         .as_ref()
         .err()
@@ -249,7 +261,7 @@ pub(crate) fn finish_core_command<T: Outcome>(
     let force_restorable = result.as_ref().is_err_and(|error| error.force_restorable);
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, ctx, result);
     match envelope.data {
-        Some(data) if envelope.status != OpStatus::Error => Ok(data),
+        Some(data) if envelope.status != OpStatus::Error => Ok((data, envelope.warnings)),
         _ => {
             let Some(error) = envelope.errors.first() else {
                 return Err(CommandError::from("operation failed".to_string()));

@@ -199,8 +199,9 @@ pub(crate) fn create_pasted_skill_with(
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = ops::install(rt, &ctx, &install);
-    let outcome = super::core_runtime::finish_core_command(Operation::Install, rt, &ctx, result)?;
-    match finish_install(AddMethod::Copy, outcome) {
+    let (outcome, warnings) =
+        super::core_runtime::finish_core_command_reporting(Operation::Install, rt, &ctx, result)?;
+    match finish_install(AddMethod::Copy, outcome, &warnings) {
         InstallAdapterOutcome::Result(result) => Ok(result),
         InstallAdapterOutcome::NeedsTrust { identity } => Err(CommandError::with_code(
             ErrorCode::InvalidRequest,
