@@ -1625,7 +1625,7 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     build_runtime_with_project_and_history::<T>(scope, operation, json, extra_project, false)
 }
 
-/// Read runtime with a real SQLite history opener for previews that need
+/// Read runtime with a real `SQLite` history opener for previews that need
 /// converted-folder rows (`turn-off --check`). Unlike
 /// [`build_runtime_write`], fixture scope stays allowed: the preview only
 /// opens history read-if-exists and writes nothing.

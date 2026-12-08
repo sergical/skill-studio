@@ -1450,3 +1450,70 @@ fn turn_off_check_for_opencode_ignores_an_unwritable_pending_claude_link() {
     );
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// An unwritable converted folder that still holds a link reconcile would
+/// remove must keep that agent as a reader on --check, matching confirm.
+#[test]
+fn turn_off_check_keeps_claude_when_an_unwritable_folder_blocks_link_removal() {
+    let home = unique_temp_dir("agent_off_check_unwritable_remove");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let shared = home.join(".agents/skills");
+    let gamma = shared.join("gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    std::fs::write(gamma.join("SKILL.md"), SKILL_MD).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: home.join(".claude/skills/gamma"),
+            root: home.join(".claude/skills"),
+            shared_root: shared,
+            skill: SkillName("gamma".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:gamma".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        "../../.agents/skills/gamma",
+        home.join(".claude/skills/gamma"),
+    )
+    .unwrap();
+    let claude = home.join(".claude/skills");
+    let _restore = RestoreWrite(claude.clone());
+    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+    perms.set_mode(0o555);
+    std::fs::set_permissions(&claude, perms).unwrap();
+
+    let id = ops::scan(
+        &rt,
+        &ctx(),
+        &ScanRequest {
+            skills: vec![SkillName("gamma".into())],
+            timings: false,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .skills
+    .into_iter()
+    .flat_map(|skill| skill.deployments)
+    .find(|d| d.path.ends_with(".agents/skills/gamma"))
+    .expect("shared gamma")
+    .id;
+    let check = turn_off_check(&rt, &ctx(), &request(id, "opencode")).unwrap();
+    assert!(
+        check
+            .refusal
+            .as_ref()
+            .is_some_and(|r| r.reason.contains("Claude")),
+        "OpenCode --check must still see Claude when its link cannot be removed: {check:?}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
