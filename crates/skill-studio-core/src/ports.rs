@@ -2064,12 +2064,8 @@ impl MutationSession {
     /// (the write may have added or removed a shared skill), then releases
     /// the lease and reports `Committed`.
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
-        let (relinked, _left) = crate::ops_materialize::reconcile_converted_roots(
-            rt,
-            &self.guard,
-            self.store.as_mut(),
-            &|_| {},
-        );
+        let (relinked, _left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
         if !relinked.is_empty() {
             rt.ports.sink.notify(CoreNotice::Invalidated {
                 skills: relinked,

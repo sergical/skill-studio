@@ -669,13 +669,22 @@ fn a_replaced_stale_link_is_left_in_place() {
     convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
     std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
 
-    ops_materialize::reconcile_with_before_unlink(&rt, &|path| {
-        if path == link {
-            std::fs::remove_file(path).unwrap();
-            std::os::unix::fs::symlink(&replacement, path).unwrap();
+    struct ClearHook;
+    impl Drop for ClearHook {
+        fn drop(&mut self) {
+            ops_materialize::set_reconcile_before_unlink(None);
         }
-    })
-    .unwrap();
+    }
+    let _clear = ClearHook;
+    let watched = link.clone();
+    let new_target = replacement.clone();
+    ops_materialize::set_reconcile_before_unlink(Some(Box::new(move |path| {
+        if path == watched {
+            std::fs::remove_file(path).unwrap();
+            std::os::unix::fs::symlink(&new_target, path).unwrap();
+        }
+    })));
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
 
     assert_eq!(link_text(&link), Some(replacement));
     assert!(
