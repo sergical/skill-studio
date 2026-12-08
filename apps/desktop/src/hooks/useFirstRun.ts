@@ -17,6 +17,7 @@ import {
   checkRequirements,
   detectHarnesses,
   getHarnessesChoice,
+  getSavedTelemetryChoice,
   saveHarnessesChoice,
 } from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
@@ -112,6 +113,8 @@ interface FirstRunScreenState {
   /** Why the last save failed, kept apart from `error` so a save cannot hide or replace the detection reason. */
   saveError: string | null;
   saving: boolean;
+  /** False until the saved telemetry choice has been read. Continue waits. */
+  telemetryReady: boolean;
   continue: () => void;
 }
 
@@ -145,18 +148,19 @@ export function buildFirstRunSave(
   };
 }
 
-/** Continue waits only for detection still in flight or a save in
- * progress. Neither a detection error nor a save error blocks it: the
- * user continues with an empty or partial choice rather than being
+/** Continue waits for detection still in flight, the saved telemetry choice,
+ * or a save in progress. Neither a detection error nor a save error blocks
+ * it: the user continues with an empty or partial choice rather than being
  * trapped on a screen a failed probe or a failed write can never let
  * them leave. */
 export function continueIsBlocked(state: {
   rows: HarnessDetection[] | null;
   error: string | null;
   saving: boolean;
+  telemetryReady: boolean;
 }): boolean {
   const detecting = state.rows == null && state.error == null;
-  return detecting || state.saving;
+  return detecting || state.saving || !state.telemetryReady;
 }
 
 /** Saves the welcome-screen choice and then opens the app. A save that fails keeps the
@@ -183,12 +187,25 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
   const [kept, setKept] = useState<Set<string>>(new Set());
   const [searchProjectFolders, setSearchProjectFolders] = useState(true);
   const [telemetryEnabled, setTelemetryEnabled] = useState(FIRST_RUN_TELEMETRY_DEFAULT);
+  const [telemetryReady, setTelemetryReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    getSavedTelemetryChoice()
+      .then((saved) => {
+        if (cancelled) return;
+        if (saved !== null) setTelemetryEnabled(saved);
+        setTelemetryReady(true);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        // Continue stays off. Enabling it here would save the default-on
+        // switch over a choice this read failed to see.
+        setSaveError(`Couldn't read the telemetry setting. ${invokeErrorMessage(cause)}`);
+      });
     detectAtLaunch()
       .then((report) => {
         if (cancelled) return;
@@ -220,6 +237,7 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
   }
 
   function continueToApp() {
+    if (!telemetryReady) return;
     setSaveError(null);
     setSaving(true);
     const { choice, telemetryEnabled: savedTelemetryEnabled } = buildFirstRunSave(
@@ -251,6 +269,7 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     error,
     saveError,
     saving,
+    telemetryReady,
     continue: continueToApp,
   };
 }

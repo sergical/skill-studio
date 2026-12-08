@@ -472,6 +472,11 @@ export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
 }
 
+/** The saved telemetry choice, or `null` when the user has not chosen yet. */
+export async function getSavedTelemetryChoice(): Promise<boolean | null> {
+  return callCommand("get_saved_telemetry_choice");
+}
+
 /** Saves the telemetry switch; takes effect without a restart - see the Rust `telemetry_commands`. */
 export async function setTelemetryEnabled(enabled: boolean): Promise<boolean> {
   const saved = await callCommand<boolean>("set_telemetry_enabled", { enabled });

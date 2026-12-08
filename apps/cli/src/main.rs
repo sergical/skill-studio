@@ -620,6 +620,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Turn crash reports and anonymized traces on or off.
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryCommand,
+    },
     /// Replace a Universal skill folder with one real copy per chosen
     /// harness. Harnesses not named lose the skill.
     #[command(hide = true)]
@@ -787,6 +792,16 @@ struct BatchTargets {
     /// Id of one copy, as printed by scan.
     #[arg(long, alias = "deployment-id")]
     id: Option<String>,
+}
+
+#[derive(clap::Subcommand)]
+enum TelemetryCommand {
+    /// Send crash reports and anonymized traces.
+    On,
+    /// Stop sending crash reports and traces.
+    Off,
+    /// Say whether crash reports and traces are sent.
+    Status,
 }
 
 #[derive(clap::Subcommand)]
@@ -1038,21 +1053,37 @@ fn main() -> ExitCode {
         };
     }
 
-    // Consent lives in the same home `ScopeArgs::resolve`'s unflagged branch
-    // reads, resolved once here rather than per-command: `--fixture`/`--home`
-    // point a single invocation's scope elsewhere, but the switch itself
-    // always lives on the real machine.
+    // Consent lives on the real machine. `--home` does not move it.
+    // `telemetry off` opts out before this process starts a client, so that
+    // command does not send one last trace.
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let registry_telemetry_enabled = skill_studio_host::telemetry::consent_from_registry(&home);
-    let consent =
-        skill_studio_host::telemetry::Consent::new(skill_studio_host::telemetry::resolve_consent(
-            std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-            registry_telemetry_enabled,
-        ));
+    let opting_out = matches!(
+        cli.command,
+        Command::Telemetry {
+            action: TelemetryCommand::Off
+        }
+    );
+    let allowed = !opting_out
+        && skill_studio_host::telemetry::headless_consent(
+            skill_studio_host::telemetry::consent_from_registry(&home),
+            &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
+        );
+    let send = if allowed && skill_studio_host::telemetry::dsn_available() {
+        match skill_studio_host::telemetry::record_cli_notice(&home, &scope::machine_lease_root()) {
+            skill_studio_host::telemetry::NoticeRecord::Recorded => {
+                eprintln!("{}", skill_studio_host::telemetry::TELEMETRY_NOTICE);
+                true
+            }
+            skill_studio_host::telemetry::NoticeRecord::Already => true,
+            skill_studio_host::telemetry::NoticeRecord::Failed => false,
+        }
+    } else {
+        false
+    };
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
-        consent,
+        skill_studio_host::telemetry::Consent::new(send),
     );
 
     let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
@@ -1351,6 +1382,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Doctor { scope, view, json } => run_doctor(&scope, &view.into(), json, time),
+        Command::Telemetry { action } => run_telemetry(&action),
         Command::TurnOff {
             scope,
             target,
@@ -2849,6 +2881,30 @@ fn read_timing_rows(path: &std::path::Path) -> Vec<TimingRow> {
             })
         })
         .collect()
+}
+
+fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let leases = scope::machine_lease_root();
+    let env = skill_studio_host::telemetry::TelemetryProcessEnv::from_process();
+    let saved = match action {
+        TelemetryCommand::Status => Ok(()),
+        TelemetryCommand::On => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, true)
+        }
+        TelemetryCommand::Off => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, false)
+        }
+    };
+    if let Err(error) = saved {
+        eprintln!("Could not save the telemetry setting: {error}");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "{}",
+        skill_studio_host::telemetry::telemetry_status_line(&home, &env)
+    );
+    ExitCode::SUCCESS
 }
 
 fn run_health(timing_log: Option<PathBuf>, json: bool) -> ExitCode {

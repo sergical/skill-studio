@@ -410,6 +410,7 @@ pub fn run() {
             skills::commands::open_skill_path,
             skills::commands::get_editor_choices,
             skills::commands::set_preferred_editor,
+            skills::telemetry_commands::get_saved_telemetry_choice,
             skills::telemetry_commands::get_telemetry_enabled,
             skills::telemetry_commands::set_telemetry_enabled,
             skills::telemetry_commands::get_webview_telemetry,

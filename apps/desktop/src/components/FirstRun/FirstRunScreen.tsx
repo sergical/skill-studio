@@ -79,6 +79,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
     error,
     saveError,
     saving,
+    telemetryReady,
     continue: onContinue,
   } = useFirstRunScreen(onComplete);
   const found = rows?.filter((row) => row.state !== "not_found");
@@ -175,6 +176,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                   <Switch
                     checked={telemetryEnabled}
                     onCheckedChange={setTelemetryEnabled}
+                    disabled={!telemetryReady}
                     aria-describedby="telemetry-help"
                   />
                 </label>
@@ -194,7 +196,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
             <Button
               onClick={onContinue}
               busy={saving}
-              disabled={continueIsBlocked({ rows, error, saving })}
+              disabled={continueIsBlocked({ rows, error, saving, telemetryReady })}
               className="w-full"
             >
               Continue
