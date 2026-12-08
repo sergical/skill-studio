@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "47e60795038d15334acd2ee8db930f6576fc1184",
+  "accepted_on_top_of": "a50aa459f2de2c29dbab36c7246dd69f2194ee9c",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
