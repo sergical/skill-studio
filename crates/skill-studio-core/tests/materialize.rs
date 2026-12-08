@@ -5,6 +5,7 @@
 //! link, and undoing each through the shared `restore_event` the CLI, MCP
 //! and desktop all call.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -256,6 +257,143 @@ fn a_desktop_link_row_undoes_and_redoes_through_the_shared_undo() {
     );
 }
 
+/// An older desktop recorded a link inside an agent skills folder that is a
+/// symlink to a checkout outside the home. Undo puts that link back, and a
+/// path that is not under that folder stays refused.
+#[test]
+fn undo_restores_a_link_in_a_skills_folder_outside_the_home() {
+    let home = unique_temp_dir("materialize_outside_home");
+    let outside = unique_temp_dir("materialize_outside_checkout");
+    let elsewhere = unique_temp_dir("materialize_outside_elsewhere");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let outside = std::fs::canonicalize(&outside).unwrap();
+    let elsewhere = std::fs::canonicalize(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join(".claude/skills")).unwrap();
+    let link = home.join(".claude/skills/alpha");
+    let rt = runtime(&home);
+    record_removed_link(&rt, "01JOUTSIDELINK000000000000", &link, Some(&outside));
+
+    let original = EventId("01JOUTSIDELINK000000000000".into());
+    let restore = undo(&rt, &original).unwrap();
+    assert_eq!(link_text(&link), Some(PathBuf::from("../shared/alpha")));
+    assert_eq!(
+        std::fs::canonicalize(link.parent().unwrap()).unwrap(),
+        outside
+    );
+
+    let home_checkout = home.join("checkout");
+    std::fs::create_dir_all(&home_checkout).unwrap();
+    let moved = home_checkout.join("alpha");
+    std::os::unix::fs::symlink("../shared/alpha", &moved).unwrap();
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(&home_checkout, home.join(".claude/skills")).unwrap();
+    let refused = undo(&rt, &restore).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::DriftConflict);
+    assert_eq!(link_text(&moved), Some(PathBuf::from("../shared/alpha")));
+    assert_eq!(restore_state(&rt, &restore), RestoreCapability::Yes);
+
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join(".claude/skills")).unwrap();
+    undo(&rt, &restore).unwrap();
+    assert!(std::fs::symlink_metadata(&link).is_err());
+
+    let stray = outside.join("stray");
+    let stray_id = EventId("01JOUTSIDESTRAY00000000000".into());
+    record_removed_link(&rt, &stray_id.0, &stray, Some(&outside));
+    let refused = undo(&rt, &stray_id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidRequest);
+    assert!(std::fs::symlink_metadata(&stray).is_err());
+    assert_eq!(restore_state(&rt, &stray_id), RestoreCapability::Yes);
+
+    let mismatched = home.join(".claude/skills/beta");
+    let mismatched_id = EventId("01JOUTSIDEMISMATCH000000000".into());
+    record_removed_link(&rt, &mismatched_id.0, &mismatched, Some(&elsewhere));
+    let refused = undo(&rt, &mismatched_id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::DriftConflict);
+    assert!(std::fs::symlink_metadata(&mismatched).is_err());
+    assert_eq!(restore_state(&rt, &mismatched_id), RestoreCapability::Yes);
+}
+
+#[test]
+fn undo_restores_a_link_in_a_project_skills_folder_outside_the_home() {
+    let home = unique_temp_dir("materialize_project_outside_home");
+    let outside = unique_temp_dir("materialize_project_outside_checkout");
+    let project = home.join("proj");
+    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let outside = std::fs::canonicalize(&outside).unwrap();
+    let project = home.join("proj");
+    std::os::unix::fs::symlink(&outside, project.join(".claude/skills")).unwrap();
+    let rt = runtime_with_projects(&home, std::slice::from_ref(&project));
+    let link = project.join(".claude/skills/alpha");
+    record_removed_link(&rt, "01JPROJECTLINK000000000000", &link, Some(&outside));
+
+    undo(&rt, &EventId("01JPROJECTLINK000000000000".into())).unwrap();
+    assert_eq!(link_text(&link), Some(PathBuf::from("../shared/alpha")));
+    assert_eq!(
+        std::fs::canonicalize(link.parent().unwrap()).unwrap(),
+        outside
+    );
+}
+
+fn restore_state(rt: &Runtime, id: &EventId) -> RestoreCapability {
+    events(rt)
+        .into_iter()
+        .find(|event| event.id == *id)
+        .unwrap()
+        .restore
+}
+
+fn record_removed_link(rt: &Runtime, id: &str, link: &Path, parent: Option<&Path>) {
+    let id = EventId(id.into());
+    let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+    let mut store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadWrite)
+        .unwrap()
+        .unwrap();
+    let mut inverse = serde_json::json!({
+        "op": "recreate_symlink",
+        "link": link,
+        "target": "../shared/alpha",
+        "pre_fingerprint": "unused",
+        "post_fingerprint": "absent",
+    });
+    if let Some(parent) = parent {
+        let key = link.to_str().unwrap();
+        inverse["undo_linked_parents"] = serde_json::json!({ key: parent });
+    }
+    store
+        .record(
+            &guard,
+            &id,
+            &EventDraft {
+                kind: EventKind::UnlinkHarness,
+                skill: SkillName("alpha".into()),
+                harness: Some(AgentId::parse("claude-code").unwrap()),
+                scope: None,
+                project_path: None,
+                payload: serde_json::json!({ "root": link.parent().unwrap() }),
+                inverse: Some(inverse),
+                backup_dir: None,
+            },
+        )
+        .unwrap();
+    store
+        .finish(
+            &guard,
+            &id,
+            skill_studio_core::events::EventStatus::Done,
+            None,
+        )
+        .unwrap();
+}
+
 /// Repointing a broken link records the old target; Undo puts the broken
 /// link back exactly, and Redo repoints it again.
 #[test]
@@ -484,6 +622,80 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     assert!(root.join("delta/SKILL.md").is_file());
 }
 
+/// Puts the split folder's write bit back when the test ends, including
+/// after a panic, so the temp home can be removed.
+struct RestoreWrite(PathBuf);
+
+impl Drop for RestoreWrite {
+    fn drop(&mut self) {
+        let Ok(meta) = std::fs::metadata(&self.0) else {
+            return;
+        };
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = std::fs::set_permissions(&self.0, perms);
+    }
+}
+
+/// Installing a shared skill while the split folder cannot be written still
+/// installs the skill. The answer names that folder instead of dropping the
+/// failure.
+#[test]
+fn a_read_only_split_folder_keeps_the_install_and_names_the_folder() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    ops_materialize::convert_root(
+        &rt,
+        &ctx(),
+        &ops_materialize::ConvertRootRequest {
+            root: root.clone(),
+            harness: AgentId::parse("claude-code").unwrap(),
+        },
+    )
+    .unwrap();
+    let _restore = RestoreWrite(root.clone());
+    let mut perms = std::fs::metadata(&root).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&root, perms).unwrap();
+
+    let ctx = ctx();
+    let result = ops::install(
+        &rt,
+        &ctx,
+        &InstallRequest {
+            skill: SkillName("delta".into()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            files: vec![InstallFile {
+                relative_path: PathBuf::from("SKILL.md"),
+                contents: b"---\nname: delta\ndescription: d\n---\n".to_vec(),
+                mode: None,
+            }],
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+        },
+    );
+    let envelope =
+        ops::ResultEnvelope::from_result(ops::Operation::Install, &rt.scope, &ctx, result);
+    assert_eq!(envelope.status, ops::OpStatus::Ok);
+    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
+    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
+    assert!(
+        envelope
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(".claude/skills")),
+        "{:?}",
+        envelope.warnings
+    );
+}
+
 /// Removing a shared skill leaves no link to it in a split folder, and
 /// undoing the removal brings the skill and its link back. A skill deleted
 /// outside Skill Studio has its dead link removed by the next pass; a
@@ -518,6 +730,44 @@ fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
     assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
     assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
     assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+}
+
+/// An outside installer can replace a stale per-skill link after reconcile
+/// has recorded the removal and before it unlinks. The pass leaves that
+/// new entry in place and keeps no Activity row.
+#[test]
+fn a_replaced_stale_link_is_left_in_place() {
+    let home = linked_home();
+    let link = home.join(".claude/skills/beta");
+    let replacement = PathBuf::from("../../kept");
+    let rt = runtime(&home);
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
+
+    struct ClearHook;
+    impl Drop for ClearHook {
+        fn drop(&mut self) {
+            ops_materialize::set_reconcile_before_unlink(None);
+        }
+    }
+    let _clear = ClearHook;
+    let watched = link.clone();
+    let new_target = replacement.clone();
+    ops_materialize::set_reconcile_before_unlink(Some(Box::new(move |path| {
+        if path == watched {
+            std::fs::remove_file(path).unwrap();
+            std::os::unix::fs::symlink(&new_target, path).unwrap();
+        }
+    })));
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+    assert_eq!(link_text(&link), Some(replacement));
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|event| event.kind != "reconcile_remove_stale_link"),
+        "replacing the link before the remove records nothing"
+    );
 }
 
 /// Parking an agent's own copy in a split folder must leave that name empty
