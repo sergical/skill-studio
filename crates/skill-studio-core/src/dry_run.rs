@@ -493,6 +493,18 @@ impl HistoryStore for DryRunStore {
         Ok(())
     }
 
+    fn forget_pending(&mut self, _guard: &ExclusiveGuard, id: &EventId) -> Result<(), CoreError> {
+        let mut memory = self.memory();
+        if memory.rows.get(id).map(|row| row.status) != Some(EventStatus::Pending) {
+            return Err(CoreError::new(
+                ErrorCode::Internal,
+                "Activity could not drop a row that is not still pending",
+            ));
+        }
+        memory.rows.remove(id);
+        Ok(())
+    }
+
     fn finish(
         &mut self,
         _guard: &ExclusiveGuard,

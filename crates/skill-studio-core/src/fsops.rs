@@ -643,6 +643,57 @@ pub fn read_stamp(fs: &dyn ScopeFs, path: &Path) -> Result<ReadStamp, FsOpsError
     Ok(ReadStamp::Present(sha256(&bytes)))
 }
 
+/// Whether `path` is still a link whose text hashes the same as `expected`.
+///
+/// Callers read the link, keep [`crate::events::link_fingerprint`] of that
+/// text, and call this again immediately before a remove. The second read
+/// uses the open directory that holds the entry
+/// ([`ScopeFs::fsops_open_dir`]), so it sees that directory's entry rather
+/// than resolving the path from scratch. `Ok(false)` means the entry is
+/// missing, not a link, or points somewhere else: leave it and record nothing.
+pub(crate) fn link_text_unchanged(
+    fs: &dyn ScopeFs,
+    path: &Path,
+    expected: &Path,
+) -> Result<bool, FsOpsError> {
+    let Some(live) = read_held_link(fs, path)? else {
+        return Ok(false);
+    };
+    Ok(crate::events::link_fingerprint(&live) == crate::events::link_fingerprint(expected))
+}
+
+/// The link text of `path`, read through the directory handle that holds it.
+/// `Ok(None)` when nothing there is a link.
+fn read_held_link(fs: &dyn ScopeFs, path: &Path) -> Result<Option<PathBuf>, FsOpsError> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return Ok(None);
+    };
+    let held = match fs.fsops_open_dir(parent) {
+        Ok(held) => held,
+        Err(error) if changed_entry(&error) => return Ok(None),
+        Err(error) => return Err(FsOpsError::io(parent, error)),
+    };
+    let read = match held {
+        Some(dir) => dir.read_link(name),
+        None => fs.read_link(path),
+    };
+    match read {
+        Ok(target) => Ok(Some(target)),
+        Err(error) if changed_entry(&error) => Ok(None),
+        Err(error) => Err(FsOpsError::io(path, error)),
+    }
+}
+
+fn changed_entry(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::InvalidInput
+            | std::io::ErrorKind::NotADirectory
+    )
+}
+
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
