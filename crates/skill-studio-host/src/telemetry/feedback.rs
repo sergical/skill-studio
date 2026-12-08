@@ -383,21 +383,42 @@ fn scrub_homes(text: &str) -> String {
     out
 }
 
+fn is_email_local(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-')
+}
+
+fn is_email_domain(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-')
+}
+
+/// Replaces an address and leaves the surrounding characters, including a
+/// compact JSON object that has no spaces.
 fn scrub_emails(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find('@') {
-        let start = rest[..at].rfind(char::is_whitespace).map_or(0, |index| {
-            index + rest[index..].chars().next().map_or(1, char::len_utf8)
-        });
+        let start = rest[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, ch)| is_email_local(*ch))
+            .last()
+            .map_or(at, |(index, _)| index);
         let tail = &rest[at + 1..];
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+        let domain_len = tail
+            .char_indices()
+            .take_while(|(_, ch)| is_email_domain(*ch))
+            .last()
+            .map_or(0, |(index, ch)| index + ch.len_utf8());
         let local = &rest[start..at];
-        let domain = &tail[..end];
-        if !local.is_empty() && !local.contains('@') && domain.contains('.') {
+        let domain = &tail[..domain_len];
+        if !local.is_empty()
+            && domain.contains('.')
+            && !domain.starts_with('.')
+            && !domain.ends_with('.')
+        {
             out.push_str(&rest[..start]);
             out.push_str("[filtered]");
-            rest = &tail[end..];
+            rest = &tail[domain_len..];
         } else {
             out.push_str(&rest[..=at]);
             rest = tail;
@@ -415,6 +436,7 @@ const SECRET_PREFIXES: &[&str] = &[
     "ghs_",
     "ghu_",
     "ghr_",
+    "npm_",
     "sntrys_",
     "sntryu_",
     "sk-",
@@ -465,7 +487,6 @@ struct SecretHit {
 
 /// Earliest secret start in `rest`.
 fn next_secret(rest: &str) -> Option<SecretHit> {
-    let bearer = next_bearer(rest);
     let typed = SECRET_PREFIXES
         .iter()
         .filter_map(|prefix| {
@@ -477,14 +498,26 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
             })
         })
         .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)));
-    match (bearer, typed) {
-        (Some(b), Some(t)) if b.at < t.at || (b.at == t.at && b.prefix_len >= t.prefix_len) => {
-            Some(b)
-        }
-        (Some(_) | None, Some(t)) => Some(t),
-        (Some(b), None) => Some(b),
-        (None, None) => None,
-    }
+    [next_bearer(rest), next_npm_auth(rest), typed]
+        .into_iter()
+        .flatten()
+        .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
+}
+
+/// npmrc `:_authToken=` / `_auth=` assignments. The value is the credential
+/// even when it has no `npm_` prefix.
+fn next_npm_auth(rest: &str) -> Option<SecretHit> {
+    ["_authToken=", "_auth="]
+        .into_iter()
+        .filter_map(|key| {
+            rest.find(key).map(|at| SecretHit {
+                at,
+                prefix_len: key.len(),
+                min_token: 8,
+                token_char: is_token_char,
+            })
+        })
+        .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
 }
 
 /// RFC 6750 §2.1: `Bearer` 1*SP b64token, case-insensitive scheme.
@@ -662,12 +695,14 @@ mod tests {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/ada".to_owned());
         let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
         let app_token = "ghs_abcdefghijklmnopqrstuvwxyz1234567890";
+        let npm_line = "//registry.npmjs.org/:_authToken=npm_0123456789abcdef";
+        let diagnostic = r#"{"code":"E404","contact":"ada@example.com","op":"install"}"#;
         let bearer = "authorization: bearer secretbearerTokenValue99";
         let spaced = "authorization: Bearer   short";
         let with_tilde = "Authorization: bearer abc~def+ghi=";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. ada@example.com {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. ada@example.com {diagnostic} {npm_line} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -689,7 +724,12 @@ mod tests {
         assert!(text.contains("\"ip_address\":null"), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
+        assert!(text.contains("E404"), "{text}");
+        assert!(text.contains("install"), "{text}");
+        assert!(text.contains("//registry.npmjs.org/:[filtered]"), "{text}");
+        assert!(!text.contains("_authToken="), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
+        assert!(!text.contains("npm_0123456789abcdef"), "{text}");
         // Bearer scrubbing replaces the scheme word and token together, so
         // the header becomes `authorization: [filtered]` with no leftover
         // token characters (including a `~` suffix after a short prefix).

@@ -130,6 +130,14 @@ interface HarnessControl {
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
   updateCommandsStarted(): number;
+  /** Feedback reports Settings submitted, including a delivery that the harness refused. */
+  feedbackSends(): Array<{
+    task: string;
+    kind: string;
+    impact: string;
+    description: string;
+    tool: string | null;
+  }>;
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
@@ -304,6 +312,13 @@ export function installMockTauri(
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
   let feedbackFailOnceUsed = false;
+  const feedbackSends: Array<{
+    task: string;
+    kind: string;
+    impact: string;
+    description: string;
+    tool: string | null;
+  }> = [];
   let automaticUpdates = true;
   let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
@@ -1139,6 +1154,13 @@ export function installMockTauri(
           // One-shot failure for Settings regression coverage: a description
           // that starts with "fail once:" refuses the first matching send.
           const description = z.string().parse(payload.description ?? "");
+          feedbackSends.push({
+            task: z.string().parse(payload.task ?? ""),
+            kind: z.string().parse(payload.kind ?? ""),
+            impact: z.string().parse(payload.impact ?? ""),
+            description,
+            tool: payload.tool == null ? null : z.string().parse(payload.tool),
+          });
           if (description.startsWith("fail once:") && !feedbackFailOnceUsed) {
             feedbackFailOnceUsed = true;
             throw new Error("Feedback could not be delivered. Try again.");
@@ -2211,6 +2233,7 @@ export function installMockTauri(
       latency = ms;
     },
     updateCommandsStarted: () => updateCommandsStarted,
+    feedbackSends: () => feedbackSends.map((send) => ({ ...send })),
     catalogRequests: () => catalogRequests,
     setCatalogOnline: (online) => {
       catalogOnline = online;

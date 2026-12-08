@@ -150,7 +150,7 @@ function FeedbackForm() {
         submit();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !sending) {
           event.preventDefault();
           setOpen(false);
         }
@@ -160,6 +160,7 @@ function FeedbackForm() {
         What you were doing
         <Input
           autoFocus
+          disabled={sending}
           value={task}
           maxLength={200}
           onChange={(event) => setTask(event.target.value)}
@@ -170,6 +171,7 @@ function FeedbackForm() {
         <SelectControl
           ariaLabel="Kind"
           placeholder="Choose"
+          disabled={sending}
           value={kind}
           onValueChange={setKind}
           items={KINDS}
@@ -180,6 +182,7 @@ function FeedbackForm() {
         <SelectControl
           ariaLabel="Impact"
           placeholder="Choose"
+          disabled={sending}
           value={impact}
           onValueChange={setImpact}
           items={IMPACTS}
@@ -188,6 +191,7 @@ function FeedbackForm() {
       <label className="flex flex-col gap-1 text-small text-text-secondary">
         What happened
         <Textarea
+          disabled={sending}
           value={description}
           maxLength={4096}
           onChange={(event) => setDescription(event.target.value)}
@@ -195,7 +199,12 @@ function FeedbackForm() {
       </label>
       <label className="flex flex-col gap-1 text-small text-text-secondary">
         Tool, if there is one
-        <Input value={tool} maxLength={64} onChange={(event) => setTool(event.target.value)} />
+        <Input
+          disabled={sending}
+          value={tool}
+          maxLength={64}
+          onChange={(event) => setTool(event.target.value)}
+        />
       </label>
       <div className="flex gap-2">
         <Button
@@ -206,7 +215,13 @@ function FeedbackForm() {
         >
           Send feedback
         </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={sending}
+          onClick={() => setOpen(false)}
+        >
           Cancel
         </Button>
       </div>

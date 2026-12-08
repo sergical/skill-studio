@@ -58,6 +58,40 @@ test("an agent picked in Activity's filter and then turned off under Find projec
   await expect(page.getByRole("menuitemradio", { name: /^Codex/ })).not.toBeChecked();
 });
 
+test("a failed feedback send keeps the draft and the retry sends the same report", async ({
+  page,
+}) => {
+  await page.getByRole("switch", { name: "Telemetry" }).click();
+  await page.getByRole("button", { name: "Send feedback" }).click();
+  await page.getByLabel("What you were doing").fill("Scanning my skills");
+  await page.getByRole("combobox", { name: "Kind" }).click();
+  await page.getByRole("option", { name: "Broken" }).click();
+  await page.getByRole("combobox", { name: "Impact" }).click();
+  await page.getByRole("option", { name: "Blocked" }).click();
+  await page.getByLabel("What happened").fill("fail once: scan returned nothing");
+
+  const form = page.locator("form");
+  await form.getByRole("button", { name: "Send feedback" }).click();
+  await expect(page.getByText("Couldn't send feedback")).toBeVisible();
+  await expect(page.getByText("Feedback could not be delivered. Try again.")).toBeVisible();
+  await expect(page.getByLabel("What you were doing")).toHaveValue("Scanning my skills");
+  await expect(page.getByLabel("What happened")).toHaveValue("fail once: scan returned nothing");
+
+  await form.getByRole("button", { name: "Send feedback" }).click();
+  await expect(page.getByText("Feedback sent")).toBeVisible();
+  await expect(page.getByLabel("What you were doing")).toHaveCount(0);
+
+  const sends = await page.evaluate(() => window.__harness?.feedbackSends() ?? []);
+  const expected = {
+    task: "Scanning my skills",
+    kind: "broken",
+    impact: "blocked",
+    description: "fail once: scan returned nothing",
+    tool: null,
+  };
+  expect(sends).toEqual([expected, expected]);
+});
+
 test("the Telemetry switch keeps its new state after leaving Settings", async ({ page }) => {
   const telemetry = page.getByRole("switch", { name: "Telemetry" });
   await expect(telemetry).not.toBeChecked();
