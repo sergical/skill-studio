@@ -732,7 +732,7 @@ enum Command {
         /// missing, broken, confusing, or idea.
         #[arg(long, value_parser = ["missing", "broken", "confusing", "idea"])]
         kind: Option<String>,
-        /// blocked, worked_around, or friction.
+        /// blocked, `worked_around`, or friction.
         #[arg(long, value_parser = ["blocked", "worked_around", "friction"])]
         impact: Option<String>,
         /// What happened, and what you expected. 4096 characters at most.
@@ -1457,7 +1457,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             description,
             tool,
             json,
-        } => run_feedback(task, kind, impact, description, tool, json),
+        } => run_feedback(task, kind, impact, description, tool.as_deref(), json),
         Command::ReportProblem {
             correlation_id,
             operation,
@@ -3030,35 +3030,32 @@ fn run_feedback(
     kind: Option<String>,
     impact: Option<String>,
     description: Option<String>,
-    tool: Option<String>,
+    tool: Option<&str>,
     json: bool,
 ) -> ExitCode {
     if let Some(error) = skill_studio_host::telemetry::feedback_refusal() {
         eprintln!("{}", error.message());
         return ExitCode::FAILURE;
     }
-    let task = match field_or_prompt(task, "What were you doing?", json) {
-        Some(value) => value,
-        None => return missing_feedback_flags(),
+    let Some(task) = field_or_prompt(task, "What were you doing?", json) else {
+        return missing_feedback_flags();
     };
-    let kind = match field_or_prompt(kind, "Kind (missing, broken, confusing, idea)", json) {
-        Some(value) => value,
-        None => return missing_feedback_flags(),
+    let Some(kind) = field_or_prompt(kind, "Kind (missing, broken, confusing, idea)", json) else {
+        return missing_feedback_flags();
     };
-    let impact = match field_or_prompt(impact, "Impact (blocked, worked_around, friction)", json) {
-        Some(value) => value,
-        None => return missing_feedback_flags(),
+    let Some(impact) = field_or_prompt(impact, "Impact (blocked, worked_around, friction)", json)
+    else {
+        return missing_feedback_flags();
     };
-    let description = match field_or_prompt(description, "What happened?", json) {
-        Some(value) => value,
-        None => return missing_feedback_flags(),
+    let Some(description) = field_or_prompt(description, "What happened?", json) else {
+        return missing_feedback_flags();
     };
     let feedback = match skill_studio_host::telemetry::Feedback::try_new(
         &task,
         &kind,
         &impact,
         &description,
-        tool.as_deref(),
+        tool,
         skill_studio_host::telemetry::FeedbackSource::Cli,
     ) {
         Ok(feedback) => feedback,

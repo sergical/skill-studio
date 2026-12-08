@@ -3,7 +3,7 @@
 //! sentry-rust 0.49 has no feedback API ([getsentry/sentry-rust#1259](https://github.com/getsentry/sentry-rust/pull/1259)).
 //! This builds a raw `feedback` item and sends it through the process client.
 //! Raw envelopes skip `before_send`, so the text is scrubbed here and the
-//! event carries no name, email, or IP.
+//! event carries no name, email, or network address.
 
 use sentry::{Client, Envelope, Hub};
 
@@ -160,17 +160,17 @@ enum Gate {
 }
 
 fn feedback_gate() -> Gate {
-    let consent = PROCESS
-        .get()
-        .map(|(_, consent)| consent.enabled())
-        .unwrap_or_else(|| {
+    let consent = PROCESS.get().map_or_else(
+        || {
             let home = std::env::var_os("HOME")
                 .map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from);
             resolve_consent(
                 std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
                 consent_from_registry(&home),
             )
-        });
+        },
+        |(_, consent)| consent.enabled(),
+    );
     if !consent {
         return Gate::Off;
     }
@@ -361,7 +361,7 @@ fn scrub_emails(text: &str) -> String {
             out.push_str("[filtered]");
             rest = &tail[end..];
         } else {
-            out.push_str(&rest[..at + 1]);
+            out.push_str(&rest[..=at]);
             rest = tail;
         }
     }
