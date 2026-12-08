@@ -379,3 +379,65 @@ fn a_renamed_folder_shows_as_one_move() {
         vec![PathChange::Moved(base.join("a/b"), base.join("c/b"))]
     );
 }
+
+/// True when `dir`'s volume treats `Name` and `name` as the same entry.
+fn volume_folds_case(dir: &Path) -> bool {
+    let marker = dir.join("CaseFoldProbe");
+    std::fs::create_dir(&marker).unwrap();
+    let folds = dir.join("casefoldprobe").exists();
+    let _ = std::fs::remove_dir(&marker);
+    folds
+}
+
+/// After Demo→Scripts, opening SCRIPTS must use the stored spelling so a
+/// listing through that handle still sees the folder's files.
+#[test]
+fn opening_a_renamed_folder_by_another_case_lists_its_files() {
+    let _lock = umask_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    if !volume_folds_case(&base) {
+        return;
+    }
+    let demo = base.join("Demo");
+    std::fs::create_dir(&demo).unwrap();
+    std::fs::write(demo.join("skill.md"), b"hi").unwrap();
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
+    layer
+        .fsops_rename(&base.join("Demo"), &base.join("Scripts"))
+        .unwrap();
+    let root = layer.fsops_open_dir(&base).unwrap().unwrap();
+    let scripts = root.open_dir("SCRIPTS").unwrap();
+    let names: Vec<_> = scripts
+        .entries()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, vec!["skill.md".to_string()]);
+    let (bytes, _) = scripts.read_file("skill.md", 64).unwrap();
+    assert_eq!(bytes, b"hi");
+}
+
+/// Removing École must hide école too on a case-insensitive volume, or a
+/// dry-run preview still shows the old file bytes.
+#[test]
+fn removing_a_non_ascii_name_hides_its_folded_spelling() {
+    let _lock = umask_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    if !volume_folds_case(&base) {
+        return;
+    }
+    std::fs::write(base.join("École"), b"old").unwrap();
+    // The volume must fold these two spellings; otherwise this is not the bug.
+    if std::fs::read(base.join("école")).ok().as_deref() != Some(b"old".as_slice()) {
+        return;
+    }
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
+    layer.fsops_remove_file(&base.join("École")).unwrap();
+    assert!(
+        layer.read_capped(&base.join("école"), 64).is_err(),
+        "école must not still read the removed École file"
+    );
+}

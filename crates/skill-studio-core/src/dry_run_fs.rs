@@ -150,9 +150,10 @@ pub struct DryRunFs {
     /// What the disk holds at a path, read once per dry run.
     disk_kinds: Arc<Mutex<HashMap<PathBuf, DiskKind>>>,
     /// Names the disk lists in a folder, read once per dry run. The run
-    /// never writes the disk, so the listing stays true.
-    disk_lists: Arc<Mutex<HashMap<PathBuf, Option<Vec<String>>>>>,
-    /// Whether the volume of a device folds ASCII case, probed once.
+    /// never writes the disk, so the listing stays true. Shared as `Arc` so
+    /// lookups clone the handle, not every sibling name.
+    disk_lists: Arc<Mutex<HashMap<PathBuf, Option<Arc<[String]>>>>>,
+    /// Whether the volume of a device folds case, probed once.
     case_fold: Arc<Mutex<HashMap<u64, bool>>>,
     /// Process file-creation mask. New folders are `0o777 & !umask` and new
     /// files are `0o666 & !umask`, which is what `mkdir` and `open` leave.
@@ -229,7 +230,10 @@ impl DryRunFs {
     }
 
     /// Names the disk lists in `parent`, or `None` when `parent` is not a folder.
-    fn disk_children(&self, parent: &Path) -> io::Result<Option<Vec<String>>> {
+    ///
+    /// `PermissionDenied` is returned as-is: a search-only folder can still
+    /// be probed by name (see [`Self::disk_listed_name`]) without a listing.
+    fn disk_children(&self, parent: &Path) -> io::Result<Option<Arc<[String]>>> {
         if let Some(cached) = self
             .disk_lists
             .lock()
@@ -239,7 +243,10 @@ impl DryRunFs {
             return Ok(cached.clone());
         }
         let listed = match self.disk.read_dir(parent) {
-            Ok(entries) => Some(entries.into_iter().map(|entry| entry.name).collect()),
+            Ok(entries) => {
+                let names: Arc<[String]> = entries.into_iter().map(|entry| entry.name).collect();
+                Some(names)
+            }
             Err(error) if is_missing(&error) => None,
             Err(error) => return Err(error),
         };
@@ -272,7 +279,7 @@ impl DryRunFs {
     }
 
     /// True when the volume that holds `path` treats names that differ only
-    /// in ASCII case as the same sibling.
+    /// in case as the same sibling.
     fn folds_case_at(&self, path: &Path) -> io::Result<bool> {
         let anchor = self.existing_dir(path)?;
         let device = self.disk.fsops_device_inode(&anchor)?.0;
@@ -295,12 +302,19 @@ impl DryRunFs {
 
     /// True when flipping one letter of a real name still names that entry.
     fn probe_case_fold(&self, dir: &Path) -> io::Result<bool> {
-        if let Some(entries) = self.disk_children(dir)? {
-            for name in entries {
-                if let Some(flipped) = flip_ascii_case(&name) {
-                    return self.same_entry(&dir.join(&name), &dir.join(flipped));
+        match self.disk_children(dir) {
+            Ok(Some(entries)) => {
+                for name in entries.iter() {
+                    if let Some(flipped) = flip_ascii_case(name) {
+                        return self.same_entry(&dir.join(name), &dir.join(flipped));
+                    }
                 }
             }
+            Ok(None) => {}
+            // Search-only ancestors cannot be listed; fall through to the
+            // directory's own name in its parent.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            Err(error) => return Err(error),
         }
         if let Some(name) = dir.file_name().and_then(|name| name.to_str()) {
             if let Some(flipped) = flip_ascii_case(name) {
@@ -349,21 +363,34 @@ impl DryRunFs {
         parent: &Path,
         name: &OsStr,
     ) -> io::Result<Option<std::ffi::OsString>> {
-        let Some(entries) = self.disk_children(parent)? else {
-            return Ok(None);
-        };
         let fold = self.folds_case_at(parent)?;
-        let mut folded = None;
-        for entry in entries {
-            let child = OsStr::new(&entry);
-            if child == name {
-                return Ok(Some(child.to_os_string()));
+        match self.disk_children(parent) {
+            Ok(None) => Ok(None),
+            Ok(Some(entries)) => {
+                let mut folded = None;
+                for entry in entries.iter() {
+                    let child = OsStr::new(entry);
+                    if child == name {
+                        return Ok(Some(child.to_os_string()));
+                    }
+                    if fold && eq_ignore_case(child, name) {
+                        folded = Some(child.to_os_string());
+                    }
+                }
+                Ok(folded)
             }
-            if fold && eq_ignore_ascii_case(child, name) {
-                folded = Some(child.to_os_string());
+            // A search-only parent still lets the volume resolve the name.
+            // Prefer that over failing the dry run; spelling may match the
+            // caller's bytes when the OS does not rewrite case.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                match self.disk.symlink_metadata(&parent.join(name)) {
+                    Ok(_) => Ok(Some(name.to_os_string())),
+                    Err(error) if is_missing(&error) => Ok(None),
+                    Err(error) => Err(error),
+                }
             }
+            Err(error) => Err(error),
         }
-        Ok(folded)
     }
 
     /// Spelling of the layer or disk sibling that already occupies `name`.
@@ -540,7 +567,12 @@ impl DryRunFs {
             }
             _ => return Err(not_a_dir(dir)),
         }
+        let fold = self.folds_case_at(dir)?;
         let layer = self.layer();
+        // Removals first, then live nodes: a Gone at `h` must not wipe a
+        // later `H` that reuses the slot after a case-insensitive rename.
+        let mut removals = Vec::new();
+        let mut additions = Vec::new();
         for (path, node) in layer.below(dir) {
             if path.parent() != Some(dir) {
                 continue;
@@ -552,9 +584,26 @@ impl DryRunFs {
                 continue;
             };
             match Entry::Layer(node.clone()).kind() {
-                Some(kind) => names.insert(name, kind),
-                None => names.remove(&name),
-            };
+                Some(kind) => additions.push((name, kind)),
+                None => removals.push(name),
+            }
+        }
+        for name in removals {
+            if fold {
+                names
+                    .retain(|existing, _| !eq_ignore_case(OsStr::new(existing), OsStr::new(&name)));
+            } else {
+                names.remove(&name);
+            }
+        }
+        for (name, kind) in additions {
+            if fold {
+                // A live spelling replaces every disk sibling that occupies
+                // the same case-folded slot.
+                names
+                    .retain(|existing, _| !eq_ignore_case(OsStr::new(existing), OsStr::new(&name)));
+            }
+            names.insert(name, kind);
         }
         Ok(names
             .into_iter()
@@ -648,9 +697,9 @@ impl DryRunFs {
             .keys()
             .filter(|key| {
                 key.parent() == Some(parent)
-                    && key.file_name().is_some_and(|child| {
-                        child == name || (fold && eq_ignore_ascii_case(child, name))
-                    })
+                    && key
+                        .file_name()
+                        .is_some_and(|child| child == name || (fold && eq_ignore_case(child, name)))
             })
             .cloned()
             .collect();
@@ -976,7 +1025,10 @@ impl DirHandle for LayerDir {
     }
 
     fn open_dir(&self, name: &str) -> io::Result<Box<dyn DirHandle>> {
-        let path = self.child(name)?;
+        let requested = self.child(name)?;
+        // Keep the stored spelling (Scripts after Demo→Scripts), not the
+        // caller's (SCRIPTS), so later listings and opens match the layer.
+        let path = self.fs.spelled_leaf(&requested)?;
         match self.fs.existing(&path)?.kind() {
             Some(FileKind::Dir) => Ok(self.open(path)),
             _ => Err(not_a_dir(&path)),
@@ -1116,7 +1168,7 @@ fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Opt
             } else {
                 return Some(key.clone());
             }
-        } else if fold && eq_ignore_ascii_case(child, name) {
+        } else if fold && eq_ignore_case(child, name) {
             if gone {
                 folded_gone.get_or_insert_with(|| key.clone());
             } else {
@@ -1137,6 +1189,24 @@ fn eq_ignore_ascii_case(left: &OsStr, right: &OsStr) -> bool {
             .iter()
             .zip(right)
             .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+/// True when the volume would treat `left` and `right` as the same name.
+///
+/// ASCII letters compare with the cheap byte fold. Non-ASCII UTF-8 names
+/// also compare equal when their Unicode lowercase forms match, so a macOS
+/// volume that folds `École` / `école` does not leave a stale read after a
+/// remove under the other spelling.
+fn eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
+    if left == right || eq_ignore_ascii_case(left, right) {
+        return true;
+    }
+    match (left.to_str(), right.to_str()) {
+        (Some(left), Some(right)) if !left.is_ascii() || !right.is_ascii() => {
+            left.to_lowercase() == right.to_lowercase()
+        }
+        _ => false,
+    }
 }
 
 /// `name` with its first ASCII letter's case flipped, when it has one.

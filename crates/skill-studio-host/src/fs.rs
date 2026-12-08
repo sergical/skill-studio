@@ -33,20 +33,87 @@ impl RealFs {
     }
 }
 
+/// Cached process file-creation mask. [`process_umask`] never clears the
+/// real mask; [`set_process_umask`] updates both the process and this cache.
+static PROCESS_UMASK: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
 /// The process file-creation mask.
 ///
-/// Unix has no read-only `umask` call, so this clears the mask and puts the
-/// previous value back. A file another thread creates in that gap is mode
-/// `0666` or `0777`. Read it once, when a dry run starts, and pass that value
-/// to [`skill_studio_core::dry_run_fs::DryRunFs::new`].
+/// Returns a cached value after the first read. On Linux the first read uses
+/// `/proc/self/status` and never changes the mask. Elsewhere it creates a
+/// temporary directory and infers the mask from the mode `mkdir` left, so a
+/// concurrent create never sees a cleared mask. Pass the value to
+/// [`skill_studio_core::dry_run_fs::DryRunFs::new`].
 pub fn process_umask() -> u32 {
-    let previous = set_process_umask(0);
-    let _ = set_process_umask(previous);
-    previous
+    let mut cached = PROCESS_UMASK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(mask) = *cached {
+        return mask;
+    }
+    let mask = read_umask_without_clearing();
+    *cached = Some(mask);
+    mask
 }
 
 /// Sets the process file-creation mask and returns the previous one.
+///
+/// Updates the cache [`process_umask`] reads so a later dry run sees the new
+/// mask. Intended for tests that need creates under a chosen umask.
 pub fn set_process_umask(mask: u32) -> u32 {
+    let mask = mask & 0o777;
+    let mut cached = PROCESS_UMASK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let previous = apply_umask(mask);
+    *cached = Some(mask);
+    previous
+}
+
+fn read_umask_without_clearing() -> u32 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(mask) = umask_from_proc_status() {
+            return mask;
+        }
+    }
+    infer_umask_via_mkdir().unwrap_or_else(|| {
+        // Last resort: briefly set and restore under PROCESS_UMASK. Only when
+        // the temp-dir probe failed (for example no space).
+        let previous = apply_umask(0);
+        let _ = apply_umask(previous);
+        previous
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn umask_from_proc_status() -> Option<u32> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        let Some(value) = line.strip_prefix("Umask:") else {
+            continue;
+        };
+        return u32::from_str_radix(value.trim(), 8).ok();
+    }
+    None
+}
+
+/// Infers the umask from a `mkdir` of mode `0777`, without calling `umask`.
+fn infer_umask_via_mkdir() -> Option<u32> {
+    let parent = std::env::temp_dir();
+    let name = format!(
+        "skill-studio-umask-{}-{}",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let probe = parent.join(name);
+    fs::create_dir(&probe).ok()?;
+    let mode = fs::metadata(&probe).ok()?.permissions().mode() & 0o777;
+    let _ = fs::remove_dir(&probe);
+    Some(0o777 & !mode)
+}
+
+fn apply_umask(mask: u32) -> u32 {
     let previous = rustix::process::umask(rustix::fs::Mode::from_bits_truncate(mask as _));
     mode_bits(previous)
 }
@@ -946,6 +1013,34 @@ mod tests {
     fn scope_for(root: &Path) -> NormalizedScope {
         let raw = RuntimeScope::fixture(root);
         NormalizedScope::normalize_with_discovery(&raw, &RealFs::new(), None).unwrap()
+    }
+
+    #[test]
+    fn process_umask_does_not_clear_the_mask_for_creates() {
+        // Holding the same lock the dry-run tests use is unnecessary here:
+        // this only checks that reading the mask leaves create modes alone.
+        let dir = tempfile::tempdir().unwrap();
+        let before_path = dir.path().join("before");
+        fs::create_dir(&before_path).unwrap();
+        let before = fs::metadata(&before_path).unwrap().permissions().mode() & 0o777;
+        let mask = process_umask();
+        let after_path = dir.path().join("after");
+        fs::create_dir(&after_path).unwrap();
+        let after = fs::metadata(&after_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            before, after,
+            "process_umask must not leave the process mask cleared; before={before:#o} after={after:#o} mask={mask:#o}"
+        );
+        assert_eq!(
+            process_umask(),
+            mask,
+            "a second read must return the same cached mask"
+        );
+        assert_eq!(
+            after,
+            0o777 & !mask,
+            "mkdir mode must match 0777 masked by the reported umask"
+        );
     }
 
     #[test]
