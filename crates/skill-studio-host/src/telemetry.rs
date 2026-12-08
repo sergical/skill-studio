@@ -9,7 +9,7 @@ use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use sentry::protocol::{Context, Event, Map, Span, SpanStatus, TraceContext, Transaction};
-use sentry::transports::ReqwestHttpTransportOptions;
+use sentry::transports::{RateLimiter, TokioTransportThread, TokioTransportThreadOptions};
 use sentry::{ClientInitGuard, ClientOptions, Envelope, Hub, Level, Transport, TransportFactory};
 
 use skill_studio_core::ops::Operation;
@@ -83,12 +83,18 @@ impl Consent {
         Self(Arc::new(AtomicBool::new(enabled)), None)
     }
 
+    /// Same as [`new`], and re-checks a saved off under `home` before each
+    /// send so a later `telemetry off` stops an already-running CLI `watch`
+    /// or an open desktop session.
+    pub fn with_home(enabled: bool, home: std::path::PathBuf) -> Self {
+        Self(Arc::new(AtomicBool::new(enabled)), Some(Arc::new(home)))
+    }
+
     /// MCP outlives the desktop switch. Check the shared setting again before sending.
-    pub fn for_server(home: std::path::PathBuf, env_override: Option<String>) -> Self {
-        Self(
-            Arc::new(AtomicBool::new(resolve_consent(env_override, true))),
-            Some(Arc::new(home)),
-        )
+    /// `env` can force the process off for its whole life; a saved off still
+    /// wins on each check, and a missing choice does not.
+    pub fn for_server(home: std::path::PathBuf, env: &TelemetryProcessEnv) -> Self {
+        Self::with_home(headless_consent(true, env), home)
     }
 
     /// The current value.
@@ -100,8 +106,8 @@ impl Consent {
                 .is_none_or(|home| consent_from_registry(home))
     }
 
-    /// Flips the flag. Takes effect on the next envelope [`ConsentTransport`]
-    /// is asked to send.
+    /// Flips the flag. Takes effect on the next envelope the transport
+    /// worker starts sending.
     pub fn set(&self, enabled: bool) {
         let previous = self.0.swap(enabled, Ordering::Relaxed);
         if previous != enabled
@@ -152,10 +158,7 @@ pub fn init(
     app_version: &'static str,
     consent: Consent,
 ) -> Option<TelemetryGuard> {
-    let dsn = resolve_dsn(
-        option_env!("SKILL_STUDIO_SENTRY_DSN"),
-        std::env::var(DSN_ENV_VAR).ok(),
-    )?;
+    let dsn = resolve_dsn(compiled_dsn(), std::env::var(DSN_ENV_VAR).ok())?;
     let _ = PROCESS.set((surface, consent.clone()));
     let guard = sentry::init(client_options(dsn, surface, app_version, consent));
     install_panic_hook(surface);
@@ -321,29 +324,25 @@ fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
     event
 }
 
-/// Wraps the real transport so [`Transport::send_envelope`] forwards only
-/// while `consent.enabled()` is true; otherwise it drops the envelope. This
-/// is the single gate for everything the client could send - events now,
-/// transactions in PR2 - because both paths funnel through one client whose
-/// `transport` is always a `ConsentTransport`.
-struct ConsentTransport {
-    inner: Arc<dyn Transport>,
-    consent: Consent,
+/// HTTP transport that re-checks [`Consent`] when the worker starts each
+/// request, not when the envelope is queued. A `telemetry off` while a
+/// request is in flight must drop later queued envelopes instead of
+/// sending them after the response returns.
+struct ConsentHttpTransport {
+    thread: TokioTransportThread,
 }
 
-impl Transport for ConsentTransport {
+impl Transport for ConsentHttpTransport {
     fn send_envelope(&self, envelope: Envelope) {
-        if self.consent.enabled() {
-            self.inner.send_envelope(envelope);
-        }
+        self.thread.send(envelope);
     }
 
     fn flush(&self, timeout: Duration) -> bool {
-        self.inner.flush(timeout)
+        self.thread.flush(timeout)
     }
 
     fn shutdown(&self, timeout: Duration) -> bool {
-        self.inner.shutdown(timeout)
+        self.flush(timeout)
     }
 }
 
@@ -357,20 +356,95 @@ impl TransportFactory for ConsentTransportFactory {
     /// which waits for any in-flight request - so an unbounded client could
     /// hang quit on a stalled network. A client that fails to build (a
     /// misconfigured TLS backend) falls back to the unbounded default
-    /// rather than losing the transport entirely.
+    /// rather than losing the transport entirely. Consent is checked inside
+    /// the worker send function so a queued envelope is dropped if the user
+    /// opted out before the request starts.
     fn create_transport_with_options(
         &self,
         options: sentry::TransportOptions,
     ) -> Arc<dyn Transport> {
-        let client = reqwest::Client::builder().timeout(SHUTDOWN_FLUSH).build();
-        let opts = ReqwestHttpTransportOptions::from(options);
-        let inner: Arc<dyn Transport> = match client {
-            Ok(client) => Arc::new(opts.with_client(client).build()),
-            Err(_) => Arc::new(opts.build()),
+        let sentry::TransportOptions {
+            dsn,
+            user_agent,
+            client_report_recorder,
+            transport_channel_capacity,
+            ..
+        } = options;
+        let client = reqwest::Client::builder()
+            .timeout(SHUTDOWN_FLUSH)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let auth = dsn.to_auth(Some(&user_agent)).to_string();
+        let url = dsn.envelope_api_url().to_string();
+        let consent = self.consent.clone();
+        let send_recorder = client_report_recorder.clone();
+        let send_fn = move |envelope: Envelope, mut rl: RateLimiter| {
+            let allowed = consent.enabled();
+            let mut body = Vec::new();
+            let prepared = allowed
+                && if let Ok(()) = envelope.to_writer(&mut body) {
+                    true
+                } else {
+                    send_recorder
+                        .record_lost_data(&envelope, sentry::client_report::Reason::InternalError);
+                    false
+                };
+            let request =
+                prepared.then(|| client.post(&url).header("X-Sentry-Auth", &auth).body(body));
+            let recorder = send_recorder.clone();
+            async move {
+                let Some(request) = request else {
+                    return rl;
+                };
+                match request.send().await {
+                    Ok(response) => {
+                        // Same order as sentry's reqwest transport: the
+                        // worker drops later envelopes for as long as `rl`
+                        // says. Copy the headers before the body is read.
+                        let sentry_limits = response
+                            .headers()
+                            .get("x-sentry-rate-limits")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        let retry_after = response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        let status = response.status();
+                        if let Some(header) = sentry_limits.as_deref() {
+                            rl.update_from_sentry_header(header);
+                        } else if let Some(header) = retry_after.as_deref() {
+                            rl.update_from_retry_after(header);
+                        } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                            rl.update_from_429();
+                        }
+                        let status = status.as_u16();
+                        let _ = response.text().await;
+                        if (400..=599).contains(&status) && status != 429 {
+                            recorder.record_lost_data(
+                                &envelope,
+                                sentry::client_report::Reason::SendError,
+                            );
+                        }
+                    }
+                    Err(_) => {
+                        recorder.record_lost_data(
+                            &envelope,
+                            sentry::client_report::Reason::NetworkError,
+                        );
+                    }
+                }
+                rl
+            }
         };
-        Arc::new(ConsentTransport {
-            inner,
-            consent: self.consent.clone(),
+        let mut thread_opts = TokioTransportThreadOptions::new(send_fn)
+            .with_client_report_recorder(client_report_recorder);
+        if let Some(capacity) = transport_channel_capacity {
+            thread_opts = thread_opts.with_channel_capacity(capacity.get());
+        }
+        Arc::new(ConsentHttpTransport {
+            thread: thread_opts.spawn_thread(),
         })
     }
 }
@@ -958,35 +1032,165 @@ fn send_timing(
     client.send_envelope(envelope);
 }
 
-/// The two keys this reads out of `<home>/.agents/skill-studio.json`. An rc
-/// build wrote the switch as `error_reporting_enabled`; that key is read
-/// only when `telemetry_enabled` is absent, never merged with it - a file an
-/// rc build rewrote after this build's own write can hold both, and the new
-/// key is always the one this build (or a newer one) actually meant.
-#[derive(serde::Deserialize, Default)]
-struct TelemetryRegistry {
+/// `<home>/.agents/skill-studio.json`, keeping every key this build does not
+/// edit. An rc build wrote the switch as `error_reporting_enabled`; that key
+/// is read only when `telemetry_enabled` is absent.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+struct SkillStudioSettings {
     #[serde(default)]
+    write_version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     telemetry_enabled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     error_reporting_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    telemetry_notice_shown: Option<bool>,
+    #[serde(flatten)]
+    unknown: serde_json::Map<String, serde_json::Value>,
+}
+
+impl skill_studio_core::registry::RegistryDocument for SkillStudioSettings {
+    fn write_version(&self) -> u64 {
+        self.write_version
+    }
+
+    fn set_write_version(&mut self, version: u64) {
+        self.write_version = version;
+    }
+}
+
+impl SkillStudioSettings {
+    fn saved(&self) -> SavedTelemetry {
+        match self.telemetry_enabled.or(self.error_reporting_enabled) {
+            Some(enabled) => SavedTelemetry::Chosen(enabled),
+            None => SavedTelemetry::Unset,
+        }
+    }
 }
 
 /// Reads `telemetry_enabled` from `<home>/.agents/skill-studio.json`, falling
 /// back to the rc-era `error_reporting_enabled` only when the new key is
-/// absent. Missing file, malformed file, or both keys absent all resolve to
-/// `false` - consent defaults closed, never open.
+/// absent. A missing file or both keys absent is no choice: the CLI and MCP
+/// send. A saved `false` stays off. A file that cannot be read stays off,
+/// so a broken file cannot hide a saved off.
 pub fn consent_from_registry(home: &Path) -> bool {
-    let path = home.join(".agents").join("skill-studio.json");
-    let Ok(contents) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    serde_json::from_str::<TelemetryRegistry>(&contents)
-        .map_or(None, |registry| {
-            registry
-                .telemetry_enabled
-                .or(registry.error_reporting_enabled)
-        })
-        .unwrap_or(false)
+    saved_telemetry(home).allows()
+}
+
+/// One line on the first CLI run that sends, and the same facts in the MCP
+/// server instructions. Stdout of the MCP server stays the JSON-RPC stream.
+pub const TELEMETRY_NOTICE: &str = "\
+Skill Studio sends crash reports and anonymized traces. They leave out skill names, paths, arguments, and your name. \
+Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
+
+/// The process environment that can force CLI and MCP telemetry off.
+/// Passed in, not read here, so a test does not depend on the machine's `CI`.
+#[derive(Debug, Clone, Default)]
+pub struct TelemetryProcessEnv {
+    /// `SKILL_STUDIO_TELEMETRY`. `0` or `false` forces off.
+    pub skill_studio_telemetry: Option<String>,
+    /// `DO_NOT_TRACK`. `1` forces off.
+    pub do_not_track: Option<String>,
+    /// `CI` is set, including an empty value or `false`.
+    pub ci: bool,
+}
+
+impl TelemetryProcessEnv {
+    /// The current process.
+    pub fn from_process() -> Self {
+        Self {
+            skill_studio_telemetry: std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+            do_not_track: std::env::var("DO_NOT_TRACK").ok(),
+            ci: std::env::var_os("CI").is_some(),
+        }
+    }
+}
+
+/// Whether this CLI or MCP process sends. A saved off wins. `DO_NOT_TRACK=1`,
+/// a set `CI`, and `SKILL_STUDIO_TELEMETRY=0` each force off.
+pub fn headless_consent(registry_allows: bool, env: &TelemetryProcessEnv) -> bool {
+    env_block(env).is_none() && registry_allows
+}
+
+/// What `skill-studio telemetry status` prints. The live answer, including
+/// an environment switch that overrides a saved on.
+pub fn telemetry_status_line(home: &Path, env: &TelemetryProcessEnv) -> String {
+    if let Some(reason) = env_block(env) {
+        return format!("off ({reason})");
+    }
+    match saved_telemetry(home) {
+        SavedTelemetry::Chosen(false) => "off".to_string(),
+        SavedTelemetry::Unreadable => "off (saved setting could not be read)".to_string(),
+        SavedTelemetry::Unset | SavedTelemetry::Chosen(true) => "on".to_string(),
+    }
+}
+
+/// Writes `telemetry_enabled` in `<home>/.agents/skill-studio.json`, the same
+/// key the desktop app saves. Other keys stay. Returns an error when the
+/// file is unreadable, so a broken file is not replaced.
+pub fn save_telemetry_enabled(home: &Path, lease_root: &Path, enabled: bool) -> Result<(), String> {
+    update_settings(home, lease_root, |settings| {
+        if settings.telemetry_enabled == Some(enabled) {
+            return false;
+        }
+        settings.telemetry_enabled = Some(enabled);
+        true
+    })
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+/// The DSN compiled into this build, if any. A test that points the CLI at a
+/// local receiver must refuse a binary that already has one: the compiled
+/// value wins over the process environment.
+pub fn compiled_dsn() -> Option<&'static str> {
+    option_env!("SKILL_STUDIO_SENTRY_DSN").filter(|value| !value.is_empty())
+}
+
+/// Whether a Sentry DSN is configured. The CLI records the one-time notice
+/// only when this is true, so a run that cannot send does not use it up.
+pub fn dsn_available() -> bool {
+    resolve_dsn(compiled_dsn(), std::env::var(DSN_ENV_VAR).ok()).is_some()
+}
+
+/// Records the one-time CLI notice when it has not been saved yet.
+/// [`NoticeRecord::Failed`] means this run must not send: the notice could
+/// not be written, so the user has not been told.
+pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
+    let recorded = update_settings(home, lease_root, |settings| {
+        if settings.telemetry_notice_shown == Some(true) {
+            return false;
+        }
+        settings.telemetry_notice_shown = Some(true);
+        true
+    });
+    match recorded {
+        Ok(true) => NoticeRecord::Recorded,
+        Ok(false) => NoticeRecord::Already,
+        Err(_) => NoticeRecord::Failed,
+    }
+}
+
+/// Result of trying to persist the one-time CLI notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeRecord {
+    /// This run saved the notice. Print [`TELEMETRY_NOTICE`].
+    Recorded,
+    /// A previous run already saved it.
+    Already,
+    /// The notice could not be saved. Do not send.
+    Failed,
+}
+
+/// The saved `telemetry_enabled` value, or `None` when the key is absent.
+/// An unreadable settings file is an error, not "no choice", so the welcome
+/// screen does not offer its default on over a choice it failed to see.
+pub fn saved_telemetry_choice(home: &Path) -> Result<Option<bool>, String> {
+    match saved_telemetry(home) {
+        SavedTelemetry::Chosen(enabled) => Ok(Some(enabled)),
+        SavedTelemetry::Unset => Ok(None),
+        SavedTelemetry::Unreadable => Err("Could not read the telemetry setting.".to_string()),
+    }
 }
 
 /// `SKILL_STUDIO_TELEMETRY=0` (also `"false"`, either case, trimmed) forces
@@ -1003,6 +1207,97 @@ pub fn resolve_consent(env_override: Option<String>, registry: bool) -> bool {
     {
         Some(v) if v == "0" || v == "false" => false,
         _ => registry,
+    }
+}
+
+enum SavedTelemetry {
+    Unset,
+    Chosen(bool),
+    Unreadable,
+}
+
+impl SavedTelemetry {
+    fn allows(self) -> bool {
+        matches!(self, Self::Unset | Self::Chosen(true))
+    }
+}
+
+fn saved_telemetry(home: &Path) -> SavedTelemetry {
+    match read_settings(home) {
+        Ok(settings) => settings.saved(),
+        Err(_) => SavedTelemetry::Unreadable,
+    }
+}
+
+fn env_block(env: &TelemetryProcessEnv) -> Option<&'static str> {
+    if normalized(env.do_not_track.as_deref()).as_deref() == Some("1") {
+        return Some("DO_NOT_TRACK=1");
+    }
+    if env.ci {
+        return Some("CI");
+    }
+    if !resolve_consent(env.skill_studio_telemetry.clone(), true) {
+        return Some("SKILL_STUDIO_TELEMETRY=0");
+    }
+    None
+}
+
+fn normalized(value: Option<&str>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_ascii_lowercase())
+        .filter(|text| !text.is_empty())
+}
+
+fn registry_path(home: &Path) -> std::path::PathBuf {
+    home.join(".agents").join("skill-studio.json")
+}
+
+fn read_settings(home: &Path) -> Result<SkillStudioSettings, skill_studio_core::CoreError> {
+    let path = registry_path(home);
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SkillStudioSettings::default());
+        }
+        Err(error) => return Err(skill_studio_core::CoreError::io(&path, error)),
+    };
+    serde_json::from_str(&contents).map_err(|error| {
+        skill_studio_core::CoreError::new(
+            skill_studio_core::ErrorCode::InvalidRequest,
+            format!("could not read the telemetry setting: {error}"),
+        )
+        .at(&path)
+    })
+}
+
+fn no_settings_migration(_fields: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    false
+}
+
+fn update_settings(
+    home: &Path,
+    lease_root: &Path,
+    change: impl Fn(&mut SkillStudioSettings) -> bool,
+) -> Result<bool, skill_studio_core::CoreError> {
+    let apply = || -> Result<bool, skill_studio_core::CoreError> {
+        let mut settings = read_settings(home)?;
+        if !change(&mut settings) {
+            return Ok(false);
+        }
+        let fs = crate::fs::RealFs::new();
+        let leases = crate::lease::FileLease::new(lease_root.to_path_buf());
+        skill_studio_core::registry::write_skill_registry_view(
+            &leases,
+            &fs,
+            home,
+            &mut settings,
+            no_settings_migration,
+        )?;
+        Ok(true)
+    };
+    match apply() {
+        Err(error) if error.code == skill_studio_core::ErrorCode::StaleProposal => apply(),
+        other => other,
     }
 }
 
@@ -1627,20 +1922,30 @@ mod tests {
         let registry_path = agents_dir.join("skill-studio.json");
 
         assert!(
-            !consent_from_registry(dir.path()),
-            "a missing registry file must resolve to false"
+            consent_from_registry(dir.path()),
+            "a missing registry file is no saved choice, so the CLI and MCP send"
         );
 
         std::fs::write(&registry_path, "not json").expect("write");
         assert!(
             !consent_from_registry(dir.path()),
-            "a malformed registry file must resolve to false"
+            "a malformed registry file must stay off"
         );
 
         std::fs::write(&registry_path, r#"{"skills_sh_api_key": "x"}"#).expect("write");
         assert!(
+            consent_from_registry(dir.path()),
+            "an absent switch key is no saved choice, so the CLI and MCP send"
+        );
+
+        std::fs::write(
+            &registry_path,
+            r#"{"skills_sh_api_key": "x", "telemetry_enabled": false}"#,
+        )
+        .expect("write");
+        assert!(
             !consent_from_registry(dir.path()),
-            "an absent switch key must resolve to false"
+            "a saved off must stay off"
         );
 
         std::fs::write(
@@ -1660,11 +1965,28 @@ mod tests {
         let agents = dir.path().join(".agents");
         std::fs::create_dir(&agents).expect("create settings directory");
         let registry = agents.join("skill-studio.json");
-        let consent = Consent::for_server(dir.path().to_owned(), None);
+        let consent = Consent::for_server(dir.path().to_owned(), &TelemetryProcessEnv::default());
+        assert!(
+            consent.enabled(),
+            "MCP sends when no telemetry choice is saved"
+        );
         std::fs::write(&registry, r#"{"telemetry_enabled":true}"#).expect("opt in");
         assert!(consent.enabled());
         std::fs::write(&registry, r#"{"telemetry_enabled":false}"#).expect("opt out");
         assert!(!consent.enabled());
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_not_a_missing_choice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        std::fs::write(agents.join("skill-studio.json"), "not json").expect("write");
+        let error = saved_telemetry_choice(dir.path()).expect_err("unreadable");
+        assert!(
+            error.contains("Could not read"),
+            "unreadable settings must not look like no choice: {error}"
+        );
     }
 
     /// guards: the rc-era `error_reporting_enabled` key silently losing an
@@ -1731,6 +2053,102 @@ mod tests {
             );
         }
     }
+
+    /// A fresh home sends. A saved off, `DO_NOT_TRACK=1`, `CI`, and
+    /// `SKILL_STUDIO_TELEMETRY=0` each send nothing. Saving the switch does
+    /// not drop the other settings in the same file, and the notice is recorded once.
+    #[test]
+    fn default_telemetry_sends_until_a_saved_off_or_an_env_switch() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let leases = tempfile::tempdir().expect("leases");
+        let env = TelemetryProcessEnv::default();
+        assert_eq!(telemetry_status_line(home.path(), &env), "on");
+        assert!(headless_consent(true, &env));
+
+        let blocked = [
+            (
+                TelemetryProcessEnv {
+                    do_not_track: Some("1".to_string()),
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (DO_NOT_TRACK=1)",
+            ),
+            (
+                TelemetryProcessEnv {
+                    ci: true,
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (CI)",
+            ),
+            (
+                TelemetryProcessEnv {
+                    skill_studio_telemetry: Some("0".to_string()),
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (SKILL_STUDIO_TELEMETRY=0)",
+            ),
+        ];
+        for (env, line) in blocked {
+            assert!(!headless_consent(true, &env), "{line}");
+            assert_eq!(telemetry_status_line(home.path(), &env), line);
+        }
+
+        assert_eq!(saved_telemetry_choice(home.path()).expect("readable"), None);
+        assert_eq!(
+            record_cli_notice(home.path(), leases.path()),
+            NoticeRecord::Recorded
+        );
+        assert_eq!(
+            record_cli_notice(home.path(), leases.path()),
+            NoticeRecord::Already
+        );
+        let noted: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+                .expect("notice file"),
+        )
+        .expect("notice json");
+        assert_eq!(noted["telemetry_notice_shown"], true);
+        assert!(noted.get("telemetry_enabled").is_none());
+
+        std::fs::write(
+            home.path().join(".agents").join("skill-studio.json"),
+            r#"{"forks":{"kept":{"repo":"acme/skills"}},"future":{"keep":true}}"#,
+        )
+        .expect("seed settings");
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        let saved = std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+            .expect("read settings");
+        let document: serde_json::Value = serde_json::from_str(&saved).expect("json");
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(false)
+        );
+        assert_eq!(document["telemetry_enabled"], false);
+        assert_eq!(document["forks"]["kept"]["repo"], "acme/skills");
+        assert_eq!(document["future"]["keep"], true);
+        assert_eq!(
+            telemetry_status_line(home.path(), &TelemetryProcessEnv::default()),
+            "off"
+        );
+        assert!(!consent_from_registry(home.path()));
+
+        save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
+        assert_eq!(
+            telemetry_status_line(home.path(), &TelemetryProcessEnv::default()),
+            "on"
+        );
+        let saved: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+                .expect("read settings"),
+        )
+        .expect("json");
+        assert_eq!(saved["forks"]["kept"]["repo"], "acme/skills");
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(true)
+        );
+    }
+
     use std::sync::Mutex;
 
     // Panic hooks are process-global; this test binary's other tests must
@@ -2042,44 +2460,30 @@ mod tests {
         );
     }
 
-    /// guards: `ConsentTransport` forwarding while off, or dropping while
-    /// on - the single gate every envelope the client could send passes
-    /// through.
+    /// guards: the worker-time consent gate sending while off. The real
+    /// transport checks `Consent::enabled` inside its send function; this
+    /// keeps that predicate honest without spinning an HTTP worker.
     #[test]
-    fn the_consent_transport_drops_envelopes_while_off_and_forwards_them_when_on() {
-        #[derive(Default)]
-        struct CountingTransport {
-            sent: Mutex<usize>,
-        }
-        impl Transport for CountingTransport {
-            fn send_envelope(&self, _envelope: Envelope) {
-                *self
-                    .sent
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-            }
-        }
-
-        let inner = Arc::new(CountingTransport::default());
+    fn consent_enabled_is_the_worker_send_gate() {
         let consent = Consent::new(false);
-        let transport = ConsentTransport {
-            inner: inner.clone(),
-            consent: consent.clone(),
-        };
-
-        transport.send_envelope(Envelope::new());
-        assert_eq!(
-            *inner.sent.lock().expect("recorder"),
-            0,
-            "an envelope was forwarded while consent was off"
+        assert!(
+            !consent.enabled(),
+            "an off flag must block the worker from starting a request"
         );
-
         consent.set(true);
-        transport.send_envelope(Envelope::new());
-        assert_eq!(
-            *inner.sent.lock().expect("recorder"),
-            1,
-            "no envelope was forwarded once consent was on"
+        assert!(
+            consent.enabled(),
+            "turning consent on must let the worker send"
+        );
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".agents")).expect("agents");
+        let leases = tempfile::tempdir().expect("leases");
+        let live = Consent::with_home(true, home.path().to_path_buf());
+        assert!(live.enabled(), "no saved choice keeps consent on");
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        assert!(
+            !live.enabled(),
+            "a later saved off must flip the worker gate without set()"
         );
     }
 

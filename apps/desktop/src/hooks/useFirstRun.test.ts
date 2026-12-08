@@ -33,16 +33,42 @@ describe("showScreenForChoiceRead", () => {
 
 describe("continueIsBlocked", () => {
   it("a detection error still lets the user continue with an empty choice or names the screen that traps them", () => {
-    expect(continueIsBlocked({ rows: null, error: "probe failed", saving: false })).toBe(false);
+    expect(
+      continueIsBlocked({ rows: null, error: "probe failed", saving: false, telemetryReady: true }),
+    ).toBe(false);
   });
 
   it("detection in flight blocks continue until rows or an error arrive", () => {
-    expect(continueIsBlocked({ rows: null, error: null, saving: false })).toBe(true);
-    expect(continueIsBlocked({ rows: [], error: null, saving: false })).toBe(false);
+    expect(
+      continueIsBlocked({ rows: null, error: null, saving: false, telemetryReady: true }),
+    ).toBe(true);
+    expect(continueIsBlocked({ rows: [], error: null, saving: false, telemetryReady: true })).toBe(
+      false,
+    );
   });
 
   it("a save in progress blocks a second continue", () => {
-    expect(continueIsBlocked({ rows: [], error: null, saving: true })).toBe(true);
+    expect(continueIsBlocked({ rows: [], error: null, saving: true, telemetryReady: true })).toBe(
+      true,
+    );
+  });
+
+  it("continue waits until a saved telemetry choice has been read", () => {
+    expect(continueIsBlocked({ rows: [], error: null, saving: false, telemetryReady: false })).toBe(
+      true,
+    );
+  });
+
+  it("a failed telemetry read leaves continue clickable so it can retry", () => {
+    expect(
+      continueIsBlocked({
+        rows: [],
+        error: null,
+        saving: false,
+        telemetryReady: false,
+        saveError: "Couldn't read the telemetry setting.",
+      }),
+    ).toBe(false);
   });
 });
 
@@ -51,6 +77,7 @@ describe("useFirstRunScreen telemetry", () => {
     const saved: unknown[] = [];
     mockIPC((command, args) => {
       if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") return null;
       if (command === "save_harnesses_choice") saved.push(args);
       return null;
     });
@@ -58,9 +85,78 @@ describe("useFirstRunScreen telemetry", () => {
     expect(result.current.telemetryEnabled).toBe(true);
 
     await waitFor(() => expect(result.current.error).not.toBeNull());
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
     act(() => result.current.continue());
     await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toMatchObject({ telemetryEnabled: true });
+    expect(saved[0]).toMatchObject({ telemetryEnabled: true, telemetryTouched: false });
+  });
+
+  it("a saved off starts the welcome switch off and continue keeps it off", async () => {
+    const saved: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") return false;
+      if (command === "save_harnesses_choice") saved.push(args);
+      return null;
+    });
+    const { result } = renderHook(() => useFirstRunScreen(() => {}));
+    await waitFor(() => expect(result.current.telemetryEnabled).toBe(false));
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    act(() => result.current.continue());
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: false, telemetryTouched: false });
+  });
+
+  it("a failed telemetry read retries through Continue and does not save the default on", async () => {
+    const saved: unknown[] = [];
+    let failRead = true;
+    mockIPC((command, args) => {
+      if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") {
+        if (failRead) throw "could not read the setting";
+        return false;
+      }
+      if (command === "save_harnesses_choice") saved.push(args);
+      return null;
+    });
+    const { result } = renderHook(() => useFirstRunScreen(() => {}));
+    await waitFor(() => expect(result.current.saveError).toContain("telemetry"));
+    expect(result.current.telemetryReady).toBe(false);
+    await act(async () => {
+      result.current.continue();
+    });
+    expect(saved).toHaveLength(0);
+    failRead = false;
+    await act(async () => {
+      result.current.continue();
+    });
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    expect(result.current.saveError).toBeNull();
+    expect(result.current.telemetryEnabled).toBe(false);
+    expect(saved).toHaveLength(0);
+    await act(async () => {
+      result.current.continue();
+    });
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: false, telemetryTouched: false });
+  });
+
+  it("an edited switch still saves what the user chose", async () => {
+    const saved: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command === "detect_harnesses") throw "fixture: no harness probe";
+      if (command === "get_saved_telemetry_choice") return null;
+      if (command === "save_harnesses_choice") saved.push(args);
+      return null;
+    });
+    const { result } = renderHook(() => useFirstRunScreen(() => {}));
+    await waitFor(() => expect(result.current.telemetryReady).toBe(true));
+    act(() => result.current.setTelemetryEnabled(true));
+    await act(async () => {
+      result.current.continue();
+    });
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: true, telemetryTouched: true });
   });
 });
 

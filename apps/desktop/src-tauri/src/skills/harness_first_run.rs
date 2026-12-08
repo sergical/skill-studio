@@ -131,12 +131,14 @@ pub async fn get_harnesses_choice(
 /// `skill_harness_disable.rs`). Also saves `telemetry_enabled` from
 /// the same screen's telemetry switch, so the first run's choice is the
 /// registry's only value for it rather than whatever the default happened
-/// to be.
+/// to be. When `telemetry_touched` is false, the current saved choice is
+/// kept under the same lock so a CLI `telemetry off` is not overwritten.
 #[tauri::command]
 pub async fn save_harnesses_choice(
     trace: crate::timing_log::IpcTrace,
     choice: HarnessesChoice,
     telemetry_enabled: bool,
+    telemetry_touched: bool,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let timing_app = app.clone();
@@ -156,6 +158,7 @@ pub async fn save_harnesses_choice(
                 &home,
                 choice,
                 telemetry_enabled,
+                telemetry_touched,
                 &consent,
                 std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
             )?;
@@ -229,17 +232,28 @@ fn save_harnesses_choice_at(
     home: &std::path::Path,
     choice: HarnessesChoice,
     telemetry_enabled: bool,
+    telemetry_touched: bool,
     consent: &skill_studio_host::telemetry::Consent,
     env_override: Option<String>,
 ) -> Result<(), String> {
     let guard = write_lease.try_acquire(home)?;
     let mut registry = super::skill_fork_registry::read_fork_registry(home)?;
     registry.harnesses = Some(choice);
-    registry.telemetry_enabled = telemetry_enabled;
+    let enabled = if telemetry_touched {
+        telemetry_enabled
+    } else {
+        // Resolve under the home write lease so a concurrent `telemetry off`
+        // cannot land between a frontend re-read and this write.
+        match skill_studio_host::telemetry::saved_telemetry_choice(home)? {
+            Some(saved) => saved,
+            None => telemetry_enabled,
+        }
+    };
+    registry.telemetry_enabled = enabled;
     super::skill_fork_registry::write_fork_registry_locked(&guard, home, &mut registry)?;
     consent.set(skill_studio_host::telemetry::resolve_consent(
         env_override,
-        telemetry_enabled,
+        enabled,
     ));
     Ok(())
 }
@@ -434,6 +448,7 @@ mod tests {
                 saved_at: "2026-09-28T00:00:00Z".to_string(),
             },
             false,
+            true,
             &consent,
             None,
         )
@@ -453,6 +468,7 @@ mod tests {
                 saved_at: "2026-09-28T00:01:00Z".to_string(),
             },
             true,
+            true,
             &consent,
             None,
         )
@@ -466,6 +482,44 @@ mod tests {
             consent.enabled(),
             "a save with true must flip the live Consent, not just the registry"
         );
+    }
+
+    #[test]
+    fn an_untouched_welcome_save_keeps_a_newer_opt_out_under_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let write_lease =
+            super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
+        let consent = skill_studio_host::telemetry::Consent::new(true);
+        skill_studio_host::telemetry::save_telemetry_enabled(
+            &home,
+            &tmp.path().join("leases"),
+            false,
+        )
+        .unwrap();
+
+        super::save_harnesses_choice_at(
+            &write_lease,
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: true,
+                saved_at: "2026-09-28T00:03:00Z".to_string(),
+            },
+            true,
+            false,
+            &consent,
+            None,
+        )
+        .unwrap();
+
+        let after = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(
+            !after.telemetry_enabled,
+            "an untouched switch must keep a saved off, not write the welcome default on"
+        );
+        assert!(!consent.enabled());
     }
 
     /// `an_env_override_of_0_keeps_consent_off_when_the_welcome_switch_is_saved_on`:
@@ -492,6 +546,7 @@ mod tests {
                 search_project_folders: false,
                 saved_at: "2026-09-28T00:02:00Z".to_string(),
             },
+            true,
             true,
             &consent,
             Some("0".to_string()),

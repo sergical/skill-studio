@@ -32,6 +32,7 @@ const USER_COMMANDS: &[&str] = &[
     "update",
     "mcp",
     "doctor",
+    "telemetry",
 ];
 
 const HIDDEN_COMMANDS: &[&str] = &[

@@ -65,7 +65,7 @@ Each public function in `crates/skill-studio-core/src/ops.rs` and the files whos
 
 ## CLI commands
 
-The 57 commands in `apps/cli/src/main.rs`: `add`, `apply-repair`, `capabilities`, `conflicts`, `diagnose`, `disable`, `doctor`, `enable`, `events`, `extras`, `feedback`, `fix`, `fork`, `fork pull`, `fork undo`, `harnesses`, `health`, `install-preferences`, `invocation`, `library`, `links`, `listing`, `mcp`, `outdated`, `pack`, `pack add`, `pack export`, `pack list`, `pack remove`, `pack restore`, `pack show`, `pack switch-source`, `pack update`, `park`, `preview-repair`, `recovery`, `recovery drop`, `recovery list`, `remove`, `report-problem`, `restore`, `review`, `review clear`, `review due`, `review set`, `scan`, `schema`, `served-skills`, `sessions`, `split`, `sweep-quarantine`, `turn-off`, `undo`, `unpark`, `update`, `usage`, `watch`.
+The 61 commands in `apps/cli/src/main.rs`: `add`, `apply-repair`, `capabilities`, `conflicts`, `diagnose`, `disable`, `doctor`, `enable`, `events`, `extras`, `feedback`, `fix`, `fork`, `fork pull`, `fork undo`, `harnesses`, `health`, `install-preferences`, `invocation`, `library`, `links`, `listing`, `mcp`, `outdated`, `pack`, `pack add`, `pack export`, `pack list`, `pack remove`, `pack restore`, `pack show`, `pack switch-source`, `pack update`, `park`, `preview-repair`, `recovery`, `recovery drop`, `recovery list`, `remove`, `report-problem`, `restore`, `review`, `review clear`, `review due`, `review set`, `scan`, `schema`, `served-skills`, `sessions`, `split`, `sweep-quarantine`, `telemetry`, `telemetry off`, `telemetry on`, `telemetry status`, `turn-off`, `undo`, `unpark`, `update`, `usage`, `watch`.
 
 ## MCP tools
 
@@ -75,7 +75,7 @@ Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src
 
 ## Desktop commands
 
-The 101 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs`, by module.
+The 102 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs`, by module.
 
 | Module                             | Commands                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,7 +107,7 @@ The 101 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs
 | `skills::skill_split`              | `split_skill`, `split_skill_targets`, `turn_off_check`, `turn_off_for_agent`                                                                                                                                                                                                                                                                                                       |
 | `skills::skill_update`             | `check_for_update`, `get_automatic_updates`, `get_update_status`, `install_update`, `set_automatic_updates`                                                                                                                                                                                                                                                                        |
 | `skills::skill_update_check`       | `check_skill_updates_now`                                                                                                                                                                                                                                                                                                                                                          |
-| `skills::telemetry_commands`       | `feedback_available`, `get_telemetry_enabled`, `get_webview_telemetry`, `send_feedback`, `send_webview_envelope`, `set_telemetry_enabled`                                                                                                                                                                                                                                          |
+| `skills::telemetry_commands`       | `feedback_available`, `get_saved_telemetry_choice`, `get_telemetry_enabled`, `get_webview_telemetry`, `send_feedback`, `send_webview_envelope`, `set_telemetry_enabled`                                                                                                                                                                                                            |
 
 ## History database
 

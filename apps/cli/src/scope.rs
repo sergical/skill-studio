@@ -163,6 +163,12 @@ pub fn default_timing_log_path() -> PathBuf {
         .join("timing.jsonl")
 }
 
+/// Lease files for the machine home, the same directory the desktop app uses
+/// when it writes `skill-studio.json`.
+pub fn machine_lease_root() -> PathBuf {
+    data_root().join("leases")
+}
+
 /// `$XDG_DATA_HOME/skill-studio`, or `~/.local/share/skill-studio` when
 /// `XDG_DATA_HOME` is unset, matching the XDG base directory spec.
 fn data_root() -> PathBuf {

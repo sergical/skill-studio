@@ -233,7 +233,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
     let consent = skill_studio_host::telemetry::Consent::for_server(
         home,
-        std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+        &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
     );
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Mcp,
@@ -1632,7 +1632,8 @@ impl ServerHandler for SkillStudioServer {
                  call library for per-skill counts, uses, agents, modes, sources and copies, \
                  and diagnose to find broken and duplicate skills. Then park the skills you do not need, or remove a \
                  duplicate copy. park and unpark return an undo handle for undo; other changes return an \
-                 event_id for restore_event.",
+                 event_id for restore_event. {}",
+                skill_studio_host::telemetry::TELEMETRY_NOTICE,
             ))
     }
 }

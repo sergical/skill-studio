@@ -4,6 +4,7 @@
 //! (`apps/desktop/src-tauri/src/skills/event_store.rs`), so a user
 //! upgrading from the shipped app keeps every existing event restorable.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -1058,6 +1059,106 @@ fn set_post_fingerprint(
     Ok(())
 }
 
+fn settle_event_status(
+    conn: &rusqlite::Connection,
+    id: &EventId,
+    to: EventStatus,
+) -> Result<EventStatus, CoreError> {
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT status FROM events WHERE id = ?1",
+            params![id.0],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_err)?;
+    let Some(current) = current else {
+        return Err(CoreError::new(
+            ErrorCode::Internal,
+            format!(
+                "Activity event {} disappeared before it could be finished",
+                id.0
+            ),
+        ));
+    };
+    let current = EventStatus::parse(&current).ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::Io,
+            format!("event {} has unknown status {current}", id.0),
+        )
+    })?;
+    let status = current.settle(to)?;
+    conn.execute(
+        "UPDATE events SET status = ?1 WHERE id = ?2",
+        params![status.as_str(), id.0],
+    )
+    .map_err(sql_err)?;
+    Ok(status)
+}
+
+thread_local! {
+    static FAIL_CONVERTED_SKILL_OFF: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes the next converted-skill off-mark write fail, then clears itself.
+/// For tests that check the write stays in the same commit as finishing Undo.
+#[doc(hidden)]
+pub struct FailConvertedSkillOff {
+    previous: bool,
+}
+
+impl Drop for FailConvertedSkillOff {
+    fn drop(&mut self) {
+        FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.set(self.previous));
+    }
+}
+
+#[doc(hidden)]
+pub fn fail_next_converted_skill_off() -> FailConvertedSkillOff {
+    FailConvertedSkillOff {
+        previous: FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(true)),
+    }
+}
+
+fn set_converted_skill_off_sql(
+    conn: &rusqlite::Connection,
+    root: &Path,
+    skill: &str,
+    off: bool,
+) -> Result<(), CoreError> {
+    if FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(false)) {
+        return Err(CoreError::new(
+            ErrorCode::Internal,
+            "injected converted-skill off-mark failure",
+        ));
+    }
+    let sql = if off {
+        "INSERT OR IGNORE INTO materialized_disabled (root_path, skill) VALUES (?1, ?2)"
+    } else {
+        "DELETE FROM materialized_disabled WHERE root_path = ?1 AND skill = ?2"
+    };
+    conn.execute(sql, params![root.to_string_lossy(), skill])
+        .map_err(sql_err)?;
+    Ok(())
+}
+
+fn retain_finished_target(
+    store: &mut SqliteHistoryStore,
+    guard: &ExclusiveGuard,
+    id: &EventId,
+    status: EventStatus,
+) {
+    if status == EventStatus::Done {
+        if let Err(error) = store.retain_backups(
+            guard,
+            Utc::now(),
+            BackupRetentionScope::TargetOf(id.clone()),
+        ) {
+            eprintln!("[backup_retention] cleanup deferred: {error}");
+        }
+    }
+}
+
 const DOCTOR_RETENTION_SQL: &str =
     "SELECT rowid, ts, payload, inverse FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT 256";
 const DOCTOR_PENDING_SQL: &str = "SELECT rowid, substr(id, 1, 256), substr(kind, 1, 256) FROM events WHERE rowid > ?1 AND status IN ('pending', 'interrupted') ORDER BY rowid LIMIT 256";
@@ -1390,49 +1491,30 @@ impl HistoryStore for SqliteHistoryStore {
         post_fingerprint: Option<Fingerprint>,
     ) -> Result<(), CoreError> {
         let tx = self.conn.transaction().map_err(sql_err)?;
-        let current: Option<String> = tx
-            .query_row(
-                "SELECT status FROM events WHERE id = ?1",
-                params![id.0],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql_err)?;
-        let Some(current) = current else {
-            return Err(CoreError::new(
-                ErrorCode::Internal,
-                format!(
-                    "Activity event {} disappeared before it could be finished",
-                    id.0
-                ),
-            ));
-        };
-        let current = EventStatus::parse(&current).ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::Io,
-                format!("event {} has unknown status {current}", id.0),
-            )
-        })?;
-        let status = current.settle(status)?;
-        tx.execute(
-            "UPDATE events SET status = ?1 WHERE id = ?2",
-            params![status.as_str(), id.0],
-        )
-        .map_err(sql_err)?;
-
+        let status = settle_event_status(&tx, id, status)?;
         if let Some(fingerprint) = post_fingerprint {
             set_post_fingerprint(&tx, id, &fingerprint)?;
         }
         tx.commit().map_err(sql_err)?;
-        if status == EventStatus::Done {
-            if let Err(error) = self.retain_backups(
-                guard,
-                Utc::now(),
-                BackupRetentionScope::TargetOf(id.clone()),
-            ) {
-                eprintln!("[backup_retention] cleanup deferred: {error}");
-            }
-        }
+        retain_finished_target(self, guard, id, status);
+        Ok(())
+    }
+
+    fn finish_setting_converted_skill_off(
+        &mut self,
+        guard: &ExclusiveGuard,
+        id: &EventId,
+        root: &Path,
+        skill: &str,
+        off: bool,
+        before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        let tx = self.conn.transaction().map_err(sql_err)?;
+        let status = settle_event_status(&tx, id, EventStatus::Done)?;
+        set_converted_skill_off_sql(&tx, root, skill, off)?;
+        before_commit()?;
+        tx.commit().map_err(sql_err)?;
+        retain_finished_target(self, guard, id, status);
         Ok(())
     }
 
@@ -1659,15 +1741,7 @@ impl HistoryStore for SqliteHistoryStore {
         skill: &str,
         off: bool,
     ) -> Result<(), CoreError> {
-        let sql = if off {
-            "INSERT OR IGNORE INTO materialized_disabled (root_path, skill) VALUES (?1, ?2)"
-        } else {
-            "DELETE FROM materialized_disabled WHERE root_path = ?1 AND skill = ?2"
-        };
-        self.conn
-            .execute(sql, params![root.to_string_lossy(), skill])
-            .map_err(sql_err)?;
-        Ok(())
+        set_converted_skill_off_sql(&self.conn, root, skill, off)
     }
 
     fn converted_skills_off(&self, root: &Path) -> Result<Vec<String>, CoreError> {

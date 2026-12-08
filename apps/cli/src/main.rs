@@ -620,6 +620,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Turn crash reports and anonymized traces on or off.
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryCommand,
+    },
     /// Replace a Universal skill folder with one real copy per chosen
     /// harness. Harnesses not named lose the skill.
     #[command(hide = true)]
@@ -808,6 +813,16 @@ struct BatchTargets {
     /// Id of one copy, as printed by scan.
     #[arg(long, alias = "deployment-id")]
     id: Option<String>,
+}
+
+#[derive(clap::Subcommand)]
+enum TelemetryCommand {
+    /// Send crash reports and anonymized traces.
+    On,
+    /// Stop sending crash reports and traces.
+    Off,
+    /// Say whether crash reports and traces are sent.
+    Status,
 }
 
 #[derive(clap::Subcommand)]
@@ -1048,6 +1063,7 @@ fn main() -> ExitCode {
     // `run_stdio` sets that up itself.
     let mut matches = Cli::command().get_matches();
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
+    let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
@@ -1059,21 +1075,42 @@ fn main() -> ExitCode {
         };
     }
 
-    // Consent lives in the same home `ScopeArgs::resolve`'s unflagged branch
-    // reads, resolved once here rather than per-command: `--fixture`/`--home`
-    // point a single invocation's scope elsewhere, but the switch itself
-    // always lives on the real machine.
+    // Consent lives on the real machine. `--home` / `--fixture` do not move
+    // it, and they must not write the one-time notice (or its lock) into the
+    // ambient home either - suppress sending for those isolated scopes.
+    // `telemetry off` opts out before this process starts a client, so that
+    // command does not send one last trace.
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let registry_telemetry_enabled = skill_studio_host::telemetry::consent_from_registry(&home);
-    let consent =
-        skill_studio_host::telemetry::Consent::new(skill_studio_host::telemetry::resolve_consent(
-            std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-            registry_telemetry_enabled,
-        ));
+    let opting_out = matches!(
+        cli.command,
+        Command::Telemetry {
+            action: TelemetryCommand::Off
+        }
+    );
+    let allowed = !opting_out
+        && !isolated_home
+        && skill_studio_host::telemetry::headless_consent(
+            skill_studio_host::telemetry::consent_from_registry(&home),
+            &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
+        );
+    let send = if allowed && skill_studio_host::telemetry::dsn_available() {
+        match skill_studio_host::telemetry::record_cli_notice(&home, &scope::machine_lease_root()) {
+            skill_studio_host::telemetry::NoticeRecord::Recorded => {
+                eprintln!("{}", skill_studio_host::telemetry::TELEMETRY_NOTICE);
+                true
+            }
+            skill_studio_host::telemetry::NoticeRecord::Already => true,
+            skill_studio_host::telemetry::NoticeRecord::Failed => false,
+        }
+    } else {
+        false
+    };
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
-        consent,
+        // Re-check a saved off before each send so `telemetry off` stops an
+        // already-running `watch` without waiting for process exit.
+        skill_studio_host::telemetry::Consent::with_home(send, home),
     );
 
     let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
@@ -1082,6 +1119,25 @@ fn main() -> ExitCode {
     let status = timing.span.enter(|| dispatch(cli));
     timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
     status
+}
+
+/// `--home` / `--fixture` select a disposable scope. Telemetry must not write
+/// the one-time notice (or its lock) into the ambient home for those runs.
+fn command_uses_isolated_home(matches: &clap::ArgMatches) -> bool {
+    // `try_get_one`: the root Cli has neither id; only ScopeArgs subcommands do.
+    let isolated = |id: &str| {
+        matches
+            .try_get_one::<PathBuf>(id)
+            .ok()
+            .flatten()
+            .is_some_and(|path| !path.as_os_str().is_empty())
+    };
+    if isolated("home") || isolated("fixture") {
+        return true;
+    }
+    matches
+        .subcommand()
+        .is_some_and(|(_, sub)| command_uses_isolated_home(sub))
 }
 
 fn dispatch(cli: Cli) -> ExitCode {
@@ -1372,6 +1428,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Doctor { scope, view, json } => run_doctor(&scope, &view.into(), json, time),
+        Command::Telemetry { action } => run_telemetry(&action),
         Command::TurnOff {
             scope,
             target,
@@ -2878,6 +2935,41 @@ fn read_timing_rows(path: &std::path::Path) -> Vec<TimingRow> {
             })
         })
         .collect()
+}
+
+fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let leases = scope::machine_lease_root();
+    let env = skill_studio_host::telemetry::TelemetryProcessEnv::from_process();
+    let saved = match action {
+        TelemetryCommand::Status => Ok(()),
+        TelemetryCommand::On => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, true)
+        }
+        TelemetryCommand::Off => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, false)
+        }
+    };
+    if let Err(error) = saved {
+        eprintln!("Could not save the telemetry setting: {error}");
+        return ExitCode::FAILURE;
+    }
+    // Fixture panic for the CLI crash-report path. Only the integration
+    // receiver test sets this; the payload quotes a path and skill name that
+    // must never reach the receiver.
+    if std::env::var_os("SKILL_STUDIO_TELEMETRY_SELF_TEST_PANIC").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        #[allow(clippy::panic)]
+        {
+            panic!("secret /Users/someone/.claude/skills/my-skill");
+        }
+    }
+    println!(
+        "{}",
+        skill_studio_host::telemetry::telemetry_status_line(&home, &env)
+    );
+    ExitCode::SUCCESS
 }
 
 fn run_health(timing_log: Option<PathBuf>, json: bool) -> ExitCode {

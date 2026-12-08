@@ -76,8 +76,13 @@ DTO schemas.
 - Repeat `--project <dir>` to name projects. Live scopes with no explicit
   projects use `HostProjectDiscovery`.
 
-Set `SKILL_STUDIO_TELEMETRY` to `0` or `false` to turn telemetry off.
-Other values leave the host's saved setting in effect.
+When no choice is saved, the CLI sends crash reports and anonymized traces.
+A choice saved in the app, or with `skill-studio telemetry off`, stays off.
+`skill-studio telemetry on` turns it back on, and `skill-studio telemetry status`
+prints the live answer. Set `SKILL_STUDIO_TELEMETRY` to `0` or `false`,
+`DO_NOT_TRACK=1`, or `CI` to turn telemetry off for that process. The first
+run that sends prints one line on stderr. Other values of
+`SKILL_STUDIO_TELEMETRY` leave the saved setting in effect.
 
 ## Output
 
