@@ -228,21 +228,18 @@ fn apply_source_updates(
         >,
     >,
 ) {
-    match checked {
-        Some(Ok(by_owner)) => {
-            let missed = by_owner.values().any(|currency| currency.lookup_failed);
-            answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
-            answer.needs_attention.updates_from = if missed {
-                SOURCE_UPDATES_PARTIAL
-            } else {
-                SOURCE_UPDATES_NOTE
-            }
-            .to_owned();
+    if let Some(Ok(by_owner)) = checked {
+        let missed = by_owner.values().any(|currency| currency.lookup_failed);
+        answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
+        if missed {
+            SOURCE_UPDATES_PARTIAL
+        } else {
+            SOURCE_UPDATES_NOTE
         }
-        Some(Err(_)) | None => {
-            answer.needs_attention.updates = 0;
-            answer.needs_attention.updates_from = SOURCE_UPDATES_UNAVAILABLE.to_owned();
-        }
+        .clone_into(&mut answer.needs_attention.updates_from);
+    } else {
+        answer.needs_attention.updates = 0;
+        SOURCE_UPDATES_UNAVAILABLE.clone_into(&mut answer.needs_attention.updates_from);
     }
 }
 
