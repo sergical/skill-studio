@@ -1019,6 +1019,24 @@ pub trait HistoryStore: Send {
     ) -> Result<(), CoreError> {
         Err(converted_root_unsupported())
     }
+    /// Finishes `id` and marks `skill` off or on in one commit. `before_commit`
+    /// runs after both changes are staged. If it returns an error, neither is
+    /// kept. A crash cannot leave the skill's off mark changed while `id` is
+    /// still unfinished.
+    fn finish_setting_converted_skill_off(
+        &mut self,
+        guard: &ExclusiveGuard,
+        id: &EventId,
+        status: EventStatus,
+        root: &Path,
+        skill: &str,
+        off: bool,
+        before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        before_commit()?;
+        self.set_converted_skill_off(guard, root, skill, off)?;
+        self.finish(guard, id, status, None)
+    }
     /// The skills turned off inside the converted folder `root`.
     fn converted_skills_off(&self, _root: &Path) -> Result<Vec<String>, CoreError> {
         Ok(Vec::new())
