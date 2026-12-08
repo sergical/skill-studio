@@ -239,7 +239,7 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_
             if answer.error.message.len() < before {
                 continue;
             }
-            answer.error.message = "…".to_owned();
+            "…".clone_into(&mut answer.error.message);
         }
         if !answer.warnings.is_empty() {
             answer.warnings.pop();
