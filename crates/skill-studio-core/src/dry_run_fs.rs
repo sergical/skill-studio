@@ -1142,7 +1142,7 @@ fn eq_ignore_ascii_case(left: &OsStr, right: &OsStr) -> bool {
 /// `name` with its first ASCII letter's case flipped, when it has one.
 fn flip_ascii_case(name: &str) -> Option<String> {
     let mut chars: Vec<char> = name.chars().collect();
-    let index = chars.iter().position(|c| c.is_ascii_alphabetic())?;
+    let index = chars.iter().position(char::is_ascii_alphabetic)?;
     chars[index] = if chars[index].is_ascii_uppercase() {
         chars[index].to_ascii_lowercase()
     } else {
@@ -1300,7 +1300,7 @@ impl ScopeFs for DryRunFs {
             }
             _ => self.created_file_mode(),
         };
-        let dest = if matches!(entry.kind(), None) {
+        let dest = if entry.kind().is_none() {
             with_requested_leaf(resolved, path.as_path())
         } else {
             resolved
