@@ -79,12 +79,8 @@ fn read_umask_without_clearing() -> io::Result<u32> {
             return Ok(mask);
         }
     }
-    infer_umask_via_mkdir().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Other,
-            "could not read the process umask without changing it",
-        )
-    })
+    infer_umask_via_mkdir()
+        .ok_or_else(|| io::Error::other("could not read the process umask without changing it"))
 }
 
 /// Drops the cached umask so the next [`process_umask`] read probes again.
