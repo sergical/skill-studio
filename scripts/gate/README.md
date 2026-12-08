@@ -116,3 +116,13 @@ permissions. The private-repo fetch uses a one-time auth header.
 Main CI metrics count push runs from this repository and the configured `ci_workflows` only. Historical merge ancestry supports squash and merge commits; rebase-merge history needs a separate base reconstruction and is not supported. `--last` refuses a window with too few PRs; widen `--since`. Main-commit and PR follow-up windows both extend 14 days past the reporting period, and merged PR commits are counted once.
 
 After #978, Trusted merge risk concurrency no longer reads `github.event.changes`.
+
+## Trusted merge risk and `pull_request_target`
+
+GitHub blocks `pull_request_target` by default on public repositories (enforced
+2026-12-02). The `Trusted merge risk` workflow needs that event so it can post
+`gate/risk` with a write token while classifying from base-branch code only.
+
+Allow it with a repository Actions event policy scoped to
+`.github/workflows/gate-risk.yml` (settings → Actions → Policies). Without that
+policy, runs fail at startup with zero jobs and no logs.
