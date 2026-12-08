@@ -500,6 +500,28 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// [`reconcile`] with `before_unlink` called after a stale-link removal is
+/// recorded and before that link is removed. For the race test.
+#[doc(hidden)]
+pub fn reconcile_with_before_unlink(
+    rt: &Runtime,
+    before_unlink: &dyn Fn(&Path),
+) -> Result<(), CoreError> {
+    let guard = crate::ports::acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope)?;
+    let Some(mut store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadWrite)?
+    else {
+        return Ok(());
+    };
+    let (_changed, left) = reconcile_converted_roots(rt, &guard, store.as_mut(), before_unlink);
+    match left.into_iter().next() {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Keeps each converted agent folder in step with its shared folder
 /// (spec-event-store.md "Reconciliation"): a link for every shared skill
 /// the agent does not have turned off, and no link left to a shared skill
@@ -514,6 +536,7 @@ pub(crate) fn reconcile_converted_roots(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
+    before_unlink: &dyn Fn(&Path),
 ) -> (Vec<SkillName>, Vec<(PathBuf, CoreError)>) {
     let roots = match store.converted_roots() {
         Ok(roots) => roots,
@@ -522,7 +545,7 @@ pub(crate) fn reconcile_converted_roots(
     let mut changed = Vec::new();
     let mut left = Vec::new();
     for record in &roots {
-        if let Err(error) = reconcile_root(rt, guard, store, record, &mut changed) {
+        if let Err(error) = reconcile_root(rt, guard, store, record, before_unlink, &mut changed) {
             left.push((record.root.clone(), error));
         }
     }
@@ -534,6 +557,7 @@ fn reconcile_root(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     record: &ConvertedRoot,
+    before_unlink: &dyn Fn(&Path),
     changed: &mut Vec<SkillName>,
 ) -> Result<(), CoreError> {
     let off = store.converted_skills_off(&record.root)?;
@@ -543,7 +567,16 @@ fn reconcile_root(
     }
     let harness = AgentId::parse(&record.harness)?;
     for (skill, change) in plan {
-        if reconcile_link(rt, guard, store, record, &skill, &harness, &change)? {
+        if reconcile_link(
+            rt,
+            guard,
+            store,
+            record,
+            &skill,
+            &harness,
+            &change,
+            before_unlink,
+        )? {
             changed.push(skill);
         }
     }
@@ -678,8 +711,8 @@ fn origin_dir_for_park_slot(
 /// Adds `root/skill` as a link, or removes the stale link there when its
 /// text is still the one the plan read. Neither row has an undo of its own:
 /// the pass only follows the shared folder, so undoing the install or
-/// removal that changed it
-/// reverses the link too, and turning a skill off for one agent is its own
+/// removal that changed it reverses the link too, and turning a skill off
+/// for one agent is its own
 /// action. An undo handle here would also be the newest one after every
 /// install, where an agent asked to undo the last change would pick it.
 fn reconcile_link(
@@ -690,6 +723,7 @@ fn reconcile_link(
     skill: &SkillName,
     harness: &AgentId,
     change: &LinkChange,
+    before_unlink: &dyn Fn(&Path),
 ) -> Result<bool, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let link = record.root.join(&skill.0);
@@ -697,14 +731,10 @@ fn reconcile_link(
     let (kind, target) = match change {
         LinkChange::Add(target) => (EventKind::ReconcileAddLink, target.clone()),
         LinkChange::Remove(seen) => {
-            // The plan already read this link. Read it again through the
-            // open directory and skip, recording nothing, when an outside
-            // tool replaced the entry since that read.
-            match crate::fsops::link_text_unchanged(fs, &entry, seen) {
-                Ok(true) => (EventKind::ReconcileRemoveStaleLink, seen.clone()),
-                Ok(false) => return Ok(false),
-                Err(error) => return Err(fsops_error(&link, error)),
+            if !planned_link_remains(fs, &entry, seen)? {
+                return Ok(false);
             }
+            (EventKind::ReconcileRemoveStaleLink, seen.clone())
         }
     };
     let id = rt.ports.ids.next_event_id();
@@ -722,6 +752,16 @@ fn reconcile_link(
             backup_dir: None,
         },
     )?;
+    if let LinkChange::Remove(seen) = change {
+        // The row is pending and nothing is removed yet. Read the entry
+        // again here, immediately before the unlink: the database write
+        // above is long enough for an outside tool to replace the link.
+        before_unlink(&link);
+        if !planned_link_remains(fs, &entry, seen)? {
+            store.forget_pending(guard, &id)?;
+            return Ok(false);
+        }
+    }
     let written = match change {
         LinkChange::Add(target) => handle
             .writer()
@@ -737,6 +777,10 @@ fn reconcile_link(
     store.finish(guard, &id, status, None)?;
     written?;
     Ok(true)
+}
+
+fn planned_link_remains(fs: &dyn ScopeFs, link: &Path, seen: &Path) -> Result<bool, CoreError> {
+    crate::fsops::link_text_unchanged(fs, link, seen).map_err(|error| fsops_error(link, error))
 }
 
 fn fsops_error(path: &Path, error: crate::fsops::FsOpsError) -> CoreError {

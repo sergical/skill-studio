@@ -881,6 +881,14 @@ pub trait HistoryStore: Send {
         id: &EventId,
         draft: &EventDraft,
     ) -> Result<(), CoreError>;
+    /// Deletes a row that is still `pending` and whose write did not start.
+    /// A row in any other state is left as it is, and this returns an error.
+    fn forget_pending(&mut self, _guard: &ExclusiveGuard, _id: &EventId) -> Result<(), CoreError> {
+        Err(CoreError::new(
+            crate::error::ErrorCode::Unsupported,
+            "The selected history store cannot drop a pending Activity row",
+        ))
+    }
     /// Sets the final status and the post-mutation fingerprint.
     fn finish(
         &mut self,
@@ -2056,8 +2064,12 @@ impl MutationSession {
     /// (the write may have added or removed a shared skill), then releases
     /// the lease and reports `Committed`.
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
-        let (relinked, _left) =
-            crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
+        let (relinked, _left) = crate::ops_materialize::reconcile_converted_roots(
+            rt,
+            &self.guard,
+            self.store.as_mut(),
+            &|_| {},
+        );
         if !relinked.is_empty() {
             rt.ports.sink.notify(CoreNotice::Invalidated {
                 skills: relinked,
