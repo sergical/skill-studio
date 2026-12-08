@@ -77,10 +77,10 @@ test("feedback locks the draft while sending, keeps it after a failure, and retr
   await expect(page.getByLabel("What you were doing")).toBeDisabled();
   await expect(page.getByLabel("What happened")).toBeDisabled();
   await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await page.getByLabel("What you were doing").fill("changed while sending");
   await expect(page.getByLabel("What you were doing")).toHaveValue("Scanning my skills");
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("What you were doing")).toBeVisible();
+  await expect(page.getByLabel("What you were doing")).toBeDisabled();
   await expect(page.getByText("Feedback sent")).toBeVisible();
   await expect(page.getByLabel("What you were doing")).toHaveCount(0);
 

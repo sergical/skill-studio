@@ -504,17 +504,14 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
     let typed = SECRET_PREFIXES
         .iter()
         .filter_map(|prefix| {
+            if *prefix == "npm_" {
+                return next_npm_token(rest);
+            }
             rest.find(prefix).map(|at| SecretHit {
                 at,
                 prefix_len: prefix.len(),
                 min_token: secret_min(prefix),
-                // npm_ tokens are alphanumeric; allowing `_` would erase
-                // ordinary names like `npm_config_registry`.
-                token_char: if *prefix == "npm_" {
-                    is_npm_token_char
-                } else {
-                    is_token_char
-                },
+                token_char: is_token_char,
                 value_len: None,
                 suffix_len: 0,
             })
@@ -524,6 +521,41 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
         .into_iter()
         .flatten()
         .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
+}
+
+/// A complete `npm_` credential token, not a prefix of `npm_lifecycle_*`
+/// or other npm environment variable names.
+fn next_npm_token(rest: &str) -> Option<SecretHit> {
+    let mut from = 0;
+    while let Some(rel) = rest[from..].find("npm_") {
+        let at = from + rel;
+        let preceded = rest[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        if preceded {
+            from = at + 1;
+            continue;
+        }
+        let tail = &rest[at + "npm_".len()..];
+        let token_len = tail
+            .find(|ch: char| !is_npm_token_char(ch))
+            .unwrap_or(tail.len());
+        // A following `_` means this is an identifier like npm_lifecycle_event.
+        if token_len < 8 || tail[token_len..].starts_with('_') {
+            from = at + 1;
+            continue;
+        }
+        return Some(SecretHit {
+            at,
+            prefix_len: "npm_".len(),
+            min_token: 8,
+            token_char: is_npm_token_char,
+            value_len: Some(token_len),
+            suffix_len: 0,
+        });
+    }
+    None
 }
 
 /// npmrc `_authToken` / `_auth` assignments, including spaces around `=` and
@@ -568,8 +600,14 @@ fn next_npm_auth(rest: &str) -> Option<SecretHit> {
                     }
                 }
                 Some(_) => (
+                    // Stop before whitespace or a JSON/string delimiter so a
+                    // credential pasted inside a compact diagnostic does not
+                    // swallow the following fields.
                     value
-                        .find(|ch: char| ch.is_whitespace())
+                        .find(|ch: char| {
+                            ch.is_whitespace()
+                                || matches!(ch, '"' | '\'' | ',' | '}' | ']' | '{' | '[')
+                        })
                         .unwrap_or(value.len()),
                     0,
                 ),
@@ -578,7 +616,8 @@ fn next_npm_auth(rest: &str) -> Option<SecretHit> {
                     continue;
                 }
             };
-            if value_len < 8 {
+            // Every nonempty assignment value is a credential.
+            if value_len == 0 {
                 from = at + 1;
                 continue;
             }
@@ -590,7 +629,7 @@ fn next_npm_auth(rest: &str) -> Option<SecretHit> {
                         Some(quote) if quote == '"' || quote == '\'' => quote.len_utf8(),
                         _ => 0,
                     },
-                min_token: 8,
+                min_token: 1,
                 token_char: is_token_char,
                 value_len: Some(value_len),
                 suffix_len,
@@ -789,7 +828,10 @@ mod tests {
         let app_token = "ghs_abcdefghijklmnopqrstuvwxyz1234567890";
         let npm_line = "//registry.npmjs.org/:_authToken=npm_0123456789abcdef";
         let npm_spaced = "//registry.npmjs.org/:_authToken = \"npm_spacedtokenvalue99\"";
+        let npm_short = "//registry.example.org/:_authToken = 'abc1234'";
+        let npm_json = r#"{"token":_authToken=abc12345xyz,"code":"E401","op":"install"}"#;
         let npm_setting = "npm_config_registry was ignored.";
+        let npm_lifecycle = "npm_lifecycle_event and npm_lifecycle_script are unset.";
         let sentence_email = "Contact ada@example.com.";
         let diagnostic = r#"{"code":"E404","contact":"ada@example.com","op":"install"}"#;
         let bearer = "authorization: bearer secretbearerTokenValue99";
@@ -797,7 +839,7 @@ mod tests {
         let with_tilde = "Authorization: bearer abc~def+ghi=";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_line} {npm_spaced} {npm_setting} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -820,17 +862,32 @@ mod tests {
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");
+        assert!(text.contains("E401"), "{text}");
         assert!(text.contains("install"), "{text}");
         assert!(text.contains("Contact [filtered]."), "{text}");
         assert!(text.contains("npm_config_registry was ignored."), "{text}");
         assert!(
+            text.contains("npm_lifecycle_event and npm_lifecycle_script are unset."),
+            "{text}"
+        );
+        assert!(
             text.matches("//registry.npmjs.org/:[filtered]").count() >= 2,
+            "{text}"
+        );
+        assert!(
+            text.contains("//registry.example.org/:[filtered]"),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"{"token":[filtered],"code":"E401""#),
             "{text}"
         );
         assert!(!text.contains("_authToken"), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
         assert!(!text.contains("npm_0123456789abcdef"), "{text}");
         assert!(!text.contains("npm_spacedtokenvalue99"), "{text}");
+        assert!(!text.contains("abc1234"), "{text}");
+        assert!(!text.contains("abc12345xyz"), "{text}");
         // Bearer scrubbing replaces the scheme word and token together, so
         // the header becomes `authorization: [filtered]` with no leftover
         // token characters (including a `~` suffix after a short prefix).
