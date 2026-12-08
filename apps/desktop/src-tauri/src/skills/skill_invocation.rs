@@ -137,16 +137,16 @@ fn write_invocation_target(
         },
     )
     .map(|_| ())
-    .map_err(|e| with_folder_warnings(e.message, ctx.take_warnings()))
+    .map_err(|e| with_folder_warnings(&e.message, &ctx.take_warnings()))
 }
 
 /// Keeps folder warnings on a failed desktop mode change so the toast names
 /// the unreadable split folder as well as the write error.
-fn with_folder_warnings(message: String, warnings: Vec<String>) -> String {
+fn with_folder_warnings(message: &str, warnings: &[String]) -> String {
     if warnings.is_empty() {
-        message
+        message.to_owned()
     } else {
-        format!("{}; {}", message, warnings.join("; "))
+        format!("{message}; {}", warnings.join("; "))
     }
 }
 
@@ -239,15 +239,14 @@ mod tests {
 
     #[test]
     fn failed_mode_change_keeps_folder_warnings_on_the_error() {
+        let warning =
+            "Could not update the agent links in ~/.claude/skills: permission denied".to_owned();
         assert_eq!(
-            with_folder_warnings(
-                "could not write SKILL.md".into(),
-                vec!["Could not update the agent links in ~/.claude/skills: permission denied".into()],
-            ),
+            with_folder_warnings("could not write SKILL.md", &[warning]),
             "could not write SKILL.md; Could not update the agent links in ~/.claude/skills: permission denied"
         );
         assert_eq!(
-            with_folder_warnings("could not write SKILL.md".into(), Vec::new()),
+            with_folder_warnings("could not write SKILL.md", &[]),
             "could not write SKILL.md"
         );
     }

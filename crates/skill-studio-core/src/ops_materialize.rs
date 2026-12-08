@@ -600,21 +600,19 @@ pub(crate) fn pending_link_adjustments(
         let Ok(agent) = AgentId::parse(&record.harness) else {
             continue;
         };
-        // A pending Add only counts when confirm could actually create the
-        // link. A read-only converted folder must not invent a reader that
-        // makes --check refuse an agent --confirm would still turn off.
-        let can_add = fs
-            .symlink_metadata(&record.root)
-            .ok()
-            .and_then(|facts| facts.mode)
-            .is_some_and(|mode| mode & 0o200 != 0);
+        // Only count pending Adds/Removes when confirm could write the
+        // folder. A read-only converted folder must not invent or drop
+        // readers that make --check disagree with --confirm.
+        let can_write = fs.check_dir_write_access(&record.root).is_ok();
         for (name, change) in &plan {
             if name != skill {
                 continue;
             }
             match change {
-                LinkChange::Add(_) if can_add && !add.contains(&agent) => add.push(agent.clone()),
-                LinkChange::Remove(_) if !remove.contains(&agent) => remove.push(agent.clone()),
+                LinkChange::Add(_) if can_write && !add.contains(&agent) => add.push(agent.clone()),
+                LinkChange::Remove(_) if can_write && !remove.contains(&agent) => {
+                    remove.push(agent.clone());
+                }
                 _ => {}
             }
         }
