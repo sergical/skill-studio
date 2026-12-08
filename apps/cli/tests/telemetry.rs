@@ -637,18 +637,22 @@ fn telemetry_off_stops_a_running_watch() {
         "a running watch must open at least one envelope request"
     );
     let hits_while_held = sink.hits.load(Ordering::Relaxed);
-    // One more poll (200ms) queues the next scan behind the held request.
-    // Stay well under the client's two-second timeout so it does not open
-    // another POST before opt-out.
-    std::thread::sleep(Duration::from_millis(250));
-
+    // One poll queues the next scan behind the held request. Save the off
+    // here, in this process, so the watch re-reads it before the client's
+    // two-second timeout finishes the in-flight send and starts the next one.
+    std::thread::sleep(Duration::from_millis(200));
+    // Same lease directory `telemetry off` uses when HOME is this fixture:
+    // `~/.local/share/skill-studio/leases`.
+    let leases = home.join(".local/share/skill-studio/leases");
+    skill_studio_host::telemetry::save_telemetry_enabled(home, &leases, false)
+        .expect("save telemetry off");
+    sink.release_hold();
     let off = run(
         home,
         &["telemetry", "off"],
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
     );
     assert_eq!(text(&off.stdout), "off\n");
-    sink.release_hold();
 
     let status = watch.wait().expect("wait for watch");
     assert!(status.success(), "watch should exit after max-seconds");
