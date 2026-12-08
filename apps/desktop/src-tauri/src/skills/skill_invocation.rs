@@ -137,14 +137,17 @@ fn write_invocation_target(
         },
     )
     .map(|_| ())
-    .map_err(|e| {
-        let warnings = ctx.take_warnings();
-        if warnings.is_empty() {
-            e.message
-        } else {
-            format!("{}; {}", e.message, warnings.join("; "))
-        }
-    })
+    .map_err(|e| with_folder_warnings(e.message, ctx.take_warnings()))
+}
+
+/// Keeps folder warnings on a failed desktop mode change so the toast names
+/// the unreadable split folder as well as the write error.
+fn with_folder_warnings(message: String, warnings: Vec<String>) -> String {
+    if warnings.is_empty() {
+        message
+    } else {
+        format!("{}; {}", message, warnings.join("; "))
+    }
 }
 
 fn read_snapshot(state: &SkillRefreshState, path: &str) -> Result<SkillSnapshot, String> {
@@ -233,6 +236,22 @@ pub async fn set_skills_invocation(
 mod tests {
     use super::*;
     use skill_studio_core::invocation::rewrite_invocation_frontmatter;
+
+    #[test]
+    fn failed_mode_change_keeps_folder_warnings_on_the_error() {
+        assert_eq!(
+            with_folder_warnings(
+                "could not write SKILL.md".into(),
+                vec!["Could not update the agent links in ~/.claude/skills: permission denied".into()],
+            ),
+            "could not write SKILL.md; Could not update the agent links in ~/.claude/skills: permission denied"
+        );
+        assert_eq!(
+            with_folder_warnings("could not write SKILL.md".into(), Vec::new()),
+            "could not write SKILL.md"
+        );
+    }
+
     #[test]
     fn both_resets_existing_key_value() {
         let content =

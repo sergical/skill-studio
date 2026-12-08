@@ -3171,7 +3171,14 @@ fn run_turn_off(
     use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
-    let rt = if mode == TurnOffMode::Apply {
+    // Check also needs the real history opener: pending Claude links after
+    // an outside install live in the converted-folder table. The no-op
+    // opener used by plain reads cannot see them, so --check would refuse
+    // an agent that --confirm would turn off. Check still writes nothing;
+    // it only opens history read-if-exists for the pending-link preview.
+    let rt = if mode == TurnOffMode::Check {
+        build_runtime_write::<AgentOffCheck>(scope, operation, json)
+    } else if mode == TurnOffMode::Apply {
         build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     } else {
         build_runtime::<AgentOffCheck>(scope, operation, json)

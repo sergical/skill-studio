@@ -8,6 +8,7 @@
 //! stand in for.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1237,4 +1238,145 @@ fn undoing_project_agent_off_removes_empty_slots_and_redo_restores_origin_notes(
     assert!(slot.join("delta/SKILL.md").exists());
     assert_eq!(std::fs::read(&project_note).unwrap(), project_origin);
     std::fs::remove_dir_all(home).ok();
+}
+
+/// Puts the split folder's write bit back when the test ends.
+struct RestoreWrite(PathBuf);
+
+impl Drop for RestoreWrite {
+    fn drop(&mut self) {
+        let Ok(meta) = std::fs::metadata(&self.0) else {
+            return;
+        };
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = std::fs::set_permissions(&self.0, perms);
+    }
+}
+
+/// Confirm must plan from readers left after reconcile, not from hypothetical
+/// pending links. A read-only Claude folder that cannot receive a link must
+/// not make turning the skill off for Codex fail while writing Claude's copy.
+#[test]
+fn turning_off_codex_ignores_a_pending_claude_link_reconcile_could_not_write() {
+    let home = unique_temp_dir("agent_off_readonly_claude");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let shared = home.join(".agents/skills");
+    let alpha = shared.join("alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("SKILL.md"),
+        b"---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: home.join(".claude/skills/alpha"),
+            root: home.join(".claude/skills"),
+            shared_root: shared.clone(),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    // Outside install after conversion: Claude still needs a link.
+    let delta = shared.join("delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside\n---\n",
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err());
+
+    let claude = home.join(".claude/skills");
+    let _restore = RestoreWrite(claude.clone());
+    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+    perms.set_mode(0o555);
+    std::fs::set_permissions(&claude, perms).unwrap();
+
+    let off = agent_writes::turn_off(
+        &rt,
+        &ctx(),
+        &AgentWriteRequest {
+            skills: vec!["delta".into()],
+            agent: "codex".into(),
+            detail: Default::default(),
+            dry_run: false,
+        },
+    );
+    assert!(
+        off.is_ok(),
+        "Codex turn_off must not fail writing a Claude copy reconcile could not link: {off:?}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// --check must refuse Claude when reconcile would remove its only link to
+/// the skill (for example an outside update recreated a link for a skill
+/// already turned off in that converted folder).
+#[test]
+fn turn_off_check_refuses_claude_when_reconcile_would_remove_its_link() {
+    let home = unique_temp_dir("agent_off_check_pending_remove");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let shared = home.join(".agents/skills");
+    let gamma = shared.join("gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    std::fs::write(gamma.join("SKILL.md"), SKILL_MD).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, &[]);
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: home.join(".claude/skills/gamma"),
+            root: home.join(".claude/skills"),
+            shared_root: shared,
+            skill: SkillName("gamma".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:gamma".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+    // Outside update recreates the link while the skill stays marked off.
+    std::os::unix::fs::symlink(
+        "../../.agents/skills/gamma",
+        home.join(".claude/skills/gamma"),
+    )
+    .unwrap();
+    let id = ops::scan(
+        &rt,
+        &ctx(),
+        &ScanRequest {
+            skills: vec![SkillName("gamma".into())],
+            timings: false,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .skills
+    .into_iter()
+    .flat_map(|skill| skill.deployments)
+    .find(|d| d.path.ends_with(".agents/skills/gamma"))
+    .expect("shared gamma")
+    .id;
+    let check = turn_off_check(&rt, &ctx(), &request(id, "claude-code")).unwrap();
+    assert!(
+        check.refusal.is_some(),
+        "check must refuse Claude when reconcile would remove its only link: {check:?}"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
