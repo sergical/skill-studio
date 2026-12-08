@@ -1129,6 +1129,13 @@ export function installMockTauri(
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
           return telemetryEnabled;
+        case "feedback_available":
+          return telemetryEnabled;
+        case "send_feedback":
+          if (!telemetryEnabled) {
+            throw new Error("Telemetry is off, so feedback is not sent.");
+          }
+          return "feedback-mock-id";
         case "get_webview_telemetry":
           return false;
         case "send_webview_envelope":

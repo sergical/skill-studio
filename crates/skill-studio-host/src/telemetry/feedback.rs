@@ -1,13 +1,14 @@
 //! One feedback report, sent as a Sentry User Feedback envelope.
 //!
 //! sentry-rust 0.49 has no feedback API ([getsentry/sentry-rust#1259](https://github.com/getsentry/sentry-rust/pull/1259)).
-//! This builds a raw `feedback` item and sends it through the process client.
+//! This builds a raw `feedback` item and posts it to the client's DSN.
 //! Raw envelopes skip `before_send`, so the text is scrubbed here and the
-//! event carries no name, email, or network address.
+//! event carries no name, email, or network address. The post is synchronous
+//! so a failed HTTP status is not reported as sent.
 
-use sentry::{Client, Envelope, Hub};
+use sentry::{Client, Hub};
 
-use super::{consent_from_registry, resolve_consent, PROCESS};
+use super::{consent_from_registry, resolve_consent, PROCESS, SHUTDOWN_FLUSH};
 
 const TASK_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 4096;
@@ -23,6 +24,8 @@ pub enum FeedbackError {
     Unavailable,
     /// The text is empty, too long, or a filler word.
     Rejected(&'static str),
+    /// The envelope left this process but Sentry did not accept it.
+    SendFailed,
 }
 
 impl FeedbackError {
@@ -32,6 +35,7 @@ impl FeedbackError {
             Self::TelemetryOff => "Telemetry is off, so feedback is not sent.",
             Self::Unavailable => "Feedback is not available in this build.",
             Self::Rejected(message) => message,
+            Self::SendFailed => "Feedback could not be delivered. Try again.",
         }
     }
 }
@@ -183,13 +187,26 @@ fn feedback_gate() -> Gate {
 
 fn deliver(feedback: &Feedback, client: &Client) -> Result<String, FeedbackError> {
     let options = client.options();
+    let dsn = options.dsn.as_ref().ok_or(FeedbackError::Unavailable)?;
     let (id, bytes) = envelope_bytes(
         feedback,
         options.release.as_deref(),
         options.environment.as_deref(),
     )?;
-    let envelope = Envelope::from_bytes_raw(bytes).map_err(|_| FeedbackError::Unavailable)?;
-    client.send_envelope(envelope);
+    let auth = dsn.to_auth(Some(options.user_agent.as_ref())).to_string();
+    let url = dsn.envelope_api_url().to_string();
+    let response = reqwest::blocking::Client::builder()
+        .timeout(SHUTDOWN_FLUSH)
+        .build()
+        .map_err(|_| FeedbackError::Unavailable)?
+        .post(url)
+        .header("X-Sentry-Auth", auth)
+        .body(bytes)
+        .send()
+        .map_err(|_| FeedbackError::SendFailed)?;
+    if !response.status().is_success() {
+        return Err(FeedbackError::SendFailed);
+    }
     Ok(id)
 }
 
@@ -370,10 +387,10 @@ fn scrub_emails(text: &str) -> String {
 }
 
 const SECRET_PREFIXES: &[&str] = &[
-    "Bearer ",
     "github_pat_",
     "glpat-",
     "ghp_",
+    "gho_",
     "sntrys_",
     "sntryu_",
     "sk-",
@@ -386,15 +403,14 @@ const SECRET_PREFIXES: &[&str] = &[
     "eyJ",
 ];
 
+const BEARER_PREFIX: &str = "bearer ";
+
 fn scrub_secrets(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while !rest.is_empty() {
-        let found = SECRET_PREFIXES
-            .iter()
-            .filter_map(|prefix| rest.find(prefix).map(|at| (at, *prefix)))
-            .min_by_key(|(at, prefix)| (*at, std::cmp::Reverse(prefix.len())));
-        let Some((at, prefix)) = found else {
+        let found = next_secret(rest);
+        let Some((at, prefix_len, min_token)) = found else {
             out.push_str(rest);
             break;
         };
@@ -402,12 +418,11 @@ fn scrub_secrets(text: &str) -> String {
             .chars()
             .next_back()
             .is_some_and(|ch| ch.is_ascii_alphanumeric());
-        let tail = &rest[at + prefix.len()..];
+        let tail = &rest[at + prefix_len..];
         let token_len = tail
             .find(|ch: char| !is_token_char(ch))
             .unwrap_or(tail.len());
-        let min = if prefix == "AKIA" { 16 } else { 8 };
-        if preceded || token_len < min {
+        if preceded || token_len < min_token {
             let skip = rest[at..].chars().next().map_or(1, char::len_utf8);
             out.push_str(&rest[..at + skip]);
             rest = &rest[at + skip..];
@@ -420,6 +435,36 @@ fn scrub_secrets(text: &str) -> String {
     out
 }
 
+/// Earliest secret start in `rest`: `(byte index, prefix length, min token chars)`.
+fn next_secret(rest: &str) -> Option<(usize, usize, usize)> {
+    let lower = rest.to_ascii_lowercase();
+    let bearer = lower
+        .find(BEARER_PREFIX)
+        .map(|at| (at, BEARER_PREFIX.len(), 8_usize));
+    let typed = SECRET_PREFIXES
+        .iter()
+        .filter_map(|prefix| {
+            rest.find(prefix)
+                .map(|at| (at, prefix.len(), secret_min(prefix)))
+        })
+        .min_by_key(|(at, len, _)| (*at, std::cmp::Reverse(*len)));
+    match (bearer, typed) {
+        (Some(b), Some(t)) if b.0 < t.0 || (b.0 == t.0 && b.1 >= t.1) => Some(b),
+        (Some(_), Some(t)) => Some(t),
+        (Some(b), None) => Some(b),
+        (None, Some(t)) => Some(t),
+        (None, None) => None,
+    }
+}
+
+fn secret_min(prefix: &str) -> usize {
+    if prefix == "AKIA" {
+        16
+    } else {
+        8
+    }
+}
+
 fn is_token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '/' | '=')
 }
@@ -427,6 +472,11 @@ fn is_token_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     fn report(task: &str, description: &str) -> Result<Feedback, FeedbackError> {
         Feedback::try_new(
@@ -436,6 +486,76 @@ mod tests {
             description,
             Some("scan"),
             FeedbackSource::McpAgent,
+        )
+    }
+
+    /// Serves one canned status on a loopback port and returns the body of
+    /// the first POST it receives.
+    fn loopback_receiver(status_line: &'static str) -> (u16, mpsc::Receiver<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(header_end) = find_header_end(&buf) {
+                            let headers = String::from_utf8_lossy(&buf[..header_end]);
+                            let content_length = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    if name.eq_ignore_ascii_case("content-length") {
+                                        value.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            while buf.len() < header_end + content_length {
+                                let n = stream.read(&mut chunk).unwrap_or(0);
+                                if n == 0 {
+                                    break;
+                                }
+                                buf.extend_from_slice(&chunk[..n]);
+                            }
+                            let body = buf[header_end..header_end + content_length].to_vec();
+                            let _ = tx.send(body);
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let body = b"{\"id\":\"ok\"}";
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                String::from_utf8_lossy(body)
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (port, rx)
+    }
+
+    fn find_header_end(buf: &[u8]) -> Option<usize> {
+        buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
+    }
+
+    fn client_for_port(port: u16) -> Client {
+        let dsn = format!("http://public@127.0.0.1:{port}/1");
+        Client::with_options(
+            sentry::ClientOptions::new()
+                .dsn(dsn.as_str())
+                .release("skill-studio@test"),
         )
     }
 
@@ -460,26 +580,25 @@ mod tests {
         .is_err());
     }
 
+    /// Flow: paste a GitHub OAuth token and a lowercase Authorization bearer
+    /// into feedback, then post through the real HTTP path to a loopback
+    /// receiver. Expectation: the body that leaves the process is scrubbed,
+    /// and a 503 is reported as failure rather than a delivered id.
     #[test]
-    fn the_envelope_keeps_the_fields_and_drops_email_home_and_tokens() {
+    fn loopback_redacts_gho_and_lowercase_bearer_and_rejects_http_failure() {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/ada".to_owned());
+        let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
+        let bearer = "authorization: bearer secretbearerTokenValue99";
         let description = format!(
-            "Called scan on {home}/skills. ada@example.com Bearer abcdefghijklmnop ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj"
+            "Called scan on {home}/skills. ada@example.com {bearer} {oauth} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj"
         );
         let feedback = report("Scan failed for this task", &description).unwrap();
-        let transport = sentry::test::TestTransport::new();
-        let client = Client::with_options(
-            sentry::ClientOptions::new()
-                .dsn("https://public@example.invalid/1")
-                .transport(transport.clone())
-                .release("skill-studio@test"),
-        );
-        let id = deliver(&feedback, &client).unwrap();
-        let envelopes = transport.fetch_and_clear_envelopes();
-        assert_eq!(envelopes.len(), 1);
-        let mut bytes = Vec::new();
-        envelopes[0].to_writer(&mut bytes).unwrap();
-        let text = String::from_utf8(bytes).unwrap();
+
+        let (ok_port, ok_rx) = loopback_receiver("200 OK");
+        let ok_client = client_for_port(ok_port);
+        let id = deliver(&feedback, &ok_client).unwrap();
+        let body = ok_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let text = String::from_utf8(body).unwrap();
         assert!(text.contains("\"type\":\"feedback\""), "{text}");
         assert!(text.contains(&id), "{text}");
         assert!(text.contains("\"source\":\"mcp_agent\""), "{text}");
@@ -490,12 +609,27 @@ mod tests {
         assert!(text.contains("\"ip_address\":null"), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(!text.contains("ada@example.com"), "{text}");
-        assert!(!text.contains("abcdefghijklmnop"), "{text}");
+        assert!(!text.contains("secretbearerTokenValue99"), "{text}");
+        assert!(!text.contains(oauth), "{text}");
         assert!(!text.contains("ghp_abcdefghijklmnopqrstuvwxyz"), "{text}");
         assert!(!text.contains("/Users/other"), "{text}");
         if home.len() > 1 {
             assert!(!text.contains(&home), "{text}");
         }
         assert!(!text.contains("\"email\""), "{text}");
+        assert!(text.contains("[filtered]"), "{text}");
+
+        let (fail_port, fail_rx) = loopback_receiver("503 Service Unavailable");
+        let fail_client = client_for_port(fail_port);
+        assert_eq!(
+            deliver(&feedback, &fail_client),
+            Err(FeedbackError::SendFailed)
+        );
+        let failed_body = fail_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let failed_text = String::from_utf8(failed_body).unwrap();
+        assert!(
+            !failed_text.contains(oauth) && !failed_text.contains("secretbearerTokenValue99"),
+            "{failed_text}"
+        );
     }
 }

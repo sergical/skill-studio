@@ -472,6 +472,11 @@ export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
 }
 
+/** Whether Settings can offer the feedback form (telemetry on and a deliverable client). */
+export async function feedbackAvailable(): Promise<boolean> {
+  return callCommand("feedback_available");
+}
+
 /** Sends feedback to the maintainers. Refuses when telemetry is off. */
 export async function sendFeedback(input: {
   task: string;

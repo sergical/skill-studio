@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { Button, Input, Textarea } from "@skill-studio/ui";
 import { useLoad } from "../../hooks/useLoad";
+import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { useAppStore } from "../../store/appStore";
 import { SelectControl } from "../ui/SelectControl";
 import { SwitchControl } from "../ui/SwitchControl";
@@ -32,23 +33,29 @@ export function TelemetryCard() {
   const addToast = useAppStore((state) => state.addToast);
   const getTelemetryEnabled = useAppStore((state) => state.getTelemetryEnabled);
   const setTelemetryEnabled = useAppStore((state) => state.setTelemetryEnabled);
+  const feedbackAvailable = useAppStore((state) => state.feedbackAvailable);
   const telemetry = useLoad("telemetry", getTelemetryEnabled, {
     onFailed: (message) =>
       addToast({ type: "error", title: "Couldn't read your Telemetry setting", message }),
   });
+  const feedback = useLoad("feedback-available", feedbackAvailable, {
+    onFailed: (message) => addToast({ type: "error", title: "Couldn't check feedback", message }),
+  });
   const enabled = telemetry.data ?? false;
+  const canSendFeedback = feedback.data ?? false;
 
   const toggle = async (next: boolean) => {
     const previous = enabled;
     telemetry.setData(next);
     try {
       await setTelemetryEnabled(next);
+      feedback.reload();
     } catch (err) {
       telemetry.setData(previous);
       addToast({
         type: "error",
         title: "Couldn't save your Telemetry setting",
-        message: err instanceof Error ? err.message : "Unknown error",
+        message: invokeErrorMessage(err),
       });
     }
   };
@@ -72,8 +79,13 @@ export function TelemetryCard() {
           before it leaves this Mac.
         </p>
         {!telemetry.isLoading &&
-          (enabled ? (
+          !feedback.isLoading &&
+          (canSendFeedback ? (
             <FeedbackForm />
+          ) : enabled ? (
+            <p className="m-0 text-small text-text-tertiary">
+              Feedback is not available in this build.
+            </p>
           ) : (
             <p className="m-0 text-small text-text-tertiary">Turn telemetry on to send feedback.</p>
           ))}
@@ -116,7 +128,7 @@ function FeedbackForm() {
         addToast({
           type: "error",
           title: "Couldn't send feedback",
-          message: err instanceof Error ? err.message : "Unknown error",
+          message: invokeErrorMessage(err),
         });
       })
       .finally(() => setSending(false));

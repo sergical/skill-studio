@@ -555,7 +555,9 @@ fn wants_feedback_nudge(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(map) => {
             let code = map.get("code").and_then(|code| code.as_str());
-            if map.contains_key("message") && matches!(code, Some("internal" | "unsupported")) {
+            // Unsupported covers refused targets and other expected limits;
+            // only internal failures are worth a feedback nudge.
+            if map.contains_key("message") && code == Some("internal") {
                 return true;
             }
             map.values().any(wants_feedback_nudge)

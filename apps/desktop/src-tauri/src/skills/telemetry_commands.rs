@@ -126,6 +126,13 @@ fn set_telemetry_enabled_at_with(
     Ok(())
 }
 
+/// Whether Settings should offer the feedback form: telemetry is on and this
+/// build has a process Sentry client that can deliver.
+#[tauri::command(async)]
+pub fn feedback_available() -> bool {
+    skill_studio_host::telemetry::feedback_offered()
+}
+
 /// Sends one feedback report through the host operation. The `WebView` does
 /// not call `Sentry.captureFeedback`: that item never leaves the `WebView`
 /// transport, and the host path is the one that scrubs the text.

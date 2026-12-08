@@ -95,12 +95,10 @@ pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
         eprintln!("Correlation ID: {}", envelope.correlation_id.0);
     }
     if skill_studio_host::telemetry::feedback_offered()
-        && envelope.errors.iter().any(|error| {
-            matches!(
-                error.code,
-                skill_studio_core::ErrorCode::Internal | skill_studio_core::ErrorCode::Unsupported
-            )
-        })
+        && envelope
+            .errors
+            .iter()
+            .any(|error| matches!(error.code, skill_studio_core::ErrorCode::Internal))
     {
         eprintln!(
             "If this message doesn't tell you how to fix the call, report it with skill-studio feedback."
