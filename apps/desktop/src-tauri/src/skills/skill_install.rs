@@ -688,23 +688,37 @@ pub(crate) fn install_entries<'a>(
     // `install_batch` reconciles once for the whole group. Take that warning
     // before each row's envelope does, so every skill that landed keeps it.
     let batch_warnings = ctx.take_warnings();
+    let with_batch_warnings = |mut error: CommandError| {
+        if !batch_warnings.is_empty() {
+            error.message = if error.message.is_empty() {
+                batch_warnings.join("; ")
+            } else {
+                format!("{}; {}", error.message, batch_warnings.join("; "))
+            };
+        }
+        error
+    };
     requests
         .iter()
         .zip(receipts)
         .map(|(request, receipt)| {
-            let (outcome, warnings) = if let Some(receipt) = receipt? {
-                receipt
-            } else {
-                let result = installed
-                    .next()
-                    .ok_or("install_batch returned too few results")?;
-                let (outcome, _) = super::core_runtime::finish_core_command_reporting(
-                    Operation::Install,
-                    rt,
-                    &ctx,
-                    result,
-                )?;
-                (outcome, batch_warnings.clone())
+            let (outcome, warnings) = match receipt {
+                Err(error) => return Err(with_batch_warnings(error)),
+                Ok(Some(receipt)) => receipt,
+                Ok(None) => {
+                    let result = installed.next().ok_or_else(|| {
+                        with_batch_warnings("install_batch returned too few results".into())
+                    })?;
+                    match super::core_runtime::finish_core_command_reporting(
+                        Operation::Install,
+                        rt,
+                        &ctx,
+                        result,
+                    ) {
+                        Ok((outcome, _)) => (outcome, batch_warnings.clone()),
+                        Err(error) => return Err(with_batch_warnings(error)),
+                    }
+                }
             };
             Ok(finish_install(request.method, outcome, &warnings))
         })
@@ -1284,6 +1298,73 @@ mod tests {
                 timed_out: false,
             })
         }
+    }
+
+    /// Flow: Claude's split folder is read-only and an outside skill waits
+    /// for a link; a Copy install then fails writing into the shared folder.
+    /// Expectation: the failed install message still names the folder
+    /// warning. Catches draining batch warnings before a `?` on the error.
+    #[test]
+    fn a_failed_batch_install_still_names_a_folder_warning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        super::super::test_support::write_skill(&home.join(".agents/skills/alpha"), "alpha");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+        let rt = test_runtime(home);
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId("install-warn".into()),
+        );
+        skill_studio_core::ops_materialize::convert_root(
+            &rt,
+            &ctx,
+            &skill_studio_core::ops_materialize::ConvertRootRequest {
+                root: home.join(".claude/skills"),
+                harness: skill_studio_core::identity::AgentId::parse("claude-code").unwrap(),
+            },
+        )
+        .unwrap();
+        let outside = home.join(".agents/skills/delta");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(
+            outside.join("SKILL.md"),
+            "---\nname: delta\ndescription: outside\n---\n",
+        )
+        .unwrap();
+        let claude = home.join(".claude/skills");
+        let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&claude, perms).unwrap();
+        let shared = home.join(".agents/skills");
+        let mut shared_perms = std::fs::metadata(&shared).unwrap().permissions();
+        shared_perms.set_readonly(true);
+        std::fs::set_permissions(&shared, shared_perms).unwrap();
+
+        let source = tmp.path().join("src/epsilon");
+        super::super::test_support::write_skill(&source, "epsilon");
+        let results = install_many(
+            &rt,
+            &[copy_request(&source, "epsilon")],
+            &NeverFetch,
+            &NeverLookup,
+            None,
+        );
+
+        let Err(err) = &results[0] else {
+            panic!("expected a failed install with a folder warning");
+        };
+        assert!(
+            err.message.contains("Could not update") || err.message.contains(".claude/skills"),
+            "failed install must keep the folder warning: {}",
+            err.message
+        );
+
+        let mut restore = std::fs::metadata(&claude).unwrap().permissions();
+        restore.set_readonly(false);
+        std::fs::set_permissions(&claude, restore).unwrap();
+        let mut restore_shared = std::fs::metadata(&shared).unwrap().permissions();
+        restore_shared.set_readonly(false);
+        std::fs::set_permissions(&shared, restore_shared).unwrap();
     }
 
     /// `install_many_adds_skills_sh_skills_of_one_repo_with_one_npx_call_or_names_the_extra_calls`
