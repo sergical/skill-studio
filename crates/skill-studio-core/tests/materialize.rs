@@ -5,6 +5,7 @@
 //! link, and undoing each through the shared `restore_event` the CLI, MCP
 //! and desktop all call.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -671,6 +672,80 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     undo(&rt, &conversion).unwrap();
     assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
     assert!(root.join("delta/SKILL.md").is_file());
+}
+
+/// Puts the split folder's write bit back when the test ends, including
+/// after a panic, so the temp home can be removed.
+struct RestoreWrite(PathBuf);
+
+impl Drop for RestoreWrite {
+    fn drop(&mut self) {
+        let Ok(meta) = std::fs::metadata(&self.0) else {
+            return;
+        };
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = std::fs::set_permissions(&self.0, perms);
+    }
+}
+
+/// Installing a shared skill while the split folder cannot be written still
+/// installs the skill. The answer names that folder instead of dropping the
+/// failure.
+#[test]
+fn a_read_only_split_folder_keeps_the_install_and_names_the_folder() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    ops_materialize::convert_root(
+        &rt,
+        &ctx(),
+        &ops_materialize::ConvertRootRequest {
+            root: root.clone(),
+            harness: AgentId::parse("claude-code").unwrap(),
+        },
+    )
+    .unwrap();
+    let _restore = RestoreWrite(root.clone());
+    let mut perms = std::fs::metadata(&root).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&root, perms).unwrap();
+
+    let ctx = ctx();
+    let result = ops::install(
+        &rt,
+        &ctx,
+        &InstallRequest {
+            skill: SkillName("delta".into()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            files: vec![InstallFile {
+                relative_path: PathBuf::from("SKILL.md"),
+                contents: b"---\nname: delta\ndescription: d\n---\n".to_vec(),
+                mode: None,
+            }],
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+        },
+    );
+    let envelope =
+        ops::ResultEnvelope::from_result(ops::Operation::Install, &rt.scope, &ctx, result);
+    assert_eq!(envelope.status, ops::OpStatus::Ok);
+    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
+    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
+    assert!(
+        envelope
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(".claude/skills")),
+        "{:?}",
+        envelope.warnings
+    );
 }
 
 /// Removing a shared skill leaves no link to it in a split folder, and
