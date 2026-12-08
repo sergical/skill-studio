@@ -6,6 +6,7 @@
 //! and desktop all call.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use proptest::prelude::*;
@@ -24,7 +25,10 @@ use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
     repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
 };
-use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
+use skill_studio_core::ports::{
+    acquire_exclusive, DirEntryFacts, DirHandle, ExclusiveGuard, HistoryAccess, Ports, Runtime,
+    ScopeFs, ScopedPath,
+};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
@@ -32,11 +36,19 @@ use skill_studio_core::{CoreError, ErrorCode};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
-    runtime_with_projects(home, &[])
+    runtime_with_fs(home, Arc::new(RealFs::new()))
+}
+
+fn runtime_with_fs(home: &Path, fs: Arc<dyn ScopeFs>) -> Runtime {
+    runtime_with_projects_fs(home, &[], fs)
 }
 
 fn runtime_with_projects(home: &Path, projects: &[PathBuf]) -> Runtime {
-    runtime_with_projects_and_agent_homes(home, projects, &[])
+    runtime_with_projects_fs(home, projects, Arc::new(RealFs::new()))
+}
+
+fn runtime_with_projects_fs(home: &Path, projects: &[PathBuf], fs: Arc<dyn ScopeFs>) -> Runtime {
+    runtime_with_projects_and_agent_homes_fs(home, projects, &[], fs)
 }
 
 fn runtime_with_projects_and_agent_homes(
@@ -44,8 +56,17 @@ fn runtime_with_projects_and_agent_homes(
     projects: &[PathBuf],
     agent_homes: &[(&str, PathBuf)],
 ) -> Runtime {
+    runtime_with_projects_and_agent_homes_fs(home, projects, agent_homes, Arc::new(RealFs::new()))
+}
+
+fn runtime_with_projects_and_agent_homes_fs(
+    home: &Path,
+    projects: &[PathBuf],
+    agent_homes: &[(&str, PathBuf)],
+    fs: Arc<dyn ScopeFs>,
+) -> Runtime {
     let ports = Ports {
-        fs: Arc::new(RealFs::new()),
+        fs,
         clock: Arc::new(FakeClock::at(0)),
         ids: Arc::new(FakeIds::default()),
         leases: Arc::new(FileLease::new(home.join(".leases"))),
@@ -518,6 +539,101 @@ fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
     assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
     assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
     assert!(std::fs::canonicalize(root.join("delta")).is_ok());
+}
+
+/// An outside installer can replace a stale per-skill link after reconcile
+/// has decided to remove it and before the remove runs. The pass leaves
+/// that new entry in place and records no removal.
+#[test]
+fn a_replaced_stale_link_is_left_in_place() {
+    let home = linked_home();
+    let link = home.join(".claude/skills/beta");
+    let replacement = PathBuf::from("../../kept");
+    let fs = Arc::new(ReplaceLinkOnSecondRead {
+        real: RealFs::new(),
+        armed: AtomicBool::new(false),
+        reads: AtomicUsize::new(0),
+        link: link.clone(),
+        replacement: replacement.clone(),
+    });
+    let rt = runtime_with_fs(&home, fs.clone());
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
+    fs.armed.store(true, Ordering::SeqCst);
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+
+    assert_eq!(link_text(&link), Some(replacement));
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|event| event.kind != "reconcile_remove_stale_link"),
+        "replacing the link before the remove records nothing"
+    );
+}
+
+/// After it is armed, replaces `link` once reconcile has read it twice.
+/// The first read only checks for drift. The second is the decision and
+/// keeps the text this returns. The file then points at `replacement`.
+struct ReplaceLinkOnSecondRead {
+    real: RealFs,
+    armed: AtomicBool,
+    reads: AtomicUsize,
+    link: PathBuf,
+    replacement: PathBuf,
+}
+
+macro_rules! delegate_fs {
+    ($($name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
+        $(fn $name(&self $(, $arg: $ty)*) -> $ret { self.real.$name($($arg),*) })*
+    };
+}
+
+impl ScopeFs for ReplaceLinkOnSecondRead {
+    fn read_link(&self, path: &Path) -> std::io::Result<PathBuf> {
+        let target = self.real.read_link(path)?;
+        if self.armed.load(Ordering::SeqCst) && path == self.link {
+            // The decision keeps this returned text. Replacing the file
+            // before returning is the outside write between that read and
+            // the remove.
+            let seen = self.reads.fetch_add(1, Ordering::SeqCst);
+            if seen == 1 {
+                std::fs::remove_file(&self.link).unwrap();
+                std::os::unix::fs::symlink(&self.replacement, &self.link).unwrap();
+            }
+        }
+        Ok(target)
+    }
+
+    delegate_fs! {
+        canonicalize(&self, path: &Path) -> std::io::Result<PathBuf>;
+        symlink_metadata(&self, path: &Path) -> std::io::Result<skill_studio_core::ports::FileFacts>;
+        ancestor_holds(&self, start: &Path, name: &str) -> std::io::Result<bool>;
+        read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntryFacts>>;
+        read_capped(&self, path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>>;
+        read_prefix(&self, path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, bool)>;
+        write_atomic(&self, guard: &ExclusiveGuard, path: &ScopedPath, bytes: &[u8]) -> std::io::Result<()>;
+        rename(&self, guard: &ExclusiveGuard, from: &ScopedPath, to: &ScopedPath) -> std::io::Result<()>;
+        remove_file(&self, guard: &ExclusiveGuard, path: &ScopedPath) -> std::io::Result<()>;
+        create_dir_all(&self, guard: &ExclusiveGuard, path: &ScopedPath) -> std::io::Result<()>;
+        symlink(&self, guard: &ExclusiveGuard, target: &ScopedPath, link: &ScopedPath) -> std::io::Result<()>;
+        symlink_relative(&self, guard: &ExclusiveGuard, target: &ScopedPath, relative_target: &Path, link: &ScopedPath) -> std::io::Result<()>;
+        fsops_device_inode(&self, path: &Path) -> std::io::Result<(u64, u64)>;
+        fsops_fsync_file(&self, path: &Path) -> std::io::Result<()>;
+        fsops_fsync_dir(&self, path: &Path) -> std::io::Result<()>;
+        fsops_create_dir(&self, path: &Path) -> std::io::Result<()>;
+        fsops_write_new_file(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+        fsops_write_new_file_with_mode(&self, path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()>;
+        fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+        fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()>;
+        fsops_remove_dir(&self, path: &Path) -> std::io::Result<()>;
+        fsops_remove_file(&self, path: &Path) -> std::io::Result<()>;
+        fsops_exchange(&self, a: &Path, b: &Path) -> std::io::Result<()>;
+        fsops_bind_root(&self, root: &Path) -> std::io::Result<Option<Box<dyn ScopeFs + '_>>>;
+    }
+
+    fn fsops_open_dir(&self, path: &Path) -> std::io::Result<Option<Box<dyn DirHandle>>> {
+        self.real.fsops_open_dir(path)
+    }
 }
 
 /// Parking an agent's own copy in a split folder must leave that name empty
