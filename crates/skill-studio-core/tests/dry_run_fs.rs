@@ -316,7 +316,7 @@ proptest! {
         seed(&copy);
         let real: Arc<dyn ScopeFs> = Arc::new(RealFs::new());
         let before = read_tree(real.as_ref(), &disk);
-        let layer = DryRunFs::new(real.clone(), process_umask());
+        let layer = DryRunFs::new(real.clone(), process_umask().unwrap());
         let dry = Side::new(&layer, &disk);
         let wet = Side::new(real.as_ref(), &copy);
 
@@ -370,7 +370,7 @@ fn a_renamed_folder_shows_as_one_move() {
     let temp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(temp.path()).unwrap();
     seed(&base);
-    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
     layer
         .fsops_rename(&base.join("a/b"), &base.join("c/b"))
         .unwrap();
@@ -402,7 +402,7 @@ fn opening_a_renamed_folder_by_another_case_lists_its_files() {
     let demo = base.join("Demo");
     std::fs::create_dir(&demo).unwrap();
     std::fs::write(demo.join("skill.md"), b"hi").unwrap();
-    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
     layer
         .fsops_rename(&base.join("Demo"), &base.join("Scripts"))
         .unwrap();
@@ -434,10 +434,36 @@ fn removing_a_non_ascii_name_hides_its_folded_spelling() {
     if std::fs::read(base.join("école")).ok().as_deref() != Some(b"old".as_slice()) {
         return;
     }
-    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask());
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
     layer.fsops_remove_file(&base.join("École")).unwrap();
     assert!(
         layer.read_capped(&base.join("école"), 64).is_err(),
         "école must not still read the removed École file"
+    );
+}
+
+/// Removing the composed spelling must also hide the decomposed one on a
+/// case-insensitive volume (macOS stores NFD; callers may pass NFC).
+#[test]
+fn removing_composed_hides_decomposed_spelling() {
+    let _lock = umask_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    if !volume_folds_case(&base) {
+        return;
+    }
+    // NFC École
+    let composed = "École";
+    // NFD: e + combining acute + cole
+    let decomposed = "e\u{0301}cole";
+    std::fs::write(base.join(composed), b"old").unwrap();
+    if std::fs::read(base.join(decomposed)).ok().as_deref() != Some(b"old".as_slice()) {
+        return;
+    }
+    let layer = DryRunFs::new(Arc::new(RealFs::new()), process_umask().unwrap());
+    layer.fsops_remove_file(&base.join(composed)).unwrap();
+    assert!(
+        layer.read_capped(&base.join(decomposed), 64).is_err(),
+        "decomposed spelling must not still read the removed composed file"
     );
 }

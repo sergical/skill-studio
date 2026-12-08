@@ -29,6 +29,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::ports::{
     DirEntryFacts, DirHandle, ExclusiveGuard, FileFacts, FileKind, OpenedFile, ScopeFs, ScopedPath,
@@ -383,11 +384,22 @@ impl DryRunFs {
                 Ok(folded)
             }
             // A search-only parent still lets the volume resolve the name.
-            // Prefer that over failing the dry run; spelling may match the
-            // caller's bytes when the OS does not rewrite case.
+            // Prefer a spelling already used under `parent` in the layer so
+            // `locked/Demo` and `locked/DEMO` stay one slot when listing is
+            // denied; otherwise keep the caller's bytes.
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                 match self.disk.symlink_metadata(&parent.join(name)) {
-                    Ok(_) => Ok(Some(name.to_os_string())),
+                    Ok(_) => {
+                        if fold {
+                            let layer = self.layer();
+                            if let Some(spelling) =
+                                layer_descendant_spelling(&layer, parent, name, fold)
+                            {
+                                return Ok(Some(spelling));
+                            }
+                        }
+                        Ok(Some(name.to_os_string()))
+                    }
                     Err(error) if is_missing(&error) => Ok(None),
                     Err(error) => Err(error),
                 }
@@ -404,6 +416,7 @@ impl DryRunFs {
             let layer = self.layer();
             layer_slot_key(&layer, parent, name, fold)
                 .and_then(|key| key.file_name().map(OsStr::to_os_string))
+                .or_else(|| layer_descendant_spelling(&layer, parent, name, fold))
         };
         if let Some(stored) = stored {
             return Ok(stored);
@@ -1197,19 +1210,47 @@ fn eq_ignore_ascii_case(left: &OsStr, right: &OsStr) -> bool {
 /// True when the volume would treat `left` and `right` as the same name.
 ///
 /// ASCII letters compare with the cheap byte fold. Non-ASCII UTF-8 names
-/// also compare equal when their Unicode lowercase forms match, so a macOS
-/// volume that folds `École` / `école` does not leave a stale read after a
-/// remove under the other spelling.
+/// compare equal when their NFC Unicode lowercase forms match, so a macOS
+/// volume that folds `École` / `école` / `e`+U+0301+`cole` does not leave a
+/// stale read after a remove under another spelling of the same name.
 fn eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
     if left == right || eq_ignore_ascii_case(left, right) {
         return true;
     }
     match (left.to_str(), right.to_str()) {
         (Some(left), Some(right)) if !left.is_ascii() || !right.is_ascii() => {
-            left.to_lowercase() == right.to_lowercase()
+            fold_key(left) == fold_key(right)
         }
         _ => false,
     }
+}
+
+/// Lowercase NFC form used to compare case-insensitive UTF-8 names.
+fn fold_key(name: &str) -> String {
+    name.nfc().collect::<String>().to_lowercase()
+}
+
+/// First path component under `parent` that occupies `name`'s slot, taken
+/// from any layer key beneath `parent` (including deeper descendants).
+fn layer_descendant_spelling(
+    layer: &Layer,
+    parent: &Path,
+    name: &OsStr,
+    fold: bool,
+) -> Option<std::ffi::OsString> {
+    for key in layer.nodes.keys() {
+        let Ok(relative) = key.strip_prefix(parent) else {
+            continue;
+        };
+        let mut components = relative.components();
+        let Some(Component::Normal(child)) = components.next() else {
+            continue;
+        };
+        if child == name || (fold && eq_ignore_case(child, name)) {
+            return Some(child.to_os_string());
+        }
+    }
+    None
 }
 
 /// `name` with its first ASCII letter's case flipped, when it has one.

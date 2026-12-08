@@ -39,21 +39,23 @@ static PROCESS_UMASK: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None
 
 /// The process file-creation mask.
 ///
-/// Returns a cached value after the first read. On Linux the first read uses
-/// `/proc/self/status` and never changes the mask. Elsewhere it creates a
-/// temporary directory and infers the mask from the mode `mkdir` left, so a
-/// concurrent create never sees a cleared mask. Pass the value to
+/// Returns a cached value after the first successful read. On Linux the first
+/// read uses `/proc/self/status` and never changes the mask. Elsewhere it
+/// creates a temporary directory and infers the mask from the mode `mkdir`
+/// left. It never clears the process mask: when the mask cannot be read that
+/// way, this returns an error so a dry-run preview can fail closed instead of
+/// racing concurrent creates. Pass the value to
 /// [`skill_studio_core::dry_run_fs::DryRunFs::new`].
-pub fn process_umask() -> u32 {
+pub fn process_umask() -> io::Result<u32> {
     let mut cached = PROCESS_UMASK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(mask) = *cached {
-        return mask;
+        return Ok(mask);
     }
-    let mask = read_umask_without_clearing();
+    let mask = read_umask_without_clearing()?;
     *cached = Some(mask);
-    mask
+    Ok(mask)
 }
 
 /// Sets the process file-creation mask and returns the previous one.
@@ -70,20 +72,27 @@ pub fn set_process_umask(mask: u32) -> u32 {
     previous
 }
 
-fn read_umask_without_clearing() -> u32 {
+fn read_umask_without_clearing() -> io::Result<u32> {
     #[cfg(target_os = "linux")]
     {
         if let Some(mask) = umask_from_proc_status() {
-            return mask;
+            return Ok(mask);
         }
     }
-    infer_umask_via_mkdir().unwrap_or_else(|| {
-        // Last resort: briefly set and restore under PROCESS_UMASK. Only when
-        // the temp-dir probe failed (for example no space).
-        let previous = apply_umask(0);
-        let _ = apply_umask(previous);
-        previous
+    infer_umask_via_mkdir().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Other,
+            "could not read the process umask without changing it",
+        )
     })
+}
+
+/// Drops the cached umask so the next [`process_umask`] read probes again.
+#[cfg(test)]
+fn clear_process_umask_cache() {
+    *PROCESS_UMASK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 #[cfg(target_os = "linux")]
@@ -1015,15 +1024,21 @@ mod tests {
         NormalizedScope::normalize_with_discovery(&raw, &RealFs::new(), None).unwrap()
     }
 
+    /// Serializes tests that change TMPDIR or the umask cache.
+    fn umask_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn process_umask_does_not_clear_the_mask_for_creates() {
-        // Holding the same lock the dry-run tests use is unnecessary here:
-        // this only checks that reading the mask leaves create modes alone.
+        let _lock = umask_test_lock();
         let dir = tempfile::tempdir().unwrap();
         let before_path = dir.path().join("before");
         fs::create_dir(&before_path).unwrap();
         let before = fs::metadata(&before_path).unwrap().permissions().mode() & 0o777;
-        let mask = process_umask();
+        let mask = process_umask().unwrap();
         let after_path = dir.path().join("after");
         fs::create_dir(&after_path).unwrap();
         let after = fs::metadata(&after_path).unwrap().permissions().mode() & 0o777;
@@ -1032,7 +1047,7 @@ mod tests {
             "process_umask must not leave the process mask cleared; before={before:#o} after={after:#o} mask={mask:#o}"
         );
         assert_eq!(
-            process_umask(),
+            process_umask().unwrap(),
             mask,
             "a second read must return the same cached mask"
         );
@@ -1041,6 +1056,49 @@ mod tests {
             0o777 & !mask,
             "mkdir mode must match 0777 masked by the reported umask"
         );
+    }
+
+    #[test]
+    fn process_umask_fails_closed_when_the_probe_cannot_run() {
+        let _lock = umask_test_lock();
+        // Force the mkdir probe to fail and assert we error instead of
+        // clearing the process mask. On Linux `/proc/self/status` still
+        // answers, so skip there.
+        if cfg!(target_os = "linux") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("no-create");
+        fs::create_dir(&locked).unwrap();
+        let mut perms = fs::metadata(&locked).unwrap().permissions();
+        perms.set_mode(0o555);
+        fs::set_permissions(&locked, perms).unwrap();
+
+        let previous_tmpdir = std::env::var_os("TMPDIR");
+        std::env::set_var("TMPDIR", &locked);
+        clear_process_umask_cache();
+        let result = process_umask();
+        match previous_tmpdir {
+            Some(value) => std::env::set_var("TMPDIR", value),
+            None => std::env::remove_var("TMPDIR"),
+        }
+        clear_process_umask_cache();
+
+        let error = result.expect_err("probe failure must not clear the umask");
+        assert!(
+            error
+                .to_string()
+                .contains("could not read the process umask without changing it"),
+            "unexpected error: {error}"
+        );
+
+        // Creates under the real temp still see the unchanged process mask.
+        let check = tempfile::tempdir().unwrap();
+        let sample = check.path().join("sample");
+        fs::create_dir(&sample).unwrap();
+        let mode = fs::metadata(&sample).unwrap().permissions().mode() & 0o777;
+        let mask = process_umask().unwrap();
+        assert_eq!(mode, 0o777 & !mask);
     }
 
     #[test]

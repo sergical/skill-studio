@@ -310,11 +310,13 @@ where
 {
     match parse_args::<R>(tool, args) {
         Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+            let umask = skill_studio_host::process_umask()
+                .map_err(|error| CoreError::io(std::env::temp_dir(), error))?;
             run_write(
                 rt,
                 ctx,
                 &request,
-                skill_studio_host::process_umask(),
+                umask,
                 || Arc::new(DryRunLeases::new(scope::resolve().1)),
                 write,
             )
