@@ -499,6 +499,36 @@ mod tests {
         );
     }
 
+    struct SourceTrees;
+
+    impl SourceTreeLookup for SourceTrees {
+        fn tree_shas_at_head(
+            &self,
+            repo: &str,
+        ) -> Result<HashMap<String, String>, skill_studio_core::CoreError> {
+            assert_eq!(repo, "owner/pack");
+            Ok(HashMap::from([
+                ("skills/behind".into(), "new".into()),
+                ("skills/edited-a".into(), "same".into()),
+                ("skills/edited-b".into(), "same".into()),
+                ("skills/shelved".into(), "new".into()),
+            ]))
+        }
+    }
+
+    struct NoCommits;
+
+    impl CommitLookup for NoCommits {
+        fn latest_commit(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
+            Ok(None)
+        }
+    }
+
     /// Flow: Home and `overview` count updates for one home. Two agent copies
     /// differ from the library and are older than the lock, so the local
     /// signal calls them updates. One skills.sh skill is behind its source,
@@ -517,8 +547,7 @@ mod tests {
             write_skill(&library, name, "Library body.");
             write_skill(&root.join(".claude/skills"), name, "Edited in Claude.");
             let file = root.join(".claude/skills").join(name).join("SKILL.md");
-            let old =
-                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800);
+            let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(438_288);
             std::fs::File::options()
                 .write(true)
                 .open(&file)
@@ -571,37 +600,11 @@ mod tests {
             data.partial,
             data.notes.clone(),
         );
-        struct Trees;
-        impl SourceTreeLookup for Trees {
-            fn tree_shas_at_head(
-                &self,
-                repo: &str,
-            ) -> Result<HashMap<String, String>, skill_studio_core::CoreError> {
-                assert_eq!(repo, "owner/pack");
-                Ok(HashMap::from([
-                    ("skills/behind".into(), "new".into()),
-                    ("skills/edited-a".into(), "same".into()),
-                    ("skills/edited-b".into(), "same".into()),
-                    ("skills/shelved".into(), "new".into()),
-                ]))
-            }
-        }
-        struct NoCommits;
-        impl CommitLookup for NoCommits {
-            fn latest_commit(
-                &self,
-                _: &str,
-                _: &str,
-                _: Option<&str>,
-            ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
-                Ok(None)
-            }
-        }
         let by_owner = skill_studio_core::ops::outdated_owners_in(
             &rt,
             &ctx(),
             &data.inventory,
-            &Trees,
+            &SourceTrees,
             &NoCommits,
         )
         .unwrap();
