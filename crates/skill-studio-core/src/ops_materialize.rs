@@ -553,26 +553,38 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Agents that a reconcile pass would still link for `skill` under the
-/// shared folder at `shared_canonical`, without writing. Turn-off `--check`
-/// uses this so its preview matches the confirm path that links first.
-pub(crate) fn pending_link_agents(
+/// Pending reconcile link changes for `skill` under `shared_canonical`,
+/// without writing. Turn-off `--check` folds these into its reader list so
+/// the preview matches confirm.
+pub(crate) struct PendingLinkAdjustments {
+    pub add: Vec<AgentId>,
+    pub remove: Vec<AgentId>,
+}
+
+/// Agents that reconcile would still link (`add`) or whose skill link it
+/// would remove (`remove`) for `skill` under the shared folder.
+pub(crate) fn pending_link_adjustments(
     rt: &Runtime,
     shared_canonical: &Path,
     skill: &SkillName,
-) -> Vec<AgentId> {
+) -> PendingLinkAdjustments {
+    let empty = PendingLinkAdjustments {
+        add: Vec::new(),
+        remove: Vec::new(),
+    };
     let Ok(Some(store)) = rt
         .ports
         .history
         .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)
     else {
-        return Vec::new();
+        return empty;
     };
     let Ok(roots) = store.converted_roots() else {
-        return Vec::new();
+        return empty;
     };
     let fs = rt.ports.fs.as_ref();
-    let mut agents = Vec::new();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
     for record in roots {
         let Ok(shared) = fs.canonicalize(&record.shared_root) else {
             continue;
@@ -587,19 +599,21 @@ pub(crate) fn pending_link_agents(
         let Ok(plan) = plan_root(rt, &record, &off) else {
             continue;
         };
-        if !plan
-            .iter()
-            .any(|(name, change)| name == skill && matches!(change, LinkChange::Add(_)))
-        {
+        let Ok(agent) = AgentId::parse(&record.harness) else {
             continue;
-        }
-        if let Ok(agent) = AgentId::parse(&record.harness) {
-            if !agents.contains(&agent) {
-                agents.push(agent);
+        };
+        for (name, change) in &plan {
+            if name != skill {
+                continue;
+            }
+            match change {
+                LinkChange::Add(_) if !add.contains(&agent) => add.push(agent.clone()),
+                LinkChange::Remove(_) if !remove.contains(&agent) => remove.push(agent.clone()),
+                _ => {}
             }
         }
     }
-    agents
+    PendingLinkAdjustments { add, remove }
 }
 
 fn note_folder_warning(rt: &Runtime, ctx: &OpContext, folder: &Path, error: &CoreError) {

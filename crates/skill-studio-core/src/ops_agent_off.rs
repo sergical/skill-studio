@@ -401,7 +401,9 @@ fn plan(
             ..Default::default()
         },
     )?;
-    plan_from_inventory(rt, &inventory, req)
+    // Preview only: fold pending reconcile Adds/Removes into the reader
+    // list so `--check` matches confirm without writing those links.
+    plan_from_inventory(rt, &inventory, req, PendingLinks::Include)
 }
 
 /// Plans the turn-off from the inventory taken after session-start reconcile.
@@ -411,6 +413,9 @@ pub(crate) fn plan_under_lease(
     deployment_id: &crate::identity::DeploymentId,
     agent: &AgentId,
 ) -> Result<Plan, CoreError> {
+    // After reconcile, only agents that still reach the shared copy count.
+    // Pending-link hypothetics must not reintroduce a folder that could not
+    // be linked (read-only / unreadable), or confirm tries to write there.
     plan_from_inventory(
         rt,
         inventory,
@@ -418,6 +423,7 @@ pub(crate) fn plan_under_lease(
             deployment_id: deployment_id.clone(),
             agent: agent.clone(),
         },
+        PendingLinks::Ignore,
     )?
     .map_err(|refused| CoreError::new(ErrorCode::Unsupported, refused.reason))
 }
@@ -428,13 +434,20 @@ pub(crate) fn refusal_in(
     inventory: &Inventory,
     req: &AgentOffRequest,
 ) -> Result<Option<AgentOffRefusal>, CoreError> {
-    Ok(plan_from_inventory(rt, inventory, req)?.err())
+    Ok(plan_from_inventory(rt, inventory, req, PendingLinks::Ignore)?.err())
+}
+
+#[derive(Clone, Copy)]
+enum PendingLinks {
+    Include,
+    Ignore,
 }
 
 fn plan_from_inventory(
     rt: &Runtime,
     inventory: &Inventory,
     req: &AgentOffRequest,
+    pending: PendingLinks,
 ) -> Result<Result<Plan, AgentOffRefusal>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
     let deployment = skill
@@ -483,16 +496,33 @@ fn plan_from_inventory(
     let canonical_universal_root = fs
         .canonicalize(universal_root)
         .map_err(|e| CoreError::io(universal_root, e))?;
-    // Include agents reconcile would still link (Claude Code after an
-    // outside install) so `--check` matches the confirm path that links
-    // before it plans, without writing those links during the preview.
     let mut harnesses = readers(rt, skill, deployment);
-    for agent in
-        crate::ops_materialize::pending_link_agents(rt, &canonical_universal_root, &skill.name)
-    {
-        if !harnesses.contains(&agent) {
-            harnesses.push(agent);
+    if matches!(pending, PendingLinks::Include) {
+        // Preview: add agents reconcile would still link, and drop agents
+        // whose only reach is a link reconcile would remove (Claude Code
+        // has no Universal root; do not drop a Universal reader).
+        let adjustments = crate::ops_materialize::pending_link_adjustments(
+            rt,
+            &canonical_universal_root,
+            &skill.name,
+        );
+        for agent in adjustments.add {
+            if !harnesses.contains(&agent) {
+                harnesses.push(agent);
+            }
         }
+        let level = scope_level(&deployment.root.scope);
+        harnesses.retain(|agent| {
+            if !adjustments.remove.contains(agent) {
+                return true;
+            }
+            rt.ports.catalog.get(agent).is_some_and(|facts| {
+                facts
+                    .roots
+                    .iter()
+                    .any(|root| root.role == RootRole::Universal && root.level == level)
+            })
+        });
     }
     if !harnesses.contains(&req.agent) {
         return Ok(Err(refusal(
