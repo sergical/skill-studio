@@ -879,7 +879,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains(r#"{"token":[filtered],"code":"E401""#),
+            text.contains(r#"{\"token\":[filtered],\"code\":\"E401\""#),
             "{text}"
         );
         assert!(!text.contains("_authToken"), "{text}");
