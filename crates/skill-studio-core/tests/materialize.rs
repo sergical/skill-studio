@@ -327,7 +327,7 @@ fn undo_restores_a_link_in_a_project_skills_folder_outside_the_home() {
     let outside = std::fs::canonicalize(&outside).unwrap();
     let project = home.join("proj");
     std::os::unix::fs::symlink(&outside, project.join(".claude/skills")).unwrap();
-    let rt = runtime_with_projects(&home, &[project.clone()]);
+    let rt = runtime_with_projects(&home, std::slice::from_ref(&project));
     let link = project.join(".claude/skills/alpha");
     record_removed_link(&rt, "01JPROJECTLINK000000000000", &link, Some(&outside));
 
