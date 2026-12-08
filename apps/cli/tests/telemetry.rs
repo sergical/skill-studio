@@ -493,6 +493,67 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
 }
 
 #[test]
+fn home_flag_with_a_destination_sends_nothing_and_leaves_ambient_home_empty() {
+    assert!(
+        skill_studio_host::telemetry::compiled_dsn().is_none(),
+        "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
+    );
+    // Without the isolated-home suppress, a destination would record the
+    // one-time notice (and its lease lock) under the ambient HOME even
+    // though `--home` selected a different scope.
+    let sink = Sink::start();
+    let ambient = test_home::TestHome::default();
+    let ambient_home = ambient.0.path();
+    let selected = test_home::TestHome::default();
+    let selected_home = selected.0.path();
+    let dsn = sink.dsn();
+
+    let scan = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", ambient_home)
+        .env("XDG_DATA_HOME", "")
+        .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
+        .args([
+            "scan",
+            "--home",
+            selected_home.to_str().expect("utf-8 home"),
+            "--json",
+        ])
+        .output()
+        .expect("scan --home");
+    assert!(
+        scan.status.success(),
+        "scan --home must succeed: {}",
+        text(&scan.stderr)
+    );
+    assert_eq!(
+        sink.hits(),
+        0,
+        "--home must not send when a destination is configured"
+    );
+
+    let mut ambient_files = Vec::new();
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read ambient") {
+            let entry = entry.expect("ambient entry");
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push(path.strip_prefix(root).expect("relative").to_path_buf());
+            }
+        }
+    }
+    walk(ambient_home, ambient_home, &mut ambient_files);
+    ambient_files.sort();
+    assert!(
+        ambient_files.is_empty(),
+        "--home must not write the notice or its lock under the ambient home: {ambient_files:?}"
+    );
+}
+
+#[test]
 fn a_rate_limit_response_stops_later_sends() {
     assert!(
         skill_studio_host::telemetry::compiled_dsn().is_none(),
