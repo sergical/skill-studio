@@ -1213,7 +1213,6 @@ fn undo_link(
         store.finish_setting_converted_skill_off(
             guard,
             &restore_id,
-            EventStatus::Done,
             &root,
             &name,
             !recreate,

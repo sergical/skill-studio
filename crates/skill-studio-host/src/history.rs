@@ -1456,14 +1456,13 @@ impl HistoryStore for SqliteHistoryStore {
         &mut self,
         guard: &ExclusiveGuard,
         id: &EventId,
-        status: EventStatus,
         root: &Path,
         skill: &str,
         off: bool,
         before_commit: &dyn Fn() -> Result<(), CoreError>,
     ) -> Result<(), CoreError> {
         let tx = self.conn.transaction().map_err(sql_err)?;
-        let status = settle_event_status(&tx, id, status)?;
+        let status = settle_event_status(&tx, id, EventStatus::Done)?;
         set_converted_skill_off_sql(&tx, root, skill, off)?;
         before_commit()?;
         tx.commit().map_err(sql_err)?;
