@@ -450,9 +450,8 @@ fn next_secret(rest: &str) -> Option<(usize, usize, usize)> {
         .min_by_key(|(at, len, _)| (*at, std::cmp::Reverse(*len)));
     match (bearer, typed) {
         (Some(b), Some(t)) if b.0 < t.0 || (b.0 == t.0 && b.1 >= t.1) => Some(b),
-        (Some(_), Some(t)) => Some(t),
+        (Some(_), Some(t)) | (None, Some(t)) => Some(t),
         (Some(b), None) => Some(b),
-        (None, Some(t)) => Some(t),
         (None, None) => None,
     }
 }
