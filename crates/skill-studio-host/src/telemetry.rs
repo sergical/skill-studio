@@ -374,7 +374,7 @@ impl TransportFactory for ConsentTransportFactory {
         let url = dsn.envelope_api_url().to_string();
         let consent = self.consent.clone();
         let send_recorder = client_report_recorder.clone();
-        let send_fn = move |envelope: Envelope, rl: RateLimiter| {
+        let send_fn = move |envelope: Envelope, mut rl: RateLimiter| {
             let allowed = consent.enabled();
             let mut body = Vec::new();
             let prepared = allowed
@@ -394,7 +394,28 @@ impl TransportFactory for ConsentTransportFactory {
                 };
                 match request.send().await {
                     Ok(response) => {
-                        let status = response.status().as_u16();
+                        // Same order as sentry's reqwest transport: the
+                        // worker drops later envelopes for as long as `rl`
+                        // says. Copy the headers before the body is read.
+                        let sentry_limits = response
+                            .headers()
+                            .get("x-sentry-rate-limits")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        let retry_after = response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        let status = response.status();
+                        if let Some(header) = sentry_limits.as_deref() {
+                            rl.update_from_sentry_header(header);
+                        } else if let Some(header) = retry_after.as_deref() {
+                            rl.update_from_retry_after(header);
+                        } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                            rl.update_from_429();
+                        }
+                        let status = status.as_u16();
                         let _ = response.text().await;
                         if (400..=599).contains(&status) && status != 429 {
                             recorder.record_lost_data(

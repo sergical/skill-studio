@@ -33,14 +33,18 @@ struct Sink {
 
 impl Sink {
     fn start() -> Self {
-        Self::start_with_hold(false)
+        Self::start_with(false, false)
     }
 
     fn start_holding_responses() -> Self {
-        Self::start_with_hold(true)
+        Self::start_with(true, false)
     }
 
-    fn start_with_hold(hold_responses: bool) -> Self {
+    fn start_rate_limiting_first() -> Self {
+        Self::start_with(false, true)
+    }
+
+    fn start_with(hold_responses: bool, rate_limit_first: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
@@ -51,6 +55,7 @@ impl Sink {
         let hold = hold_responses
             .then(|| Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())));
         let in_flight = Arc::new(AtomicUsize::new(0));
+        let rate_limited = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_thread = Arc::clone(&hits);
         let traces_thread = Arc::clone(&traces);
@@ -58,11 +63,14 @@ impl Sink {
         let last_crash_thread = Arc::clone(&last_crash);
         let hold_thread = hold.clone();
         let in_flight_thread = Arc::clone(&in_flight);
+        let rate_limited_thread = Arc::clone(&rate_limited);
         let stop_thread = Arc::clone(&stop);
         std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        let limit_this =
+                            rate_limit_first && !rate_limited_thread.swap(true, Ordering::Relaxed);
                         count_post(
                             stream,
                             &hits_thread,
@@ -71,6 +79,7 @@ impl Sink {
                             &last_crash_thread,
                             hold_thread.as_ref(),
                             &in_flight_thread,
+                            limit_this,
                         );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -144,6 +153,19 @@ impl Drop for Sink {
     }
 }
 
+fn content_length_of(headers: &[u8]) -> Option<usize> {
+    let text = String::from_utf8_lossy(headers);
+    for line in text.split("\r\n") {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("content-length") {
+            return value.trim().parse().ok();
+        }
+    }
+    None
+}
+
 fn count_post(
     mut stream: TcpStream,
     hits: &AtomicUsize,
@@ -152,15 +174,35 @@ fn count_post(
     last_crash: &std::sync::Mutex<String>,
     hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
     in_flight: &AtomicUsize,
+    rate_limit: bool,
 ) {
+    // Read the body by Content-Length so a held response is acknowledged as
+    // in flight before the client's two-second timeout starts another POST.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 4096];
+    let mut header_end = None;
+    let mut content_length = None;
     loop {
         match stream.read(&mut tmp) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(_) => break,
             Ok(n) => {
                 buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none() {
+                    if let Some(end) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                        header_end = Some(end + 4);
+                        content_length = content_length_of(&buf[..end + 4]);
+                        if content_length.is_none() {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                        }
+                    }
+                }
+                if let (Some(end), Some(length)) = (header_end, content_length) {
+                    if buf.len().saturating_sub(end) >= length {
+                        break;
+                    }
+                }
                 if buf.len() > 65_536 {
                     break;
                 }
@@ -197,7 +239,13 @@ fn count_post(
         }
         in_flight.fetch_sub(1, Ordering::Relaxed);
     }
-    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let response = if rate_limit {
+        b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .as_slice()
+    } else {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
+    };
+    let _ = stream.write_all(response);
 }
 
 fn envelope_body(request: &[u8]) -> &[u8] {
@@ -445,6 +493,37 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
 }
 
 #[test]
+fn a_rate_limit_response_stops_later_sends() {
+    assert!(
+        skill_studio_host::telemetry::compiled_dsn().is_none(),
+        "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
+    );
+    let sink = Sink::start_rate_limiting_first();
+    let home = test_home::TestHome::default();
+    let home = home.0.path();
+    let dsn = sink.dsn();
+    // One process, many scans. The limit lives in that process: separate
+    // CLI runs would each start with a fresh limiter.
+    let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
+        .args(["watch", "--max-seconds", "3", "--json"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn watch");
+    let status = watch.wait().expect("wait for watch");
+    assert!(status.success(), "watch should exit after max-seconds");
+    assert_eq!(
+        sink.hits(),
+        1,
+        "a 429 with Retry-After must stop later envelopes from the same process"
+    );
+}
+
+#[test]
 fn telemetry_off_stops_a_running_watch() {
     assert!(
         skill_studio_host::telemetry::compiled_dsn().is_none(),
@@ -492,6 +571,10 @@ fn telemetry_off_stops_a_running_watch() {
         "a running watch must open at least one envelope request"
     );
     let hits_while_held = sink.hits.load(Ordering::Relaxed);
+    // One more poll (200ms) queues the next scan behind the held request.
+    // Stay well under the client's two-second timeout so it does not open
+    // another POST before opt-out.
+    std::thread::sleep(Duration::from_millis(250));
 
     let off = run(
         home,
@@ -499,8 +582,6 @@ fn telemetry_off_stops_a_running_watch() {
         &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
     );
     assert_eq!(text(&off.stdout), "off\n");
-    // Give the watch time to queue more envelopes behind the held request.
-    std::thread::sleep(Duration::from_millis(800));
     sink.release_hold();
 
     let status = watch.wait().expect("wait for watch");

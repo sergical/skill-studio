@@ -114,7 +114,7 @@ describe("useFirstRunScreen telemetry", () => {
       if (command === "detect_harnesses") throw "fixture: no harness probe";
       if (command === "get_saved_telemetry_choice") {
         if (failRead) throw "could not read the setting";
-        return null;
+        return false;
       }
       if (command === "save_harnesses_choice") saved.push(args);
       return null;
@@ -132,7 +132,13 @@ describe("useFirstRunScreen telemetry", () => {
     });
     await waitFor(() => expect(result.current.telemetryReady).toBe(true));
     expect(result.current.saveError).toBeNull();
+    expect(result.current.telemetryEnabled).toBe(false);
     expect(saved).toHaveLength(0);
+    await act(async () => {
+      result.current.continue();
+    });
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ telemetryEnabled: false, telemetryTouched: false });
   });
 
   it("an edited switch still saves what the user chose", async () => {
