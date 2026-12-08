@@ -377,18 +377,14 @@ impl TransportFactory for ConsentTransportFactory {
         let send_fn = move |envelope: Envelope, rl: RateLimiter| {
             let allowed = consent.enabled();
             let mut body = Vec::new();
-            let prepared = allowed && {
-                match envelope.to_writer(&mut body) {
-                    Ok(()) => true,
-                    Err(_) => {
-                        send_recorder.record_lost_data(
-                            &envelope,
-                            sentry::client_report::Reason::InternalError,
-                        );
-                        false
-                    }
-                }
-            };
+            let prepared = allowed
+                && if let Ok(()) = envelope.to_writer(&mut body) {
+                    true
+                } else {
+                    send_recorder
+                        .record_lost_data(&envelope, sentry::client_report::Reason::InternalError);
+                    false
+                };
             let request =
                 prepared.then(|| client.post(&url).header("X-Sentry-Auth", &auth).body(body));
             let recorder = send_recorder.clone();
