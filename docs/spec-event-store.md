@@ -296,9 +296,13 @@ The filesystem under a materialized root is a projection of
 current contents. The reconcile pass
 (`ops_materialize::reconcile_converted_roots`) runs:
 
+- at the start of every core write (`MutationSession::begin`), before
+  that write reads the disk, so a CLI, MCP or desktop command that already
+  holds the write lock sees a skill installed into the shared folder by
+  another tool. A read-only scan does not write,
 - when every core write commits (`MutationSession::finish`), so each
   install, remove, update, park, unpark and undo from the CLI, MCP or
-  desktop leaves converted folders in step,
+  desktop leaves converted folders in step with what that write changed,
 - before each desktop rescan (`ops_materialize::reconcile`, which plans
   each converted folder read only and takes the write lease only when a
   link is missing or dead): this covers startup and a change the file

@@ -24,7 +24,7 @@ use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
     repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
 };
-use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
+use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, MutationSession, Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
@@ -431,6 +431,58 @@ fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
         })
         .unwrap_or_else(|| panic!("no shared copy of {skill}"))
         .id
+}
+
+/// A skill another tool drops into the shared folder stays out of a split
+/// agent folder through a read-only scan. The next write links it before
+/// that write reads the disk, so the write sees the skill in the agent folder.
+#[test]
+fn an_outside_install_reaches_a_split_folder_when_the_next_write_starts() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        "---\nname: delta\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(root.join("delta")).is_err(),
+        "a read-only scan must leave the split folder unchanged"
+    );
+
+    let session = MutationSession::begin_for(
+        &rt,
+        &ctx(),
+        std::slice::from_ref(&SkillName("delta".into())),
+    )
+    .unwrap();
+    assert_eq!(
+        link_text(&root.join("delta")),
+        Some(PathBuf::from("../../.agents/skills/delta"))
+    );
+    let claude = AgentId::parse("claude-code").unwrap();
+    let seen = session
+        .fresh
+        .skills
+        .iter()
+        .find(|skill| skill.name.0 == "delta")
+        .and_then(|skill| {
+            skill.deployments.iter().find(|deployment| {
+                deployment.root.kind == RootKind::Harness(claude.clone()) && deployment.is_symlink
+            })
+        });
+    assert!(
+        seen.is_some(),
+        "the write's inventory must include the link it just created"
+    );
+    drop(session);
 }
 
 /// A skill installed into the shared folder after Claude Code's folder was

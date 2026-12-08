@@ -1909,7 +1909,8 @@ pub struct MutationSession {
 
 impl MutationSession {
     /// Takes the exclusive lease, opens history, recovers interrupted rows,
-    /// and scans a fresh inventory of every skill.
+    /// links split agent folders to the shared folder, and scans a fresh
+    /// inventory of every skill.
     ///
     /// Use [`Self::begin_for`] when the op can name the skills it touches.
     pub fn begin(rt: &Runtime, ctx: &OpContext) -> Result<Self, CoreError> {
@@ -1971,6 +1972,17 @@ impl MutationSession {
             rt.ports.clock.now(),
             crate::backup_retention::BackupRetentionScope::All,
         )?;
+        // An outside install into the shared folder is linked into each split
+        // agent folder before this write reads the disk. A read-only scan does
+        // not do this. `finish` reconciles again for changes this write makes.
+        let (relinked, _left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
+        if !relinked.is_empty() {
+            rt.ports.sink.notify(CoreNotice::Invalidated {
+                skills: relinked,
+                projects: Vec::new(),
+            });
+        }
         let repaired = converted
             || !recovery.interrupted.is_empty()
             || !recovery.completed.is_empty()
