@@ -75,6 +75,7 @@ function iconForKind(kind: string, className: string) {
     case "harness_disable":
       return <Link2Off {...props} />;
     case "relink_harness":
+    case "reconcile_add_link":
     case "repair_relink_link":
     case "harness_enable":
       return <Link2 {...props} />;
@@ -123,8 +124,12 @@ function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
   const runRestore = async (force: boolean) => {
     setIsRestoring(true);
     try {
-      await restoreSkillEvent(event.id, force);
-      addToast({ type: "success", title: "Restored", message: restoreDescription(event) });
+      const changed = await restoreSkillEvent(event.id, force);
+      addToast(
+        changed
+          ? { type: "success", title: "Restored", message: restoreDescription(event) }
+          : { type: "info", title: "Already undone", message: "Nothing needed to change." },
+      );
       onRestored();
       setIsRestoring(false);
     } catch (err) {

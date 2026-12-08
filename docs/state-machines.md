@@ -3,6 +3,8 @@
 This file lists the state machines in Skill Studio: where each one lives, its
 states and legal moves, and the test that guards it. Read it before you change
 a status field, a phase enum, or a busy flag.
+The [app map](map.md) draws the event-row and recovery-plan diagrams from
+the code.
 
 ## Rules
 
@@ -65,9 +67,9 @@ works today. Make one explicit when you next change it.
 A table test walks single moves. A model check walks every order of moves,
 with a crash between any two. Each row is a TLA+ model with one command.
 
-| Machine                | Model                                            | Rule                                                                                                                                                                                               | Check                              |
-| ---------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Restore claim and Undo | `.agents/skills/verify-undo/model/UndoClaim.tla` | Once the next write has done its recovery, a change is shown as undone only if an undo of it finished. Desktop, CLI and MCP all undo through the core's `restore_event`, so one model covers them. | `.agents/skills/verify-undo/check` |
+| Machine                | Model                                            | Rule                                                                                                                                                                                                                                                                                                                                                                 | Check                              |
+| ---------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Restore claim and Undo | `.agents/skills/verify-undo/model/UndoClaim.tla` | Once the next write has done its recovery, a change is shown as undone only if an undo of it finished. Desktop, CLI and MCP all undo through the core's `restore_event`, so one model covers them. A park or unpark keeps no backup and takes no claim: its undo is the opposite move (`ops_undo_move`), and a later opposite move of the same copy marks it undone. | `.agents/skills/verify-undo/check` |
 
 [The Undo state chart](../.agents/skills/verify-undo/CHART.md) shows the
 flow in the user's words.

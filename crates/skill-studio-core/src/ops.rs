@@ -962,8 +962,23 @@ fn scan_inventory(
     let step_start = clock.monotonic();
     let home_lease = mode.read_lease(rt, &rt.scope.home)?;
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
+    let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
     for skill in skills.values_mut() {
         for deployment in &mut skill.deployments {
+            // OpenCode's deny names a skill wherever OpenCode reads it. Its
+            // own folder got `disabled_by`; a folder it also reads, such as
+            // Claude Code's, gets it as a disabled reader.
+            if !matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE)
+                && opencode
+                    .is_some_and(|facts| crate::harness::deployment_visible_to(deployment, facts))
+                && disable_sources
+                    .opencode_skill_rules
+                    .is_denied(&skill.name.0)
+            {
+                deployment
+                    .disabled_readers
+                    .push(AgentId::from(AgentId::OPEN_CODE));
+            }
             if deployment.disabled_by.is_none()
                 && (deployment.root.kind == RootKind::Universal
                     || deployment
@@ -2320,6 +2335,17 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
         }
     }
     roots
+}
+
+/// Every skills folder an agent reads, with its scope and kind: the shared
+/// folder and each agent's own and legacy folder, globally and in each
+/// scanned project (the folders [`scan_targets`] walks, without the parked
+/// slots).
+pub(crate) fn skills_folders(rt: &Runtime) -> Vec<(RootScope, RootKind, PathBuf)> {
+    catalog_skill_targets(rt)
+        .into_iter()
+        .map(|target| (target.scope, target.kind, target.path))
+        .collect()
 }
 
 fn scan_targets(rt: &Runtime, cache: Option<&mut WatchedRoots>) -> Vec<ScanTarget> {
@@ -5590,10 +5616,13 @@ fn list_events_body(
         after: req.after.clone(),
     };
     let rows = store.list(&filter)?;
+    let capabilities =
+        crate::ops_undo_move::undo_capabilities(store.as_ref(), &rows, req.after.is_none())?;
     let mut origins = None::<HashMap<EventId, UndoOrigin>>;
     let mut dtos = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for (row, capability) in rows.iter().zip(capabilities) {
         let mut dto = row.to_dto();
+        dto.restore = capability;
         if row.kind == "restore" && dto.restore == crate::dto::RestoreCapability::Yes {
             let known = origins.get_or_insert_with(|| {
                 rows.iter()
@@ -5858,7 +5887,11 @@ pub fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
-        restore_event_body(rt, ctx, request()?.borrow())
+        let request = request()?;
+        if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request.borrow())? {
+            return Ok(outcome);
+        }
+        restore_event_body(rt, ctx, request.borrow())
     })
 }
 
@@ -6038,12 +6071,10 @@ fn restore_event_body(
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
-            let message = match target.kind() {
-                Some(crate::events::EventKind::Park) => "This change parked the skill. Use unpark to turn it on.",
-                Some(crate::events::EventKind::Unpark) => "This change turned the skill on. Use park to turn it off.",
-                _ => "this event cannot be restored",
-            };
-            return Err(CoreError::new(ErrorCode::Unsupported, format!("Event {} ({}): {message}", target.id.0, target.kind)))
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("Event {} ({}): this event cannot be restored", target.id.0, target.kind),
+            ))
         }
         crate::dto::RestoreCapability::NotCompleted { status } => {
             return Err(CoreError::new(
@@ -9014,6 +9045,27 @@ fn park_row_links(payload: &serde_json::Value) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .into_iter()
         .collect()
+}
+
+/// The links the active `park` row of the parked copy at `parked_dir`
+/// removed, which unpark puts back. Empty with no history or no such row.
+pub(crate) fn parked_copy_links(
+    rt: &Runtime,
+    skill: &SkillName,
+    parked_dir: &Path,
+) -> Result<Vec<PathBuf>, CoreError> {
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        find_active_park_row(store.as_ref(), skill, parked_dir, rt.ports.fs.as_ref())?
+            .map(|row| park_row_links(&row.payload))
+            .unwrap_or_default(),
+    )
 }
 
 /// Creates `dir` and every missing ancestor, one level at a time.

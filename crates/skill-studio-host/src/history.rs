@@ -1571,6 +1571,29 @@ impl HistoryStore for SqliteHistoryStore {
             .map_err(sql_err)
     }
 
+    fn converted_roots(&self) -> Result<Vec<skill_studio_core::ports::ConvertedRoot>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT root_path, harness, shared_root, created_by FROM materialized_roots
+                 ORDER BY root_path",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(skill_studio_core::ports::ConvertedRoot {
+                    root: PathBuf::from(row.get::<_, String>(0)?),
+                    harness: row.get(1)?,
+                    shared_root: PathBuf::from(row.get::<_, String>(2)?),
+                    created_by: row.get(3)?,
+                })
+            })
+            .map_err(sql_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sql_err)?;
+        Ok(rows)
+    }
+
     fn register_converted_root(
         &mut self,
         _guard: &ExclusiveGuard,

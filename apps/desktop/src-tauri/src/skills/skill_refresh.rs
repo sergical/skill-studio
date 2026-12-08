@@ -787,6 +787,7 @@ pub(crate) fn rebuild_snapshot_now(
             ));
         }
     }
+    reconcile_converted_folders();
     super::background_work::run(app, super::background_work::BackgroundWorker::Scan, || {
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
         rebuild_snapshot_at(&home, state, |built| {
@@ -794,6 +795,27 @@ pub(crate) fn rebuild_snapshot_now(
                 .map_err(|error| format!("failed to emit {SNAPSHOT_EVENT}: {error}"))
         })
     })
+}
+
+/// Brings agent folders that were converted to one link per skill in step
+/// with the Universal folder before a rescan reads them, so a skill added
+/// or removed there outside Skill Studio reaches those agents too. Skipped
+/// on a thread that already holds a lease (a command rescanning under its
+/// own write): the core lease does not nest, and that write's own commit
+/// runs the same pass.
+fn reconcile_converted_folders() {
+    if super::write_lease::current_thread_holds_home_lease() {
+        return;
+    }
+    let result = super::core_runtime::build_runtime_write().and_then(|rt| {
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
+        );
+        skill_studio_core::ops_materialize::reconcile(&rt, &ctx).map_err(|error| error.to_string())
+    });
+    if let Err(error) = result {
+        eprintln!("skill refresh: converted agent folders were not reconciled: {error}");
+    }
 }
 
 pub(crate) fn rebuild_snapshot_at(
@@ -1560,6 +1582,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                         eprintln!("skill refresh: full rebuild queued by {}", path.display());
                     }
                 } else if !plan.changed_paths.is_empty() && !state.is_skills_dirty() {
+                    reconcile_converted_folders();
                     let result = in_background_span(&app, "snapshot_refresh.targeted", || {
                         rebuild_watched_snapshot_at(
                             &home,

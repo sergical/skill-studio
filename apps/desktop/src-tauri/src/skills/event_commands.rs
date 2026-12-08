@@ -175,11 +175,23 @@ pub fn activity_at(
             after: None,
         })
         .map_err(|e| e.message)?;
+    let capabilities =
+        skill_studio_core::ops_undo_move::undo_capabilities(store.as_ref(), &rows, true)
+            .map_err(|e| e.message)?;
     Ok(rows
         .into_iter()
+        .zip(capabilities)
         .map(|row| {
             let fs = rt.ports.fs.as_ref();
-            project_event(&full, store.as_ref(), fs, home, data_root, app_data, row)
+            project_event(
+                &full,
+                store.as_ref(),
+                fs,
+                &rt.scope,
+                data_root,
+                app_data,
+                row,
+            )
         })
         .collect())
 }
@@ -188,11 +200,12 @@ fn project_event(
     full: &std::cell::OnceCell<Result<Runtime, String>>,
     store: &dyn HistoryStore,
     fs: &dyn skill_studio_core::ports::ScopeFs,
-    home: &Path,
+    scope: &skill_studio_core::scope::NormalizedScope,
     data_root: &Path,
     app_data: &Path,
-    row: EventRecord,
+    (row, capability): (EventRecord, RestoreCapability),
 ) -> SkillEventDto {
+    let home = scope.home.lexical.as_path();
     let core = || {
         full.get_or_init(|| {
             super::core_runtime::build_runtime_write_at_with_search_dirs(
@@ -204,7 +217,6 @@ fn project_event(
         .as_ref()
         .ok()
     };
-    let capability = row.restore_capability();
     let restorable = capability == RestoreCapability::Yes && !is_agent_config_event(store, &row);
     let backup_path = row.backup_dir.as_ref().map(|dir| {
         backup_root_for(app_data, data_root, dir)
@@ -213,9 +225,12 @@ fn project_event(
             .into_owned()
     });
     let force_restorable = restorable
-        && row.kind != "make_independent_copy"
+        && !matches!(
+            row.kind.as_str(),
+            "make_independent_copy" | "park" | "unpark"
+        )
         && (row.kind != "explode_shared_dir"
-            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, home, &row)
+            || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, scope, &row)
                 .is_ok_and(|refusal| refusal.is_none()));
     let drift = row
         .inverse
@@ -228,6 +243,20 @@ fn project_event(
                 })
                 .unwrap_or(skill_studio_core::dto::DriftState::Unchecked)
         });
+    let restore_unavailable_reason = match &capability {
+        RestoreCapability::BackupExpired { .. } => {
+            Some(skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned())
+        }
+        RestoreCapability::NoInverse
+            if skill_studio_core::ops_undo_move::turn_off_split_id(store, &row)
+                .ok()
+                .flatten()
+                .is_some() =>
+        {
+            Some(skill_studio_core::ops_undo_move::TURN_OFF_PARK_UNDO_REASON.to_owned())
+        }
+        _ => None,
+    };
     SkillEventDto {
         drift,
         method: row
@@ -253,9 +282,11 @@ fn project_event(
         status: row.status.as_str().to_owned(),
         restorable,
         force_restorable,
-        restore_unavailable_reason: matches!(capability, RestoreCapability::BackupExpired { .. })
-            .then(|| skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned()),
-        reverted_by: row.reverted_by.map(|id| id.0),
+        restore_unavailable_reason,
+        reverted_by: match capability {
+            RestoreCapability::Reverted { by } => Some(by.0),
+            _ => row.reverted_by.map(|id| id.0),
+        },
         backup_path,
     }
 }
@@ -342,14 +373,15 @@ pub fn restore_event_with_runtime(
         .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
-/// See [`restore_event_with_runtime`].
+/// See [`restore_event_with_runtime`]. `false` when the change was already
+/// undone and nothing moved.
 #[tauri::command]
 pub async fn restore_skill_event(
     trace: crate::timing_log::IpcTrace,
     event_id: String,
     force: bool,
     app: tauri::AppHandle,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let timing_app = app.clone();
     crate::timing_log::time_core_command_blocking(
         &timing_app,
@@ -363,7 +395,7 @@ pub async fn restore_skill_event(
             if changed {
                 skill_refresh::request_snapshot_rebuild(&app);
             }
-            Ok(())
+            Ok(changed)
         },
     )
     .await

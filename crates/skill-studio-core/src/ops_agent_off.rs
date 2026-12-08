@@ -708,6 +708,11 @@ fn record_parked_copy(
         .patch_inverse(&session.guard, split_event, patch)?;
     session.store.patch_payload(
         &session.guard,
+        &parked.event_id,
+        serde_json::json!({ crate::ops_undo_move::PART_OF_TURN_OFF: split_event.0 }),
+    )?;
+    session.store.patch_payload(
+        &session.guard,
         split_event,
         serde_json::json!({
             "agent_off": { "agent": agent.as_str(), "parked_to": parked.parked_dir },

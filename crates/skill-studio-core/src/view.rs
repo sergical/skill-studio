@@ -109,13 +109,17 @@ pub fn render<T: Outcome + Serialize>(
     request: &impl Serialize,
     timings: bool,
 ) -> Result<Rendered, serde_json::Error> {
-    render_document::<T>(
-        serde_json::to_value(envelope)?,
-        envelope.exit_status(),
-        view,
-        request,
-        timings,
-    )
+    // `EffectiveScope::projects` is skipped on the wire, but a page cursor
+    // must still change when the covered projects change. Put them on the
+    // JSON scope for the seed, then [`render_document`] drops them again.
+    let mut json = serde_json::to_value(envelope)?;
+    if let Some(scope) = json.get_mut("scope").and_then(Value::as_object_mut) {
+        scope.insert(
+            "projects".into(),
+            serde_json::to_value(&envelope.scope.projects)?,
+        );
+    }
+    render_document::<T>(json, envelope.exit_status(), view, request, timings)
 }
 
 /// [`render`] for an envelope already serialized inside a larger document,
@@ -136,6 +140,11 @@ pub fn render_document<T: Outcome>(
     let mut query = serde_json::to_value((&json["operation"], &json["scope"], request))?;
     query.sort_all_objects();
     let query = Sha256::new_with_prefix(query.to_string());
+    // Projects take part in the cursor seed above, then leave the answer so
+    // every reply does not repeat the full project list.
+    if let Some(scope) = json.get_mut("scope").and_then(Value::as_object_mut) {
+        scope.remove("projects");
+    }
     if let Err(message) = fit_answer(&mut json, T::LISTS, T::NESTED_LIST, view, &query, None)? {
         if let Value::Object(doc) = &mut json {
             let error = ErrorEntry {
@@ -707,7 +716,7 @@ mod tests {
 
         let doc = json!({
             "operation": "scan",
-            "scope": {"id": "home", "projects": ["/work"]},
+            "scope": {"id": "home", "home": "/home", "history_root": "/home/.skill-studio/history"},
             "status": "ok",
             "data": {"skills": [
                 {"name": "alpha", "deployments": [{"frontmatter":{"metadata":{"z":"last","a":"first"}}}]},

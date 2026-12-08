@@ -10,24 +10,23 @@
 //! first, joined by commas. A handle of one change is that change's id, the
 //! same `undo` the `history` and `skill` reads show. `undo` reverses the
 //! changes newest first: a park by turning the copy back on, a turn-on by
-//! parking the copy again, and every other change through its recorded
-//! undo (`ops::restore_event`).
+//! parking the copy again (`ops_undo_move`, the same moves `ops::restore_event`
+//! runs for the CLI and desktop), and every other change through its
+//! recorded undo (`ops::restore_event`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{
-    DeploymentDto, Inventory, ParkRequest, RestoreRequest, ScanRequest, UnparkRequest,
-};
+use crate::dto::{DeploymentDto, Inventory, RestoreRequest};
 use crate::error::{CoreError, ErrorCode};
-use crate::events::{EventKind, EventRecord, EventStatus};
-use crate::identity::{DeploymentId, EventId, RootKind, SkillName};
+use crate::events::{EventKind, EventRecord};
+use crate::identity::{DeploymentId, EventId, RootKind};
 use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops_undo_move;
 use crate::ports::{HistoryAccess, OpContext, Runtime};
 
 /// Most changes one undo handle names.
@@ -43,6 +42,9 @@ pub struct SkillsWriteRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// Input of `undo`.
@@ -58,6 +60,9 @@ pub struct UndoRequest {
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
+    /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// The answer of every schema 2 write.
@@ -86,6 +91,15 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
+    /// A dry run: nothing changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// Dry run only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileChange>,
+    /// How many paths, when `files` was cut to fit the size limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_total: Option<usize>,
     /// Pass to `undo` to reverse everything this call changed. Absent when
     /// it changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +156,51 @@ pub struct Change {
     pub review: Option<String>,
 }
 
+/// A path a dry run would change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileChange {
+    /// added, removed, changed or moved
+    pub change: String,
+    /// `~` is the home.
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: String,
+    /// Where `moved` goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub to: Option<String>,
+}
+
+/// The options every schema 2 write takes.
+pub trait WriteOptions {
+    /// The answer's size limit.
+    fn detail(&self) -> AnswerDetail;
+    /// Whether to show the change instead of making it.
+    fn dry_run(&self) -> bool;
+}
+
+macro_rules! write_options {
+    ($($request:ty),*) => {$(
+        impl WriteOptions for $request {
+            fn detail(&self) -> AnswerDetail {
+                self.detail
+            }
+            fn dry_run(&self) -> bool {
+                self.dry_run
+            }
+        }
+    )*};
+}
+
+write_options!(
+    SkillsWriteRequest,
+    UndoRequest,
+    crate::agent::agent_writes::AgentWriteRequest,
+    crate::agent::agent_writes::SetModeRequest,
+    crate::agent::skill_writes::FixRequest,
+    crate::agent::skill_writes::SplitSkillsRequest,
+    crate::agent::skill_writes::SetReviewRequest
+);
+
 /// A problem `fix` found and could not fix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Left {
@@ -182,6 +241,11 @@ pub struct Failed {
 pub const CUT_ROWS_NOTE: &str =
     "Some rows were cut to fit the size limit. history lists every change; detail: \"full\" shows more.";
 
+/// The note a dry run's answer carries when its rows were cut: it saved
+/// no history to list them.
+pub const DRY_RUN_CUT_ROWS_NOTE: &str =
+    "Some rows were cut to fit the size limit. detail: \"full\" shows more, and a smaller batch shows every path.";
+
 /// The note an undo's answer carries when some of what it reversed cannot
 /// be redone.
 pub const NO_REDO_NOTE: &str =
@@ -200,7 +264,12 @@ impl WriteAnswer {
     /// The answer, or the failure as the call's error when no item
     /// finished: a call that did nothing reads as a failed call, not as a
     /// success. The message keeps what the failed item says it did.
-    pub(crate) fn finish(self, ids: &[EventId], detail: AnswerDetail) -> Result<Self, CoreError> {
+    pub(crate) fn finish(
+        self,
+        rt: &Runtime,
+        ids: &[EventId],
+        detail: AnswerDetail,
+    ) -> Result<Self, CoreError> {
         if self.changed.is_empty() {
             if let Some(failed) = &self.failed {
                 return Err(CoreError::new(
@@ -209,13 +278,19 @@ impl WriteAnswer {
                 ));
             }
         }
-        Ok(self.with_undo(ids).fit(detail))
+        // A preview still needs its file list before it can budget rows.
+        if rt.ports.fs.is_dry_run() {
+            Ok(self)
+        } else {
+            Ok(self.with_undo(ids).fit(detail))
+        }
     }
 
-    /// Cuts `unchanged`, then `left`, then `changed`, then `warnings` and `not_tried`,
-    /// from the end until the answer fits `detail`. The outcome, `failed`,
-    /// `undo` and the count of changes always stay.
-    fn fit(mut self, detail: AnswerDetail) -> Self {
+    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
+    /// `warnings` and `not_tried`, from the end until the answer fits
+    /// `detail`. The outcome, `failed`, `undo` and the count of changes
+    /// always stay.
+    pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
         if size(&self) <= budget {
@@ -228,6 +303,11 @@ impl WriteAnswer {
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
         }
+        let files = self.files.len();
+        while size(&self) > budget && !self.files.is_empty() {
+            self.files.pop();
+            self.files_total = Some(files);
+        }
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
             self.changed_total = Some(total);
@@ -238,7 +318,12 @@ impl WriteAnswer {
         while size(&self) > budget && !self.not_tried.is_empty() {
             self.not_tried.pop();
         }
-        self.notes.push(CUT_ROWS_NOTE.to_owned());
+        let note = if self.dry_run {
+            DRY_RUN_CUT_ROWS_NOTE
+        } else {
+            CUT_ROWS_NOTE
+        };
+        self.notes.push(note.to_owned());
         self
     }
 }
@@ -340,7 +425,7 @@ pub fn park(
         .collect();
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 /// Turns each parked skill (by name or a parked copy's ref) back on for
@@ -368,7 +453,7 @@ pub fn unpark(
     }
     answer.failed = batch.failure.map(failed);
     answer.not_tried = batch.not_tried.into_iter().map(|name| name.0).collect();
-    answer.finish(&ids, req.detail)
+    answer.finish(rt, &ids, req.detail)
 }
 
 fn failed(failure: crate::dto::BatchFailure) -> Failed {
@@ -383,100 +468,46 @@ fn failed(failure: crate::dto::BatchFailure) -> Failed {
 enum Reverse {
     /// A later change already moved the copy back.
     Done,
-    /// Turn the copy parked at `parked` back on.
-    Unpark { parked: std::path::PathBuf },
-    /// Park the copy turned on at `live` again.
-    Park { live: std::path::PathBuf },
+    /// Move the parked or turned-on copy back (`ops_undo_move`).
+    Move,
     /// Apply the change's recorded undo.
     Restore,
 }
 
-/// Checks that `row` can be reversed, before anything changes. `later`
-/// holds the skill's changes recorded after it.
-fn reverse_of(row: &EventRecord, later: &[EventRecord]) -> Result<Reverse, CoreError> {
-    let path = |key: &str| {
-        row.payload
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(std::path::PathBuf::from)
-    };
+/// Checks that `row` can be reversed, before anything changes.
+fn reverse_of(
+    store: &dyn crate::ports::HistoryStore,
+    row: &EventRecord,
+) -> Result<Reverse, CoreError> {
     let refused = |why: &str| {
         CoreError::new(
             ErrorCode::Unsupported,
             format!("The {} of {} cannot be undone: {why}", row.kind, row.skill),
         )
     };
-    match row.kind() {
-        Some(kind @ (EventKind::Park | EventKind::Unpark)) => {
-            if row.status != EventStatus::Done {
-                return Err(refused("it did not finish."));
-            }
-            let to = path("to").ok_or_else(|| refused("its history row names no folder."))?;
-            // An old handle must not move a copy that a newer change put
-            // in the same place: the change it names is spent once a later
-            // opposite move took the copy from where it left it.
-            let opposite = if kind == EventKind::Park {
-                EventKind::Unpark
-            } else {
-                EventKind::Park
-            };
-            if row.reverted_by.is_some()
-                || later.iter().any(|newer| {
-                    newer.kind() == Some(opposite)
-                        && newer.status == EventStatus::Done
-                        && path_of(newer, "from").as_deref() == Some(to.as_path())
-                })
-            {
-                return Ok(Reverse::Done);
-            }
-            Ok(if kind == EventKind::Park {
-                Reverse::Unpark { parked: to }
-            } else {
-                Reverse::Park { live: to }
-            })
+    let moves = matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark));
+    match ops_undo_move::undo_capability(store, row)? {
+        crate::dto::RestoreCapability::Yes => Ok(if moves {
+            Reverse::Move
+        } else {
+            Reverse::Restore
+        }),
+        crate::dto::RestoreCapability::Reverted { .. } => Ok(if moves {
+            Reverse::Done
+        } else {
+            Reverse::Restore
+        }),
+        crate::dto::RestoreCapability::BackupExpired { .. } => Err(CoreError::new(
+            ErrorCode::BackupExpired,
+            crate::backup_retention::BACKUP_EXPIRED_REASON,
+        )),
+        crate::dto::RestoreCapability::NotCompleted { status } => {
+            Err(refused(&format!("it did not finish ({status}).")))
         }
-        _ => match row.restore_capability() {
-            crate::dto::RestoreCapability::Yes | crate::dto::RestoreCapability::Reverted { .. } => {
-                Ok(Reverse::Restore)
-            }
-            crate::dto::RestoreCapability::BackupExpired { .. } => Err(CoreError::new(
-                ErrorCode::BackupExpired,
-                crate::backup_retention::BACKUP_EXPIRED_REASON,
-            )),
-            crate::dto::RestoreCapability::NotCompleted { status } => {
-                Err(refused(&format!("it did not finish ({status}).")))
-            }
-            crate::dto::RestoreCapability::NoInverse
-            | crate::dto::RestoreCapability::UnknownKind => {
-                Err(refused("this build has no undo for it."))
-            }
-        },
+        crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
+            Err(refused("this build has no undo for it."))
+        }
     }
-}
-
-/// The scan of `skill`, to find the copy a change moved.
-fn scan_skill(rt: &Runtime, ctx: &OpContext, skill: &SkillName) -> Result<Inventory, CoreError> {
-    ops::scan(
-        rt,
-        ctx,
-        &ScanRequest {
-            skills: vec![skill.clone()],
-            timings: false,
-            ..Default::default()
-        },
-    )
-}
-
-fn find_by_path<'a>(
-    inventory: &'a Inventory,
-    path: &Path,
-    parked: bool,
-) -> Option<&'a DeploymentDto> {
-    inventory
-        .skills
-        .iter()
-        .flat_map(|skill| &skill.deployments)
-        .find(|copy| copy.path == path && (copy.root.kind == RootKind::Parked) == parked)
 }
 
 /// What reversing one change did.
@@ -493,77 +524,30 @@ fn reverse_one(
     force: bool,
     projects: &ProjectNames,
 ) -> Result<Reversed, CoreError> {
-    let gone = |what: &str| {
-        CoreError::new(
-            ErrorCode::NotFound,
-            format!(
-                "The copy of {} that this change {what} is not there any more.",
-                row.skill
-            ),
-        )
-    };
-    // A change whose copy is back where it came from was undone already.
-    let already = |inventory: &Inventory, parked: bool| {
-        path_of(row, "from").is_some_and(|from| find_by_path(inventory, &from, parked).is_some())
-    };
     match how {
         Reverse::Done => Ok(Reversed::Unchanged),
-        Reverse::Unpark { parked } => {
-            let inventory = scan_skill(rt, ctx, &row.skill)?;
-            let Some(copy) = find_by_path(&inventory, parked, true) else {
-                return if already(&inventory, false) {
-                    Ok(Reversed::Unchanged)
+        Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
+            ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
+            ops_undo_move::MoveBack::Moved { copy, event, .. } => {
+                let to = if row.kind() == Some(EventKind::Park) {
+                    copy.parked_origin
+                        .as_ref()
+                        .map(|origin| projects.root_label(origin))
                 } else {
-                    Err(gone("parked"))
+                    Some(parked_label(&copy))
                 };
-            };
-            let change = Change {
-                skill: row.skill.0.clone(),
-                from: Some(projects.copy_label(copy)),
-                to: copy
-                    .parked_origin
-                    .as_ref()
-                    .map(|origin| projects.root_label(origin)),
-                undid: Some(row.kind.clone()),
-                ..Change::default()
-            };
-            let outcome = ops::unpark(
-                rt,
-                ctx,
-                &UnparkRequest {
-                    deployment_id: copy.id.clone(),
-                },
-            )?;
-            Ok(Reversed::Changed(Box::new(change), outcome.event_id))
-        }
-        Reverse::Park { live } => {
-            let inventory = scan_skill(rt, ctx, &row.skill)?;
-            let Some(copy) = find_by_path(&inventory, live, false) else {
-                return if already(&inventory, true) {
-                    Ok(Reversed::Unchanged)
-                } else {
-                    Err(gone("turned on"))
-                };
-            };
-            let change = Change {
-                skill: row.skill.0.clone(),
-                from: Some(projects.copy_label(copy)),
-                to: Some(parked_label(copy)),
-                undid: Some(row.kind.clone()),
-                ..Change::default()
-            };
-            let outcome = ops::park(
-                rt,
-                ctx,
-                &ParkRequest {
-                    deployment_id: copy.id.clone(),
-                },
-            )?;
-            Ok(match outcome.event_id {
-                Some(event) => Reversed::Changed(Box::new(change), event),
-                None => Reversed::Unchanged,
-            })
-        }
+                Ok(Reversed::Changed(
+                    Box::new(Change {
+                        skill: row.skill.0.clone(),
+                        from: Some(projects.copy_label(&copy)),
+                        to,
+                        undid: Some(row.kind.clone()),
+                        ..Change::default()
+                    }),
+                    event,
+                ))
+            }
+        },
         Reverse::Restore => {
             let outcome = ops::restore_event(
                 rt,
@@ -599,43 +583,6 @@ fn reverse_one(
     }
 }
 
-/// The changes to `row`'s skill recorded after it, newest first.
-fn later_changes(
-    store: &dyn crate::ports::HistoryStore,
-    row: &EventRecord,
-) -> Result<Vec<EventRecord>, CoreError> {
-    if !matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
-        return Ok(Vec::new());
-    }
-    let mut later = Vec::new();
-    let mut after = None;
-    loop {
-        let page = store.list(&crate::events::EventFilter {
-            skill: Some(row.skill.clone()),
-            limit: 200,
-            after: after.clone(),
-        })?;
-        let full = page.len() == 200;
-        for event in page {
-            if event.id.0 <= row.id.0 {
-                return Ok(later);
-            }
-            after = Some(event.id.clone());
-            later.push(event);
-        }
-        if !full {
-            return Ok(later);
-        }
-    }
-}
-
-fn path_of(row: &EventRecord, key: &str) -> Option<std::path::PathBuf> {
-    row.payload
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .map(std::path::PathBuf::from)
-}
-
 /// Reverses every change an undo handle names, newest first. Every change
 /// is checked before any is reversed. Its own answer carries the handle
 /// that redoes them.
@@ -653,7 +600,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         let mut errors = Vec::new();
         for id in &ids {
             match store.get(id)? {
-                Some(row) => match reverse_of(&row, &later_changes(store.as_ref(), &row)?) {
+                Some(row) => match reverse_of(store.as_ref(), &row) {
                     Ok(how) => rows.push((row, how)),
                     Err(error) => errors.push(error),
                 },
@@ -703,7 +650,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());
     }
-    answer.finish(&kept, req.detail)
+    answer.finish(rt, &kept, req.detail)
 }
 
 /// The changes an undo wrote that `undo` can reverse in turn. Some undos,
@@ -723,7 +670,7 @@ fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
     let mut kept = Vec::new();
     for id in ids {
         let Some(row) = store.get(id)? else { continue };
-        if reverse_of(&row, &later_changes(store.as_ref(), &row)?).is_ok() {
+        if reverse_of(store.as_ref(), &row).is_ok() {
             kept.push(id.clone());
         }
     }

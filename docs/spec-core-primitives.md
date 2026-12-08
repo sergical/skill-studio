@@ -136,7 +136,11 @@ Invariants:
   messages use it; the core never prints the raw home.
 
 `EffectiveScope` is the DTO copy in every envelope: `id`, `kind`,
-`home`, `projects`, `history_root`.
+`home`, `history_root`. Schema 2 dropped `projects` from that object
+(it used to dominate MCP replies such as `invocation`); `scan` still
+returns the list on `Inventory.projects`. Page cursors still hash the
+covered projects, so a changed list cannot reuse an old cursor.
+`SCHEMA_VERSION` is 2 for this removal.
 
 ### 3.2 Roots and deployments
 
@@ -356,9 +360,9 @@ carries third-party text such as child process stderr.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "operation": "scan",
-  "scope": { "id": "scope:v1/...", "kind": "live", "home": "...", "projects": [], "history_root": "..." },
+  "scope": { "id": "scope:v1/...", "kind": "live", "home": "...", "history_root": "..." },
   "status": "ok" | "partial" | "error",
   "data": { ... } | null,
   "errors": [ { "code": "scope_busy", "message": "...", "path": "~/.agents/skills" } ],
