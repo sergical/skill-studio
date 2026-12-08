@@ -747,9 +747,16 @@ fn reconcile_link(
         // again here, immediately before the unlink: the database write
         // above is long enough for an outside tool to replace the link.
         run_before_unlink(&link);
-        if !planned_link_remains(fs, &entry, seen)? {
-            store.forget_pending(guard, &id)?;
-            return Ok(false);
+        match planned_link_remains(fs, &entry, seen) {
+            Ok(true) => {}
+            Ok(false) => {
+                store.forget_pending(guard, &id)?;
+                return Ok(false);
+            }
+            Err(error) => {
+                store.forget_pending(guard, &id)?;
+                return Err(error);
+            }
         }
     }
     let written = match change {
