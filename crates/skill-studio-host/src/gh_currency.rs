@@ -122,6 +122,25 @@ pub fn check_owner_updates(
     ))
 }
 
+/// [`check_owner_updates`] over an inventory the caller already scanned.
+/// `None` when `gh` is not on the runtime's tool path.
+pub(crate) fn owner_updates_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &skill_studio_core::dto::Inventory,
+) -> Option<
+    Result<
+        BTreeMap<skill_studio_core::identity::OwnerId, skill_studio_core::ops::OwnerCurrency>,
+        CoreError,
+    >,
+> {
+    let binary = rt.ports.tools.as_ref()?.find_binary("gh")?;
+    let remote = GhUpdateLookup::new(&binary, rt, ctx);
+    Some(skill_studio_core::ops::outdated_owners_in(
+        rt, ctx, inventory, &remote, &remote,
+    ))
+}
+
 /// True when `gh` says it has no login; every later call would fail the same way.
 pub fn is_gh_signed_out(message: &str) -> bool {
     message.contains("gh auth login")

@@ -4371,45 +4371,57 @@ pub fn outdated_by_owner(
 ) -> Result<BTreeMap<OwnerId, OwnerCurrency>, CoreError> {
     rt.run(Operation::Outdated, ctx, || {
         let inventory = scan(rt, ctx, req)?;
-        let (targets, owners): (Vec<_>, Vec<_>) = inventory
-            .skills
-            .iter()
-            .flat_map(|skill| outdated_targets(skill, None))
-            .filter_map(|(target, owner)| {
-                let tracked = matches!(
-                    target.source_kind,
-                    SourceKind::SkillsSh | SourceKind::Dotagents | SourceKind::Fork
-                );
-                Some((target, owner.filter(|_| tracked)?))
-            })
-            .unzip();
-        let records = crate::skill_update_check::currency_per_target(
-            ctx.cancel.as_ref(),
-            rt.ports.fs.as_ref(),
-            &rt.scope.home.lexical,
-            &targets,
-            tree_lookup,
-            commit_lookup,
-            &OwnersHaveNoPlugins,
-        );
-        ctx.checkpoint()?;
-        Ok(targets
-            .into_iter()
-            .zip(owners)
-            .zip(records)
-            .filter_map(|((target, owner), checked)| {
-                let checked = checked?;
-                Some((
-                    owner,
-                    OwnerCurrency {
-                        source_kind: target.source_kind,
-                        record: checked.record,
-                        lookup_failed: checked.lookup_failed,
-                    },
-                ))
-            })
-            .collect())
+        outdated_owners_in(rt, ctx, &inventory, tree_lookup, commit_lookup)
     })
+}
+
+/// [`outdated_by_owner`] over an inventory the caller already scanned, so a
+/// read that has one does not scan again. Same targets and rules.
+pub fn outdated_owners_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    tree_lookup: &dyn crate::skill_update_check::SourceTreeLookup,
+    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
+) -> Result<BTreeMap<OwnerId, OwnerCurrency>, CoreError> {
+    let (targets, owners): (Vec<_>, Vec<_>) = inventory
+        .skills
+        .iter()
+        .flat_map(|skill| outdated_targets(skill, None))
+        .filter_map(|(target, owner)| {
+            let tracked = matches!(
+                target.source_kind,
+                SourceKind::SkillsSh | SourceKind::Dotagents | SourceKind::Fork
+            );
+            Some((target, owner.filter(|_| tracked)?))
+        })
+        .unzip();
+    let records = crate::skill_update_check::currency_per_target(
+        ctx.cancel.as_ref(),
+        rt.ports.fs.as_ref(),
+        &rt.scope.home.lexical,
+        &targets,
+        tree_lookup,
+        commit_lookup,
+        &OwnersHaveNoPlugins,
+    );
+    ctx.checkpoint()?;
+    Ok(targets
+        .into_iter()
+        .zip(owners)
+        .zip(records)
+        .filter_map(|((target, owner), checked)| {
+            let checked = checked?;
+            Some((
+                owner,
+                OwnerCurrency {
+                    source_kind: target.source_kind,
+                    record: checked.record,
+                    lookup_failed: checked.lookup_failed,
+                },
+            ))
+        })
+        .collect())
 }
 
 /// [`outdated_by_owner`] keeps only lifecycle owners, so no plugin is looked up.

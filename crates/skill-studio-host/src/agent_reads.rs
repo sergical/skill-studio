@@ -7,7 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use skill_studio_core::agent::overview::{build_overview, OverviewAnswer};
+use skill_studio_core::agent::overview::{
+    build_overview, source_update_count, OverviewAnswer, SOURCE_UPDATES_NOTE,
+    SOURCE_UPDATES_PARTIAL, SOURCE_UPDATES_UNAVAILABLE,
+};
 use skill_studio_core::agent::skill_detail::{
     build_skill_detail, find_skill, SkillAnswer, SkillDetailRecords,
 };
@@ -187,6 +190,11 @@ pub fn overview_answer(
         data.partial,
         data.notes.clone(),
     );
+    apply_source_updates(
+        &mut answer,
+        &data.inventory,
+        crate::gh_currency::owner_updates_in(rt, ctx, &data.inventory),
+    );
     match skill_studio_core::listing_visibility::listing(
         rt,
         ctx,
@@ -204,6 +212,38 @@ pub fn overview_answer(
         }
     }
     Ok(answer)
+}
+
+/// Replaces the local stale-copy count with Home's per-copy source check.
+/// A missing `gh` or a failed check leaves the count at 0 and says so in
+/// `updates_from`. It does not add a note: a read that already names why it
+/// is partial keeps that list exact.
+fn apply_source_updates(
+    answer: &mut OverviewAnswer,
+    inventory: &Inventory,
+    checked: Option<
+        Result<
+            BTreeMap<skill_studio_core::identity::OwnerId, skill_studio_core::ops::OwnerCurrency>,
+            CoreError,
+        >,
+    >,
+) {
+    match checked {
+        Some(Ok(by_owner)) => {
+            let missed = by_owner.values().any(|currency| currency.lookup_failed);
+            answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
+            answer.needs_attention.updates_from = if missed {
+                SOURCE_UPDATES_PARTIAL
+            } else {
+                SOURCE_UPDATES_NOTE
+            }
+            .to_owned();
+        }
+        Some(Err(_)) | None => {
+            answer.needs_attention.updates = 0;
+            answer.needs_attention.updates_from = SOURCE_UPDATES_UNAVAILABLE.to_owned();
+        }
+    }
 }
 
 /// The `skills` answer. `unused` sets the window; else 30 days.
@@ -275,11 +315,14 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use std::collections::HashMap;
+
     use skill_studio_core::agent::skill_facts::{ProblemCode, SkillStatus};
     use skill_studio_core::harness::HarnessCatalog;
     use skill_studio_core::identity::CorrelationId;
     use skill_studio_core::ops_invocation::InvocationMode::{Auto, Manual};
     use skill_studio_core::scope::ProjectSelection;
+    use skill_studio_core::skill_update_check::{CommitInfo, CommitLookup, SourceTreeLookup};
     use skill_studio_core::{ErrorCode, RuntimeScope};
 
     use super::*;
@@ -410,6 +453,11 @@ mod tests {
         assert_eq!(counts.no_history, 3, "{counts:?}");
         assert_eq!(answer.needs_attention.broken, 1);
         assert_eq!(answer.needs_attention.warnings, 1);
+        assert_eq!(answer.needs_attention.updates, 0);
+        assert_ne!(
+            answer.needs_attention.updates_from,
+            skill_studio_core::agent::overview::LOCAL_UPDATES_NOTE
+        );
 
         assert_eq!(names(&answer.unused), ["drift", "idle", "needs-idle"]);
         let idle = &answer.unused.skills[1];
@@ -451,6 +499,141 @@ mod tests {
         assert!(
             partial.partial && partial.unused.call.is_none(),
             "{partial:?}"
+        );
+    }
+
+    /// Flow: Home and `overview` count updates for one home. Two agent copies
+    /// differ from the library and are older than the lock, so the local
+    /// signal calls them updates. One skills.sh skill is behind its source,
+    /// and a parked skill is behind its source too.
+    /// Expectation: `overview` counts only the live skill behind its source.
+    /// A failure means an agent updates a skill Home does not, or misses one
+    /// Home shows.
+    #[test]
+    fn overview_updates_count_matches_the_home_source_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let library = root.join(".agents/skills");
+        write_skill(&library, "behind", "Library body.");
+        link(&library.join("behind"), &root.join(".claude/skills/behind"));
+        for name in ["edited-a", "edited-b"] {
+            write_skill(&library, name, "Library body.");
+            write_skill(&root.join(".claude/skills"), name, "Edited in Claude.");
+            let file = root.join(".claude/skills").join(name).join("SKILL.md");
+            let old =
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800);
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        write_skill(
+            &root.join(".agents/skills-parked"),
+            "shelved",
+            "Parked body.",
+        );
+        let mut skills = serde_json::Map::new();
+        for (name, hash) in [
+            ("behind", "old"),
+            ("edited-a", "same"),
+            ("edited-b", "same"),
+            ("shelved", "old"),
+        ] {
+            skills.insert(
+                name.to_owned(),
+                serde_json::json!({
+                    "source": "owner/pack",
+                    "sourceType": "github",
+                    "sourceUrl": "https://github.com/owner/pack",
+                    "skillPath": format!("skills/{name}/SKILL.md"),
+                    "skillFolderHash": hash,
+                    "installedAt": "2026-06-01T00:00:00Z",
+                    "updatedAt": "2026-06-01T00:00:00Z",
+                }),
+            );
+        }
+        fs::create_dir_all(root.join(".agents")).unwrap();
+        fs::write(
+            root.join(".agents/.skill-lock.json"),
+            serde_json::to_vec(&serde_json::json!({"version": 3, "skills": skills})).unwrap(),
+        )
+        .unwrap();
+        let home = TestHome {
+            _dir: dir,
+            home: root,
+            projects: Vec::new(),
+        };
+        let rt = runtime(&home);
+        let data = gather_agent_read_data(&rt, &ctx(), 30, false, None).unwrap();
+        let local = build_overview(
+            &rt,
+            &data.inputs(&rt),
+            data.park_evidence_complete,
+            data.partial,
+            data.notes.clone(),
+        );
+        struct Trees;
+        impl SourceTreeLookup for Trees {
+            fn tree_shas_at_head(
+                &self,
+                repo: &str,
+            ) -> Result<HashMap<String, String>, skill_studio_core::CoreError> {
+                assert_eq!(repo, "owner/pack");
+                Ok(HashMap::from([
+                    ("skills/behind".into(), "new".into()),
+                    ("skills/edited-a".into(), "same".into()),
+                    ("skills/edited-b".into(), "same".into()),
+                    ("skills/shelved".into(), "new".into()),
+                ]))
+            }
+        }
+        struct NoCommits;
+        impl CommitLookup for NoCommits {
+            fn latest_commit(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+            ) -> Result<Option<CommitInfo>, skill_studio_core::CoreError> {
+                Ok(None)
+            }
+        }
+        let by_owner = skill_studio_core::ops::outdated_owners_in(
+            &rt,
+            &ctx(),
+            &data.inventory,
+            &Trees,
+            &NoCommits,
+        )
+        .unwrap();
+        let available: Vec<_> = by_owner
+            .iter()
+            .filter(|(_, currency)| {
+                currency.record.currency
+                    == skill_studio_core::skill_update_check::Currency::UpdateAvailable
+            })
+            .map(|(id, _)| id.as_str().to_owned())
+            .collect();
+        let mut answer = local.clone();
+        apply_source_updates(&mut answer, &data.inventory, Some(Ok(by_owner)));
+        assert_eq!(
+            local.needs_attention.updates, 2,
+            "the local signal counted the edited copies: {local:?}"
+        );
+        assert!(
+            available.iter().any(|id| id.ends_with("/behind")),
+            "{available:?}"
+        );
+        assert!(
+            available.iter().any(|id| id.ends_with("/shelved")),
+            "the parked copy was not checked: {available:?}"
+        );
+        assert_eq!(answer.needs_attention.updates, 1, "{available:?}");
+        assert_eq!(
+            answer.needs_attention.updates_from,
+            skill_studio_core::agent::overview::SOURCE_UPDATES_NOTE
         );
     }
 
