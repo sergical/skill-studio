@@ -628,6 +628,8 @@ pub(crate) fn install_many(
     install_entries(rt, requests, fetch, lookup, || Ok(snapshot))
 }
 
+type PinnedInstall = Option<(InstallOutcome, Vec<String>)>;
+
 pub(crate) fn install_entries<'a>(
     rt: &Runtime,
     requests: &[AddSkillRequest],
@@ -637,7 +639,7 @@ pub(crate) fn install_entries<'a>(
 ) -> Vec<Result<InstallAdapterOutcome, CommandError>> {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let mut ready = Vec::new();
-    let receipts: Vec<Result<Option<(InstallOutcome, Vec<String>)>, CommandError>> = requests
+    let receipts: Vec<Result<PinnedInstall, CommandError>> = requests
         .iter()
         .map(|request| {
             let mut input = build_install_request(request, Vec::new())?;

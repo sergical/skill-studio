@@ -5,6 +5,7 @@
 //! link, and undoing each through the shared `restore_event` the CLI, MCP
 //! and desktop all call.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -494,7 +495,7 @@ impl Drop for RestoreWrite {
             return;
         };
         let mut perms = meta.permissions();
-        perms.set_readonly(false);
+        perms.set_mode(0o755);
         let _ = std::fs::set_permissions(&self.0, perms);
     }
 }
