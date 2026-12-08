@@ -21,7 +21,16 @@ workspace = true
 skill-studio-core = { path = "../../crates/skill-studio-core" }
 skill-studio-host = { path = "../../crates/skill-studio-host", features = ["telemetry"] }
 rmcp = { version = "3.5", features = ["server", "transport-io", "macros"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "signal"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "io-std",
+  "signal",
+  "net",
+  "io-util",
+  "time",
+  "sync",
+] }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = { workspace = true }
@@ -33,11 +42,3 @@ anyhow = "1"
 skill-studio-core = { path = "../../crates/skill-studio-core", features = ["testing"] }
 tempfile = "3"
 rmcp = { version = "3.5", features = ["client", "transport-child-process"] }
-tokio = { version = "1", features = [
-  "rt-multi-thread",
-  "macros",
-  "net",
-  "io-util",
-  "time",
-  "sync",
-] }
