@@ -216,8 +216,6 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
 
   useEffect(() => {
     let cancelled = false;
-    setSaveError(null);
-    setTelemetryReady(false);
     void getSavedTelemetryChoice()
       .then((saved) => {
         if (cancelled) return;
