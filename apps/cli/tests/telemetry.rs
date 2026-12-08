@@ -73,12 +73,14 @@ impl Sink {
                             rate_limit_first && !rate_limited_thread.swap(true, Ordering::Relaxed);
                         count_post(
                             stream,
-                            &hits_thread,
-                            &traces_thread,
-                            &crashes_thread,
-                            &last_crash_thread,
+                            &PostCounts {
+                                hits: &hits_thread,
+                                traces: &traces_thread,
+                                crashes: &crashes_thread,
+                                last_crash: &last_crash_thread,
+                                in_flight: &in_flight_thread,
+                            },
                             hold_thread.as_ref(),
-                            &in_flight_thread,
                             limit_this,
                         );
                     }
@@ -166,14 +168,18 @@ fn content_length_of(headers: &[u8]) -> Option<usize> {
     None
 }
 
+struct PostCounts<'a> {
+    hits: &'a AtomicUsize,
+    traces: &'a AtomicUsize,
+    crashes: &'a AtomicUsize,
+    last_crash: &'a std::sync::Mutex<String>,
+    in_flight: &'a AtomicUsize,
+}
+
 fn count_post(
     mut stream: TcpStream,
-    hits: &AtomicUsize,
-    traces: &AtomicUsize,
-    crashes: &AtomicUsize,
-    last_crash: &std::sync::Mutex<String>,
+    counts: &PostCounts<'_>,
     hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
-    in_flight: &AtomicUsize,
     rate_limit: bool,
 ) {
     // Read the body by Content-Length so a held response is acknowledged as
@@ -185,8 +191,7 @@ fn count_post(
     let mut content_length = None;
     loop {
         match stream.read(&mut tmp) {
-            Ok(0) => break,
-            Err(_) => break,
+            Ok(0) | Err(_) => break,
             Ok(n) => {
                 buf.extend_from_slice(&tmp[..n]);
                 if header_end.is_none() {
@@ -210,15 +215,15 @@ fn count_post(
         }
     }
     if buf.starts_with(b"POST ") {
-        in_flight.fetch_add(1, Ordering::Relaxed);
-        hits.fetch_add(1, Ordering::Relaxed);
+        counts.in_flight.fetch_add(1, Ordering::Relaxed);
+        counts.hits.fetch_add(1, Ordering::Relaxed);
         let body = envelope_body(&buf);
         if body_has_item_type(body, "transaction") {
-            traces.fetch_add(1, Ordering::Relaxed);
+            counts.traces.fetch_add(1, Ordering::Relaxed);
         }
         if body_has_item_type(body, "event") {
-            crashes.fetch_add(1, Ordering::Relaxed);
-            if let Ok(mut stored) = last_crash.lock() {
+            counts.crashes.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut stored) = counts.last_crash.lock() {
                 *stored = String::from_utf8_lossy(body).into_owned();
             }
         }
@@ -237,7 +242,7 @@ fn count_post(
                 }
             }
         }
-        in_flight.fetch_sub(1, Ordering::Relaxed);
+        counts.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
     let response = if rate_limit {
         b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
