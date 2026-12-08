@@ -68,6 +68,8 @@ pub(crate) struct AgentOffHook<'a> {
     /// Parks the agent's new copy and returns where it went. An `Err` rolls
     /// the whole split back.
     pub park: &'a ParkHook<'a>,
+    /// Filled after session-start reconcile from the fresh inventory.
+    pub plan_slot: &'a std::cell::RefCell<Option<crate::ops_agent_off::Plan>>,
 }
 
 type ParkHook<'a> = dyn Fn(
@@ -93,9 +95,6 @@ pub(crate) fn split_body(
     let session = MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
     ctx.take_timing();
     let mut session = session?;
-    if let Some(hook) = agent_off {
-        crate::ops_agent_off::validate_split_under_lease(rt, &session.fresh, req, hook.agent)?;
-    }
 
     let deployment = session.resolve_exact(&req.deployment_id)?.clone();
     if deployment.root.kind != RootKind::Universal {
@@ -113,9 +112,20 @@ pub(crate) fn split_body(
         .at(&deployment.path));
     }
     let mut harnesses: Vec<AgentId> = Vec::new();
-    for harness in &req.harnesses {
-        if !harnesses.contains(harness) {
-            harnesses.push(harness.clone());
+    if let Some(hook) = agent_off {
+        let plan = crate::ops_agent_off::plan_under_lease(
+            rt,
+            &session.fresh,
+            &req.deployment_id,
+            hook.agent,
+        )?;
+        harnesses = plan.harnesses.clone();
+        *hook.plan_slot.borrow_mut() = Some(plan);
+    } else {
+        for harness in &req.harnesses {
+            if !harnesses.contains(harness) {
+                harnesses.push(harness.clone());
+            }
         }
     }
     if harnesses.is_empty() {

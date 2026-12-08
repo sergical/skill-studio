@@ -2001,17 +2001,6 @@ impl MutationSession {
             rt.ports.clock.now(),
             crate::backup_retention::BackupRetentionScope::All,
         )?;
-        // An outside install into the shared folder is linked into each split
-        // agent folder before this write reads the disk. A read-only scan does
-        // not do this. `finish` reconciles again for changes this write makes.
-        let (relinked, _left) =
-            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
-        if !relinked.is_empty() {
-            rt.ports.sink.notify(CoreNotice::Invalidated {
-                skills: relinked,
-                projects: Vec::new(),
-            });
-        }
         let repaired = converted
             || !recovery.interrupted.is_empty()
             || !recovery.completed.is_empty()
@@ -2019,6 +2008,9 @@ impl MutationSession {
             || !reconciliation.interrupted.is_empty()
             || !reconciliation.resolved_without_steps.is_empty();
         let Some(skills) = skills else {
+            // `begin_without_scan` callers (desktop refresh, convert) rely on
+            // `finish` for the one reconcile pass. Running it here too would
+            // walk every converted folder twice.
             return Ok(MutationSession {
                 guard: hold.guard,
                 store: hold.store,
@@ -2034,6 +2026,19 @@ impl MutationSession {
                 _folder_guard: hold.folder_guard,
             });
         };
+        // An outside install into the shared folder is linked into each split
+        // agent folder before this write reads the disk. A read-only scan does
+        // not do this. `finish` reconciles again for changes this write makes.
+        // Folder warnings stay on `ctx` when the write fails before `finish`.
+        let (relinked, left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
+        note_reconcile_folder_warnings(rt, ctx, left);
+        if !relinked.is_empty() {
+            rt.ports.sink.notify(CoreNotice::Invalidated {
+                skills: relinked,
+                projects: Vec::new(),
+            });
+        }
         let scanned_skills = if repaired {
             Vec::new()
         } else {
@@ -2100,18 +2105,7 @@ impl MutationSession {
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
         let (relinked, left) =
             crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
-        for (folder, error) in left {
-            let warning = if folder.as_os_str().is_empty() {
-                format!("Could not update agent links: {}", error.message)
-            } else {
-                format!(
-                    "Could not update the agent links in {}: {}",
-                    rt.scope.display_path(&folder),
-                    error.message
-                )
-            };
-            ctx.note_warning(warning);
-        }
+        note_reconcile_folder_warnings(rt, ctx, left);
         if !relinked.is_empty() {
             rt.ports.sink.notify(CoreNotice::Invalidated {
                 skills: relinked,
@@ -2124,5 +2118,24 @@ impl MutationSession {
             correlation_id: ctx.correlation_id.clone(),
             state: OpState::Committed,
         });
+    }
+}
+
+fn note_reconcile_folder_warnings(
+    rt: &Runtime,
+    ctx: &OpContext,
+    left: Vec<(std::path::PathBuf, CoreError)>,
+) {
+    for (folder, error) in left {
+        let warning = if folder.as_os_str().is_empty() {
+            format!("Could not update agent links: {}", error.message)
+        } else {
+            format!(
+                "Could not update the agent links in {}: {}",
+                rt.scope.display_path(&folder),
+                error.message
+            )
+        };
+        ctx.note_warning(warning);
     }
 }
