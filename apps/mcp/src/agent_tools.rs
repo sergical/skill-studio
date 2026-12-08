@@ -310,10 +310,19 @@ where
 {
     match parse_args::<R>(tool, args) {
         Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+            // Only a dry-run preview needs the process umask. A failed probe
+            // must not block a real write to a writable destination.
+            let umask = if request.dry_run() {
+                skill_studio_host::process_umask()
+                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
+            } else {
+                0
+            };
             run_write(
                 rt,
                 ctx,
                 &request,
+                umask,
                 || Arc::new(DryRunLeases::new(scope::resolve().1)),
                 write,
             )
