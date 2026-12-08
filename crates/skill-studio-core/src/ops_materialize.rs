@@ -534,6 +534,30 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     Ok(())
 }
 
+type UnlinkHook = Box<dyn Fn(&Path)>;
+type UnlinkHookSlot = std::cell::RefCell<Option<UnlinkHook>>;
+
+thread_local! {
+    static BEFORE_UNLINK: UnlinkHookSlot = const { std::cell::RefCell::new(None) };
+}
+
+/// Installs a hook that runs after a stale-link removal is recorded and
+/// before that link is unlinked. `None` clears it. For the race test.
+#[doc(hidden)]
+pub fn set_reconcile_before_unlink(hook: Option<UnlinkHook>) {
+    BEFORE_UNLINK.with(|slot| *slot.borrow_mut() = hook);
+}
+
+fn run_before_unlink(link: &Path) {
+    BEFORE_UNLINK.with(|slot| {
+        let hook = slot.borrow_mut().take();
+        if let Some(hook) = hook.as_ref() {
+            hook(link);
+        }
+        *slot.borrow_mut() = hook;
+    });
+}
+
 /// Keeps each converted agent folder in step with its shared folder
 /// (spec-event-store.md "Reconciliation"): a link for every shared skill
 /// the agent does not have turned off, and no link left to a shared skill
@@ -576,22 +600,32 @@ fn reconcile_root(
         return Ok(());
     }
     let harness = AgentId::parse(&record.harness)?;
-    for (skill, add) in plan {
-        reconcile_link(rt, guard, store, record, &skill, &harness, add.as_deref())?;
-        changed.push(skill);
+    for (skill, change) in plan {
+        if reconcile_link(rt, guard, store, record, &skill, &harness, &change)? {
+            changed.push(skill);
+        }
     }
     Ok(())
 }
 
-/// The link changes `record`'s folder needs, read only: each link to remove
-/// (`None`), then each shared skill to link (`Some(shared folder)`). A link
-/// to a turned-off skill is removed too: an `npx skills update` run outside
-/// Skill Studio links the skill into every agent folder.
+/// One link change [`plan_root`] read. A removal keeps the link text it saw,
+/// so the remove can refuse when that entry was replaced since.
+enum LinkChange {
+    /// Remove the link only while its text is still this.
+    Remove(PathBuf),
+    /// Create a link to this shared skill folder.
+    Add(PathBuf),
+}
+
+/// The link changes `record`'s folder needs, read only: each link to remove,
+/// then each shared skill to link. A link to a turned-off skill is removed
+/// too: an `npx skills update` run outside Skill Studio links the skill into
+/// every agent folder.
 fn plan_root(
     rt: &Runtime,
     record: &ConvertedRoot,
     off: &[String],
-) -> Result<Vec<(SkillName, Option<PathBuf>)>, CoreError> {
+) -> Result<Vec<(SkillName, LinkChange)>, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let root = &record.root;
     let is_dir = |path: &Path| {
@@ -615,8 +649,13 @@ fn plan_root(
             .into_iter()
             .collect();
     for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
-        if entry.kind != FileKind::Symlink || !links_to_shared_skill(fs, root, &entry.name, &shared)
-        {
+        if entry.kind != FileKind::Symlink {
+            continue;
+        }
+        let Ok(seen) = fs.read_link(&root.join(&entry.name)) else {
+            continue;
+        };
+        if !link_names_shared_skill(fs, root, &entry.name, &shared, &seen) {
             continue;
         }
         let dead = fs.canonicalize(&root.join(&entry.name)).is_err();
@@ -624,7 +663,7 @@ fn plan_root(
         // out again so Unpark can put the copy back (an outside update can
         // recreate that link).
         if dead || off.contains(&entry.name) || parked.contains(&entry.name) {
-            plan.push((SkillName(entry.name.clone()), None));
+            plan.push((SkillName(entry.name.clone()), LinkChange::Remove(seen)));
         }
     }
     for entry in fs
@@ -644,7 +683,7 @@ fn plan_root(
         {
             continue;
         }
-        plan.push((SkillName(entry.name.clone()), Some(shared_skill)));
+        plan.push((SkillName(entry.name.clone()), LinkChange::Add(shared_skill)));
     }
     Ok(plan)
 }
@@ -694,10 +733,11 @@ fn origin_dir_for_park_slot(
     Some(scope.global_root_path(Path::new(relative)))
 }
 
-/// Adds `root/skill` as a link to `add`, or with `None` removes the dead
-/// link there. Neither row has an undo of its own: the pass only follows
-/// the shared folder, so undoing the install or removal that changed it
-/// reverses the link too, and turning a skill off for one agent is its own
+/// Adds `root/skill` as a link, or removes the stale link there when its
+/// text is still the one the plan read. Neither row has an undo of its own:
+/// the pass only follows the shared folder, so undoing the install or
+/// removal that changed it reverses the link too, and turning a skill off
+/// for one agent is its own
 /// action. An undo handle here would also be the newest one after every
 /// install, where an agent asked to undo the last change would pick it.
 fn reconcile_link(
@@ -707,16 +747,19 @@ fn reconcile_link(
     record: &ConvertedRoot,
     skill: &SkillName,
     harness: &AgentId,
-    add: Option<&Path>,
-) -> Result<(), CoreError> {
+    change: &LinkChange,
+) -> Result<bool, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let link = record.root.join(&skill.0);
-    let (kind, target) = match add {
-        Some(target) => (EventKind::ReconcileAddLink, target.to_path_buf()),
-        None => (
-            EventKind::ReconcileRemoveStaleLink,
-            read_link_entry(fs, &link)?,
-        ),
+    let (handle, entry) = bind(fs, &rt.scope, &link)?;
+    let (kind, target) = match change {
+        LinkChange::Add(target) => (EventKind::ReconcileAddLink, target.clone()),
+        LinkChange::Remove(seen) => {
+            if !planned_link_remains(fs, &entry, seen)? {
+                return Ok(false);
+            }
+            (EventKind::ReconcileRemoveStaleLink, seen.clone())
+        }
     };
     let id = rt.ports.ids.next_event_id();
     store.record(
@@ -733,12 +776,28 @@ fn reconcile_link(
             backup_dir: None,
         },
     )?;
-    let (handle, entry) = bind(fs, &rt.scope, &link)?;
-    let written = match add {
-        Some(target) => handle
+    if let LinkChange::Remove(seen) = change {
+        // The row is pending and nothing is removed yet. Read the entry
+        // again here, immediately before the unlink: the database write
+        // above is long enough for an outside tool to replace the link.
+        run_before_unlink(&link);
+        match planned_link_remains(fs, &entry, seen) {
+            Ok(true) => {}
+            Ok(false) => {
+                store.forget_pending(guard, &id)?;
+                return Ok(false);
+            }
+            Err(error) => {
+                store.forget_pending(guard, &id)?;
+                return Err(error);
+            }
+        }
+    }
+    let written = match change {
+        LinkChange::Add(target) => handle
             .writer()
             .fsops_symlink(&relative_link_target(fs, &record.root, target), &entry),
-        None => handle.writer().fsops_remove_file(&entry),
+        LinkChange::Remove(_) => handle.writer().fsops_remove_file(&entry),
     }
     .map_err(|e| CoreError::io(&link, e));
     let status = if written.is_ok() {
@@ -747,7 +806,19 @@ fn reconcile_link(
         EventStatus::Failed
     };
     store.finish(guard, &id, status, None)?;
-    written
+    written?;
+    Ok(true)
+}
+
+fn planned_link_remains(fs: &dyn ScopeFs, link: &Path, seen: &Path) -> Result<bool, CoreError> {
+    crate::fsops::link_text_unchanged(fs, link, seen).map_err(|error| fsops_error(link, error))
+}
+
+fn fsops_error(path: &Path, error: crate::fsops::FsOpsError) -> CoreError {
+    match error {
+        crate::fsops::FsOpsError::Io { path, source } => CoreError::io(path, source),
+        other => CoreError::new(ErrorCode::Io, other.to_string()).at(path),
+    }
 }
 
 /// Settles a reconcile row a crash left `interrupted` by whether its link
@@ -1531,6 +1602,16 @@ fn links_to_shared_skill(fs: &dyn ScopeFs, folder: &Path, name: &str, shared: &P
     let Ok(target) = fs.read_link(&folder.join(name)) else {
         return false;
     };
+    link_names_shared_skill(fs, folder, name, shared, &target)
+}
+
+fn link_names_shared_skill(
+    fs: &dyn ScopeFs,
+    folder: &Path,
+    name: &str,
+    shared: &Path,
+    target: &Path,
+) -> bool {
     let target = folder.join(target);
     target.file_name() == Some(std::ffi::OsStr::new(name))
         && target
