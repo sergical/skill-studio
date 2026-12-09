@@ -346,6 +346,93 @@ struct ConsentTransportFactory {
     consent: Consent,
 }
 
+struct PreparedSend<'a> {
+    consent: Consent,
+    client: &'a reqwest::Client,
+    url: &'a str,
+    auth: &'a str,
+    envelope: Envelope,
+    send_recorder: sentry::client_report::Recorder,
+    rl: RateLimiter,
+}
+
+/// Prepares the HTTP body while consent is still on, runs `after_prepare`,
+/// then checks consent again before the socket write. The second check is
+/// what drops a queued envelope after `telemetry off` during an in-flight
+/// request; `after_prepare` is empty in production and saves off in the
+/// unit test that proves that path.
+fn prepare_and_maybe_send(
+    args: PreparedSend<'_>,
+    after_prepare: impl FnOnce(),
+) -> impl std::future::Future<Output = RateLimiter> {
+    let PreparedSend {
+        consent,
+        client,
+        url,
+        auth,
+        envelope,
+        send_recorder,
+        mut rl,
+    } = args;
+    let allowed = consent.enabled();
+    let mut body = Vec::new();
+    let prepared = allowed
+        && if let Ok(()) = envelope.to_writer(&mut body) {
+            true
+        } else {
+            send_recorder.record_lost_data(&envelope, sentry::client_report::Reason::InternalError);
+            false
+        };
+    let request = prepared.then(|| client.post(url).header("X-Sentry-Auth", auth).body(body));
+    after_prepare();
+    async move {
+        // Check again at the socket. The worker may have prepared this
+        // request before a later `telemetry off` landed.
+        let Some(request) = request else {
+            return rl;
+        };
+        if !consent.enabled() {
+            return rl;
+        }
+        match request.send().await {
+            Ok(response) => {
+                // Same order as sentry's reqwest transport: the worker
+                // drops later envelopes for as long as `rl` says. Copy
+                // the headers before the body is read.
+                let sentry_limits = response
+                    .headers()
+                    .get("x-sentry-rate-limits")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                let retry_after = response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                let status = response.status();
+                if let Some(header) = sentry_limits.as_deref() {
+                    rl.update_from_sentry_header(header);
+                } else if let Some(header) = retry_after.as_deref() {
+                    rl.update_from_retry_after(header);
+                } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    rl.update_from_429();
+                }
+                let status = status.as_u16();
+                let _ = response.text().await;
+                if (400..=599).contains(&status) && status != 429 {
+                    send_recorder
+                        .record_lost_data(&envelope, sentry::client_report::Reason::SendError);
+                }
+            }
+            Err(_) => {
+                send_recorder
+                    .record_lost_data(&envelope, sentry::client_report::Reason::NetworkError);
+            }
+        }
+        rl
+    }
+}
+
 impl TransportFactory for ConsentTransportFactory {
     /// Bounds the HTTP client to [`SHUTDOWN_FLUSH`]: `sentry`'s own reqwest
     /// client has no timeout, and `TransportThread::drop` joins the worker,
@@ -374,65 +461,19 @@ impl TransportFactory for ConsentTransportFactory {
         let url = dsn.envelope_api_url().to_string();
         let consent = self.consent.clone();
         let send_recorder = client_report_recorder.clone();
-        let send_fn = move |envelope: Envelope, mut rl: RateLimiter| {
-            let allowed = consent.enabled();
-            let mut body = Vec::new();
-            let prepared = allowed
-                && if let Ok(()) = envelope.to_writer(&mut body) {
-                    true
-                } else {
-                    send_recorder
-                        .record_lost_data(&envelope, sentry::client_report::Reason::InternalError);
-                    false
-                };
-            let request =
-                prepared.then(|| client.post(&url).header("X-Sentry-Auth", &auth).body(body));
-            let recorder = send_recorder.clone();
-            async move {
-                let Some(request) = request else {
-                    return rl;
-                };
-                match request.send().await {
-                    Ok(response) => {
-                        // Same order as sentry's reqwest transport: the
-                        // worker drops later envelopes for as long as `rl`
-                        // says. Copy the headers before the body is read.
-                        let sentry_limits = response
-                            .headers()
-                            .get("x-sentry-rate-limits")
-                            .and_then(|value| value.to_str().ok())
-                            .map(str::to_owned);
-                        let retry_after = response
-                            .headers()
-                            .get(reqwest::header::RETRY_AFTER)
-                            .and_then(|value| value.to_str().ok())
-                            .map(str::to_owned);
-                        let status = response.status();
-                        if let Some(header) = sentry_limits.as_deref() {
-                            rl.update_from_sentry_header(header);
-                        } else if let Some(header) = retry_after.as_deref() {
-                            rl.update_from_retry_after(header);
-                        } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                            rl.update_from_429();
-                        }
-                        let status = status.as_u16();
-                        let _ = response.text().await;
-                        if (400..=599).contains(&status) && status != 429 {
-                            recorder.record_lost_data(
-                                &envelope,
-                                sentry::client_report::Reason::SendError,
-                            );
-                        }
-                    }
-                    Err(_) => {
-                        recorder.record_lost_data(
-                            &envelope,
-                            sentry::client_report::Reason::NetworkError,
-                        );
-                    }
-                }
-                rl
-            }
+        let send_fn = move |envelope: Envelope, rl: RateLimiter| {
+            prepare_and_maybe_send(
+                PreparedSend {
+                    consent: consent.clone(),
+                    client: &client,
+                    url: &url,
+                    auth: &auth,
+                    envelope,
+                    send_recorder: send_recorder.clone(),
+                    rl,
+                },
+                || {},
+            )
         };
         let mut thread_opts = TokioTransportThreadOptions::new(send_fn)
             .with_client_report_recorder(client_report_recorder);
@@ -2480,6 +2521,96 @@ mod tests {
         assert!(
             !live.enabled(),
             "a later saved off must flip the worker gate without set()"
+        );
+    }
+
+    /// guards: removing the consent check that runs after prepare. The
+    /// watch integration test alone still passes without it, because the
+    /// next envelope is prepared only after the held response returns and
+    /// opt-out is already saved. This case prepares while on, saves off,
+    /// then polls the prepared send.
+    #[test]
+    fn prepared_send_is_dropped_when_consent_turns_off_before_the_socket() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_thread = Arc::clone(&hits);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            listener.set_nonblocking(true).expect("nonblocking");
+            while !stop_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buf = [0_u8; 4096];
+                        let _ = stream.read(&mut buf);
+                        if buf.starts_with(b"POST ") {
+                            hits_thread.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".agents")).expect("agents");
+        let leases = tempfile::tempdir().expect("leases");
+        let consent = Consent::with_home(true, home.path().to_path_buf());
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .expect("client");
+        let url = format!("http://127.0.0.1:{port}/api/1/envelope/");
+        let envelope = {
+            let event = Event {
+                message: Some("prepared-send".into()),
+                ..Default::default()
+            };
+            let mut envelope = Envelope::new();
+            envelope.add_item(event);
+            envelope
+        };
+        let recorder = sentry::client_report::Recorder::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(prepare_and_maybe_send(
+            PreparedSend {
+                consent: consent.clone(),
+                client: &client,
+                url: &url,
+                auth: "Sentry sentry_key=public",
+                envelope,
+                send_recorder: recorder,
+                rl: RateLimiter::new(),
+            },
+            || {
+                save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+                assert!(
+                    !consent.enabled(),
+                    "opt-out must be visible before the prepared send is polled"
+                );
+            },
+        ));
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            0,
+            "a prepared send must not POST after telemetry is saved off"
         );
     }
 
