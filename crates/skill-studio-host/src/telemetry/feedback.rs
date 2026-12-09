@@ -212,8 +212,11 @@ fn deliver(feedback: &Feedback, client: &Client) -> Result<String, FeedbackError
 }
 
 fn post_envelope(url: &str, auth: &str, bytes: Vec<u8>) -> Result<(), FeedbackError> {
+    // Do not follow redirects: a 302 to a sign-in page that returns 200
+    // would look like delivery while the envelope never reached Sentry.
     let response = reqwest::blocking::Client::builder()
         .timeout(SHUTDOWN_FLUSH)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| FeedbackError::Unavailable)?
         .post(url)
@@ -517,10 +520,16 @@ fn next_secret(rest: &str) -> Option<SecretHit> {
             })
         })
         .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)));
-    [next_bearer(rest), next_npm_auth(rest), typed]
-        .into_iter()
-        .flatten()
-        .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
+    [
+        next_bearer(rest),
+        next_http_basic(rest),
+        next_api_key_header(rest),
+        next_npm_auth(rest),
+        typed,
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|hit| (hit.at, std::cmp::Reverse(hit.prefix_len)))
 }
 
 /// A complete `npm_` credential token, not a prefix of `npm_lifecycle_*`
@@ -644,9 +653,18 @@ fn parse_npm_auth_value(value: &str) -> Option<(usize, usize, usize)> {
 
 /// RFC 6750 §2.1: `Bearer` 1*SP b64token, case-insensitive scheme.
 fn next_bearer(rest: &str) -> Option<SecretHit> {
+    next_auth_scheme(rest, "bearer", is_bearer_token_char)
+}
+
+/// `Authorization: Basic` credentials (RFC 7617), case-insensitive scheme.
+fn next_http_basic(rest: &str) -> Option<SecretHit> {
+    next_auth_scheme(rest, "basic", is_basic_token_char)
+}
+
+fn next_auth_scheme(rest: &str, scheme: &str, token_char: fn(char) -> bool) -> Option<SecretHit> {
     let lower = rest.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(rel) = lower[from..].find("bearer") {
+    while let Some(rel) = lower[from..].find(scheme) {
         let at = from + rel;
         let preceded = rest[..at]
             .chars()
@@ -656,7 +674,7 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
             from = at + 1;
             continue;
         }
-        let after = &rest[at + "bearer".len()..];
+        let after = &rest[at + scheme.len()..];
         let space_bytes = after
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
@@ -667,12 +685,12 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
             continue;
         }
         let token = &after[space_bytes..];
-        if token.chars().next().is_some_and(is_bearer_token_char) {
+        if token.chars().next().is_some_and(token_char) {
             return Some(SecretHit {
                 at,
-                prefix_len: "bearer".len() + space_bytes,
+                prefix_len: scheme.len() + space_bytes,
                 min_token: 1,
-                token_char: is_bearer_token_char,
+                token_char,
                 value_len: None,
                 suffix_len: 0,
             });
@@ -680,6 +698,65 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
         from = at + 1;
     }
     None
+}
+
+/// `X-Api-Key` / `Api-Key` header values, case-insensitive name.
+fn next_api_key_header(rest: &str) -> Option<SecretHit> {
+    let lower = rest.to_ascii_lowercase();
+    let names = ["x-api-key", "api-key"];
+    let mut best: Option<SecretHit> = None;
+    for name in names {
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find(name) {
+            let at = from + rel;
+            let preceded = rest[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '-');
+            if preceded {
+                from = at + 1;
+                continue;
+            }
+            let after_name = &rest[at + name.len()..];
+            let space_before = after_name
+                .chars()
+                .take_while(|ch| matches!(ch, ' ' | '\t'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+            let after_space = &after_name[space_before..];
+            if !after_space.starts_with(':') {
+                from = at + 1;
+                continue;
+            }
+            let after_colon = &after_space[1..];
+            let space_after = after_colon
+                .chars()
+                .take_while(|ch| matches!(ch, ' ' | '\t'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+            let value = &after_colon[space_after..];
+            if !value.chars().next().is_some_and(is_api_key_value_char) {
+                from = at + 1;
+                continue;
+            }
+            // Keep the header name; replace only the credential value.
+            let value_at = at + name.len() + space_before + 1 + space_after;
+            let hit = SecretHit {
+                at: value_at,
+                prefix_len: 0,
+                min_token: 1,
+                token_char: is_api_key_value_char,
+                value_len: None,
+                suffix_len: 0,
+            };
+            best = match best {
+                Some(prev) if prev.at <= hit.at => Some(prev),
+                _ => Some(hit),
+            };
+            break;
+        }
+    }
+    best
 }
 
 fn secret_min(prefix: &str) -> usize {
@@ -701,6 +778,15 @@ fn is_npm_token_char(ch: char) -> bool {
 /// b64token from RFC 6750 §2.1, plus padding `=`.
 fn is_bearer_token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '~' | '+' | '/' | '=')
+}
+
+/// Base64 credentials for `Authorization: Basic` (RFC 7617).
+fn is_basic_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=')
+}
+
+fn is_api_key_value_char(ch: char) -> bool {
+    !ch.is_whitespace() && ch != '"' && ch != '\'' && ch != ',' && ch != '}' && ch != ']'
 }
 
 #[cfg(test)]
@@ -835,9 +921,14 @@ mod tests {
         let bearer = "authorization: bearer secretbearerTokenValue99";
         let spaced = "authorization: Bearer   short";
         let with_tilde = "Authorization: bearer abc~def+ghi=";
+        // Split so secret scanners do not treat the fixture as a live credential.
+        let basic_value = ["YmFzaWMtdGVz", "dC12YWx1ZS05OQ=="].concat();
+        let basic = format!("Authorization: Basic {basic_value}");
+        let api_key = "X-Api-Key: opaque-api-key-value-99";
+        let api_key_short = "Api-Key: shortkey99";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -900,9 +991,19 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Authorization: [filtered]"), "{text}");
+        assert!(
+            text.matches("Authorization: [filtered]").count() >= 2,
+            "Basic and titled Bearer must both redact: {text}"
+        );
+        assert!(text.contains("X-Api-Key: [filtered]"), "{text}");
+        assert!(text.contains("Api-Key: [filtered]"), "{text}");
         assert!(!text.contains("secretbearerTokenValue99"), "{text}");
         assert!(!text.contains("bearer "), "{text}");
         assert!(!text.contains("Bearer "), "{text}");
+        assert!(!text.contains("Basic "), "{text}");
+        assert!(!text.contains(&basic_value), "{text}");
+        assert!(!text.contains("opaque-api-key-value-99"), "{text}");
+        assert!(!text.contains("shortkey99"), "{text}");
         assert!(!text.contains("~def"), "{text}");
         assert!(!text.contains("def+ghi"), "{text}");
         assert!(!text.contains("short"), "{text}");
@@ -930,8 +1031,42 @@ mod tests {
                 && !failed_text.contains(app_token)
                 && !failed_text.contains("secretbearerTokenValue99")
                 && !failed_text.contains("abc~def+ghi=")
-                && !failed_text.contains("~def"),
+                && !failed_text.contains("~def")
+                && !failed_text.contains(&basic_value)
+                && !failed_text.contains("opaque-api-key-value-99"),
             "{failed_text}"
+        );
+    }
+
+    /// A redirect to a 200 page must not count as delivery.
+    #[test]
+    fn a_redirect_to_a_success_page_is_a_delivery_failure() {
+        let feedback = report(
+            "Scan failed for this task",
+            "Scan returned nothing and I expected the list.",
+        )
+        .unwrap();
+        let (ok_port, ok_rx) = loopback_receiver("200 OK");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect_port = listener.local_addr().unwrap().port();
+        let location = format!("http://127.0.0.1:{ok_port}/");
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = b"";
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                String::from_utf8_lossy(body)
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let client = client_for_port(redirect_port);
+        assert_eq!(deliver(&feedback, &client), Err(FeedbackError::SendFailed));
+        assert!(
+            ok_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "following the redirect would POST to the 200 sink"
         );
     }
 }

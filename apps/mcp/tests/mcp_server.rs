@@ -4509,6 +4509,10 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
 /// A failure means agents either cannot report a real problem, or a placeholder reaches Sentry.
 #[tokio::test]
 async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
+    assert!(
+        skill_studio_host::telemetry::compiled_dsn().is_none(),
+        "this test needs an MCP binary built without SKILL_STUDIO_SENTRY_DSN; a compiled destination would receive traffic instead of the loopback DSN"
+    );
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".agents")).unwrap();
     std::fs::write(
@@ -4519,10 +4523,7 @@ async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
     let (client, _) = connect(&[
         ("HOME", home.path().to_str().unwrap()),
         ("SKILL_STUDIO_TELEMETRY", "1"),
-        (
-            "SKILL_STUDIO_SENTRY_DSN",
-            "https://public@o0.ingest.sentry.io/0",
-        ),
+        ("SKILL_STUDIO_SENTRY_DSN", "http://public@127.0.0.1:9/1"),
     ])
     .await;
     let tools = client.list_all_tools().await.expect("list tools");
@@ -4556,6 +4557,10 @@ async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
 /// awaits on the blocking pool so a worker stays free for other MCP traffic.
 #[tokio::test]
 async fn send_feedback_delivers_a_valid_report_over_loopback() {
+    assert!(
+        skill_studio_host::telemetry::compiled_dsn().is_none(),
+        "this test needs an MCP binary built without SKILL_STUDIO_SENTRY_DSN; a compiled destination would receive the report instead of the local receiver"
+    );
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
