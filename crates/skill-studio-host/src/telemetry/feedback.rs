@@ -802,8 +802,7 @@ fn next_api_key_header(rest: &str) -> Option<SecretHit> {
                 .sum::<usize>();
             let value = &after_colon[space_after..];
             let value_at = at + name.len() + name_quote + space_before + 1 + space_after;
-            let hit = if value.starts_with('"') {
-                let inner = &value[1..];
+            let hit = if let Some(inner) = value.strip_prefix('"') {
                 let end = inner.find('"').unwrap_or(inner.len());
                 if end == 0 {
                     from = at + 1;
