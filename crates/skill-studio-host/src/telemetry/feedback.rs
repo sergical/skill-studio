@@ -656,28 +656,33 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
     next_auth_scheme(rest, "bearer", is_bearer_token_char)
 }
 
-/// `Authorization: Basic` credentials (RFC 7617). Requires the header name so
-/// ordinary phrases like "basic scan" are not redacted.
+/// `Authorization: Basic` credentials (RFC 7617), including JSON
+/// `"Authorization":"Basic …"`. Requires the header name so ordinary phrases
+/// like "basic scan" are not redacted.
 fn next_http_basic(rest: &str) -> Option<SecretHit> {
     let lower = rest.to_ascii_lowercase();
     let mut from = 0;
     while let Some(rel) = lower[from..].find("authorization") {
         let auth_at = from + rel;
-        let preceded = rest[..auth_at]
-            .chars()
-            .next_back()
-            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+        // Allow a JSON opening quote immediately before the name.
+        let preceded = match rest[..auth_at].chars().next_back() {
+            Some('"') => false,
+            Some(ch) if ch.is_ascii_alphanumeric() => true,
+            _ => false,
+        };
         if preceded {
             from = auth_at + 1;
             continue;
         }
         let after_auth = &rest[auth_at + "authorization".len()..];
-        let space_before = after_auth
+        let name_quote = usize::from(after_auth.starts_with('"'));
+        let after_name_quote = &after_auth[name_quote..];
+        let space_before = after_name_quote
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
             .sum::<usize>();
-        let after_space = &after_auth[space_before..];
+        let after_space = &after_name_quote[space_before..];
         if !after_space.starts_with(':') {
             from = auth_at + 1;
             continue;
@@ -688,7 +693,9 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
             .sum::<usize>();
-        let scheme = &after_colon[space_after..];
+        let value = &after_colon[space_after..];
+        let value_quote = usize::from(value.starts_with('"'));
+        let scheme = &value[value_quote..];
         let scheme_lower = scheme.to_ascii_lowercase();
         if !scheme_lower.starts_with("basic") {
             from = auth_at + 1;
@@ -709,8 +716,16 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
             from = auth_at + 1;
             continue;
         }
-        // Replace from `basic` through the credential, leaving `Authorization: `.
-        let at = auth_at + "authorization".len() + space_before + 1 + space_after;
+        // Replace from `basic` through the credential. A JSON value quote
+        // before `Basic` stays, so `{"Authorization":"Basic …"}` becomes
+        // `{"Authorization":"[filtered]"}`.
+        let at = auth_at
+            + "authorization".len()
+            + name_quote
+            + space_before
+            + 1
+            + space_after
+            + value_quote;
         return Some(SecretHit {
             at,
             prefix_len: "basic".len() + basic_space,
@@ -1007,10 +1022,11 @@ mod tests {
         let api_key = "X-Api-Key: opaque-api-key-value-99";
         let api_key_short = "Api-Key: shortkey99";
         let api_key_json = r#"{"X-Api-Key":"example-opaque-12345","op":"install"}"#;
+        let basic_json = format!(r#"{{"Authorization":"Basic {basic_value}","op":"install"}}"#);
         let basic_phrase = "Run a basic scan";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_json} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -1081,6 +1097,10 @@ mod tests {
         assert!(text.contains("Api-Key: [filtered]"), "{text}");
         assert!(
             text.contains(r#"{\"X-Api-Key\":\"[filtered]\",\"op\":\"install\"}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"{\"Authorization\":\"[filtered]\",\"op\":\"install\"}"#),
             "{text}"
         );
         assert!(text.contains("Run a basic scan"), "{text}");

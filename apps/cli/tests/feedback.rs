@@ -139,16 +139,12 @@ fn feedback_delivers_a_report_over_loopback() {
     let body = rx.recv_timeout(Duration::from_secs(3)).expect("POST body");
     let text = String::from_utf8(body).unwrap();
     assert!(text.contains("\"type\":\"feedback\""), "{text}");
-    let event_id = text
-        .split('\n')
-        .find_map(|line| {
-            let value: serde_json::Value = serde_json::from_str(line).ok()?;
-            value
-                .get("event_id")
-                .and_then(|id| id.as_str())
-                .map(str::to_owned)
-        })
-        .expect("envelope event_id");
+    let header_line = text.split('\n').next().expect("envelope header line");
+    let header: serde_json::Value =
+        serde_json::from_str(header_line).expect("envelope header json");
+    let event_id = header["event_id"]
+        .as_str()
+        .expect("envelope header event_id");
     assert_eq!(event_id, feedback_id, "{text}");
     assert!(text.contains("\"source\":\"cli\""), "{text}");
     assert!(text.contains("The scan failed"), "{text}");
