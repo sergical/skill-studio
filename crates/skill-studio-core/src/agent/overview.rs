@@ -41,11 +41,11 @@ pub const LOCAL_UPDATES_NOTE: &str =
 
 /// `updates` after the per-copy source check ran.
 pub const SOURCE_UPDATES_NOTE: &str =
-    "Skills with an installed copy behind its source, the same per-copy check as Home. Plugin updates are not included.";
+    "Counts each skill once if any installed copy is behind its source, even if Home cannot update it. Excludes plugins.";
 
 /// The check ran, and GitHub could not be asked about at least one copy.
 pub const SOURCE_UPDATES_PARTIAL: &str =
-    "Skills with an installed copy behind its source. Copies GitHub could not be asked about are left out. Plugin updates are not included.";
+    "Counts each skill once if any installed copy is behind its source, even if Home cannot update it. Copies GitHub could not be asked about are left out. Excludes plugins.";
 
 /// `gh` is missing, or the source check failed. The count is 0.
 pub const SOURCE_UPDATES_UNAVAILABLE: &str =

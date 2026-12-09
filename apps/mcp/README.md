@@ -85,9 +85,9 @@ tools keep the schema 1 envelope until later slices replace them.
   skills with a single eligible target, complete scan, link and usage evidence,
   and no strong dependents or Git changes to consider. Duplicate rows identify
   extra copies visible to the same agent. Broken rows identify the problem
-  for inspection with `skill`. Updates counts installed copies behind
-  their source, the same per-copy check as Home (`openWorldHint: true`;
-  needs `gh`). Plugin updates are not included.
+  for inspection with `skill`. Updates counts each skill once if any
+  installed copy is behind its source, even if Home cannot update it
+  (`openWorldHint: true`; needs `gh`). Excludes plugins.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
 - `skill`: one skill by name or by a copy's `ref`.
