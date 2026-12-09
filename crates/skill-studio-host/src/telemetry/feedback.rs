@@ -712,7 +712,17 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
             continue;
         }
         let token = &after_basic[basic_space..];
-        if !token.chars().next().is_some_and(is_basic_token_char) {
+        // A quoted JSON value may escape `/` as `\/` inside base64. Redact
+        // through the closing unescaped quote instead of stopping at `\`.
+        let (value_len, ok) = if value_quote == 1 {
+            match json_string_content_len(token) {
+                Some(end) if end > 0 => (Some(end), true),
+                _ => (None, false),
+            }
+        } else {
+            (None, token.chars().next().is_some_and(is_basic_token_char))
+        };
+        if !ok {
             from = auth_at + 1;
             continue;
         }
@@ -731,11 +741,32 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
             prefix_len: "basic".len() + basic_space,
             min_token: 1,
             token_char: is_basic_token_char,
-            value_len: None,
+            value_len,
             suffix_len: 0,
         });
     }
     None
+}
+
+/// Bytes of a JSON string's content up to (not including) the closing
+/// unescaped `"`. Escapes like `\/` and `\\` stay inside the content.
+fn json_string_content_len(inner: &str) -> Option<usize> {
+    let bytes = inner.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return Some(i),
+            b'\\' => {
+                i += 1;
+                if i >= bytes.len() {
+                    return Some(inner.len());
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    Some(inner.len())
 }
 
 fn next_auth_scheme(rest: &str, scheme: &str, token_char: fn(char) -> bool) -> Option<SecretHit> {
@@ -1023,10 +1054,13 @@ mod tests {
         let api_key_short = "Api-Key: shortkey99";
         let api_key_json = r#"{"X-Api-Key":"example-opaque-12345","op":"install"}"#;
         let basic_json = format!(r#"{{"Authorization":"Basic {basic_value}","op":"install"}}"#);
+        // JSON may escape `/` in base64 as `\/`; the scrubber must not stop there.
+        let basic_json_escaped_slash =
+            r#"{"Authorization":"Basic dXNlcjo\/cHJpdmF0ZQ==","op":"install"}"#;
         let basic_phrase = "Run a basic scan";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_json} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_json} {basic_json_escaped_slash} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -1100,7 +1134,9 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains(r#"{\"Authorization\":\"[filtered]\",\"op\":\"install\"}"#),
+            text.matches(r#"{\"Authorization\":\"[filtered]\",\"op\":\"install\"}"#)
+                .count()
+                >= 2,
             "{text}"
         );
         assert!(text.contains("Run a basic scan"), "{text}");
@@ -1109,6 +1145,8 @@ mod tests {
         assert!(!text.contains("Bearer "), "{text}");
         assert!(!text.contains("Basic "), "{text}");
         assert!(!text.contains(&basic_value), "{text}");
+        assert!(!text.contains("cHJpdmF0ZQ=="), "{text}");
+        assert!(!text.contains(r"\/"), "{text}");
         assert!(!text.contains("opaque-api-key-value-99"), "{text}");
         assert!(!text.contains("shortkey99"), "{text}");
         assert!(!text.contains("example-opaque-12345"), "{text}");
