@@ -140,7 +140,7 @@ fn feedback_delivers_a_report_over_loopback() {
     let text = String::from_utf8(body).unwrap();
     assert!(text.contains("\"type\":\"feedback\""), "{text}");
     let event_id = text
-        .split("\n")
+        .split('\n')
         .find_map(|line| {
             let value: serde_json::Value = serde_json::from_str(line).ok()?;
             value
