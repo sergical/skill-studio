@@ -603,11 +603,32 @@ fn a_rate_limit_response_stops_later_sends() {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", home)
             .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-            .args(["watch", "--max-seconds", "3", "--json"])
+            .args(["watch", "--max-seconds", "8", "--json", "--time"])
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("spawn watch");
+        let stderr = watch.stderr.take().expect("piped stderr");
+        // Drive off completed scans so a slow first envelope is not read as
+        // "rate limiting blocked everything". Two scans are enough for the
+        // limiter to have applied after the first POST.
+        let (scan_done, scan_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut line = String::new();
+            while reader.read_line(&mut line).ok().is_some_and(|n| n > 0) {
+                if line.starts_with("scan ") && line.contains("....") {
+                    let _ = scan_done.send(());
+                }
+                line.clear();
+            }
+        });
+        for which in ["first", "second"] {
+            assert!(
+                scan_rx.recv_timeout(Duration::from_secs(7)).is_ok(),
+                "{reply:?} {which} watch scan must finish"
+            );
+        }
         let status = watch.wait().expect("wait for watch");
         assert!(status.success(), "watch should exit after max-seconds");
         assert_eq!(
