@@ -75,6 +75,8 @@ Tracked projects and exclusions migrate from desktop-only persistence into share
 ## Core operation contracts
 
 The following method names define responsibilities, not final Rust signatures.
+MCP has no tool named `preview_frontmatter_repair` or `apply_frontmatter_repair`;
+the MCP `fix` tool covers the two repair rows, with `dry_run: true` for the preview.
 
 | Operation                    | Input                                                   | Output and guarantees                                                                 |
 | ---------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------- |

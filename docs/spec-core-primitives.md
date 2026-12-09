@@ -283,6 +283,10 @@ Every operation has the shape
 
 ### 6.2 Phase 2
 
+These are core operations. For `preview_frontmatter_repair` and
+`apply_frontmatter_repair`, MCP exposes `fix`. Pass `dry_run: true` to preview
+the change; the preview writes nothing.
+
 | Operation                    | Request                                                  | Preconditions                                                                                                                                                                                                                                                                                                                                                                  | Result                                                                                                                                                                                                                                                       | Error codes                                                                                        |
 | ---------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `preview_frontmatter_repair` | `RepairPreviewRequest { deployment_id }`                 | Shared lease. Target resolves exactly once. Deployment is mutable.                                                                                                                                                                                                                                                                                                             | `FrontmatterRepairPreview { proposal_id, deployment_id, path, scope, reason, owner_id, owner_kind, expected_fingerprint, proposed_fingerprint, original_content, proposed_content, diff, allowed_apply_modes, managed_update_warning }`. Nothing is written. | `scope_busy`, `not_found`, `ambiguous_target`, `unsupported` (read-only or no supported fix), `io` |
@@ -424,6 +428,12 @@ different names or expose a separate action for one operation:
 | `review_set`, `review_clear` | `review`                    |
 | `set_review`                 | `review`                    |
 | `turn_off`                   | `turn_off_for_agent`        |
+
+These MCP tool names were removed: `turn_off_check`, `turn_off_for_agent`,
+`preview_frontmatter_repair` and `apply_frontmatter_repair`. `turn_off` and
+`fix` replace them. Both take `dry_run: true`, which says what the call would
+do and changes nothing, not even history. The core operation
+`turn_off_for_agent` still exists; only the MCP tool name went away.
 
 See the [MCP contract snapshot](../.gate/snapshots/mcp.snap) for the
 published tool names and input schemas. The adapter can add arguments such
