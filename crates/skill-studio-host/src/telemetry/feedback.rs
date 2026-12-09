@@ -656,9 +656,71 @@ fn next_bearer(rest: &str) -> Option<SecretHit> {
     next_auth_scheme(rest, "bearer", is_bearer_token_char)
 }
 
-/// `Authorization: Basic` credentials (RFC 7617), case-insensitive scheme.
+/// `Authorization: Basic` credentials (RFC 7617). Requires the header name so
+/// ordinary phrases like "basic scan" are not redacted.
 fn next_http_basic(rest: &str) -> Option<SecretHit> {
-    next_auth_scheme(rest, "basic", is_basic_token_char)
+    let lower = rest.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find("authorization") {
+        let auth_at = from + rel;
+        let preceded = rest[..auth_at]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric());
+        if preceded {
+            from = auth_at + 1;
+            continue;
+        }
+        let after_auth = &rest[auth_at + "authorization".len()..];
+        let space_before = after_auth
+            .chars()
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let after_space = &after_auth[space_before..];
+        if !after_space.starts_with(':') {
+            from = auth_at + 1;
+            continue;
+        }
+        let after_colon = &after_space[1..];
+        let space_after = after_colon
+            .chars()
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let scheme = &after_colon[space_after..];
+        let scheme_lower = scheme.to_ascii_lowercase();
+        if !scheme_lower.starts_with("basic") {
+            from = auth_at + 1;
+            continue;
+        }
+        let after_basic = &scheme["basic".len()..];
+        let basic_space = after_basic
+            .chars()
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if basic_space == 0 {
+            from = auth_at + 1;
+            continue;
+        }
+        let token = &after_basic[basic_space..];
+        if !token.chars().next().is_some_and(is_basic_token_char) {
+            from = auth_at + 1;
+            continue;
+        }
+        // Replace from `basic` through the credential, leaving `Authorization: `.
+        let at = auth_at + "authorization".len() + space_before + 1 + space_after;
+        return Some(SecretHit {
+            at,
+            prefix_len: "basic".len() + basic_space,
+            min_token: 1,
+            token_char: is_basic_token_char,
+            value_len: None,
+            suffix_len: 0,
+        });
+    }
+    None
 }
 
 fn next_auth_scheme(rest: &str, scheme: &str, token_char: fn(char) -> bool) -> Option<SecretHit> {
@@ -700,7 +762,7 @@ fn next_auth_scheme(rest: &str, scheme: &str, token_char: fn(char) -> bool) -> O
     None
 }
 
-/// `X-Api-Key` / `Api-Key` header values, case-insensitive name.
+/// `X-Api-Key` / `Api-Key` header values, including JSON `"X-Api-Key":"…"`.
 fn next_api_key_header(rest: &str) -> Option<SecretHit> {
     let lower = rest.to_ascii_lowercase();
     let names = ["x-api-key", "api-key"];
@@ -709,21 +771,25 @@ fn next_api_key_header(rest: &str) -> Option<SecretHit> {
         let mut from = 0;
         while let Some(rel) = lower[from..].find(name) {
             let at = from + rel;
-            let preceded = rest[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '-');
+            // Allow a JSON opening quote immediately before the name.
+            let preceded = match rest[..at].chars().next_back() {
+                Some('"') => false,
+                Some(ch) if ch.is_ascii_alphanumeric() || ch == '-' => true,
+                _ => false,
+            };
             if preceded {
                 from = at + 1;
                 continue;
             }
             let after_name = &rest[at + name.len()..];
-            let space_before = after_name
+            let name_quote = usize::from(after_name.starts_with('"'));
+            let after_name_quote = &after_name[name_quote..];
+            let space_before = after_name_quote
                 .chars()
                 .take_while(|ch| matches!(ch, ' ' | '\t'))
                 .map(char::len_utf8)
                 .sum::<usize>();
-            let after_space = &after_name[space_before..];
+            let after_space = &after_name_quote[space_before..];
             if !after_space.starts_with(':') {
                 from = at + 1;
                 continue;
@@ -735,19 +801,34 @@ fn next_api_key_header(rest: &str) -> Option<SecretHit> {
                 .map(char::len_utf8)
                 .sum::<usize>();
             let value = &after_colon[space_after..];
-            if !value.chars().next().is_some_and(is_api_key_value_char) {
+            let value_at = at + name.len() + name_quote + space_before + 1 + space_after;
+            let hit = if value.starts_with('"') {
+                let inner = &value[1..];
+                let end = inner.find('"').unwrap_or(inner.len());
+                if end == 0 {
+                    from = at + 1;
+                    continue;
+                }
+                SecretHit {
+                    at: value_at + 1,
+                    prefix_len: 0,
+                    min_token: 1,
+                    token_char: is_api_key_value_char,
+                    value_len: Some(end),
+                    suffix_len: 0,
+                }
+            } else if value.chars().next().is_some_and(is_api_key_value_char) {
+                SecretHit {
+                    at: value_at,
+                    prefix_len: 0,
+                    min_token: 1,
+                    token_char: is_api_key_value_char,
+                    value_len: None,
+                    suffix_len: 0,
+                }
+            } else {
                 from = at + 1;
                 continue;
-            }
-            // Keep the header name; replace only the credential value.
-            let value_at = at + name.len() + space_before + 1 + space_after;
-            let hit = SecretHit {
-                at: value_at,
-                prefix_len: 0,
-                min_token: 1,
-                token_char: is_api_key_value_char,
-                value_len: None,
-                suffix_len: 0,
             };
             best = match best {
                 Some(prev) if prev.at <= hit.at => Some(prev),
@@ -926,9 +1007,11 @@ mod tests {
         let basic = format!("Authorization: Basic {basic_value}");
         let api_key = "X-Api-Key: opaque-api-key-value-99";
         let api_key_short = "Api-Key: shortkey99";
+        let api_key_json = r#"{"X-Api-Key":"example-opaque-12345","op":"install"}"#;
+        let basic_phrase = "Run a basic scan";
         let marker = "END_DESC_MARKER";
         let prefix = format!(
-            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
         );
         let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
         let description = format!("{prefix}{}{marker}", "x".repeat(pad));
@@ -997,6 +1080,11 @@ mod tests {
         );
         assert!(text.contains("X-Api-Key: [filtered]"), "{text}");
         assert!(text.contains("Api-Key: [filtered]"), "{text}");
+        assert!(
+            text.contains(r#"{\"X-Api-Key\":\"[filtered]\",\"op\":\"install\"}"#),
+            "{text}"
+        );
+        assert!(text.contains("Run a basic scan"), "{text}");
         assert!(!text.contains("secretbearerTokenValue99"), "{text}");
         assert!(!text.contains("bearer "), "{text}");
         assert!(!text.contains("Bearer "), "{text}");
@@ -1004,6 +1092,7 @@ mod tests {
         assert!(!text.contains(&basic_value), "{text}");
         assert!(!text.contains("opaque-api-key-value-99"), "{text}");
         assert!(!text.contains("shortkey99"), "{text}");
+        assert!(!text.contains("example-opaque-12345"), "{text}");
         assert!(!text.contains("~def"), "{text}");
         assert!(!text.contains("def+ghi"), "{text}");
         assert!(!text.contains("short"), "{text}");

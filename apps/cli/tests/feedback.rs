@@ -61,13 +61,34 @@ fn feedback_delivers_a_report_over_loopback() {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     buf.extend_from_slice(&chunk[..n]);
-                    if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    if let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header_end = header_end + 4;
+                        let headers = String::from_utf8_lossy(&buf[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    value.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < header_end + content_length {
+                            let n = stream.read(&mut chunk).unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        let body = buf[header_end..header_end + content_length].to_vec();
+                        let _ = tx.send(body);
                         break;
                     }
                 }
             }
         }
-        let _ = tx.send(buf);
         let body = b"{\"id\":\"ok\"}";
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -116,9 +137,19 @@ fn feedback_delivers_a_report_over_loopback() {
     assert!(!feedback_id.is_empty(), "{printed}");
 
     let body = rx.recv_timeout(Duration::from_secs(3)).expect("POST body");
-    let text = String::from_utf8_lossy(&body);
+    let text = String::from_utf8(body).unwrap();
     assert!(text.contains("\"type\":\"feedback\""), "{text}");
-    assert!(text.contains(feedback_id), "{text}");
+    let event_id = text
+        .split("\n")
+        .find_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).ok()?;
+            value
+                .get("event_id")
+                .and_then(|id| id.as_str())
+                .map(str::to_owned)
+        })
+        .expect("envelope event_id");
+    assert_eq!(event_id, feedback_id, "{text}");
     assert!(text.contains("\"source\":\"cli\""), "{text}");
     assert!(text.contains("The scan failed"), "{text}");
     assert!(text.contains("\"feedback.tool\":\"scan\""), "{text}");
