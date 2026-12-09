@@ -192,7 +192,21 @@ fn run_agent_call<T: AnswerPayload>(
                     }
                     payload
                 })
-                .map_err(|error| fold_error_path(error, &rt.scope));
+                .map_err(|mut error| {
+                    // Planning can fail after session-start reconcile recorded
+                    // folder warnings; attach them before the answer is built.
+                    let warnings = ctx.take_warnings();
+                    if !warnings.is_empty() {
+                        let joined = warnings.join("\n");
+                        error.detail = Some(match error.detail.take() {
+                            Some(existing) if !existing.is_empty() => {
+                                format!("{joined}\n{existing}")
+                            }
+                            _ => joined,
+                        });
+                    }
+                    fold_error_path(error, &rt.scope)
+                });
             agent_answer(result, view, detail, &(tool, query_seed), &meta)
         }
         Err(error) => {
@@ -223,7 +237,7 @@ fn run_agent_call<T: AnswerPayload>(
         _ => None,
     };
     let result = if answer.is_error {
-        CallToolResult::structured_error(answer.structured)
+        super::tool_error(answer.structured)
     } else {
         CallToolResult::structured(answer.structured)
     };
@@ -310,10 +324,19 @@ where
 {
     match parse_args::<R>(tool, args) {
         Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+            // Only a dry-run preview needs the process umask. A failed probe
+            // must not block a real write to a writable destination.
+            let umask = if request.dry_run() {
+                skill_studio_host::process_umask()
+                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
+            } else {
+                0
+            };
             run_write(
                 rt,
                 ctx,
                 &request,
+                umask,
                 || Arc::new(DryRunLeases::new(scope::resolve().1)),
                 write,
             )

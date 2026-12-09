@@ -86,6 +86,7 @@ it("a welcome detection failure reaches Settings instead of a permanent checking
   mockIPC((command) => {
     if (command === "detect_harnesses") throw failure;
     if (command === "save_harnesses_choice") return;
+    if (command === "get_saved_telemetry_choice") return null;
     if (command === "get_mcp_connections") return [];
     throw new Error(`unexpected command: ${command}`);
   });

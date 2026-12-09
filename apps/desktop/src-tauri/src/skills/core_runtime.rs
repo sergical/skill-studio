@@ -266,10 +266,15 @@ pub(crate) fn finish_core_command_reporting<T: Outcome>(
             let Some(error) = envelope.errors.first() else {
                 return Err(CommandError::from("operation failed".to_string()));
             };
+            let message = if envelope.warnings.is_empty() {
+                error.to_string()
+            } else {
+                format!("{}; {}", error, envelope.warnings.join("; "))
+            };
             Err(CommandError {
                 code: Some(error.code),
                 force_restorable,
-                message: error.to_string(),
+                message,
                 failure: failure
                     .unwrap_or_else(|| CommandFailure::from_core(error.code, None, &error.message)),
             })

@@ -186,6 +186,23 @@ pub struct ReviewClearRequest {
 #[serde(deny_unknown_fields)]
 pub struct NoArguments {}
 
+/// Input of `send_feedback`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SendFeedbackRequest {
+    /// What the user asked you to do. 200 characters at most.
+    pub task: String,
+    /// `missing`, `broken`, `confusing`, or `idea`.
+    pub kind: String,
+    /// `blocked`, `worked_around`, or `friction`.
+    pub impact: String,
+    /// The call you made, what happened, and what you expected. 4096 characters at most.
+    pub description: String,
+    /// The tool this is about, when there is one.
+    #[serde(default)]
+    pub tool: Option<String>,
+}
+
 /// Input for `skill_usage`.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -216,7 +233,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
     let consent = skill_studio_host::telemetry::Consent::for_server(
         home,
-        std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+        &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
     );
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Mcp,
@@ -514,9 +531,39 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
         })
         .map_or(serde_json::Value::Null, |rendered| rendered.json);
     if value["status"] == "error" {
-        CallToolResult::structured_error(value)
+        tool_error(value)
     } else {
         CallToolResult::structured(value)
+    }
+}
+
+const FEEDBACK_NUDGE: &str =
+    "If this message doesn't tell you how to fix the call, report it with send_feedback.";
+
+fn tool_error(value: serde_json::Value) -> CallToolResult {
+    let nudge = skill_studio_host::telemetry::feedback_offered() && wants_feedback_nudge(&value);
+    let mut result = CallToolResult::structured_error(value);
+    if nudge {
+        result
+            .content
+            .push(rmcp::model::ContentBlock::text(FEEDBACK_NUDGE));
+    }
+    result
+}
+
+fn wants_feedback_nudge(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let code = map.get("code").and_then(|code| code.as_str());
+            // Unsupported covers refused targets and other expected limits;
+            // only internal failures are worth a feedback nudge.
+            if map.contains_key("message") && code == Some("internal") {
+                return true;
+            }
+            map.values().any(wants_feedback_nudge)
+        }
+        serde_json::Value::Array(items) => items.iter().any(wants_feedback_nudge),
+        _ => false,
     }
 }
 
@@ -1315,6 +1362,57 @@ impl SkillStudioServer {
         })
         .await
     }
+
+    #[tool(
+        description = "Send feedback about Skill Studio to its maintainers. Use it at most once per task, after you finish or give up, when something was missing, broken, or confusing. Never for progress or tests, and include no secrets or personal data. This cannot be undone.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn send_feedback(
+        &self,
+        Parameters(req): Parameters<SendFeedbackRequest>,
+    ) -> CallToolResult {
+        if let Some(error) = skill_studio_host::telemetry::feedback_refusal() {
+            return feedback_failure("unsupported", error.message());
+        }
+        let feedback = match skill_studio_host::telemetry::Feedback::try_new(
+            &req.task,
+            &req.kind,
+            &req.impact,
+            &req.description,
+            req.tool.as_deref(),
+            skill_studio_host::telemetry::FeedbackSource::McpAgent,
+        ) {
+            Ok(feedback) => feedback,
+            Err(error) => return feedback_failure("invalid_request", error.message()),
+        };
+        // Host delivery waits on HTTP. Run it on the blocking pool so a
+        // Tokio worker stays free for other MCP traffic (ping, cancel).
+        match tokio::task::spawn_blocking(move || {
+            skill_studio_host::telemetry::send_feedback(&feedback)
+        })
+        .await
+        {
+            Ok(Ok(feedback_id)) => {
+                CallToolResult::structured(serde_json::json!({ "feedback_id": feedback_id }))
+            }
+            Ok(Err(error)) => feedback_failure("unsupported", error.message()),
+            Err(_) => feedback_failure(
+                "unsupported",
+                skill_studio_host::telemetry::FeedbackError::Unavailable.message(),
+            ),
+        }
+    }
+}
+
+fn feedback_failure(code: &str, message: &str) -> CallToolResult {
+    tool_error(serde_json::json!({
+        "status": "error",
+        "errors": [{ "code": code, "message": message }],
+    }))
 }
 
 impl SkillStudioServer {
@@ -1425,6 +1523,35 @@ impl std::io::Write for AnswerBytes {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SkillStudioServer {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let supports_cache_hints = context
+            .protocol_version()
+            .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
+        let mut tools = self.tool_router.list_all();
+        if !skill_studio_host::telemetry::feedback_offered() {
+            tools.retain(|tool| tool.name.as_ref() != "send_feedback");
+        }
+        Ok(rmcp::model::ListToolsResult {
+            result_type: Some(rmcp::model::ResultType::COMPLETE),
+            tools,
+            meta: None,
+            next_cursor: None,
+            ttl_ms: supports_cache_hints.then_some(0),
+            cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
+        if name == "send_feedback" && !skill_studio_host::telemetry::feedback_offered() {
+            return None;
+        }
+        self.tool_router.get(name).cloned()
+    }
+
     async fn call_tool(
         &self,
         request: rmcp::model::CallToolRequestParams,
@@ -1508,7 +1635,8 @@ impl ServerHandler for SkillStudioServer {
                  call library for per-skill counts, uses, agents, modes, sources and copies, \
                  and diagnose to find broken and duplicate skills. Then park the skills you do not need, or remove a \
                  duplicate copy. park and unpark return an undo handle for undo; other changes return an \
-                 event_id for restore_event.",
+                 event_id for restore_event. {}",
+                skill_studio_host::telemetry::TELEMETRY_NOTICE,
             ))
     }
 }

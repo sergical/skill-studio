@@ -44,6 +44,28 @@ pub fn read_webview_bundle<R: tauri::Runtime>(assets: &tauri::AssetResolver<R>) 
         .unwrap_or_default()
 }
 
+/// The saved switch when the user has chosen, or `None` when the key is
+/// absent. An unreadable settings file is an error, not a missing choice.
+/// The welcome screen starts on only in the absent case, so a CLI
+/// `telemetry off` is not shown as on and then written back.
+#[tauri::command]
+pub async fn get_saved_telemetry_choice(
+    trace: crate::timing_log::IpcTrace,
+    app: tauri::AppHandle,
+) -> Result<Option<bool>, String> {
+    let timing_app = app.clone();
+    crate::timing_log::time_command_blocking(
+        &timing_app,
+        trace,
+        "get_saved_telemetry_choice",
+        move || {
+            let home = dirs::home_dir().ok_or("Could not find home directory")?;
+            skill_studio_host::telemetry::saved_telemetry_choice(&home)
+        },
+    )
+    .await
+}
+
 /// The saved switch, straight off disk - like `get_discovery_sources`, this
 /// doesn't change anything, so it reads the registry directly.
 #[tauri::command]
@@ -124,6 +146,43 @@ fn set_telemetry_enabled_at_with(
         enabled,
     ));
     Ok(())
+}
+
+/// Whether Settings should offer the feedback form: telemetry is on and this
+/// build has a process Sentry client that can deliver.
+#[tauri::command(async)]
+pub fn feedback_available() -> bool {
+    skill_studio_host::telemetry::feedback_offered()
+}
+
+/// Sends one feedback report through the host operation. The `WebView` does
+/// not call `Sentry.captureFeedback`: that item never leaves the `WebView`
+/// transport, and the host path is the one that scrubs the text.
+#[tauri::command]
+pub async fn send_feedback(
+    trace: crate::timing_log::IpcTrace,
+    task: String,
+    kind: String,
+    impact: String,
+    description: String,
+    tool: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let timing_app = app.clone();
+    crate::timing_log::time_command_blocking(&timing_app, trace, "send_feedback", move || {
+        let feedback = skill_studio_host::telemetry::Feedback::try_new(
+            &task,
+            &kind,
+            &impact,
+            &description,
+            tool.as_deref(),
+            skill_studio_host::telemetry::FeedbackSource::Desktop,
+        )
+        .map_err(|error| error.message().to_owned())?;
+        skill_studio_host::telemetry::send_feedback(&feedback)
+            .map_err(|error| error.message().to_owned())
+    })
+    .await
 }
 
 /// Whether the webview should start its Sentry SDK: a webview client

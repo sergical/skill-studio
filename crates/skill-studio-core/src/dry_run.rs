@@ -55,9 +55,11 @@ impl IdSource for NewIds {
 impl DryRun {
     /// `rt` on dry-run ports. `leases` must take no exclusive lock and
     /// create no lock file: a dry run waits for a running write and blocks
-    /// none.
-    pub fn runtime(rt: &Runtime, leases: Arc<dyn LeaseProvider>) -> (Runtime, DryRun) {
-        let fs = Arc::new(DryRunFs::new(rt.ports.fs.clone()));
+    /// none. `umask` is the process file-creation mask, read once by the
+    /// host; new files and folders in the preview take the mode the real
+    /// write would leave under it.
+    pub fn runtime(rt: &Runtime, leases: Arc<dyn LeaseProvider>, umask: u32) -> (Runtime, DryRun) {
+        let fs = Arc::new(DryRunFs::new(rt.ports.fs.clone(), umask));
         let mut ports = rt.ports.clone();
         ports.fs = fs.clone();
         ports.history = Arc::new(DryRunHistory {
@@ -767,6 +769,45 @@ impl HistoryStore for DryRunStore {
             None => Ok(Vec::new()),
         }
     }
+
+    fn finish_setting_converted_skill_off(
+        &mut self,
+        guard: &ExclusiveGuard,
+        id: &EventId,
+        root: &Path,
+        skill: &str,
+        off: bool,
+        before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        // Stage both changes, run the hook, then publish. A hook or settle
+        // error leaves the prior mark and status.
+        let was_off = self
+            .converted_skills_off(root)?
+            .iter()
+            .any(|name| name == skill);
+        let settled = {
+            let prior = self.get(id)?.ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "Activity event {} disappeared before it could be finished",
+                        id.0
+                    ),
+                )
+            })?;
+            prior.status.settle(EventStatus::Done)?
+        };
+        before_commit()?;
+        self.set_converted_skill_off(guard, root, skill, off)?;
+        if let Err(error) = self.change_row(id, |row| {
+            row.status = settled;
+            Ok(true)
+        }) {
+            self.set_converted_skill_off(guard, root, skill, was_off)?;
+            return Err(error);
+        }
+        Ok(())
+    }
 }
 
 fn merge_keys(target: &mut serde_json::Value, patch: serde_json::Value) {
@@ -778,16 +819,18 @@ fn merge_keys(target: &mut serde_json::Value, patch: serde_json::Value) {
 
 /// Runs a schema 2 write, or its dry run when the request asks for one.
 /// `leases` builds the dry run's leases (see [`DryRun::runtime`]).
+/// `umask` is the process file-creation mask, read once by the host.
 pub fn run_write<R: WriteOptions>(
     rt: &Runtime,
     ctx: &OpContext,
     request: &R,
+    umask: u32,
     leases: impl FnOnce() -> Arc<dyn LeaseProvider>,
     write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
 ) -> Result<WriteAnswer, CoreError> {
     if !request.dry_run() {
         return write(rt, ctx, request);
     }
-    let (dry_rt, dry) = DryRun::runtime(rt, leases());
+    let (dry_rt, dry) = DryRun::runtime(rt, leases(), umask);
     write(&dry_rt, ctx, request).map(|answer| dry.answer(answer, request.detail()))
 }

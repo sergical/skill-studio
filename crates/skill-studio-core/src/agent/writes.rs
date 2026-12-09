@@ -271,15 +271,19 @@ impl WriteAnswer {
         ids: &[EventId],
         detail: AnswerDetail,
     ) -> Result<Self, CoreError> {
-        if self.changed.is_empty() {
-            if let Some(failed) = &self.failed {
-                return Err(CoreError::new(
-                    failed.code,
-                    format!("{}: {}", failed.skill, failed.message),
-                ));
+        // Collect folder warnings before turning a total failure into an
+        // error, so MCP and desktop still see them on the failed response.
+        let answer = self.with_reconcile_warnings(ctx);
+        if answer.changed.is_empty() {
+            if let Some(failed) = &answer.failed {
+                let mut error =
+                    CoreError::new(failed.code, format!("{}: {}", failed.skill, failed.message));
+                if !answer.warnings.is_empty() {
+                    error.detail = Some(answer.warnings.join("\n"));
+                }
+                return Err(error);
             }
         }
-        let answer = self.with_reconcile_warnings(ctx);
         // A preview still needs its file list before it can budget rows.
         if rt.ports.fs.is_dry_run() {
             Ok(answer)

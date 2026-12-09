@@ -130,6 +130,14 @@ interface HarnessControl {
   setLatency(ms: number): void;
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
   updateCommandsStarted(): number;
+  /** Feedback reports Settings submitted, including a delivery that the harness refused. */
+  feedbackSends(): Array<{
+    task: string;
+    kind: string;
+    impact: string;
+    description: string;
+    tool: string | null;
+  }>;
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
@@ -303,6 +311,17 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
+  let feedbackFailOnceUsed = false;
+  const feedbackSends: Array<{
+    task: string;
+    kind: string;
+    impact: string;
+    description: string;
+    tool: string | null;
+  }> = [];
+  // `null` until the welcome screen or Settings saves a choice. The welcome
+  // switch stays on only while this is absent.
+  let savedTelemetryChoice: boolean | null = null;
   let automaticUpdates = true;
   let updateChecked = false;
   const addOperations = new Map<string, AddSkillOperationEvent>();
@@ -1069,9 +1088,28 @@ export function installMockTauri(
           };
           return harnessesChoice;
         }
-        case "save_harnesses_choice":
-          harnessesChoice = z.object({ choice: z.custom<HarnessesChoice>() }).parse(payload).choice;
+        case "save_harnesses_choice": {
+          const parsed = z
+            .object({
+              choice: z.custom<HarnessesChoice>(),
+              telemetryEnabled: z.boolean().optional(),
+              telemetryTouched: z.boolean().optional(),
+            })
+            .parse(payload);
+          harnessesChoice = parsed.choice;
+          if (parsed.telemetryTouched === false) {
+            if (savedTelemetryChoice === null && parsed.telemetryEnabled !== undefined) {
+              telemetryEnabled = parsed.telemetryEnabled;
+              savedTelemetryChoice = parsed.telemetryEnabled;
+            } else if (savedTelemetryChoice !== null) {
+              telemetryEnabled = savedTelemetryChoice;
+            }
+          } else if (parsed.telemetryEnabled !== undefined) {
+            telemetryEnabled = parsed.telemetryEnabled;
+            savedTelemetryChoice = parsed.telemetryEnabled;
+          }
           return undefined;
+        }
         case "get_mcp_connections":
           return [...mcpConnections];
         case "connect_mcp":
@@ -1124,11 +1162,36 @@ export function installMockTauri(
           return { enabled: automaticUpdates, environmentDisabled: false };
         case "get_automatic_updates":
           return { enabled: automaticUpdates, environmentDisabled: false };
+        case "get_saved_telemetry_choice":
+          return savedTelemetryChoice;
         case "get_telemetry_enabled":
           return telemetryEnabled;
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
+          savedTelemetryChoice = telemetryEnabled;
           return telemetryEnabled;
+        case "feedback_available":
+          return telemetryEnabled;
+        case "send_feedback": {
+          if (!telemetryEnabled) {
+            throw new Error("Telemetry is off, so feedback is not sent.");
+          }
+          // One-shot failure for Settings regression coverage: a description
+          // that starts with "fail once:" refuses the first matching send.
+          const description = z.string().parse(payload.description ?? "");
+          feedbackSends.push({
+            task: z.string().parse(payload.task ?? ""),
+            kind: z.string().parse(payload.kind ?? ""),
+            impact: z.string().parse(payload.impact ?? ""),
+            description,
+            tool: payload.tool == null ? null : z.string().parse(payload.tool),
+          });
+          if (description.startsWith("fail once:") && !feedbackFailOnceUsed) {
+            feedbackFailOnceUsed = true;
+            throw new Error("Feedback could not be delivered. Try again.");
+          }
+          return "feedback-mock-id";
+        }
         case "get_webview_telemetry":
           return false;
         case "send_webview_envelope":
@@ -2195,6 +2258,7 @@ export function installMockTauri(
       latency = ms;
     },
     updateCommandsStarted: () => updateCommandsStarted,
+    feedbackSends: () => feedbackSends.map((send) => ({ ...send })),
     catalogRequests: () => catalogRequests,
     setCatalogOnline: (online) => {
       catalogOnline = online;

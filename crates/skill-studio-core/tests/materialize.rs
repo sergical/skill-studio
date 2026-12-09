@@ -23,14 +23,15 @@ use skill_studio_core::identity::{
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
-    repair_link, ConvertThenTurnOffRequest, RepairLinkAction, RepairLinkRequest, INJECTED_CRASH,
+    crash_link_undo_at, repair_link, ConvertThenTurnOffRequest, RepairLinkAction,
+    RepairLinkRequest, INJECTED_CRASH,
 };
-use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
+use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, MutationSession, Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_core::{CoreError, ErrorCode};
-use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{fail_next_converted_skill_off, FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
     runtime_with_projects(home, &[])
@@ -431,6 +432,92 @@ fn repairing_a_broken_link_undoes_to_the_exact_old_link() {
     );
 }
 
+/// Undo of a per-agent turn-off puts the link back and clears the off mark
+/// in the same commit as recording the undo finished. A crash before that
+/// commit leaves the skill off, so the next reconcile removes the restored
+/// link and Undo can be tried again.
+#[test]
+fn a_crash_before_undo_of_a_turn_off_commits_can_be_retried() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let turn_off = event_of(&rt, "unlink_harness").id;
+
+    let crashed = {
+        let _crash = crash_link_undo_at("before_restore_commit");
+        undo(&rt, &turn_off)
+    };
+    assert!(crashed.unwrap_err().message.starts_with(INJECTED_CRASH));
+    let off = skills_off(&rt, &root);
+    assert!(
+        off.iter().any(|name| name == "alpha"),
+        "the off mark was cleared before the undo was recorded as finished: {off:?}"
+    );
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(root.join("alpha")).is_err(),
+        "reconcile left the restored link while the skill was still off"
+    );
+
+    undo(&rt, &turn_off).unwrap();
+    assert!(root.join("alpha/SKILL.md").exists());
+    let off = skills_off(&rt, &root);
+    assert!(
+        !off.iter().any(|name| name == "alpha"),
+        "Undo finished and left the skill marked off: {off:?}"
+    );
+    assert!(matches!(
+        event_of(&rt, "unlink_harness").restore,
+        RestoreCapability::Reverted { .. }
+    ));
+}
+
+/// If clearing the off mark fails inside the Undo finish commit, the restore
+/// row must stay unfinished. A store that finishes first and clears the mark
+/// afterward would leave Activity done while the skill stayed off.
+#[test]
+fn a_failed_off_mark_clear_leaves_the_undo_unfinished() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let turn_off = event_of(&rt, "unlink_harness").id;
+
+    let failed = {
+        let _fail = fail_next_converted_skill_off();
+        undo(&rt, &turn_off)
+    };
+    assert!(
+        failed
+            .unwrap_err()
+            .message
+            .contains("injected converted-skill off-mark failure"),
+        "expected the injected off-mark failure"
+    );
+    assert_eq!(
+        event_of(&rt, "restore").status,
+        "pending",
+        "the restore row finished even though clearing the off mark failed"
+    );
+    let off = skills_off(&rt, &root);
+    assert!(
+        off.iter().any(|name| name == "alpha"),
+        "the off mark was cleared even though the write failed: {off:?}"
+    );
+}
+
+fn skills_off(rt: &Runtime, root: &Path) -> Vec<String> {
+    let store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)
+        .unwrap()
+        .unwrap();
+    skill_studio_core::ports::HistoryStore::converted_skills_off(store.as_ref(), root).unwrap()
+}
+
 /// A crash after the old whole-folder link is removed leaves no folder at
 /// all for the agent. The next write anywhere publishes the staged folder
 /// and finishes the turn-off.
@@ -569,6 +656,58 @@ fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
         })
         .unwrap_or_else(|| panic!("no shared copy of {skill}"))
         .id
+}
+
+/// A skill another tool drops into the shared folder stays out of a split
+/// agent folder through a read-only scan. The next write links it before
+/// that write reads the disk, so the write sees the skill in the agent folder.
+#[test]
+fn an_outside_install_reaches_a_split_folder_when_the_next_write_starts() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        "---\nname: delta\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(root.join("delta")).is_err(),
+        "a read-only scan must leave the split folder unchanged"
+    );
+
+    let session = MutationSession::begin_for(
+        &rt,
+        &ctx(),
+        std::slice::from_ref(&SkillName("delta".into())),
+    )
+    .unwrap();
+    assert_eq!(
+        link_text(&root.join("delta")),
+        Some(PathBuf::from("../../.agents/skills/delta"))
+    );
+    let claude = AgentId::parse("claude-code").unwrap();
+    let seen = session
+        .fresh
+        .skills
+        .iter()
+        .find(|skill| skill.name.0 == "delta")
+        .and_then(|skill| {
+            skill.deployments.iter().find(|deployment| {
+                deployment.root.kind == RootKind::Harness(claude.clone()) && deployment.is_symlink
+            })
+        });
+    assert!(
+        seen.is_some(),
+        "the write's inventory must include the link it just created"
+    );
+    drop(session);
 }
 
 /// A skill installed into the shared folder after Claude Code's folder was
@@ -1164,4 +1303,113 @@ proptest! {
         prop_assert_eq!(events(&rt).len(), rows);
         prop_assert_eq!(folder_listing(&root), listing);
     }
+}
+
+/// An unreadable first converted folder must not stop reconcile from linking
+/// a later healthy folder. Without the continue, the second agent stays dark.
+#[test]
+fn reconcile_links_a_later_folder_when_an_earlier_one_is_unreadable() {
+    let home = linked_home();
+    std::fs::create_dir_all(home.join(".pi")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".pi/skills")).unwrap();
+    let rt = runtime(&home);
+
+    for (root, harness) in [
+        (home.join(".claude/skills"), "claude-code"),
+        (home.join(".pi/skills"), "pi"),
+    ] {
+        ops_materialize::convert_root(
+            &rt,
+            &ctx(),
+            &ops_materialize::ConvertRootRequest {
+                root,
+                harness: AgentId::parse(harness).unwrap(),
+            },
+        )
+        .unwrap();
+    }
+
+    let delta = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        b"---\nname: delta\ndescription: outside\n---\n",
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_err());
+
+    let claude = home.join(".claude/skills");
+    let _restore = RestoreWrite(claude.clone());
+    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
+    perms.set_mode(0o000);
+    std::fs::set_permissions(&claude, perms).unwrap();
+
+    let ctx = ctx();
+    ops_materialize::reconcile(&rt, &ctx).unwrap();
+    assert!(
+        std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_ok(),
+        "pi must still get its delta link when Claude's folder is unreadable"
+    );
+    assert!(
+        ctx.take_warnings()
+            .iter()
+            .any(|warning| warning.contains(".claude/skills")),
+        "the unreadable folder must be named in a warning"
+    );
+}
+
+/// History from before the converted-folder table still lets writes that
+/// reconcile before planning run: zero converted folders, not a hard error.
+#[test]
+fn reconcile_before_a_write_accepts_history_without_converted_roots() {
+    let home = unique_temp_dir("materialize_old_history");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(&home).unwrap();
+    let skill = home.join(".agents/skills/delta");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        b"---\nname: delta\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    let db = history_db(&home);
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    // Create a current schema, then drop the converted-folder tables the way
+    // an older Skill Studio install left history.
+    {
+        let rt = runtime(&home);
+        let _ = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadWrite)
+            .unwrap();
+    }
+    let status = std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("DROP TABLE materialized_disabled; DROP TABLE materialized_roots;")
+        .status()
+        .expect("sqlite3");
+    assert!(status.success(), "sqlite3 drop failed: {status}");
+
+    let rt = runtime(&home);
+    let ctx = ctx();
+    ops_materialize::reconcile(&rt, &ctx)
+        .expect("missing converted-folder table is empty, not err");
+    let mode = skill_studio_core::agent::agent_writes::set_mode(
+        &rt,
+        &ctx,
+        &skill_studio_core::agent::agent_writes::SetModeRequest {
+            skills: vec!["delta".into()],
+            mode: skill_studio_core::agent::agent_writes::SkillMode::Manual,
+            agent: None,
+            detail: Default::default(),
+            dry_run: false,
+        },
+    );
+    assert!(
+        mode.is_ok(),
+        "set_mode after reconcile must not fail on old history: {mode:?}"
+    );
 }

@@ -206,6 +206,10 @@ pub(crate) fn resolve_targets_or(
     targets: &[String],
     known: impl Fn(&Inventory, &str) -> bool,
 ) -> Result<Targets, CoreError> {
+    // Link outside installs into split folders before any reader-dependent
+    // plan (turn_off, set_mode, split, …) so Claude Code is not skipped.
+    // Folder IO failures are warnings inside `reconcile`, not hard errors.
+    crate::ops_materialize::reconcile(rt, ctx)?;
     if targets.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
@@ -849,6 +853,9 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                     agent: agent.clone(),
                 },
             )?;
+            // Keep the planned `kept_by` (from reconciled inventory keepers),
+            // including agents that already had their own copy and are not in
+            // the split's newly created rows.
             Ran {
                 warning: Some(outcome.update_note),
                 ..Ran::wrote(vec![outcome.event_id])

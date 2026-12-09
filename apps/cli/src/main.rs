@@ -620,6 +620,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Turn crash reports and anonymized traces on or off.
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryCommand,
+    },
     /// Replace a Universal skill folder with one real copy per chosen
     /// harness. Harnesses not named lose the skill.
     #[command(hide = true)]
@@ -724,6 +729,27 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Tell the maintainers something was missing, broken, or confusing.
+    Feedback {
+        /// What you were doing. 200 characters at most.
+        #[arg(long)]
+        task: Option<String>,
+        /// missing, broken, confusing, or idea.
+        #[arg(long, value_parser = ["missing", "broken", "confusing", "idea"])]
+        kind: Option<String>,
+        /// blocked, `worked_around`, or friction.
+        #[arg(long, value_parser = ["blocked", "worked_around", "friction"])]
+        impact: Option<String>,
+        /// What happened, and what you expected. 4096 characters at most.
+        #[arg(long)]
+        description: Option<String>,
+        /// The command or tool this is about.
+        #[arg(long)]
+        tool: Option<String>,
+        /// Print the feedback id as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Write one JSON Schema file per request/result DTO.
     #[command(hide = true)]
     Schema {
@@ -787,6 +813,16 @@ struct BatchTargets {
     /// Id of one copy, as printed by scan.
     #[arg(long, alias = "deployment-id")]
     id: Option<String>,
+}
+
+#[derive(clap::Subcommand)]
+enum TelemetryCommand {
+    /// Send crash reports and anonymized traces.
+    On,
+    /// Stop sending crash reports and traces.
+    Off,
+    /// Say whether crash reports and traces are sent.
+    Status,
 }
 
 #[derive(clap::Subcommand)]
@@ -1027,6 +1063,7 @@ fn main() -> ExitCode {
     // `run_stdio` sets that up itself.
     let mut matches = Cli::command().get_matches();
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
+    let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
@@ -1038,21 +1075,42 @@ fn main() -> ExitCode {
         };
     }
 
-    // Consent lives in the same home `ScopeArgs::resolve`'s unflagged branch
-    // reads, resolved once here rather than per-command: `--fixture`/`--home`
-    // point a single invocation's scope elsewhere, but the switch itself
-    // always lives on the real machine.
+    // Consent lives on the real machine. `--home` / `--fixture` do not move
+    // it, and they must not write the one-time notice (or its lock) into the
+    // ambient home either - suppress sending for those isolated scopes.
+    // `telemetry off` opts out before this process starts a client, so that
+    // command does not send one last trace.
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let registry_telemetry_enabled = skill_studio_host::telemetry::consent_from_registry(&home);
-    let consent =
-        skill_studio_host::telemetry::Consent::new(skill_studio_host::telemetry::resolve_consent(
-            std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-            registry_telemetry_enabled,
-        ));
+    let opting_out = matches!(
+        cli.command,
+        Command::Telemetry {
+            action: TelemetryCommand::Off
+        }
+    );
+    let allowed = !opting_out
+        && !isolated_home
+        && skill_studio_host::telemetry::headless_consent(
+            skill_studio_host::telemetry::consent_from_registry(&home),
+            &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
+        );
+    let send = if allowed && skill_studio_host::telemetry::dsn_available() {
+        match skill_studio_host::telemetry::record_cli_notice(&home, &scope::machine_lease_root()) {
+            skill_studio_host::telemetry::NoticeRecord::Recorded => {
+                eprintln!("{}", skill_studio_host::telemetry::TELEMETRY_NOTICE);
+                true
+            }
+            skill_studio_host::telemetry::NoticeRecord::Already => true,
+            skill_studio_host::telemetry::NoticeRecord::Failed => false,
+        }
+    } else {
+        false
+    };
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
-        consent,
+        // Re-check a saved off before each send so `telemetry off` stops an
+        // already-running `watch` without waiting for process exit.
+        skill_studio_host::telemetry::Consent::with_home(send, home),
     );
 
     let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
@@ -1061,6 +1119,25 @@ fn main() -> ExitCode {
     let status = timing.span.enter(|| dispatch(cli));
     timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
     status
+}
+
+/// `--home` / `--fixture` select a disposable scope. Telemetry must not write
+/// the one-time notice (or its lock) into the ambient home for those runs.
+fn command_uses_isolated_home(matches: &clap::ArgMatches) -> bool {
+    // `try_get_one`: the root Cli has neither id; only ScopeArgs subcommands do.
+    let isolated = |id: &str| {
+        matches
+            .try_get_one::<PathBuf>(id)
+            .ok()
+            .flatten()
+            .is_some_and(|path| !path.as_os_str().is_empty())
+    };
+    if isolated("home") || isolated("fixture") {
+        return true;
+    }
+    matches
+        .subcommand()
+        .is_some_and(|(_, sub)| command_uses_isolated_home(sub))
 }
 
 fn dispatch(cli: Cli) -> ExitCode {
@@ -1351,6 +1428,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Doctor { scope, view, json } => run_doctor(&scope, &view.into(), json, time),
+        Command::Telemetry { action } => run_telemetry(&action),
         Command::TurnOff {
             scope,
             target,
@@ -1429,6 +1507,14 @@ fn dispatch(cli: Cli) -> ExitCode {
             time,
         ),
         Command::Schema { out } => output::write_schemas(out),
+        Command::Feedback {
+            task,
+            kind,
+            impact,
+            description,
+            tool,
+            json,
+        } => run_feedback(task, kind, impact, description, tool.as_deref(), json),
         Command::ReportProblem {
             correlation_id,
             operation,
@@ -1565,12 +1651,39 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     json: bool,
     extra_project: Option<&std::path::Path>,
 ) -> Result<Runtime, ExitCode> {
+    build_runtime_with_project_and_history::<T>(scope, operation, json, extra_project, false)
+}
+
+/// Read runtime with a real `SQLite` history opener for previews that need
+/// converted-folder rows (`turn-off --check`). Unlike
+/// [`build_runtime_write`], fixture scope stays allowed: the preview only
+/// opens history read-if-exists and writes nothing.
+fn build_runtime_history_read<T: ops::Outcome + serde::Serialize>(
+    scope: &ScopeArgs,
+    operation: Operation,
+    json: bool,
+) -> Result<Runtime, ExitCode> {
+    build_runtime_with_project_and_history::<T>(scope, operation, json, None, true)
+}
+
+fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
+    scope: &ScopeArgs,
+    operation: Operation,
+    json: bool,
+    extra_project: Option<&std::path::Path>,
+    sqlite_history: bool,
+) -> Result<Runtime, ExitCode> {
     let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
     let catalog = Arc::new(HarnessCatalog::builtin());
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
-    ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
-        runtime_scope.history_root.clone(),
-    ));
+    if sqlite_history {
+        let db_path = runtime_scope.history_root.join("events.sqlite3");
+        ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+    } else {
+        ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
+            runtime_scope.history_root.clone(),
+        ));
+    }
     ports.telemetry = skill_studio_host::telemetry::port(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
@@ -2851,6 +2964,41 @@ fn read_timing_rows(path: &std::path::Path) -> Vec<TimingRow> {
         .collect()
 }
 
+fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let leases = scope::machine_lease_root();
+    let env = skill_studio_host::telemetry::TelemetryProcessEnv::from_process();
+    let saved = match action {
+        TelemetryCommand::Status => Ok(()),
+        TelemetryCommand::On => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, true)
+        }
+        TelemetryCommand::Off => {
+            skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, false)
+        }
+    };
+    if let Err(error) = saved {
+        eprintln!("Could not save the telemetry setting: {error}");
+        return ExitCode::FAILURE;
+    }
+    // Fixture panic for the CLI crash-report path. Only the integration
+    // receiver test sets this; the payload quotes a path and skill name that
+    // must never reach the receiver.
+    if std::env::var_os("SKILL_STUDIO_TELEMETRY_SELF_TEST_PANIC").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        #[allow(clippy::panic)]
+        {
+            panic!("secret /Users/someone/.claude/skills/my-skill");
+        }
+    }
+    println!(
+        "{}",
+        skill_studio_host::telemetry::telemetry_status_line(&home, &env)
+    );
+    ExitCode::SUCCESS
+}
+
 fn run_health(timing_log: Option<PathBuf>, json: bool) -> ExitCode {
     let path = timing_log.unwrap_or_else(scope::default_timing_log_path);
     let rows = read_timing_rows(&path);
@@ -2996,6 +3144,92 @@ fn print_watch_line(line: &WatchLine, json: bool) {
     }
 }
 
+fn run_feedback(
+    task: Option<String>,
+    kind: Option<String>,
+    impact: Option<String>,
+    description: Option<String>,
+    tool: Option<&str>,
+    json: bool,
+) -> ExitCode {
+    if let Some(error) = skill_studio_host::telemetry::feedback_refusal() {
+        eprintln!("{}", error.message());
+        return ExitCode::FAILURE;
+    }
+    let Some(task) = field_or_prompt(task, "What were you doing?", json) else {
+        return missing_feedback_flags();
+    };
+    let Some(kind) = field_or_prompt(kind, "Kind (missing, broken, confusing, idea)", json) else {
+        return missing_feedback_flags();
+    };
+    let Some(impact) = field_or_prompt(impact, "Impact (blocked, worked_around, friction)", json)
+    else {
+        return missing_feedback_flags();
+    };
+    let Some(description) = field_or_prompt(description, "What happened?", json) else {
+        return missing_feedback_flags();
+    };
+    let feedback = match skill_studio_host::telemetry::Feedback::try_new(
+        &task,
+        &kind,
+        &impact,
+        &description,
+        tool,
+        skill_studio_host::telemetry::FeedbackSource::Cli,
+    ) {
+        Ok(feedback) => feedback,
+        Err(error) => {
+            eprintln!("{}", error.message());
+            return ExitCode::FAILURE;
+        }
+    };
+    match skill_studio_host::telemetry::send_feedback(&feedback) {
+        Ok(id) if json => {
+            println!("{}", serde_json::json!({ "feedback_id": id }));
+            ExitCode::SUCCESS
+        }
+        Ok(id) => {
+            println!("Sent feedback {id}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}", error.message());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn field_or_prompt(value: Option<String>, label: &str, json: bool) -> Option<String> {
+    use std::io::{IsTerminal, Write};
+    if value.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+        return value;
+    }
+    if json {
+        return None;
+    }
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return None;
+    }
+    let mut stderr = std::io::stderr();
+    let _ = write!(stderr, "{label}: ");
+    let _ = stderr.flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return None;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+fn missing_feedback_flags() -> ExitCode {
+    eprintln!("Pass --task, --kind, --impact and --description.");
+    ExitCode::FAILURE
+}
+
 /// Shared tail for every `run_*`: prints JSON or the human table, then
 /// returns the envelope's exit code.
 fn finish<T: serde::Serialize + ops::Outcome>(
@@ -3079,7 +3313,12 @@ fn run_turn_off(
     use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
-    let rt = if mode == TurnOffMode::Apply {
+    // Check needs SQLite history for pending converted-folder links, but
+    // must stay fixture-safe (unlike build_runtime_write). Confirm still
+    // uses the write runtime.
+    let rt = if mode == TurnOffMode::Check {
+        build_runtime_history_read::<AgentOffCheck>(scope, operation, json)
+    } else if mode == TurnOffMode::Apply {
         build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     } else {
         build_runtime::<AgentOffCheck>(scope, operation, json)

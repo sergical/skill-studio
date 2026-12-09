@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::agent_writes::{
-    apply, is_shared_folder_copy, loads_files_of, physical, resolve_targets, resolve_targets_or,
-    skill_in, Plan, Step, StepRows, Targets,
+    apply, is_shared_folder_copy, physical, resolve_targets, resolve_targets_or, skill_in, Plan,
+    Step, StepRows, Targets,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Left, WriteAnswer};
@@ -248,16 +248,11 @@ pub fn split(
                             ),
                         ));
                     }
-                    // An agent with the skill off in its own settings gets no copy.
-                    let agents: Vec<_> = crate::ops_agent_off::readers(rt, skill, copy)
-                        .into_iter()
-                        .filter(|agent| {
-                            rt.ports
-                                .catalog
-                                .get(agent)
-                                .is_some_and(|facts| loads_files_of(skill, copy, facts))
-                        })
-                        .collect();
+                    // Pass enabled readers explicitly: an empty public split
+                    // list is refused. Session-start reconcile already ran in
+                    // `resolve_targets`, so Claude Code's new link is included
+                    // and a denied reader is not.
+                    let agents = crate::ops_agent_off::enabled_readers(rt, skill, copy);
                     Ok((!agents.is_empty()).then(|| {
                         (
                             Step::Split {

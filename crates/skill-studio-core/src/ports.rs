@@ -1027,6 +1027,22 @@ pub trait HistoryStore: Send {
     ) -> Result<(), CoreError> {
         Err(converted_root_unsupported())
     }
+    /// Finishes `id` as done and marks `skill` off or on in one commit.
+    /// `before_commit` runs after both changes are staged. If it returns an
+    /// error, neither is kept. A crash cannot leave the skill's off mark
+    /// changed while `id` is still unfinished. Stores that cannot keep both
+    /// writes in one commit must leave this default, which refuses.
+    fn finish_setting_converted_skill_off(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        _id: &EventId,
+        _root: &Path,
+        _skill: &str,
+        _off: bool,
+        _before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        Err(converted_root_unsupported())
+    }
     /// The skills turned off inside the converted folder `root`.
     fn converted_skills_off(&self, _root: &Path) -> Result<Vec<String>, CoreError> {
         Ok(Vec::new())
@@ -1649,7 +1665,11 @@ impl OpContext {
     /// Records a warning the operation's answer should carry. The write
     /// still succeeded.
     pub(crate) fn note_warning(&self, warning: impl Into<String>) {
-        self.warnings().push(warning.into());
+        let warning = warning.into();
+        let mut warnings = self.warnings();
+        if !warnings.iter().any(|existing| existing == &warning) {
+            warnings.push(warning);
+        }
     }
 
     /// Takes the warnings [`Self::note_warning`] recorded, leaving none.
@@ -1938,7 +1958,8 @@ pub struct MutationSession {
 
 impl MutationSession {
     /// Takes the exclusive lease, opens history, recovers interrupted rows,
-    /// and scans a fresh inventory of every skill.
+    /// links split agent folders to the shared folder, and scans a fresh
+    /// inventory of every skill.
     ///
     /// Use [`Self::begin_for`] when the op can name the skills it touches.
     pub fn begin(rt: &Runtime, ctx: &OpContext) -> Result<Self, CoreError> {
@@ -2007,6 +2028,9 @@ impl MutationSession {
             || !reconciliation.interrupted.is_empty()
             || !reconciliation.resolved_without_steps.is_empty();
         let Some(skills) = skills else {
+            // `begin_without_scan` callers (desktop refresh, convert) rely on
+            // `finish` for the one reconcile pass. Running it here too would
+            // walk every converted folder twice.
             return Ok(MutationSession {
                 guard: hold.guard,
                 store: hold.store,
@@ -2022,6 +2046,19 @@ impl MutationSession {
                 _folder_guard: hold.folder_guard,
             });
         };
+        // An outside install into the shared folder is linked into each split
+        // agent folder before this write reads the disk. A read-only scan does
+        // not do this. `finish` reconciles again for changes this write makes.
+        // Folder warnings stay on `ctx` when the write fails before `finish`.
+        let (relinked, left) =
+            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
+        note_reconcile_folder_warnings(rt, ctx, left);
+        if !relinked.is_empty() {
+            rt.ports.sink.notify(CoreNotice::Invalidated {
+                skills: relinked,
+                projects: Vec::new(),
+            });
+        }
         let scanned_skills = if repaired {
             Vec::new()
         } else {
@@ -2088,18 +2125,7 @@ impl MutationSession {
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
         let (relinked, left) =
             crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
-        for (folder, error) in left {
-            let warning = if folder.as_os_str().is_empty() {
-                format!("Could not update agent links: {}", error.message)
-            } else {
-                format!(
-                    "Could not update the agent links in {}: {}",
-                    rt.scope.display_path(&folder),
-                    error.message
-                )
-            };
-            ctx.note_warning(warning);
-        }
+        note_reconcile_folder_warnings(rt, ctx, left);
         if !relinked.is_empty() {
             rt.ports.sink.notify(CoreNotice::Invalidated {
                 skills: relinked,
@@ -2112,5 +2138,24 @@ impl MutationSession {
             correlation_id: ctx.correlation_id.clone(),
             state: OpState::Committed,
         });
+    }
+}
+
+fn note_reconcile_folder_warnings(
+    rt: &Runtime,
+    ctx: &OpContext,
+    left: Vec<(std::path::PathBuf, CoreError)>,
+) {
+    for (folder, error) in left {
+        let warning = if folder.as_os_str().is_empty() {
+            format!("Could not update agent links: {}", error.message)
+        } else {
+            format!(
+                "Could not update the agent links in {}: {}",
+                rt.scope.display_path(&folder),
+                error.message
+            )
+        };
+        ctx.note_warning(warning);
     }
 }
