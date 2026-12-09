@@ -36,7 +36,7 @@ prepare() {
 }
 
 upload() {
-  sentry sourcemap upload "$1"
+  sentry sourcemap upload "$1" --no-wait
   sentry code-mappings upload "$server_dir/sentry-code-mappings.json" --repo "$repo" --default-branch main
 }
 

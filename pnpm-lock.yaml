@@ -214,8 +214,8 @@ importers:
         specifier: 0.9.12
         version: 0.9.12(@opentelemetry/core@2.11.0(@opentelemetry/api@1.9.1))(eslint@10.9.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       sentry:
-        specifier: 0.51.0
-        version: 0.51.0
+        specifier: 4.7.0
+        version: 4.7.0
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -2573,6 +2573,10 @@ packages:
       webpack:
         optional: true
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    resolution: {integrity: sha512-HIRpw5de8VcIpySK4nhkYCQgyGG6uT4LFaSLjExffzNS9Zpm8HJMQj7wzrgku6Y4J2fWFxGJeEE1TmLWpxWXiw==}
+    engines: {node: <22.15}
+
   '@sentry/cloudflare@11.11.0':
     resolution: {integrity: sha512-N3s9PjTDNvkIDFdoTbPtJnJsxDVUPvd0AEh/aMtZaqJK90vk2yULpP7VjU96nCIl4VMwc8E/YpNbPyBX0eAxhQ==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
@@ -4437,6 +4441,9 @@ packages:
     resolution: {integrity: sha512-kQK9LGGFiHtrWiNhZtA7Qbw17AQz+dmsEKODRIVTXA9+e5MS/2gZEBhYJt13GrAz5/IOZKddH/0Z3TP/Zgo+yw==}
     engines: {node: '>=18'}
 
+  node-sqlite3-wasm@0.8.59:
+    resolution: {integrity: sha512-BsVATSCxLzgpdj6Ey6bZ72MzhkXTCPmb9aVCqyptiwRojo/hzCCoXILoU0SiU7av+iiSyLCTLsCrV96yNUf2/w==}
+
   npm-run-path@4.0.1:
     resolution: {integrity: sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==}
     engines: {node: '>=8'}
@@ -4747,8 +4754,8 @@ packages:
     engines: {node: '>=20.0'}
     hasBin: true
 
-  sentry@0.51.0:
-    resolution: {integrity: sha512-yN0YWR+16DgMpBcJgTQmdEXl+/fn++m19TV7ONBUwWIHsy5BsMLH7bjwa3N5dBSPOqfsjV8lq67cPMjxISNPYg==}
+  sentry@4.7.0:
+    resolution: {integrity: sha512-SrC6H1DDyoFL/Bq5FQv0Bp0eC+pzuFybVeY0T3rsGwekexhZalFrmZDB/Jmig+B2kuvP+trV5zB18/WG4HD78w==}
     engines: {node: '>=20.0'}
     hasBin: true
 
@@ -6955,6 +6962,11 @@ snapshots:
     optionalDependencies:
       webpack: 5.105.0(esbuild@0.28.1)(lightningcss@1.33.0)(postcss@8.5.32)
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    dependencies:
+      node-sqlite3-wasm: 0.8.59
+    optional: true
+
   '@sentry/cloudflare@11.11.0(vite@8.3.7(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(wrangler@4.159.0(@types/node@26.6.6))':
     dependencies:
       '@opentelemetry/api': 1.9.1
@@ -9041,6 +9053,9 @@ snapshots:
 
   node-releases@2.0.57: {}
 
+  node-sqlite3-wasm@0.8.59:
+    optional: true
+
   npm-run-path@4.0.1:
     dependencies:
       path-key: 3.1.1
@@ -9494,7 +9509,9 @@ snapshots:
 
   sentry@0.45.0: {}
 
-  sentry@0.51.0: {}
+  sentry@4.7.0:
+    optionalDependencies:
+      '@sentry/cli-sqlite-wasm': 0.8.59
 
   sharp@0.35.5(@types/node@26.6.6):
     dependencies:
