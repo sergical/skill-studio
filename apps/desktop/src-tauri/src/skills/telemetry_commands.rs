@@ -148,6 +148,43 @@ fn set_telemetry_enabled_at_with(
     Ok(())
 }
 
+/// Whether Settings should offer the feedback form: telemetry is on and this
+/// build has a process Sentry client that can deliver.
+#[tauri::command(async)]
+pub fn feedback_available() -> bool {
+    skill_studio_host::telemetry::feedback_offered()
+}
+
+/// Sends one feedback report through the host operation. The `WebView` does
+/// not call `Sentry.captureFeedback`: that item never leaves the `WebView`
+/// transport, and the host path is the one that scrubs the text.
+#[tauri::command]
+pub async fn send_feedback(
+    trace: crate::timing_log::IpcTrace,
+    task: String,
+    kind: String,
+    impact: String,
+    description: String,
+    tool: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let timing_app = app.clone();
+    crate::timing_log::time_command_blocking(&timing_app, trace, "send_feedback", move || {
+        let feedback = skill_studio_host::telemetry::Feedback::try_new(
+            &task,
+            &kind,
+            &impact,
+            &description,
+            tool.as_deref(),
+            skill_studio_host::telemetry::FeedbackSource::Desktop,
+        )
+        .map_err(|error| error.message().to_owned())?;
+        skill_studio_host::telemetry::send_feedback(&feedback)
+            .map_err(|error| error.message().to_owned())
+    })
+    .await
+}
+
 /// Whether the webview should start its Sentry SDK: a webview client
 /// exists and the switch is on. Not timed, so it adds no command root.
 #[allow(clippy::needless_pass_by_value)] // Tauri's command extractor requires owned arguments.
