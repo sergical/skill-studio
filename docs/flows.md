@@ -380,6 +380,7 @@ is `unchanged`. A call that changed nothing and failed answers as an error.
 
 ## Reporting a failed operation
 
-| User flow                                          | CLI              | MCP tool         | Proof                                                           |
-| -------------------------------------------------- | ---------------- | ---------------- | --------------------------------------------------------------- |
-| Save a scrubbed local report for a previous result | `report-problem` | `report_problem` | [CLI and MCP report contents](../apps/cli/tests/flow_parity.rs) |
+| User flow                                          | CLI              | MCP tool         | Proof                                                                                                            |
+| -------------------------------------------------- | ---------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Save a scrubbed local report for a previous result | `report-problem` | `report_problem` | [CLI and MCP report contents](../apps/cli/tests/flow_parity.rs)                                                  |
+| Send feedback to the maintainers                   | `feedback`       | `send_feedback`  | Host envelope in `crates/skill-studio-host/src/telemetry/feedback.rs`; the tool is hidden while telemetry is off |

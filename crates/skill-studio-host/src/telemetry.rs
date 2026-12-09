@@ -21,11 +21,15 @@ mod invocation;
 pub use invocation::{Invocation, ProcessTiming};
 mod command_failure;
 mod command_span;
+mod feedback;
 mod structured_logs;
 mod webview;
 pub use command_failure::CommandFailure;
 pub use command_span::{
     sampled_at, CommandSpan, TraceParent, Trigger, BACKGROUND_SAMPLE_RATE, USER_SAMPLE_RATE,
+};
+pub use feedback::{
+    feedback_offered, feedback_refusal, send_feedback, Feedback, FeedbackError, FeedbackSource,
 };
 pub use structured_logs::{
     record_desktop_data_folder, record_desktop_startup, record_desktop_update_check,

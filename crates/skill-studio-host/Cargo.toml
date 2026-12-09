@@ -88,11 +88,12 @@ sentry = { version = "0.49", default-features = false, features = [
 # Bounds the desktop crash-report client's HTTP timeout to SHUTDOWN_FLUSH
 # (see ConsentTransportFactory::create_transport_with_options) - sentry's
 # own reqwest client has no timeout, which could hang quit on a stalled
-# network. `native-tls`, matching what sentry's own `transport` feature
-# needs from reqwest; no `blocking`, since the alias `ReqwestClient` sentry
-# builds against is the async `reqwest::Client`, not `reqwest::blocking::Client`.
+# network. `native-tls` matches sentry's `transport` feature. `blocking` is
+# for feedback: it posts the envelope on a dedicated OS thread and checks
+# the HTTP status before reporting success (async enqueue alone cannot).
 reqwest = { version = "0.13.5", default-features = false, features = [
   "native-tls",
+  "blocking",
 ], optional = true }
 
 [features]

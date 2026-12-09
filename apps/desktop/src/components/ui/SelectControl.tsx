@@ -16,6 +16,8 @@ interface SelectControlProps {
   onValueChange: (value: string) => void;
   items: SelectControlItem[];
   ariaLabel: string;
+  /** Shown while nothing is selected. */
+  placeholder?: string;
   /** Rendered before the trigger's value text, e.g. a harness icon. */
   leadingIcon?: React.ReactNode;
   /** Short label before the value, e.g. "Sort:" - names what the select controls. */
@@ -28,6 +30,7 @@ export function SelectControl({
   onValueChange,
   items,
   ariaLabel,
+  placeholder,
   leadingIcon,
   triggerPrefix,
   disabled,
@@ -35,7 +38,7 @@ export function SelectControl({
   return (
     <Select
       items={items}
-      value={value}
+      value={value || null}
       disabled={disabled}
       onValueChange={(next) => {
         if (next != null) onValueChange(next);
@@ -48,7 +51,7 @@ export function SelectControl({
         <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {triggerPrefix && <span className="shrink-0 text-text-tertiary">{triggerPrefix}</span>}
           {leadingIcon}
-          <SelectValue className="truncate" />
+          <SelectValue placeholder={placeholder} className="truncate" />
         </span>
       </SelectTrigger>
       {/* Drop the kit's macOS-style overlay positioning (alignItemWithTrigger) and
