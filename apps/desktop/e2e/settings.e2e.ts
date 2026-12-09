@@ -61,7 +61,6 @@ test("an agent picked in Activity's filter and then turned off under Find projec
 test("feedback locks the draft while sending, keeps it after a failure, and retries the same report", async ({
   page,
 }) => {
-  await page.getByRole("switch", { name: "Telemetry" }).click();
   await page.evaluate(() => window.__harness?.setLatency(1500));
 
   await page.getByRole("button", { name: "Send feedback" }).click();
