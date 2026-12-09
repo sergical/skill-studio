@@ -32,5 +32,5 @@ done
 # The local UUID check above also covers retries when Sentry already has the files.
 env -i HOME="$HOME" PATH="$PATH" SENTRY_AUTH_TOKEN="$SENTRY_AUTH_TOKEN" \
   SENTRY_ORG=sergtech SENTRY_PROJECT=skill-studio-desktop-rust \
-  pnpm exec sentry debug-files upload --type dsym --wait-for 120 --require-all \
+  pnpm exec sentry debug-files upload --type dsym --wait=120 --require-all \
   "${debug_ids[@]}" "${symbols[@]}"

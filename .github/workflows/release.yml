@@ -163,7 +163,7 @@ jobs:
           pnpm exec sentry sourcemap inject apps/desktop/dist/assets
           node scripts/release/stamp-webview-debug-ids.mjs apps/desktop/dist
           SENTRY_AUTH_TOKEN="$sentry_auth_token" SENTRY_ORG=sergtech SENTRY_PROJECT=skill-studio-desktop-react \
-            pnpm exec sentry sourcemap upload --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" apps/desktop/dist/assets
+            pnpm exec sentry sourcemap upload --release "skill-studio@$RELEASE_VERSION" --dist "${TARGET%%-*}" --no-wait apps/desktop/dist/assets
           find apps/desktop/dist -type f -name '*.map' -delete
           # Package the exact JS that was just uploaded, including its debug IDs.
           config=apps/desktop/src-tauri/tauri.release.conf.json
