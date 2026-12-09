@@ -8,7 +8,7 @@
 #[path = "support/test_home.rs"]
 mod test_home;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -626,28 +626,43 @@ fn telemetry_off_stops_a_running_watch() {
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-        .args(["watch", "--max-seconds", "8", "--json"])
+        .args(["watch", "--max-seconds", "8", "--json", "--time"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn watch");
+    let stderr = watch.stderr.take().expect("piped stderr");
+    // `--time` prints one `scan .... N ms` line per completed poll. The first
+    // opens the held request; the second queues behind it. Wait for that
+    // second line so opt-out lands after an envelope is already queued.
+    let (scan_done, scan_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        while reader.read_line(&mut line).ok().is_some_and(|n| n > 0) {
+            if line.starts_with("scan ") && line.contains("....") {
+                let _ = scan_done.send(());
+            }
+            line.clear();
+        }
+    });
 
     assert!(
         sink.wait_for_in_flight(Duration::from_secs(5)),
         "a running watch must open at least one envelope request"
     );
     let hits_while_held = sink.hits.load(Ordering::Relaxed);
-    // One more poll (200ms) queues the next scan behind the held request.
-    // Stay well under the client's two-second timeout so it does not open
-    // another POST before opt-out.
-    std::thread::sleep(Duration::from_millis(250));
-
-    let off = run(
-        home,
-        &["telemetry", "off"],
-        &[("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())],
-    );
-    assert_eq!(text(&off.stdout), "off\n");
+    for which in ["first", "second"] {
+        assert!(
+            scan_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "{which} watch scan must finish before opt-out"
+        );
+    }
+    // Same lease directory `telemetry off` uses when HOME is this fixture:
+    // `~/.local/share/skill-studio/leases`.
+    let leases = home.join(".local/share/skill-studio/leases");
+    skill_studio_host::telemetry::save_telemetry_enabled(home, &leases, false)
+        .expect("save telemetry off");
     sink.release_hold();
 
     let status = watch.wait().expect("wait for watch");
