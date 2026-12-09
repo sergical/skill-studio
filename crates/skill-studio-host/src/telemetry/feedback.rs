@@ -715,9 +715,11 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
         // A quoted JSON value may escape `/` as `\/` inside base64. Redact
         // through the closing unescaped quote instead of stopping at `\`.
         let (value_len, ok) = if value_quote == 1 {
-            match json_string_content_len(token) {
-                Some(end) if end > 0 => (Some(end), true),
-                _ => (None, false),
+            let end = json_string_content_len(token);
+            if end > 0 {
+                (Some(end), true)
+            } else {
+                (None, false)
             }
         } else {
             (None, token.chars().next().is_some_and(is_basic_token_char))
@@ -750,23 +752,23 @@ fn next_http_basic(rest: &str) -> Option<SecretHit> {
 
 /// Bytes of a JSON string's content up to (not including) the closing
 /// unescaped `"`. Escapes like `\/` and `\\` stay inside the content.
-fn json_string_content_len(inner: &str) -> Option<usize> {
+fn json_string_content_len(inner: &str) -> usize {
     let bytes = inner.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'"' => return Some(i),
+            b'"' => return i,
             b'\\' => {
                 i += 1;
                 if i >= bytes.len() {
-                    return Some(inner.len());
+                    return inner.len();
                 }
                 i += 1;
             }
             _ => i += 1,
         }
     }
-    Some(inner.len())
+    inner.len()
 }
 
 fn next_auth_scheme(rest: &str, scheme: &str, token_char: fn(char) -> bool) -> Option<SecretHit> {
