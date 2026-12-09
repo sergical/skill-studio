@@ -212,6 +212,33 @@ pub(crate) fn readers(
         .collect()
 }
 
+fn files_of(copy: &DeploymentDto) -> &Path {
+    copy.resolved_path.as_deref().unwrap_or(&copy.path)
+}
+
+/// [`readers`] that still load the skill: a deny, a parked copy, or a
+/// `disabled_readers` row drops the agent so auto-split does not create a
+/// copy it would never use.
+pub(crate) fn enabled_readers(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    deployment: &DeploymentDto,
+) -> Vec<AgentId> {
+    let target = files_of(deployment);
+    readers(rt, skill, deployment)
+        .into_iter()
+        .filter(|agent| {
+            rt.ports.catalog.get(agent).is_some_and(|facts| {
+                skill.deployments.iter().any(|other| {
+                    other.root.kind != RootKind::Parked
+                        && files_of(other) == target
+                        && crate::ops_skill_links::agent_loads_copy(other, facts)
+                })
+            })
+        })
+        .collect()
+}
+
 /// The harnesses whose skills folder `agent` also reads, and where the
 /// split would leave a copy of the skill: it writes one for every reader,
 /// and a real copy already there stays. `agent` would still load that copy
@@ -374,7 +401,9 @@ fn plan(
             ..Default::default()
         },
     )?;
-    plan_from_inventory(rt, &inventory, req)
+    // Preview only: fold pending reconcile Adds/Removes into the reader
+    // list so `--check` matches confirm without writing those links.
+    plan_from_inventory(rt, &inventory, req, PendingLinks::Include)
 }
 
 /// Plans the turn-off from the inventory taken after session-start reconcile.
@@ -384,6 +413,9 @@ pub(crate) fn plan_under_lease(
     deployment_id: &crate::identity::DeploymentId,
     agent: &AgentId,
 ) -> Result<Plan, CoreError> {
+    // After reconcile, only agents that still reach the shared copy count.
+    // Pending-link hypothetics must not reintroduce a folder that could not
+    // be linked (read-only / unreadable), or confirm tries to write there.
     plan_from_inventory(
         rt,
         inventory,
@@ -391,6 +423,7 @@ pub(crate) fn plan_under_lease(
             deployment_id: deployment_id.clone(),
             agent: agent.clone(),
         },
+        PendingLinks::Ignore,
     )?
     .map_err(|refused| CoreError::new(ErrorCode::Unsupported, refused.reason))
 }
@@ -401,13 +434,20 @@ pub(crate) fn refusal_in(
     inventory: &Inventory,
     req: &AgentOffRequest,
 ) -> Result<Option<AgentOffRefusal>, CoreError> {
-    Ok(plan_from_inventory(rt, inventory, req)?.err())
+    Ok(plan_from_inventory(rt, inventory, req, PendingLinks::Ignore)?.err())
+}
+
+#[derive(Clone, Copy)]
+enum PendingLinks {
+    Include,
+    Ignore,
 }
 
 fn plan_from_inventory(
     rt: &Runtime,
     inventory: &Inventory,
     req: &AgentOffRequest,
+    pending: PendingLinks,
 ) -> Result<Result<Plan, AgentOffRefusal>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
     let deployment = skill
@@ -449,7 +489,41 @@ fn plan_from_inventory(
         )));
     }
 
-    let harnesses = readers(rt, skill, deployment);
+    let universal_root = deployment.path.parent().ok_or_else(|| {
+        CoreError::new(ErrorCode::Io, "a Universal folder copy path has no parent")
+            .at(&deployment.path)
+    })?;
+    let canonical_universal_root = fs
+        .canonicalize(universal_root)
+        .map_err(|e| CoreError::io(universal_root, e))?;
+    let mut harnesses = readers(rt, skill, deployment);
+    if matches!(pending, PendingLinks::Include) {
+        // Preview: add agents reconcile would still link, and drop agents
+        // whose only reach is a link reconcile would remove (Claude Code
+        // has no Universal root; do not drop a Universal reader).
+        let adjustments = crate::ops_materialize::pending_link_adjustments(
+            rt,
+            &canonical_universal_root,
+            &skill.name,
+        );
+        for agent in adjustments.add {
+            if !harnesses.contains(&agent) {
+                harnesses.push(agent);
+            }
+        }
+        let level = scope_level(&deployment.root.scope);
+        harnesses.retain(|agent| {
+            if !adjustments.remove.contains(agent) {
+                return true;
+            }
+            rt.ports.catalog.get(agent).is_some_and(|facts| {
+                facts
+                    .roots
+                    .iter()
+                    .any(|root| root.role == RootRole::Universal && root.level == level)
+            })
+        });
+    }
     if !harnesses.contains(&req.agent) {
         return Ok(Err(refusal(
             format!(
@@ -458,14 +532,6 @@ fn plan_from_inventory(
             false,
         )));
     }
-
-    let universal_root = deployment.path.parent().ok_or_else(|| {
-        CoreError::new(ErrorCode::Io, "a Universal folder copy path has no parent")
-            .at(&deployment.path)
-    })?;
-    let canonical_universal_root = fs
-        .canonicalize(universal_root)
-        .map_err(|e| CoreError::io(universal_root, e))?;
     for harness in &harnesses {
         let Some(root) = split_target_root(rt, &deployment.root.scope, harness) else {
             continue;

@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::agent_writes::{
-    apply, is_shared_folder_copy, loads_files_of, physical, resolve_targets, resolve_targets_or,
-    skill_in, Plan, Step, StepRows, Targets,
+    apply, is_shared_folder_copy, physical, resolve_targets, resolve_targets_or, skill_in, Plan,
+    Step, StepRows, Targets,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Left, WriteAnswer};
@@ -218,10 +218,6 @@ pub fn split(
     ctx: &OpContext,
     req: &SplitSkillsRequest,
 ) -> Result<WriteAnswer, CoreError> {
-    // Link outside installs into split folders before planning. The write's
-    // session also reconciles; this pass makes the plan's "does anyone read
-    // it?" check see Claude Code after an outside install.
-    crate::ops_materialize::reconcile(rt, ctx)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets
@@ -252,22 +248,16 @@ pub fn split(
                             ),
                         ));
                     }
-                    // Harnesses stay empty here: `split_body` fills them from
-                    // the inventory after session-start reconcile, so a Claude
-                    // Code link that begin just added is not dropped.
-                    let anyone_reads = crate::ops_agent_off::readers(rt, skill, copy)
-                        .into_iter()
-                        .any(|agent| {
-                            rt.ports
-                                .catalog
-                                .get(&agent)
-                                .is_some_and(|facts| loads_files_of(skill, copy, facts))
-                        });
-                    Ok(anyone_reads.then(|| {
+                    // Pass enabled readers explicitly: an empty public split
+                    // list is refused. Session-start reconcile already ran in
+                    // `resolve_targets`, so Claude Code's new link is included
+                    // and a denied reader is not.
+                    let agents = crate::ops_agent_off::enabled_readers(rt, skill, copy);
+                    Ok((!agents.is_empty()).then(|| {
                         (
                             Step::Split {
                                 copy: copy.id.clone(),
-                                agents: Vec::new(),
+                                agents,
                             },
                             Change {
                                 skill: name.0.clone(),

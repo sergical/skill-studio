@@ -510,7 +510,11 @@ pub fn recover_interrupted_conversions(
 /// Runs the reconcile pass for a host that sees the shared folder change
 /// outside a Skill Studio write: at startup, and when its file watcher
 /// fires. Plans each converted folder without the write lease, and takes
-/// the lease only when a link is missing or dead.
+/// the lease only when a link is missing or dead. A folder it cannot read
+/// is a warning; later folders are still planned so one bad folder does
+/// not leave another agent's missing link out of the next write's plan.
+/// An older history without the converted-folder table is zero folders,
+/// not a failed write: callers that reconcile before planning still run.
 pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     let Some(store) = rt
         .ports
@@ -519,12 +523,26 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
     else {
         return Ok(());
     };
+    // Missing or unreadable converted-folder storage: nothing to link.
+    let Ok(roots) = store.converted_roots() else {
+        return Ok(());
+    };
     let mut drift = false;
-    for record in store.converted_roots()? {
-        let off = store.converted_skills_off(&record.root)?;
-        if !plan_root(rt, &record, &off)?.is_empty() {
-            drift = true;
-            break;
+    for record in roots {
+        let off = match store.converted_skills_off(&record.root) {
+            Ok(off) => off,
+            Err(error) => {
+                note_folder_warning(rt, ctx, &record.root, &error);
+                continue;
+            }
+        };
+        match plan_root(rt, &record, &off) {
+            Ok(plan) if !plan.is_empty() => {
+                drift = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(error) => note_folder_warning(rt, ctx, &record.root, &error),
         }
     }
     drop(store);
@@ -532,6 +550,82 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
         MutationSession::begin_without_scan(rt, ctx)?.finish(rt, ctx);
     }
     Ok(())
+}
+
+/// Pending reconcile link changes for `skill` under `shared_canonical`,
+/// without writing. Turn-off `--check` folds these into its reader list so
+/// the preview matches confirm.
+pub(crate) struct PendingLinkAdjustments {
+    pub add: Vec<AgentId>,
+    pub remove: Vec<AgentId>,
+}
+
+/// Agents that reconcile would still link (`add`) or whose skill link it
+/// would remove (`remove`) for `skill` under the shared folder.
+pub(crate) fn pending_link_adjustments(
+    rt: &Runtime,
+    shared_canonical: &Path,
+    skill: &SkillName,
+) -> PendingLinkAdjustments {
+    let empty = PendingLinkAdjustments {
+        add: Vec::new(),
+        remove: Vec::new(),
+    };
+    let Ok(Some(store)) = rt
+        .ports
+        .history
+        .open(&rt.scope, crate::ports::HistoryAccess::ReadIfExists)
+    else {
+        return empty;
+    };
+    let Ok(roots) = store.converted_roots() else {
+        return empty;
+    };
+    let fs = rt.ports.fs.as_ref();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for record in roots {
+        let Ok(shared) = fs.canonicalize(&record.shared_root) else {
+            continue;
+        };
+        if shared != shared_canonical {
+            continue;
+        }
+        let Ok(off) = store.converted_skills_off(&record.root) else {
+            continue;
+        };
+        let Ok(plan) = plan_root(rt, &record, &off) else {
+            continue;
+        };
+        let Ok(agent) = AgentId::parse(&record.harness) else {
+            continue;
+        };
+        // Only count pending Adds/Removes when confirm could write the
+        // folder. A read-only converted folder must not invent or drop
+        // readers that make --check disagree with --confirm.
+        let can_write = fs.check_dir_write_access(&record.root).is_ok();
+        for (name, change) in &plan {
+            if name != skill {
+                continue;
+            }
+            match change {
+                LinkChange::Add(_) if can_write && !add.contains(&agent) => add.push(agent.clone()),
+                LinkChange::Remove(_) if can_write && !remove.contains(&agent) => {
+                    remove.push(agent.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    PendingLinkAdjustments { add, remove }
+}
+
+fn note_folder_warning(rt: &Runtime, ctx: &OpContext, folder: &Path, error: &CoreError) {
+    ctx.note_warning(format!(
+        "Could not update the agent links in {}: {}",
+        rt.scope.display_path(folder),
+        error.message
+    ));
 }
 
 type UnlinkHook = Box<dyn Fn(&Path)>;

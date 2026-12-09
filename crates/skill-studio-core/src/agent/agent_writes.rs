@@ -206,6 +206,10 @@ pub(crate) fn resolve_targets_or(
     targets: &[String],
     known: impl Fn(&Inventory, &str) -> bool,
 ) -> Result<Targets, CoreError> {
+    // Link outside installs into split folders before any reader-dependent
+    // plan (turn_off, set_mode, split, …) so Claude Code is not skipped.
+    // Folder IO failures are warnings inside `reconcile`, not hard errors.
+    crate::ops_materialize::reconcile(rt, ctx)?;
     if targets.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
@@ -849,30 +853,11 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                     agent: agent.clone(),
                 },
             )?;
-            let names = ProjectNames::for_inventory(&targets.inventory);
-            let from = targets
-                .inventory
-                .skills
-                .iter()
-                .flat_map(|skill| &skill.deployments)
-                .find(|shared| shared.id == *copy)
-                .map(|shared| names.copy_label(shared));
-            // Same shape as `keepers`: agent ids, not display names.
-            let kept_by = outcome
-                .copies
-                .iter()
-                .filter(|made| &made.harness != agent)
-                .map(|made| made.harness.to_string())
-                .collect();
+            // Keep the planned `kept_by` (from reconciled inventory keepers),
+            // including agents that already had their own copy and are not in
+            // the split's newly created rows.
             Ran {
                 warning: Some(outcome.update_note),
-                changes: Some(vec![Change {
-                    skill: outcome.skill.0,
-                    from,
-                    to: Some(format!("parked/{agent}")),
-                    kept_by,
-                    ..Change::default()
-                }]),
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
@@ -1080,10 +1065,6 @@ pub fn turn_off(
     req: &AgentWriteRequest,
 ) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
-    // Link outside installs into split folders before planning who reads
-    // each skill. Without this, Claude Code (no Universal catalog root) looks
-    // already off for a new shared skill and the answer's `kept_by` omits it.
-    crate::ops_materialize::reconcile(rt, ctx)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets

@@ -217,3 +217,107 @@ fn cli_linked_agent_roots_refuse_without_changing_shared_bytes() {
 fn mcp_linked_agent_roots_refuse_without_changing_shared_bytes() {
     assert_linked_agent_roots_refused("mcp");
 }
+
+/// CLI `turn-off --check` must see a pending Claude link after an outside
+/// install. Switching the check runtime back to the no-history opener would
+/// refuse Claude here while `--confirm` still succeeds.
+#[test]
+fn turn_off_check_sees_pending_claude_after_outside_install() {
+    use std::sync::Arc;
+
+    use skill_studio_core::harness::HarnessCatalog;
+    use skill_studio_core::identity::AgentId;
+    use skill_studio_core::ops_materialize::{self, ConvertRootRequest};
+    use skill_studio_core::ports::{Ports, Runtime};
+    use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
+    use skill_studio_core::testing::golden::ctx;
+    use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+    use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+
+    let home = tempfile::tempdir().unwrap();
+    let home_path = home.path();
+    let alpha = home_path.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::write(
+        alpha.join("SKILL.md"),
+        "---\nname: alpha\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home_path.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", home_path.join(".claude/skills")).unwrap();
+
+    // Match the CLI `--home` history root so --check reads the same store.
+    let history_root = home_path.join(".skill-studio/history");
+    let mut scope = RuntimeScope::live(home_path, &history_root);
+    scope.data_root = Some(home_path.join(".skill-studio"));
+    scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+    let ports = Ports {
+        fs: Arc::new(RealFs::new()),
+        clock: Arc::new(FakeClock::at(0)),
+        ids: Arc::new(FakeIds::default()),
+        leases: Arc::new(FileLease::new(home_path.join(".skill-studio/leases"))),
+        history: Arc::new(SqliteHistoryOpener::new(
+            history_root.join("events.sqlite3"),
+        )),
+        sink: Arc::new(RecordingSink::default()),
+        spawner: None,
+        discovery: None,
+        tools: None,
+        catalog: Arc::new(HarnessCatalog::builtin()),
+        telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
+        scan_memo: None,
+    };
+    let rt = Runtime::new(&scope, ports).unwrap();
+    ops_materialize::convert_root(
+        &rt,
+        &ctx(),
+        &ConvertRootRequest {
+            root: home_path.join(".claude/skills"),
+            harness: AgentId::parse("claude-code").unwrap(),
+        },
+    )
+    .unwrap();
+
+    let delta = home_path.join(".agents/skills/delta");
+    std::fs::create_dir_all(&delta).unwrap();
+    std::fs::write(
+        delta.join("SKILL.md"),
+        "---\nname: delta\ndescription: outside\n---\n",
+    )
+    .unwrap();
+    assert!(
+        std::fs::symlink_metadata(home_path.join(".claude/skills/delta")).is_err(),
+        "delta must still lack Claude's link before --check"
+    );
+
+    let scan = cli(home_path, &["scan", "--skill", "delta"]);
+    assert_eq!(scan["status"], "ok", "{scan}");
+    let id = scan["data"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|skill| skill["deployments"].as_array().unwrap())
+        .find(|d| {
+            d["path"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with(".agents/skills/delta")
+        })
+        .expect("shared delta")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let preview = cli(
+        home_path,
+        &["turn-off", "--id", &id, "--agent", "claude-code", "--check"],
+    );
+    assert_eq!(preview["status"], "ok", "{preview}");
+    assert!(
+        preview["data"]["refusal"].is_null(),
+        "CLI --check must see pending Claude via history: {preview}"
+    );
+    assert!(
+        std::fs::symlink_metadata(home_path.join(".claude/skills/delta")).is_err(),
+        "--check must leave the pending Claude link unwritten"
+    );
+}
