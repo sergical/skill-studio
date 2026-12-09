@@ -15,31 +15,31 @@
     "deploy": "node scripts/check-npm-release.mjs && pnpm run build && wrangler deploy"
   },
   "dependencies": {
-    "@paper-design/shaders-react": "0.0.82",
+    "@paper-design/shaders-react": "0.0.84",
     "@sentry/browser": "11.15.0",
     "@sentry/core": "11.15.0",
     "@skill-studio/lib": "workspace:*",
     "@skill-studio/ui": "workspace:*",
-    "@stylexjs/stylex": "0.19.1",
-    "lucide-react": "^1.70.0",
+    "@stylexjs/stylex": "0.19.2",
+    "lucide-react": "^1.89.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@remotion/cli": "^4.0.542",
+    "@remotion/cli": "^4.0.549",
     "@sentry/vite-plugin": "11.11.0",
-    "@stylexjs/unplugin": "0.19.1",
+    "@stylexjs/unplugin": "0.19.2",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
-    "@types/react": "19.3.0",
+    "@testing-library/user-event": "14.6.14",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "happy-dom": "21.0.4",
-    "marked": "^18.2.0",
-    "remotion": "^4.0.542",
+    "marked": "^18.4.1",
+    "remotion": "^4.0.549",
     "typescript": "7.0.2",
-    "vite": "8.3.7",
-    "vitest": "5.1.0",
-    "wrangler": "^4.159.0"
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
+    "wrangler": "^4.172.0"
   }
 }

@@ -121,7 +121,7 @@ Cursor, VS Code, Gemini CLI, Claude Desktop and other clients: see the
 
 - [Node.js](https://nodejs.org/) ^22.18 or >=24.11 (the Vite 8 and Babel 8
   toolchain needs this range)
-- [pnpm](https://pnpm.io/) 12.18.0 (pinned in `packageManager` in `package.json`;
+- [pnpm](https://pnpm.io/) 12.28.0 (pinned in `packageManager` in `package.json`;
   enable it with `corepack enable`)
 - [Rust](https://rustup.rs/) 1.95.0
 - [Tauri prerequisites](https://tauri.app/start/prerequisites/)
