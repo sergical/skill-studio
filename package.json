@@ -37,18 +37,18 @@
     "perf:baseline": "python3 tools/perf-baseline.py"
   },
   "devDependencies": {
-    "@oxlint/plugins": "^1.93.0",
-    "@playwright/test": "^1.65.0",
+    "@oxlint/plugins": "^1.97.0",
+    "@playwright/test": "^1.65.2",
     "bun": "1.4.5-canary.20261120.1",
-    "knip": "^6.44.2",
+    "knip": "^6.53.0",
     "react-doctor": "0.9.12",
     "sentry": "4.7.0",
     "typescript": "7.0.2",
-    "vitest": "^5.1.0",
+    "vitest": "^5.1.2",
     "zod": "4.6.7"
   },
   "engines": {
     "node": "^22.18.0 || >=24.11.0"
   },
-  "packageManager": "pnpm@12.18.0"
+  "packageManager": "pnpm@12.28.0"
 }
