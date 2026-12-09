@@ -2583,11 +2583,7 @@ mod tests {
             envelope
         };
         let recorder = sentry::client_report::Recorder::default();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        runtime.block_on(prepare_and_maybe_send(
+        let send = prepare_and_maybe_send(
             PreparedSend {
                 consent: consent.clone(),
                 client: &client,
@@ -2604,7 +2600,19 @@ mod tests {
                     "opt-out must be visible before the prepared send is polled"
                 );
             },
-        ));
+        );
+        // The socket check runs on the first poll, before `request.send()`
+        // awaits, so a noop waker is enough: Ready means the envelope was
+        // dropped; Pending would mean the HTTP send started.
+        use std::future::Future as _;
+        let mut send = std::pin::pin!(send);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match send.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(_) => {}
+            std::task::Poll::Pending => {
+                panic!("prepared send reached the socket after telemetry was saved off")
+            }
+        }
         std::thread::sleep(Duration::from_millis(100));
         stop.store(true, Ordering::Relaxed);
         assert_eq!(
