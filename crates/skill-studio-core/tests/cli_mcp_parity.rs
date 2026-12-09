@@ -61,6 +61,11 @@ const EXCLUSIONS: &[Exclusion] = &[
                   CLI and MCP `outdated` apply the same lookups and rules, one row per name",
     },
     Exclusion {
+        name: "outdated_owners_in",
+        reason: "`outdated_by_owner` over an inventory the caller already scanned, so MCP \
+                  `overview` does not scan again; it is not its own command",
+    },
+    Exclusion {
         name: "skill_content_hash",
         reason: "a hashing helper `scan`/`diagnose` call internally, not a request/outcome op",
     },

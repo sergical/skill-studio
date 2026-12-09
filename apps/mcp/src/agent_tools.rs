@@ -349,8 +349,8 @@ where
 impl SkillStudioServer {
     #[tool(
         title = "Skills overview",
-        description = "Start here. Overview of the agent skills on this computer: counts (skills, used and unused in 30 days, parked, per agent), what needs attention (broken, warnings, updates), and up to 10 candidates per job (unused, duplicate, broken), each with uses, where its copies are, the skills that depend on it and anything that blocks the change. Show the suggested park call to the person before running it. Inspect duplicates and broken skills with skill.",
-        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Start here. Overview of agent skills: counts (skills, used/unused in 30d, parked, per agent), attention (broken, warnings, updates: each skill once if any copy is behind source via gh, even if Home refuses it; excludes plugins), and up to 10 candidates per job (unused, duplicate, broken). Show suggested park call first. Inspect with skill.",
+        annotations(read_only_hint = true, open_world_hint = true),
         output_schema = output_schema::<OverviewAnswer>(),
         meta = always_load_meta()
     )]
@@ -360,6 +360,7 @@ impl SkillStudioServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         let cache = scope::desktop_usage_cache();
+        let cancel = call_cancel(&context);
         with_tool_progress(&context, || {
             run_agent_read(
                 "overview",
@@ -368,7 +369,7 @@ impl SkillStudioServer {
                 &req.view(),
                 req.detail,
                 &req.detail,
-                Arc::new(NeverCancel),
+                cancel,
                 |rt, ctx| {
                     skill_studio_host::agent_reads::overview_answer(rt, ctx, cache.as_deref())
                 },

@@ -4002,8 +4002,9 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
 }
 
 /// Flow: list tools and read the three schema 2 reads' definitions.
-/// Expectation: each has a title, read-only and closed-world hints and an
-/// object `outputSchema`; `overview` alone is loaded up front.
+/// Expectation: each has a title and a read-only hint, and an object
+/// `outputSchema`. `overview` and `check_updates` may call GitHub.
+/// `overview` alone is loaded up front.
 /// A failure means a client defers `overview`, or rejects an answer or a
 /// definition.
 #[tokio::test]
@@ -4032,7 +4033,7 @@ async fn schema_2_reads_publish_titles_hints_output_schemas_and_always_load() {
         assert_eq!(hints.read_only_hint, Some(true), "{name}");
         assert_eq!(
             hints.open_world_hint,
-            Some(name == "check_updates"),
+            Some(name == "check_updates" || name == "overview"),
             "{name}"
         );
         let output = tool.output_schema.as_ref().unwrap();

@@ -7,10 +7,10 @@
 //! parked skills left out, a skill counted once.
 //!
 //! `skill_lists` counts, per agent, the skills its home skill list cuts;
-//! the host adds it from the listing estimate. Not yet here (a later slice
-//! of docs/spec-agent-surface.md): Updates from the last source check.
-//! Updates count only agent copies that missed the library's last update,
-//! a local signal; `check_updates` asks the sources.
+//! the host adds it from the listing estimate. `updates` starts as the
+//! local stale-copy count. The host replaces it with the per-copy source
+//! check (`ops::outdated_owners_in`, the same check Home saves), so the
+//! number an agent reads matches Home for that home.
 
 use std::collections::BTreeMap;
 
@@ -24,16 +24,32 @@ use crate::agent::skill_facts::{
     SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
-use crate::dto::DeploymentDto;
+use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::FixCall;
+use crate::identity::{OwnerId, RootKind};
+use crate::ops::OwnerCurrency;
+use crate::skill_health::is_own_copy;
+use crate::skill_update_check::Currency;
 use crate::view::ViewList;
 
 /// Candidates listed per job.
 pub const CANDIDATES_PER_JOB: usize = 10;
 
-/// The local evidence counted by `updates`.
+/// The local evidence `build_overview` counts before the host replaces it.
 pub const LOCAL_UPDATES_NOTE: &str =
     "Skills with an agent copy that missed the last library update.";
+
+/// `updates` after the per-copy source check ran.
+pub const SOURCE_UPDATES_NOTE: &str =
+    "Counts each skill once if any installed copy is behind its source, even if Home cannot update it. Excludes plugins.";
+
+/// The check ran, and GitHub could not be asked about at least one copy.
+pub const SOURCE_UPDATES_PARTIAL: &str =
+    "Counts each skill once if any installed copy is behind its source, even if Home cannot update it. Copies GitHub could not be asked about are left out. Excludes plugins.";
+
+/// `gh` is missing, or the source check failed. The count is 0.
+pub const SOURCE_UPDATES_UNAVAILABLE: &str =
+    "The source check did not run, so this count is 0. Plugin updates are not included.";
 
 /// Input of `overview`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -151,7 +167,8 @@ pub struct NeedsAttention {
     /// Skills agents load that still need a look, lock entries with no
     /// folder included.
     pub warnings: usize,
-    /// Skills with an agent copy that missed the library's last update.
+    /// Skills with an installed copy behind its source, each once.
+    /// Parked skills are left out. `updates_from` says whether the check ran.
     pub updates: usize,
     /// Where `updates` comes from.
     pub updates_from: String,
@@ -206,6 +223,35 @@ fn broken_code_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         "type": "string",
         "enum": ProblemCode::BROKEN,
     })
+}
+
+/// Skills Home counts as updates from a fresh per-copy check: not parked,
+/// and at least one lifecycle owner whose source is newer than the install.
+/// A skill counts once. Plugin copies have no lifecycle owner here.
+pub fn source_update_count(
+    skills: &[InstalledSkillDto],
+    by_owner: &BTreeMap<OwnerId, OwnerCurrency>,
+) -> usize {
+    skills
+        .iter()
+        .filter(|skill| {
+            let own: Vec<_> = skill
+                .deployments
+                .iter()
+                .filter(|c| is_own_copy(c))
+                .collect();
+            if own.is_empty() || own.iter().all(|copy| copy.root.kind == RootKind::Parked) {
+                return false;
+            }
+            own.iter().any(|copy| {
+                copy.owner_id.as_ref().is_some_and(|id| {
+                    by_owner.get(id).is_some_and(|currency| {
+                        currency.record.currency == Currency::UpdateAvailable
+                    })
+                })
+            })
+        })
+        .count()
 }
 
 /// Builds the `overview` answer from one scan.

@@ -1564,7 +1564,10 @@ impl ServerHandler for SkillStudioServer {
                 None,
             ));
         }
-        if matches!(request.name.as_ref(), "outdated" | "check_updates") {
+        if matches!(
+            request.name.as_ref(),
+            "outdated" | "check_updates" | "overview"
+        ) {
             let cancel = Arc::new(LookupCancellation {
                 request: context.clone(),
                 stopping: self.stopping.clone(),

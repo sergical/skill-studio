@@ -85,9 +85,9 @@ tools keep the schema 1 envelope until later slices replace them.
   skills with a single eligible target, complete scan, link and usage evidence,
   and no strong dependents or Git changes to consider. Duplicate rows identify
   extra copies visible to the same agent. Broken rows identify the problem
-  for inspection with `skill`. Updates count skills with
-  agent copies that missed the library's last update. The `outdated` tool
-  checks tracked sources.
+  for inspection with `skill`. Updates counts each skill once if any
+  installed copy is behind its source, even if Home cannot update it
+  (`openWorldHint: true`; needs `gh`). Excludes plugins.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
 - `skill`: one skill by name or by a copy's `ref`.
@@ -118,7 +118,7 @@ home, never the project list). Answers stay under 4 KB of compact JSON;
 first 8 hex characters of the SHA-256 of its full id; `where` reads
 `global`, `global/codex`, `project:app` or `project:app/codex`. Each of the
 tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
-`check_updates`) and an `outputSchema`.
+`overview` and `check_updates`) and an `outputSchema`.
 
 ## Schema 2 writes
 
