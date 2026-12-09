@@ -2607,12 +2607,10 @@ mod tests {
         use std::future::Future as _;
         let mut send = std::pin::pin!(send);
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        match send.as_mut().poll(&mut context) {
-            std::task::Poll::Ready(_) => {}
-            std::task::Poll::Pending => {
-                panic!("prepared send reached the socket after telemetry was saved off")
-            }
-        }
+        assert!(
+            send.as_mut().poll(&mut context).is_ready(),
+            "prepared send reached the socket after telemetry was saved off"
+        );
         std::thread::sleep(Duration::from_millis(100));
         stop.store(true, Ordering::Relaxed);
         assert_eq!(
