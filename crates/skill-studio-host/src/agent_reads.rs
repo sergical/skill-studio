@@ -194,7 +194,7 @@ pub fn overview_answer(
         &mut answer,
         &data.inventory,
         crate::gh_currency::owner_updates_in(rt, ctx, &data.inventory),
-    );
+    )?;
     match skill_studio_core::listing_visibility::listing(
         rt,
         ctx,
@@ -216,8 +216,9 @@ pub fn overview_answer(
 
 /// Replaces the local stale-copy count with Home's per-copy source check.
 /// A missing `gh` or a failed check leaves the count at 0 and says so in
-/// `updates_from`. It does not add a note: a read that already names why it
-/// is partial keeps that list exact.
+/// `updates_from`. Cancellation propagates so a cancelled MCP call does not
+/// return an `Ok` answer with a zeroed count. It does not add a note: a read
+/// that already names why it is partial keeps that list exact.
 fn apply_source_updates(
     answer: &mut OverviewAnswer,
     inventory: &Inventory,
@@ -227,20 +228,27 @@ fn apply_source_updates(
             CoreError,
         >,
     >,
-) {
-    if let Some(Ok(by_owner)) = checked {
-        let missed = by_owner.values().any(|currency| currency.lookup_failed);
-        answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
-        if missed {
-            SOURCE_UPDATES_PARTIAL
-        } else {
-            SOURCE_UPDATES_NOTE
+) -> Result<(), CoreError> {
+    match checked {
+        Some(Ok(by_owner)) => {
+            let missed = by_owner.values().any(|currency| currency.lookup_failed);
+            answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
+            if missed {
+                SOURCE_UPDATES_PARTIAL
+            } else {
+                SOURCE_UPDATES_NOTE
+            }
+            .clone_into(&mut answer.needs_attention.updates_from);
         }
-        .clone_into(&mut answer.needs_attention.updates_from);
-    } else {
-        answer.needs_attention.updates = 0;
-        SOURCE_UPDATES_UNAVAILABLE.clone_into(&mut answer.needs_attention.updates_from);
+        Some(Err(err)) if err.code == skill_studio_core::ErrorCode::Cancelled => {
+            return Err(err);
+        }
+        Some(Err(_)) | None => {
+            answer.needs_attention.updates = 0;
+            SOURCE_UPDATES_UNAVAILABLE.clone_into(&mut answer.needs_attention.updates_from);
+        }
     }
+    Ok(())
 }
 
 /// The `skills` answer. `unused` sets the window; else 30 days.
@@ -617,7 +625,17 @@ mod tests {
             .map(|(id, _)| id.as_str().to_owned())
             .collect();
         let mut answer = local.clone();
-        apply_source_updates(&mut answer, &data.inventory, Some(Ok(by_owner)));
+        apply_source_updates(&mut answer, &data.inventory, Some(Ok(by_owner)))
+            .expect("source updates");
+        let cancelled = apply_source_updates(
+            &mut local.clone(),
+            &data.inventory,
+            Some(Err(CoreError::new(ErrorCode::Cancelled, "cancelled"))),
+        );
+        assert_eq!(
+            cancelled.expect_err("cancelled must propagate").code,
+            ErrorCode::Cancelled
+        );
         assert_eq!(
             local.needs_attention.updates, 2,
             "the local signal counted the edited copies: {local:?}"
