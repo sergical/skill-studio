@@ -2583,6 +2583,9 @@ mod tests {
             envelope
         };
         let recorder = sentry::client_report::Recorder::default();
+        // Prepare while on, then save off before the future is polled. The
+        // helper builds the request body synchronously, so opt-out after it
+        // returns still hits the socket consent check.
         let send = prepare_and_maybe_send(
             PreparedSend {
                 consent: consent.clone(),
@@ -2593,25 +2596,21 @@ mod tests {
                 send_recorder: recorder,
                 rl: RateLimiter::new(),
             },
-            || {
-                save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
-                assert!(
-                    !consent.enabled(),
-                    "opt-out must be visible before the prepared send is polled"
-                );
-            },
+            || {},
         );
-        // The socket check runs on the first poll, before `request.send()`
-        // awaits, so a noop waker is enough: Ready means the envelope was
-        // dropped; Pending would mean the HTTP send started.
-        use std::future::Future as _;
-        let mut send = std::pin::pin!(send);
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
         assert!(
-            send.as_mut().poll(&mut context).is_ready(),
-            "prepared send reached the socket after telemetry was saved off"
+            !consent.enabled(),
+            "opt-out must be visible before the prepared send is polled"
         );
-        std::thread::sleep(Duration::from_millis(100));
+        // Drive the future to completion. Assert zero POSTs rather than
+        // Ready-on-first-poll, so a harmless yield before the consent check
+        // does not fail the test while the server still sees nothing.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let _ = runtime.block_on(send);
         stop.store(true, Ordering::Relaxed);
         assert_eq!(
             hits.load(Ordering::Relaxed),
