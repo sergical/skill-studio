@@ -190,14 +190,15 @@ skill's Markdown through the scope and resolves every link per agent.
   project. A pack filter is not built.
 - **A preview before every change, on every surface.** Planned (slice 2).
   Today remove and park
-  have no CLI dry run, and the MCP remove and park tools change files
-  directly; only turn-off has a check (`turn_off_check`). A read-only
+  have no CLI dry run, and the MCP remove tool has no dry run. Turn-off has a
+  CLI check (`turn-off --check`), and most MCP write tools, park and turn-off
+  included, take `dry_run: true` (`turn_off_check` is gone). A read-only
   preview is added for the exact action and targets: remove, park
   (including batch park), turn-off, pack remove, and pack add with a
   subset. The CLI takes `--check`, which prints it and changes nothing; the
-  MCP tools take `check: true` and return it. An interactive CLI run prints
+  MCP tools take `dry_run: true` and return it. An interactive CLI run prints
   it before asking to confirm. A `--json` or MCP caller gets it in the
-  response and calls again without `check` to apply. The desktop dialogs
+  response and calls again without `dry_run` to apply. The desktop dialogs
   show the same preview, and their destructive button stays off until the
   preview has loaded or shows an explicit "could not tell". Every surface
   reads one response shape, with these lists per agent and scope:
@@ -325,8 +326,8 @@ One tool, `skill_links`, with the same input and output as the CLI's
 `--json`. Its description tells the agent to call it before it removes,
 parks or turns off a skill, and to show the user what would break.
 Planned (slice 2): the remove, park, turn-off and pack tools take
-`check: true` and return the preview; their descriptions say to call with
-it first.
+`dry_run: true` and return the preview; their descriptions say to call with
+it first. Park and turn-off already take `dry_run`; remove does not yet.
 
 ### 5.7 Every starting point, every action
 
@@ -649,7 +650,7 @@ Each slice is one vertical change, under about 500 lines.
    and 4 of section 10. Layer 5 runs before the per-agent rule is relied on
    by a warning.
 2. The preview of section 4 (`breaks`, `through`, `unmet`) for remove,
-   park, turn-off and pack remove: CLI `--check`, MCP `check: true`, and the
+   park, turn-off and pack remove: CLI `--check`, MCP `dry_run: true`, and the
    desktop dialogs. One e2e spec: removing `grilling` lists the skills that
    run it in the demo install, and Keep changes nothing. Layer 2 gains these
    actions and the full property P2.

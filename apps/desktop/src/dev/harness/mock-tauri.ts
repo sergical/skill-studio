@@ -776,26 +776,36 @@ export function installMockTauri(
     return null;
   }
 
+  /** Applies the transform to one skill in the current snapshot, without publishing it. */
+  function replaceSkillInMemory(
+    name: string,
+    transform: (item: InstalledSkill) => InstalledSkill,
+  ): void {
+    currentSnapshot = {
+      ...currentSnapshot,
+      skills: currentSnapshot.skills.map((item) => (item.name === name ? transform(item) : item)),
+    };
+  }
+
   function updateSkill(
     name: string,
     transform: (item: InstalledSkill) => InstalledSkill,
   ): Promise<void> {
-    return publish({
-      ...currentSnapshot,
-      skills: currentSnapshot.skills.map((item) => (item.name === name ? transform(item) : item)),
-    });
+    replaceSkillInMemory(name, transform);
+    return publish(currentSnapshot);
   }
 
   /** The copies each park or unpark left in their new place, by event id. */
   const movedCopies = new Map<string, Set<string>>();
 
   /** Mirrors the core's park and unpark rows (`ops_undo_move`): each can be undone by the opposite
-   * move, until a later opposite move takes the same copies back. */
-  async function moveCopies(name: string, park: boolean, ids: Set<string>): Promise<SkillEvent> {
+   * move, until a later opposite move takes the same copies back. Changes the snapshot in memory;
+   * the caller publishes it once. */
+  function moveCopiesInMemory(name: string, park: boolean, ids: Set<string>): SkillEvent {
     const copiesOf = () =>
       currentSnapshot.skills.find((item) => item.name === name)?.deployments ?? [];
     const before = new Set(copiesOf().map((d) => d.id));
-    await updateSkill(name, (item) => (park ? parkCopies : unparkCopies)(item, ids));
+    replaceSkillInMemory(name, (item) => (park ? parkCopies : unparkCopies)(item, ids));
     const event = recordEvent(park ? "park" : "unpark", name, true);
     event.force_restorable = false;
     for (const earlier of events) {
@@ -811,6 +821,12 @@ export function installMockTauri(
     const landed = new Set<string>();
     for (const copy of copiesOf()) if (!before.has(copy.id)) landed.add(copy.id);
     movedCopies.set(event.id, landed);
+    return event;
+  }
+
+  async function moveCopies(name: string, park: boolean, ids: Set<string>): Promise<SkillEvent> {
+    const event = moveCopiesInMemory(name, park, ids);
+    await publish(currentSnapshot);
     return event;
   }
 
@@ -1727,13 +1743,18 @@ export function installMockTauri(
               z.object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() }),
             )
             .parse(payload.targets);
+          // The core answers a batch with one refreshed list, so the harness publishes once. A
+          // publish per target rebuilds the whole 1,500-copy snapshot each time and blocks the page.
+          let moved = false;
           for (const target of targets) {
             const name = skillNameForTarget(target);
-            // react-doctor-disable-next-line react-doctor/js-index-maps -- each move publishes a new snapshot, so an index built before the loop is stale
+            // react-doctor-disable-next-line react-doctor/js-index-maps -- each move changes the snapshot, so an index built before the loop is stale
             const item = currentSnapshot.skills.find((each) => each.name === name);
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each update publishes the snapshot the next one reads
-            if (item) await moveCopies(name, parked, targetIdsOf(item, target.deployment_id));
+            if (!item) continue;
+            moveCopiesInMemory(name, parked, targetIdsOf(item, target.deployment_id));
+            moved = true;
           }
+          if (moved) await publish(currentSnapshot);
           return targets.map(() => ({ error: null }));
         }
         case "make_skill_independent_copy":
