@@ -28,6 +28,11 @@ details locally. Compact reads such as `skill` include the ID in `error.correlat
 and in the MCP response metadata. The report contains the ID, binary
 version, and any supplied operation and error code.
 
+`send_feedback` sends a written report to the Skill Studio maintainers. It is
+published only while telemetry is on, because the report goes to Sentry. It
+holds the task, kind, impact, description and optional tool name that the
+agent writes; the privacy page lists what is scrubbed.
+
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine` and `install_preferences`.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
