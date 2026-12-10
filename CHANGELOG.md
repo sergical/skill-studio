@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Share a pack with a teammate and restore its locked project skills from the lockfile.
+- Fork a skill to keep local edits, pull upstream changes into the fork, and undo a fork when you no longer need it.
 - Send feedback to the Skill Studio maintainers from the Feedback form in Settings, `skill-studio feedback`, or MCP `send_feedback` while telemetry is on. Home paths are replaced with `~` and recognized email addresses and secrets are redacted before sending.
 - MCP agents can call `overview` for cleanup candidates, `skills` to filter the inventory, and `skill` to inspect a copy by its eight-character ref. These reads distinguish unused skills from skills without readable history and identify copies an agent sees twice. The default answer fits in 4 KB. [Agent surface specification](docs/spec-agent-surface.md)
 - MCP agents can call `skill_lists` to see which skills each agent's skill list shortens or leaves out, `usage` for uses by skill, agent or project, `history` for recent changes with their undo handles, `packs` for installed packs and `check_updates` to ask each skill's and pack's source for a newer version. `overview` now counts the skills each agent's list cuts. `history` pages by position, so a change made between two pages no longer stales the cursor. MCP `extras` answers in the same lean form; CLI `extras` is unchanged.
