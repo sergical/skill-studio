@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.0
+
 ### Added
 
+- Share a pack with a teammate and restore its locked project skills from the lockfile.
+- Fork a skill to keep local edits, pull upstream changes into the fork, and undo a fork when you no longer need it.
+- Send feedback to the Skill Studio maintainers from the Feedback form in Settings, `skill-studio feedback`, or MCP `send_feedback` while telemetry is on. Home paths are replaced with `~` and recognized email addresses and secrets are redacted before sending.
 - MCP agents can call `overview` for cleanup candidates, `skills` to filter the inventory, and `skill` to inspect a copy by its eight-character ref. These reads distinguish unused skills from skills without readable history and identify copies an agent sees twice. The default answer fits in 4 KB. [Agent surface specification](docs/spec-agent-surface.md)
 - MCP agents can call `skill_lists` to see which skills each agent's skill list shortens or leaves out, `usage` for uses by skill, agent or project, `history` for recent changes with their undo handles, `packs` for installed packs and `check_updates` to ask each skill's and pack's source for a newer version. `overview` now counts the skills each agent's list cuts. `history` pages by position, so a change made between two pages no longer stales the cursor. MCP `extras` answers in the same lean form; CLI `extras` is unchanged.
 - A read over MCP that meets a running change waits 2 s, then answers what it read with a note, instead of failing with `scope_busy`.
@@ -26,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Agent skill folders split into per-skill links stay in step with the shared folder when outside tools install or replace skills, and `overview` counts updates the same way Home does.
+- CLI and MCP crash reports follow the same opt-out rules as the desktop app and drop queued watch envelopes after telemetry is turned off.
 - OpenCode and Grok Build now count as reading the Claude Code skills folder, as they do, in skill lists, links and per-agent counts. Before, only Cursor's extra folders counted, so a skill OpenCode read from `~/.claude/skills` looked missing for it.
 - Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
