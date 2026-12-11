@@ -1169,14 +1169,16 @@ fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Opt
     let mut exact_gone = None;
     let mut folded_live = None;
     let mut folded_gone = None;
-    for key in layer.nodes.keys() {
+    // Keys order by path component, so a folder's entries sit together in
+    // the map: read that run, not every change the preview has made.
+    for (key, node) in layer.below(parent) {
         if key.parent() != Some(parent) {
             continue;
         }
         let Some(child) = key.file_name() else {
             continue;
         };
-        let gone = matches!(layer.nodes.get(key), Some(Node::Gone));
+        let gone = matches!(node, Node::Gone);
         if child == name {
             if gone {
                 exact_gone = Some(key.clone());
@@ -1250,7 +1252,7 @@ fn layer_descendant_spelling(
     name: &OsStr,
     fold: bool,
 ) -> Option<std::ffi::OsString> {
-    for key in layer.nodes.keys() {
+    for (key, _) in layer.below(parent) {
         let Ok(relative) = key.strip_prefix(parent) else {
             continue;
         };

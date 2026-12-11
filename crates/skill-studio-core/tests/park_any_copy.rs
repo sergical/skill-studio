@@ -1407,6 +1407,56 @@ fn parked_scan_keeps_the_project_owner_type_but_reports_the_current_git_location
 }
 
 #[test]
+fn parking_many_skills_outside_git_asks_git_once_for_the_folder() {
+    use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpec};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting(RealProcessSpawner, AtomicUsize);
+    impl ProcessSpawner for Counting {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.run(spec, cancel)
+        }
+    }
+
+    // A preview asks git the same questions as the park itself.
+    for dry_run in [true, false] {
+        let home = unique_temp_dir("park-many-git");
+        let names: Vec<String> = (0..20).map(|i| format!("skill-{i}")).collect();
+        for name in &names {
+            write_skill(&home.join(".codex/skills").join(name), name);
+        }
+        let spawner = Arc::new(Counting(RealProcessSpawner::default(), AtomicUsize::new(0)));
+        let rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
+        let request = skill_studio_core::agent::writes::SkillsWriteRequest {
+            skills: names.clone(),
+            detail: Default::default(),
+            dry_run,
+        };
+        let answer = skill_studio_core::dry_run::run_write(
+            &rt,
+            &ctx(),
+            &request,
+            0o022,
+            || rt.ports.leases.clone(),
+            skill_studio_core::agent::writes::park,
+        )
+        .unwrap();
+
+        assert_eq!(answer.changed.len(), names.len(), "dry run {dry_run}");
+        assert!(answer.warnings.is_empty(), "{:?}", answer.warnings);
+        // One tools check on macOS and one git ls-files for the folder, not
+        // two processes per skill.
+        assert!(spawner.1.load(Ordering::SeqCst) <= 2, "dry run {dry_run}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
 fn failed_git_probe_is_reported_in_park_result_warnings() {
     use skill_studio_core::testing::FakeProcessSpawner;
     let home = unique_temp_dir("park-probe-warning");
