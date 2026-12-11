@@ -585,6 +585,7 @@ fn undo(
         restore_event_id: restore_id,
         reverted_event_id: target.id.clone(),
         restored_paths: vec![row.path],
+        also_reverted: Vec::new(),
     })
 }
 

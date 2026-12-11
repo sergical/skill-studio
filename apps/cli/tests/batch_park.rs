@@ -75,6 +75,19 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
             assert!(!item["event_id"].as_str().unwrap().is_empty());
         }
         assert_ne!(items[0]["event_id"], items[1]["event_id"]);
+        // One `undo` turns the whole park back, not only its last skill.
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
+        let skills_dir = home.path().join(".agents/skills");
+        for name in ["alpha", "beta"] {
+            assert!(
+                skills_dir.join(name).join("SKILL.md").exists(),
+                "{surface}: {name}: {undone}"
+            );
+        }
+        let result = park(home.path(), surface, &["alpha", "beta"]);
+        assert_eq!(result["status"], "ok", "{surface}: {result}");
+        let items = result["data"]["items"].as_array().unwrap();
         let repeated = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(repeated["status"], "ok", "{surface}: {repeated}");
         let repeated_items = repeated["data"]["items"].as_array().unwrap();
@@ -99,12 +112,15 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
         assert_eq!(restored["status"], "ok", "{surface}: {restored}");
         assert_eq!(restored["data"]["items"].as_array().unwrap().len(), 2);
         for name in ["alpha", "beta"] {
-            assert!(home
-                .path()
-                .join(".agents/skills")
-                .join(name)
-                .join("SKILL.md")
-                .exists());
+            assert!(skills_dir.join(name).join("SKILL.md").exists());
+        }
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
+        for name in ["alpha", "beta"] {
+            assert!(
+                !skills_dir.join(name).exists(),
+                "{surface}: {name}: {undone}"
+            );
         }
     }
 }

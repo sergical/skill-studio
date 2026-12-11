@@ -125,7 +125,7 @@ const CLI_SUBCOMMANDS: &[SurfaceName] = &[
         surface: "unpark",
     },
     SurfaceName {
-        op: "restore_event_with_request",
+        op: "restore_event_and_batch",
         surface: "undo",
     },
     SurfaceName {
@@ -231,8 +231,8 @@ const MCP_TOOLS: &[SurfaceName] = &[
         surface: "unpark",
     },
     SurfaceName {
-        op: "restore_event_with_request",
-        surface: "restore_event",
+        op: "restore_event_and_batch",
+        surface: "undo",
     },
     SurfaceName {
         op: "review",

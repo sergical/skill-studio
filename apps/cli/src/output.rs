@@ -795,6 +795,18 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
         "reverted {} (restore event {})",
         outcome.reverted_event_id.0, outcome.restore_event_id.0
     );
+    if !outcome.also_reverted.is_empty() {
+        println!(
+            "and {} more from the same change: {}",
+            outcome.also_reverted.len(),
+            outcome
+                .also_reverted
+                .iter()
+                .map(|id| id.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     if let Some(commit) = &outcome.pinned_commit {
         println!("Pinned to {commit} because this skill changed upstream.");
     }

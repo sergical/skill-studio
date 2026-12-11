@@ -397,6 +397,7 @@ pub(crate) fn restore_move(
                     restore_event_id: by,
                     reverted_event_id: row.id,
                     restored_paths: Vec::new(),
+                    also_reverted: Vec::new(),
                 }))
             }
             RestoreCapability::NotCompleted { status } => {
@@ -442,6 +443,7 @@ pub(crate) fn restore_move(
                 restore_event_id: event,
                 reverted_event_id: row.id.clone(),
                 restored_paths: vec![path],
+                also_reverted: Vec::new(),
             }))
         }
         // No recorded move put it back (a hand move, or a quit before the
@@ -452,6 +454,7 @@ pub(crate) fn restore_move(
             restore_event_id: row.id.clone(),
             reverted_event_id: row.id,
             restored_paths: Vec::new(),
+            also_reverted: Vec::new(),
         })),
     }
 }

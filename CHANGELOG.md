@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - OpenCode and Grok Build now count as reading the Claude Code skills folder, as they do, in skill lists, links and per-agent counts. Before, only Cursor's extra folders counted, so a skill OpenCode read from `~/.claude/skills` looked missing for it.
 - Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
+- CLI `undo` after `park` or `unpark` of several skills reverses all of them. Before, it reversed only the last skill and a second `undo` the one before it.
 
 ## v0.4.2
 

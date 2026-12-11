@@ -2463,7 +2463,8 @@ fn run_restore(
     finish(&envelope, json, time, output::print_restore_outcome_table)
 }
 
-/// Reverses the last user change. Automatic rows and already-reverted rows
+/// Reverses the last user change, and the rest of its park or unpark when
+/// that change parked or turned on several skills. Automatic rows and already-reverted rows
 /// do not select an older change over a newer user action without an inverse.
 fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode {
     let rt = match build_runtime_write::<skill_studio_core::dto::RestoreOutcome>(
@@ -2475,8 +2476,7 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result =
-        ops::restore_event_with_request(&rt, &ctx, || latest_undo_request(&rt, &ctx, force));
+    let result = ops::restore_event_and_batch(&rt, &ctx, || latest_undo_request(&rt, &ctx, force));
     let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
     finish(&envelope, json, time, output::print_restore_outcome_table)
 }

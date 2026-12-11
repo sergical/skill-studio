@@ -7674,6 +7674,13 @@
         "description": "True when a previous call already restored this event.",
         "type": "boolean"
       },
+      "also_reverted": {
+        "description": "The other changes of the same park or unpark of several skills that\nthis undo also reverted, newest first. Their paths are in\n`restored_paths`.",
+        "items": {
+          "$ref": "#/$defs/EventId"
+        },
+        "type": "array"
+      },
       "pinned_commit": {
         "description": "Undo pinned the restored skill because its upstream folder changed.",
         "type": [
