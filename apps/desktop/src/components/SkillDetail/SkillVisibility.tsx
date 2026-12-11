@@ -8,6 +8,7 @@ import {
   LISTING_STATE_LABEL,
 } from "@skill-studio/lib";
 import type {
+  AgentCompare,
   AgentId,
   Deployment,
   HarnessListing,
@@ -21,6 +22,8 @@ import { useClientRows } from "../../hooks/useClientRows";
 import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { hasAssumedClaudeWindow } from "../Listing/client-allocation";
+import { useUsageCompare } from "../../hooks/useStoreReports";
+import { SkillAdvice } from "./SkillAdvice";
 import { useSkillVisibility } from "../Listing/useSkillVisibility";
 
 interface KnownListing {
@@ -221,6 +224,14 @@ function usesLabel(harness: string, stats: SkillInvocationStats[], name: string)
   return historyByHarness(stats, "all")[harness] ? "No uses" : "No readable history";
 }
 
+/** " · you asked 1 · it chose 8": how the uses started, when the agent records it. */
+function startedLabel(side: AgentCompare | undefined): string {
+  return [
+    side?.asked ? ` · you asked ${side.asked}` : "",
+    side?.chose ? ` · it chose ${side.chose}` : "",
+  ].join("");
+}
+
 /** One agent's line: chevron, icon, name, skill-list state, uses. The 16px chevron slot stays
  * on rows that do not open, so every row's columns line up. */
 const ROW_GRID =
@@ -250,6 +261,8 @@ export function SkillVisibility({
     project,
     deployment.content_hash,
   );
+  const usage = useUsageCompare(JSON.stringify(skill.deployments));
+  const compare = usage?.data?.rows.find((row) => row.skill === skill.name)?.compare;
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy
@@ -333,6 +346,7 @@ export function SkillVisibility({
               {invocations && (
                 <span className="text-right text-small text-text-secondary tabular-nums">
                   {usesLabel(agent.harness, invocations, skill.name)}
+                  {startedLabel(compare?.agents[agent.harness])}
                 </span>
               )}
             </>
@@ -365,6 +379,10 @@ export function SkillVisibility({
           );
         })}
       </ul>
+      {compare && <SkillAdvice compare={compare} showAge={!skill.installed_at} />}
+      {usage?.error && (
+        <p className="mt-2 text-caption text-text-tertiary">No advice: {usage.error}</p>
+      )}
       {error && <p className="mt-2 text-caption text-text-tertiary">{error}</p>}
     </PageSection>
   );

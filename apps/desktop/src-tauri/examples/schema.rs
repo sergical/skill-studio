@@ -41,6 +41,7 @@ struct WireTypes {
     extras_report: skill_studio_core::extras::ExtrasReport,
     listing_report: skill_studio_core::listing_visibility::ListingReport,
     listing_request: skill_studio_core::listing_visibility::ListingRequest,
+    usage_answer: skill_studio_core::agent::usage::UsageAnswer,
     skill_sessions_report: skill_studio_core::skill_sessions::SkillSessionsReport,
     skill_sessions_request: skill_studio_core::skill_sessions::SkillSessionsRequest,
     extras_request: skill_studio_core::extras::ExtrasRequest,

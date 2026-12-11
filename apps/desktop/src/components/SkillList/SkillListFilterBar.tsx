@@ -13,11 +13,14 @@ import {
   ATTENTION_ANY_LABEL,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
+  deploymentLabelFromAgentId,
+  HARNESS_CATALOG,
   harnessesPresent,
 } from "@skill-studio/lib";
 import { isProjectScope, type SkillListFilter } from "@skill-studio/lib";
 import { shortProjectPath } from "@skill-studio/lib";
 import type {
+  AgentId,
   AttentionCounts,
   AttentionFilter,
   InstalledSkill,
@@ -32,6 +35,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
 } from "../ui/MenuControl";
 import { SelectControl } from "../ui/SelectControl";
 import { TooltipControl } from "../ui/TooltipControl";
@@ -125,12 +129,16 @@ function activeFilterCount(filter: SkillListFilter): number {
   if (filter.issue) count += 1;
   if (filter.invocation) count += 1;
   if (filter.usage) count += 1;
+  if (filter.usedBy) count += 1;
+  if (filter.notUsedBy) count += 1;
   return count;
 }
 
 /** How many of the Filter menu's own fields are set, for its trigger badge. */
 function filterMenuCount(filter: SkillListFilter): number {
-  return (filter.attention ? 1 : 0) + (filter.harness ? 1 : 0) + (filter.source ? 1 : 0);
+  return [filter.attention, filter.harness, filter.source, filter.usedBy, filter.notUsedBy].filter(
+    Boolean,
+  ).length;
 }
 
 /** The attention filter's chip and menu label. */
@@ -140,6 +148,19 @@ function attentionLabel(attention: AttentionFilter): string {
 
 /** The attention picks, most serious first, then all three together. */
 const ATTENTION_OPTIONS: AttentionFilter[] = [...ATTENTION_ORDER, "any"];
+
+/** The two picks by an agent's uses, in menu order. */
+const USED_BY_FIELDS = [
+  ["usedBy", "Used by"],
+  ["notUsedBy", "Not used by"],
+] as const;
+
+/** The agents whose history holds a use, in catalog order: only they can be told apart by use. */
+function agentsWithUses(snapshot: SkillSnapshot | undefined): AgentId[] {
+  return HARNESS_CATALOG.flatMap(({ id }) =>
+    snapshot?.invocations.some((stats) => (stats.by_harness_30_days[id] ?? 0) > 0) ? [id] : [],
+  );
+}
 
 /** One menu item's label and the number of skills it lists, on the item's right edge. */
 function CountedLabel({ label, count }: { label: string; count: number }) {
@@ -165,6 +186,7 @@ export function SkillListFilterBar({
   onSortChange,
   snapshot,
 }: SkillListFilterBarProps) {
+  const usedAgents = agentsWithUses(snapshot);
   const harnesses = snapshot ? harnessesPresent(snapshot) : [];
 
   function setScope(scope: SkillListFilter["scope"]) {
@@ -360,6 +382,40 @@ export function SkillListFilterBar({
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
+          {usedAgents.length > 1 && (
+            <>
+              <MenuSeparator />
+              {USED_BY_FIELDS.map(([field, label]) => {
+                const picked = filter[field];
+                return (
+                  <MenuSub
+                    key={field}
+                    label={label}
+                    value={picked && deploymentLabelFromAgentId(picked)}
+                  >
+                    <MenuRadioGroup
+                      aria-label={label}
+                      value={picked ?? ""}
+                      onValueChange={(value) => {
+                        // SAFETY: every MenuRadioItem in this group carries "" (Any) or an AgentId.
+                        onChange({ ...filter, [field]: (value as AgentId | "") || undefined });
+                      }}
+                    >
+                      <MenuRadioItem value="" closeOnClick>
+                        Any agent
+                      </MenuRadioItem>
+                      {usedAgents.map((agent) => (
+                        <MenuRadioItem key={agent} value={agent} closeOnClick>
+                          <HarnessIcon harness={agent} size={13} />
+                          {deploymentLabelFromAgentId(agent)}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuSub>
+                );
+              })}
+            </>
+          )}
         </MenuControl>
       </div>
 
@@ -479,6 +535,18 @@ export function SkillListActiveFilters({ filter, onChange, onReset }: SkillListA
           onClear={() => onChange({ ...filter, usage: undefined })}
         />
       )}
+      {USED_BY_FIELDS.map(([field, label]) => {
+        const agent = filter[field];
+        return (
+          agent && (
+            <ActiveChip
+              key={field}
+              label={`${label} ${deploymentLabelFromAgentId(agent)}`}
+              onClear={() => onChange({ ...filter, [field]: undefined })}
+            />
+          )
+        );
+      })}
       <Button variant="ghost" size="xs" className="px-2 text-text-tertiary" onClick={onReset}>
         Clear all
       </Button>

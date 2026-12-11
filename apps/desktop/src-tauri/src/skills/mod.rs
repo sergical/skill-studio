@@ -57,6 +57,7 @@ pub mod skill_split_update;
 pub mod skill_trust_policy;
 pub mod skill_update;
 pub mod skill_update_check;
+pub mod skill_usage_compare;
 pub mod telemetry_commands;
 #[cfg(any(test, feature = "testing"))]
 pub mod test_support;

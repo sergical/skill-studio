@@ -16,6 +16,7 @@ import type { ActivityFilter, UsageWindow } from "@skill-studio/lib";
 import type { Toast, TrackedProjects, SkillSnapshot } from "@skill-studio/lib";
 import type {
   ListingReport,
+  UsageAnswer,
   SkillSessionsReport,
   SkillSessionsRequest,
   ListingRequest,
@@ -40,6 +41,7 @@ import {
   packList,
   saveListingSetting,
   skillListing,
+  skillUsageCompare,
   skillSessions,
   packRemove,
   packRestore,
@@ -383,6 +385,10 @@ interface AppState extends SkillCommands {
   readSkillSessions: (request: SkillSessionsRequest) => Promise<SkillSessionsReport>;
   refreshSkillSessions: (request: SkillSessionsRequest) => void;
 
+  /** How each agent uses each skill, with advice. Reads only. */
+  usageCompare: ReportRead<UsageAnswer> | undefined;
+  refreshUsageCompare: () => void;
+
   // === Add-skill Sheet ===
   addSkillSheet: { open: boolean; prefill?: string };
   openAddSkillSheet: (prefill?: string) => void;
@@ -689,6 +695,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       () => get().refreshListing(request),
     );
   },
+  usageCompare: undefined,
+  refreshUsageCompare: () =>
+    refreshReport(
+      "usage-compare",
+      get().usageCompare,
+      () => withCommandMessage(skillUsageCompare()),
+      (entry) => set({ usageCompare: entry }),
+      () => get().refreshUsageCompare(),
+    ),
   sessionsReports: {},
   readSkillSessions: (request) => withCommandMessage(skillSessions(request)),
   refreshSkillSessions: (request) => {

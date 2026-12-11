@@ -33,6 +33,9 @@ export interface SkillListFilter {
   invocation?: InstalledSkill["invocation"];
   /** Used in the last 30 days, or unused by `skillUsageIn30Days` (an agent that reads it has history). */
   usage?: "used-30d" | "unused-30d";
+  /** Used, or not used, by this agent in the last 30 days. Together: one agent's skills another ignores. */
+  usedBy?: AgentId;
+  notUsedBy?: AgentId;
   query: string;
 }
 
@@ -141,6 +144,9 @@ export function applySkillListFilter(
     : null;
   const attention = filter.attention ? attentionBySkill(skills, issues) : null;
   const usage = filter.usage ? skillUsageIn30Days(history ?? { invocations: [] }, agents) : null;
+  const usesByAgent = new Map(history?.invocations.map((s) => [s.skill, s.by_harness_30_days]));
+  const uses = (skill: InstalledSkill, agent: AgentId) =>
+    (usesByAgent.get(skill.name)?.[agent] ?? 0) > 0;
   const harness = filter.harness ? agentIdFromDeploymentLabel(filter.harness) : undefined;
 
   return skills.filter((skill) => {
@@ -168,6 +174,8 @@ export function applySkillListFilter(
       const want = filter.usage === "used-30d" ? "used" : "unused";
       if (usage(skill) !== want) return false;
     }
+    if (filter.usedBy && !uses(skill, filter.usedBy)) return false;
+    if (filter.notUsedBy && uses(skill, filter.notUsedBy)) return false;
     if (!matchesQuery(skill, filter.query)) return false;
     return true;
   });

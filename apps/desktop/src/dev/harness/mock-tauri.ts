@@ -55,6 +55,7 @@ import { withScannedHealth } from "./scanned-health";
 import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
+import { mockUsageCompare } from "./mock-usage-compare";
 import { mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
@@ -1491,6 +1492,8 @@ export function installMockTauri(
           configuredTokens = value;
           return;
         }
+        case "skill_usage_compare":
+          return mockUsageCompare(currentSnapshot);
         case "skill_sessions":
           return mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {
