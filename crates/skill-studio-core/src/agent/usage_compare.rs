@@ -114,11 +114,8 @@ pub struct CompareEvidence<'a> {
     pub listing: Option<&'a ListingReport>,
     /// Days each skill has been on this computer.
     pub days_here: &'a BTreeMap<String, u32>,
-    /// The scan, history and lists were all read, so "no uses" holds.
+    /// The scan, history, links and lists were all read, so "no uses" holds.
     pub complete: bool,
-    /// Every skill's text was read for links, so an empty `linked_from`
-    /// holds.
-    pub links_complete: bool,
 }
 
 /// Builds the answer: the rows with something to do first, then the rest,
@@ -271,6 +268,20 @@ fn listing_entry<'a>(
         })
 }
 
+/// The first agent whose home list cuts the skill, one with no history
+/// included: it may not have had a fair chance to use it.
+fn cut_by<'a>(listing: Option<&'a ListingReport>, facts: &SkillFacts<'_>) -> Option<&'a str> {
+    listing?
+        .listings
+        .iter()
+        .map(|row| row.harness.as_str())
+        .find(|agent| {
+            listing_entry(listing, facts, agent).is_some_and(|entry| {
+                !matches!(ListedAs::of(entry.state), None | Some(ListedAs::Full))
+            })
+        })
+}
+
 /// Sets the advice, its agent and the reason. The first rule that holds
 /// wins.
 fn advise(
@@ -307,7 +318,7 @@ fn advise(
             None,
             "No agent that reads it keeps history Skill Studio can read.".to_owned(),
         )
-    } else if let Some((agent, cut)) = ignored_cut.clone().filter(|_| total > 0 || linked) {
+    } else if let Some((agent, cut)) = ignored_cut.filter(|_| total > 0 || linked) {
         let shown = match (cut.listed_as, cut.shown_chars, cut.full_chars) {
             (Some(ListedAs::LeftOut), ..) => "leaves it out of its skill list".to_owned(),
             (Some(ListedAs::NameOnly), ..) => "lists only its name".to_owned(),
@@ -325,10 +336,10 @@ fn advise(
         );
         (UsageAdvice::Keep, None, why)
     } else if total == 0 {
-        let why = if let Some((agent, _)) = ignored_cut {
-            format!("No uses, but {} cuts its description short.", name(&agent))
+        let why = if let Some(agent) = cut_by(evidence.listing, facts) {
+            format!("No uses, but {} cuts its description short.", name(agent))
         } else if !complete {
-            "No uses found, but some files could not be read.".to_owned()
+            "No uses found, but some skill files or history could not be read.".to_owned()
         } else if facts.live.iter().any(|copy| copy.in_git_repo) {
             "No uses here, but a copy is in a git project that others may share.".to_owned()
         } else if window_days < NEW_SKILL_DAYS {
@@ -344,14 +355,7 @@ fn advise(
             (
                 UsageAdvice::Park,
                 None,
-                format!(
-                    "No agent used it in {window_days} days, and no skill {}points to it.",
-                    if evidence.links_complete {
-                        ""
-                    } else {
-                        "that could be read in full "
-                    }
-                ),
+                format!("No agent used it in {window_days} days, and no skill points to it."),
             )
         } else {
             (UsageAdvice::NotEnoughEvidence, None, why)

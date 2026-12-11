@@ -600,6 +600,11 @@ pub fn print_usage_compare(
             continue;
         };
         println!("{skill}: {}. {}", words(compare.advice), compare.why);
+        match compare.days_here {
+            Some(1) => println!("  here 1 day"),
+            Some(days) => println!("  here {days} days"),
+            None => {}
+        }
         for (agent, side) in &compare.agents {
             let mut facts = vec![match side.uses {
                 0 => "no uses".to_owned(),

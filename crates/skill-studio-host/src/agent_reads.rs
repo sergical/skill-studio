@@ -40,8 +40,6 @@ struct AgentReadData {
     review_dates: BTreeMap<String, chrono::NaiveDate>,
     window_days: u32,
     park_evidence_complete: bool,
-    /// The scan and the session history were read in full.
-    uses_complete: bool,
     partial: bool,
     notes: Vec<String>,
 }
@@ -156,8 +154,8 @@ fn gather_agent_read_data(
             }
         }
     }
-    let uses_complete = inventory.completeness != Completeness::Partial && !history_partial;
-    let park_evidence_complete = uses_complete && links_complete;
+    let park_evidence_complete =
+        inventory.completeness != Completeness::Partial && !history_partial && links_complete;
     let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
         Ok(dates) => dates,
         Err(error) => {
@@ -181,7 +179,6 @@ fn gather_agent_read_data(
         review_dates,
         window_days,
         park_evidence_complete,
-        uses_complete,
         partial,
         notes,
     })
@@ -375,8 +372,7 @@ pub fn usage_compare_answer(
             triggers: &data.triggers,
             listing: listing.as_ref(),
             days_here: &days_here,
-            complete: data.uses_complete && listing.is_some(),
-            links_complete: data.park_evidence_complete,
+            complete: data.park_evidence_complete && listing.is_some(),
         },
         request,
         UsageWindow {
