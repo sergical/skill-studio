@@ -3073,18 +3073,24 @@ export interface AgentOffOutcome {
    */
   agent: string;
   /**
-   * One entry per agent that got its own copy, including `agent`.
+   * The agent's settings file that now hides the skill. `None` when the
+   * agent has no such setting and the shared folder was split instead.
+   */
+  settings_file: string | null;
+  /**
+   * After a split, one entry per agent that got its own copy, including
+   * `agent`.
    */
   copies: SplitCopy[];
   /**
-   * Where `agent`'s copy now lives, under the parked root.
+   * After a split, where `agent`'s copy now lives, under the parked root.
    */
-  parked_path: string;
+  parked_path: string | null;
   /**
-   * Plain-language note: `npx skills update` updates only a Universal
-   * copy, so these copies no longer get updates from it.
+   * After a split: `npx skills update` updates only a Universal copy, so
+   * these copies no longer get updates from it.
    */
-  update_note: string;
+  update_note: string | null;
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.
@@ -3094,6 +3100,11 @@ export interface AgentOffCheck {
    * Set when `turn_off_for_agent` would refuse.
    */
   refusal: AgentOffRefusal | null;
+  /**
+   * The agent's settings file the turn-off would edit. `None` when it
+   * would split the shared folder instead.
+   */
+  settings_file: string | null;
   /**
    * The shared folder's `park_check` answer: git tracks it, so the move
    * shows as deleted files. `None` when git could not be asked.
@@ -3116,6 +3127,33 @@ export interface AgentOffRefusal {
    * True when parking the shared copy for every agent is the way out.
    */
   off_everywhere: boolean;
+}
+/**
+ * Result of `turn_on_for_agent`.
+ */
+export interface AgentOnOutcome {
+  /**
+   * The event Activity can undo. `None` when the skill was already on.
+   */
+  event_id: EventId | null;
+  /**
+   * Lexical skill name: the directory name that holds `SKILL.md`.
+   *
+   * Invariant: two deployments with the same `SkillName` are the same skill,
+   * even when their bytes differ. A symlink alias with another name is another
+   * skill.
+   */
+  skill: string;
+  /**
+   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+   *
+   * Legacy spellings are normalized at input boundaries.
+   */
+  agent: string;
+  /**
+   * The agent's settings file.
+   */
+  settings_file: string;
 }
 /**
  * Result of `remove`.

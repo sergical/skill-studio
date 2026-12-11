@@ -186,7 +186,12 @@ pub fn read_skill_rules(fs: &dyn ScopeFs, config_dir: &Path) -> OpencodeSkillRul
     else {
         return OpencodeSkillRules::default();
     };
-    let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(&bytes) else {
+    parse_skill_rules(&bytes)
+}
+
+/// [`read_skill_rules`] for the file's bytes.
+pub(crate) fn parse_skill_rules(bytes: &[u8]) -> OpencodeSkillRules {
+    let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(bytes) else {
         return OpencodeSkillRules::default();
     };
     let v1 = root

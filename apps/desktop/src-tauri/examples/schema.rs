@@ -105,6 +105,7 @@ struct WireTypes {
     split_copy: skill_studio_core::dto::SplitCopy,
     agent_off_outcome: skill_studio_core::dto::AgentOffOutcome,
     agent_off_check: skill_studio_core::dto::AgentOffCheck,
+    agent_on_outcome: skill_studio_core::dto::AgentOnOutcome,
     remove_outcome: RemoveOutcome,
     update_outcome: UpdateOutcome,
     update_all_outcome: UpdateAllOutcome,

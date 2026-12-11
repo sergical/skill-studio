@@ -44,31 +44,53 @@ test("Cancel on Turn off for an agent that reads the Universal folder leaves its
   await expect(claude).toBeEnabled();
 });
 
-test("Turn off for Claude Code turns off only its switch, keeps the other agents on, and Restore in Activity turns it back on", async ({
+test("Turn off for Claude Code changes only Claude Code, its switch turns it back on, and Restore in Activity undoes a turn-off", async ({
   page,
 }) => {
-  await page.getByRole("switch", { name: "Global · Claude Code" }).click();
-  const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Claude Code?` });
-  await dialog.getByRole("button", { name: "Turn off for Claude Code" }).click();
+  const claude = page.getByRole("switch", { name: "Global · Claude Code" });
+  const turnOff = async () => {
+    await claude.click();
+    const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Claude Code?` });
+    await dialog.getByRole("button", { name: "Turn off for Claude Code" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(claude).not.toBeChecked();
+  };
 
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("switch", { name: /^Global · Claude Code/ })).not.toBeChecked();
-  // Codex and OpenCode had their own copies; the other readers now have one each.
-  for (const agent of ["Codex", "OpenCode", "pi", "Cursor", "Grok Build"]) {
-    await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
+  await turnOff();
+  await page.getByRole("button", { name: "Global", exact: true }).click();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
+  for (const agent of ["Codex copy", "OpenCode copy", "pi", "Cursor", "Grok Build"]) {
+    await expect(page.getByRole("switch", { name: `Global · ${agent}` })).toBeChecked();
   }
+  await claude.click();
+  await expect(claude).toBeChecked();
 
+  await turnOff();
   await openSidebarPage(page, "Activity");
   const history = page.getByRole("main");
-  const turnedOff = history.getByText("Turned off for Claude Code", { exact: true });
   // A History row shows Restore while the pointer is on the row.
-  await turnedOff.hover();
-  await history.getByRole("button", { name: "Restore" }).click();
-  await expect(history.getByRole("button", { name: "Restore" })).toHaveCount(0);
+  await history.getByText("Turned off for Claude Code", { exact: true }).first().hover();
+  await history.getByRole("button", { name: "Restore" }).first().click();
+  await expect(history.getByText("Restored", { exact: true })).toBeVisible();
 
   await openSkillPage(page, SKILL);
-  await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
-  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
+  await expect(claude).toBeChecked();
+});
+
+test("Turn off for pi, which has no setting for it, gives every other agent its own copy", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Global", exact: true }).click();
+  await page.getByRole("switch", { name: "Global · pi" }).click();
+  const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for pi?` });
+  await dialog.getByRole("button", { name: "Turn off for pi" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: /^Global · pi/ })).not.toBeChecked();
+  // Codex and OpenCode had their own copies; the other readers now have one each.
+  for (const agent of ["Codex", "OpenCode", "Claude Code", "Cursor", "Grok Build"]) {
+    await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
+  }
 });
 
 test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({

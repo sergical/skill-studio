@@ -15,6 +15,14 @@
         }
       ]
     },
+    "settings_file": {
+      "description": "The agent's settings file the turn-off would edit. `None` when it\nwould split the shared folder instead.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-untrusted": true
+    },
     "git_tracked": {
       "description": "The shared folder's `park_check` answer: git tracks it, so the move\nshows as deleted files. `None` when git could not be asked.",
       "type": [

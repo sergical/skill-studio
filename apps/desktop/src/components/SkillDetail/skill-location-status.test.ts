@@ -15,6 +15,7 @@ import {
   parkActionFor,
   promoteToGlobal,
   rowMenu,
+  turnOnActionFor,
   siblingRows,
   skillRollup,
   titleLink,
@@ -210,7 +211,6 @@ describe("buildScopeGroups", () => {
     const row = global.rows.find((r) => r.harness === "claude-code");
     expect(row?.kind).toBe("link");
     expect(row?.level).toBe(null);
-    expect(row?.hasSwitch).toBe(false);
     expect(row?.conditions).toHaveLength(0);
   });
 
@@ -475,10 +475,7 @@ describe("buildScopeGroups", () => {
     const [global] = buildScopeGroups(skill);
     const pi = global.rows.find((r) => r.harness === "pi");
     expect(pi?.kind).toBe("reader");
-    expect(pi?.hasSwitch).toBe(false);
     expect(pi?.switchOn).toBe(true);
-    const codex = global.rows.find((r) => r.harness === "codex");
-    expect(codex?.hasSwitch).toBe(false);
   });
 
   it("keeps broken link errors on their own rows, not the folder", () => {
@@ -505,8 +502,7 @@ describe("buildScopeGroups", () => {
   });
 
   it("leaves_the_folder_dot_empty_when_only_agent_settings_hide_the_skill_or_names_the_dot_it_shows", () => {
-    // Agent settings are read-only here. Only the shared-folder switch or a
-    // park makes a folder all-off, so settings-hidden rows do not roll up.
+    // Only the shared-folder switch or a park makes a folder all-off, so settings-hidden rows do not roll up.
     const shared = fixtureDeployment({ disabled_readers: ["opencode"] });
     const claude = fixtureDeployment({
       agent: "Claude Code",
@@ -529,7 +525,7 @@ describe("buildScopeGroups", () => {
     expect(global.folderLevel).toBe(null);
   });
 
-  it("keeps_the_claude_code_row_visible_with_a_caption_and_no_switch_while_skill_overrides_has_it_off_or_names_the_layout", () => {
+  it("keeps_the_claude_code_row_visible_with_a_caption_and_a_way_back_on_while_skill_overrides_has_it_off_or_names_the_layout", () => {
     const universalPath = "/home/.agents/skills/find-bugs";
     const path = "/home/.claude/skills/find-bugs";
     const off: Partial<Deployment> = {
@@ -552,9 +548,12 @@ describe("buildScopeGroups", () => {
       const row = global.rows.find((r) => r.harness === "claude-code");
       expect(row, `${layout}: the Claude Code row is gone while off`).toBeDefined();
       expect(row?.switchOn, `${layout}: the switch shows on`).toBe(false);
-      expect(row?.hasSwitch, `${layout}: the row offers a switch that writes settings.json`).toBe(
-        false,
-      );
+      expect(turnOnActionFor(row!, null), `${layout}: nothing turns it back on`).toMatchObject({
+        kind: "turn-on-agent",
+        agent: "claude-code",
+      });
+      // Claude Code's setting covers every project, so one project's row cannot change it.
+      expect(turnOnActionFor(row!, "/repo")).toBeNull();
       expect(row?.caption, `${layout}: the caption is missing`).toBe(
         "Hidden by Claude Code setting",
       );
@@ -574,7 +573,6 @@ describe("buildScopeGroups", () => {
     const [row] = claudeRows;
     expect(row).toMatchObject({
       kind: "reader",
-      hasSwitch: false,
       switchOn: false,
       level: "off",
     });
@@ -643,33 +641,6 @@ describe("buildScopeGroups", () => {
     const project = groups.find((g) => !g.isGlobal)!;
     expect(folderReaders(project)).toHaveLength(0);
     expect(siblingRows(project)).toHaveLength(1);
-  });
-
-  it("locations_card_offers_no_agent_switch_on_a_copy_row_or_names_the_row", () => {
-    const shared = fixtureDeployment();
-    const projectClaudeCopy = fixtureDeployment({
-      id: "dep:v1/project/claude-code/find-bugs",
-      agent: "Claude Code",
-      scope: "project",
-      project_path: "/repo",
-      is_symlink: false,
-      path: "/repo/.claude/skills/find-bugs",
-    });
-    const globalCodex = fixtureDeployment({
-      id: "dep:v1/global/codex/find-bugs",
-      agent: "Codex",
-      scope: "global",
-      is_symlink: false,
-      path: "/home/.codex/skills/find-bugs",
-    });
-    const groups = buildScopeGroups(
-      fixtureSkill({ deployments: [shared, projectClaudeCopy, globalCodex] }),
-    );
-    for (const group of groups) {
-      for (const row of group.rows) {
-        expect(row.hasSwitch, `${group.label}: ${row.harnessLabel} offers a switch`).toBe(false);
-      }
-    }
   });
 });
 
@@ -1184,9 +1155,9 @@ describe("Locations row switch markup", () => {
     expect(switchChecked(renderGroup(global), "Global · Claude Code")).toBe("true");
   });
 
-  // Flow: Codex's config.toml turns off a real Codex copy. Failure caught: the row shows an on
-  // switch whose off parks the copy and whose on leaves the setting in place, or Park disappears.
-  it("renders a copy an agent setting turns off as a disabled off switch with Park in the menu", () => {
+  // Flow: Codex's config.toml turns off a real Codex copy. Failure caught: the row
+  // shows an on switch, or Park disappears.
+  it("renders a copy an agent setting turns off as an off switch with Park in the menu", () => {
     const codex = realCopyDeployment(
       { agent: "Codex", path: "/home/.codex/skills/find-bugs" },
       {
@@ -1200,9 +1171,6 @@ describe("Locations row switch markup", () => {
     const [global] = buildScopeGroups(fixtureSkill({ deployments: [codex] }));
     const markup = renderGroup(global);
     expect(switchChecked(markup, "Global · Codex copy")).toBe("false");
-    expect(markup.match(/<[^>]*aria-label="Global · Codex copy"[^>]*>/)?.[0]).toContain(
-      "aria-disabled",
-    );
     const row = global.rows.find((r) => r.harness === "codex")!;
     expect(rowMenu(row, global.label).entries.map((entry) => entry.label)).toContain(
       "Park this copy",

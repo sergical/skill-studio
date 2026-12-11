@@ -41,6 +41,7 @@ export function TurnOffForAgentDialog({
   const [isRunning, setIsRunning] = useState(false);
   const { agent, agentLabel, target } = request;
   const { check, turnOff } = useSkillTurnOff(target, agent);
+  const inSettings = Boolean(check?.settings_file);
 
   const handleTurnOff = () => {
     setIsRunning(true);
@@ -49,7 +50,7 @@ export function TurnOffForAgentDialog({
         addToast({
           type: "success",
           title: `${skillName} is off for ${agentLabel}`,
-          message: turnOffSuccessMessage(agentLabel),
+          message: turnOffSuccessMessage(agentLabel, inSettings),
         });
         onTurnedOff();
       })
@@ -79,7 +80,7 @@ export function TurnOffForAgentDialog({
               ? "Checking…"
               : view.kind === "refused"
                 ? view.reason
-                : turnOffConfirmText(skillName, agentLabel)}
+                : turnOffConfirmText(skillName, request, inSettings)}
           </DialogDescription>
           {view?.kind === "confirm" && gitWarning && (
             <p className="m-0 text-small text-text-secondary">{gitWarning}</p>

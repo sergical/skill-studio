@@ -115,7 +115,7 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
         undo_fixtures::parked_after_install(home.path(), true);
         let off = cli(
             home.path(),
-            &["turn-off", "alpha", "--agent", "codex", "--confirm"],
+            &["turn-off", "alpha", "--agent", "pi", "--confirm"],
         );
         assert_eq!(off["status"], "ok", "{off}");
         let split_id = off["event_id"].as_str().unwrap().to_owned();

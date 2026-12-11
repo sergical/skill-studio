@@ -502,7 +502,7 @@ fn reverse_of(
             format!("The {} of {} cannot be undone: {why}", row.kind, row.skill),
         )
     };
-    let moves = matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark));
+    let moves = ops_undo_move::is_move(row);
     match ops_undo_move::undo_capability(store, row)? {
         crate::dto::RestoreCapability::Yes => Ok(if moves {
             Reverse::Move
@@ -545,6 +545,24 @@ fn reverse_one(
         Reverse::Done => Ok(Reversed::Unchanged),
         Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
             ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
+            ops_undo_move::MoveBack::Switched { event, .. } => {
+                let agent = row.harness.as_ref().map_or("", |agent| agent.as_str());
+                let (from, to) = if row.kind() == Some(EventKind::AgentSwitchOff) {
+                    ("off", "on")
+                } else {
+                    ("on", "off")
+                };
+                Ok(Reversed::Changed(
+                    Box::new(Change {
+                        skill: row.skill.0.clone(),
+                        from: Some(format!("{from}/{agent}")),
+                        to: Some(format!("{to}/{agent}")),
+                        undid: Some(row.kind.clone()),
+                        ..Change::default()
+                    }),
+                    event,
+                ))
+            }
             ops_undo_move::MoveBack::Moved { copy, event, .. } => {
                 let to = if row.kind() == Some(EventKind::Park) {
                     copy.parked_origin

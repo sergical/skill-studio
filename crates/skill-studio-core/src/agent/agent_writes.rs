@@ -5,8 +5,8 @@
 //! A write for one agent never widens: when the copy that agent reads is
 //! also read by another agent and Skill Studio cannot keep that agent as it
 //! is, the call refuses before anything changes. A shared-folder copy is
-//! turned off through `ops_agent_off` (split, then park that agent's copy;
-//! its split row undoes both). A copy in the agent's own folder is parked.
+//! turned off through `ops_agent_off`: in the agent's own settings, or by a
+//! split that parks that agent's copy (its split row undoes both). A copy in the agent's own folder is parked.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops_agent_switch::Switch;
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::agent_loads_copy;
 use crate::ports::{OpContext, Runtime};
@@ -96,6 +97,8 @@ pub struct SetModeRequest {
 pub(crate) enum Step {
     /// Split the shared copy and park `agent`'s new copy.
     TurnOff { copy: DeploymentId, agent: AgentId },
+    /// Turn a skill back on in the agent's own settings.
+    SwitchOn(Switch),
     /// Park a copy only `agent` reads.
     Park { copy: DeploymentId },
     /// Turn a copy parked from `agent`'s folder back on.
@@ -472,8 +475,10 @@ fn plan_turn_off(
     let skill = skill_in(&targets.inventory, name)?;
     let kept_by = keepers(rt, skill, agent);
     let mut steps = Vec::new();
+    let mut switches: Vec<Switch> = Vec::new();
+    let by_path = agent.as_str() == AgentId::CODEX;
     // The shared folder: every copy the agent reads there, directly or
-    // through a link, is turned off by one split.
+    // through a link, is turned off by one setting or one split.
     for copy in skill.deployments.iter().filter(|copy| {
         is_shared_folder_copy(copy)
             && only.as_ref().is_none_or(|id| *id == copy.id)
@@ -494,6 +499,9 @@ fn plan_turn_off(
                 format!("{}: {}", name.0, refused.reason),
             ));
         }
+        let switch = Switch::find(rt, skill, copy, agent);
+        let switched = switch.is_some();
+        switches.extend(switch);
         steps.push((
             Step::TurnOff {
                 copy: copy.id.clone(),
@@ -502,20 +510,59 @@ fn plan_turn_off(
             Change {
                 skill: name.0.clone(),
                 from: Some(names.copy_label(copy)),
-                to: Some(format!("parked/{agent}")),
+                to: Some(format!(
+                    "{}/{agent}",
+                    if switched { "off" } else { "parked" }
+                )),
                 kept_by: kept_by.clone(),
                 ..Change::default()
             },
         ));
     }
-    // Copies in folders of their own that the agent loads: parked when no
-    // other agent loads them. Links into the shared folder went with it.
+    // Copies in folders of their own that the agent loads: hidden by its own
+    // setting, or parked when it has none and no other agent loads them. Links into the shared folder went with it.
     for copy in loaded(skill, facts, only.as_ref())
         .into_iter()
-        .filter(|copy| !copy.is_symlink && !is_shared_folder_copy(copy))
+        .filter(|copy| !is_shared_folder_copy(copy))
     {
+        // The agent's own setting already covers these files, or, when it
+        // goes by name, every copy.
+        let switch = Switch::find(rt, skill, copy, agent);
+        if switch
+            .as_ref()
+            .is_some_and(|switch| switches.iter().any(|set| set == switch || !by_path))
+        {
+            continue;
+        }
+        // A link has no files to park: only a setting turns it off.
+        if copy.is_symlink && switch.is_none() {
+            continue;
+        }
         let others = other_readers(rt, targets, skill, copy, agent);
-        if !others.is_empty() {
+        let settable = switch
+            .as_ref()
+            .is_some_and(|switch| switch.refusal(rt, true).is_none());
+        if copy.is_symlink || settable || !others.is_empty() {
+            if let Some(switch) = switch {
+                if let Some(refused) = switch.refusal(rt, true) {
+                    return Err(refused);
+                }
+                switches.push(switch);
+                steps.push((
+                    Step::TurnOff {
+                        copy: copy.id.clone(),
+                        agent: agent.clone(),
+                    },
+                    Change {
+                        skill: name.0.clone(),
+                        from: Some(names.copy_label(copy)),
+                        to: Some(format!("off/{agent}")),
+                        kept_by: kept_by.clone(),
+                        ..Change::default()
+                    },
+                ));
+                continue;
+            }
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }
         if copy.plugin.is_some() {
@@ -620,6 +667,44 @@ fn plan_turn_on(
             )
         })
         .collect();
+    if !steps.is_empty() {
+        return Ok(Plan::Steps(steps));
+    }
+    // Copies the agent's own settings hide.
+    let mut hidden: Vec<_> = skill
+        .deployments
+        .iter()
+        .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
+        .filter_map(|copy| Some((copy, Switch::find(rt, skill, copy, agent)?)))
+        .filter(|(_, switch)| switch.is_off(rt) || switch.only_jsonc(rt))
+        .collect();
+    hidden.sort_by_key(|(copy, _)| copy.is_symlink);
+    let mut seen: Vec<Switch> = Vec::new();
+    hidden.retain(|(_, switch)| {
+        !seen.contains(switch) && {
+            seen.push(switch.clone());
+            true
+        }
+    });
+    let mut steps = Vec::new();
+    for (copy, switch) in hidden {
+        if let Some(refused) = switch.refusal(rt, false) {
+            return Err(refused);
+        }
+        steps.push((
+            Step::SwitchOn(switch),
+            Change {
+                skill: name.0.clone(),
+                from: Some(format!("off/{agent}")),
+                to: Some(names.copy_label(copy)),
+                ..Change::default()
+            },
+        ));
+        // Claude Code and OpenCode go by name, so one line covers every copy.
+        if agent.as_str() != AgentId::CODEX {
+            break;
+        }
+    }
     if !steps.is_empty() {
         return Ok(Plan::Steps(steps));
     }
@@ -857,10 +942,11 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             // including agents that already had their own copy and are not in
             // the split's newly created rows.
             Ran {
-                warning: Some(outcome.update_note),
+                warning: outcome.update_note,
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
+        Step::SwitchOn(switch) => Ran::wrote(switch.set(rt, ctx, false)?.into_iter().collect()),
         Step::Park { copy } => Ran::wrote(
             ops::park(
                 rt,

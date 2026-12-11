@@ -85,6 +85,7 @@ export type LocationAction =
       scopeLabel: string;
       projectPath: string | null;
     }
+  | { kind: "turn-on-agent"; target: LifecycleTarget; agent: AgentId; agentLabel: string }
   | { kind: "remove-scope"; scopeLabel: string; projectPath: string | null }
   | { kind: "remove-deployment"; scopeLabel: string; deployment: Deployment }
   | { kind: "install-again" }
@@ -117,6 +118,8 @@ interface Condition {
   menu: MenuEntry[];
   /** Row caption for a skill an agent's own setting hides. */
   caption?: string;
+  /** Set when one line in the agent's own settings hides the skill. */
+  agentSetting?: true;
   /** A hint line shown under the menu's first item. */
   hint?: string;
 }
@@ -132,8 +135,6 @@ interface BaseLocationRow {
   deployment: Deployment | null;
   /** Exact deployment used by lifecycle actions, including synthesized reader rows. */
   lifecycleTarget: LifecycleTarget;
-  /** No row writes an agent setting any more; kept false so callers and tests can assert it. */
-  hasSwitch: boolean;
   switchOn: boolean;
   invocation: InvocationPolicy | null;
   /** Set when a parked copy came back at this live copy's origin: the left-behind fix, not Park, acts on the pair. */
@@ -291,7 +292,7 @@ function specCondition(violations: string[], deployment: Deployment): Condition 
       };
 }
 
-/** Hidden by the agent's own setting. Skill Studio shows it and opens the file, but never edits it. */
+/** Hidden by the agent's own setting. The row's switch turns it back on (`turnOnActionFor`). */
 function hiddenBySetting(
   agent: AgentId,
   label: string,
@@ -307,8 +308,8 @@ function hiddenBySetting(
     phrase: "off",
     plural: "off",
     caption: hiddenBySettingCaption(label),
+    agentSetting: true,
     what: `${hiddenBySettingCaption(label)} — ${verb} ${config ? homeRelativePath(config.path) : "its config file"}.`,
-    fix: config ? `Edit ${config.file} to change it.` : undefined,
     menu: config
       ? [
           {
@@ -623,7 +624,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
             level: topLevel(conditions),
             deployment: sharedDeployment,
             lifecycleTarget: { deployment_id: sharedDeployment.id },
-            hasSwitch: false,
             switchOn: !sharedDeployment.disabled,
             invocation: sharedDeployment.invocation ?? skill.invocation,
             ...liveInPair(sharedDeployment),
@@ -655,7 +655,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
         level: topLevel(conditions),
         deployment: d,
         lifecycleTarget: { deployment_id: d.id },
-        hasSwitch: false,
         switchOn: !d.disabled,
         invocation: d.invocation ?? skill.invocation,
         ...liveInPair(d),
@@ -671,7 +670,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
         const disabledForReader = disabledReaders.has(agent);
         const hiddenBySetting =
           sharedDeployment != null &&
-          isGlobal &&
           disabledForReader &&
           (agent === "codex" || agent === "opencode");
         const conditions: Condition[] = hiddenBySetting
@@ -687,7 +685,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
           level: topLevel(conditions),
           deployment: null,
           lifecycleTarget: shared.lifecycleTarget,
-          hasSwitch: false,
           switchOn: !disabledForReader,
           invocation: null,
         });
@@ -704,7 +701,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
           level: topLevel(conditions),
           deployment: null,
           lifecycleTarget: shared.lifecycleTarget,
-          hasSwitch: false,
           switchOn: false,
           invocation: null,
         });
@@ -744,7 +740,6 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
           level: topLevel(conditions),
           deployment: d,
           lifecycleTarget: { deployment_id: d.id },
-          hasSwitch: false,
           switchOn: false,
           invocation: null,
           liveCopy: pair?.live ?? null,
@@ -980,6 +975,26 @@ export function parkActionFor(
   return { kind: "park", deployment: d, scopeLabel, projectPath };
 }
 
+/**
+ * The action that takes a skill out of the agent setting that hides it, or
+ * `null`. Claude Code and OpenCode hide by name in every project, so only a
+ * global row may turn it back on; Codex names one copy.
+ */
+export function turnOnActionFor(
+  row: LocationRow,
+  projectPath: string | null,
+): Extract<LocationAction, { kind: "turn-on-agent" }> | null {
+  if (row.kind === "shared" || row.kind === "parked" || row.kind === "plugin") return null;
+  if (!row.conditions.some((c) => c.agentSetting)) return null;
+  if (projectPath !== null && row.harness !== "codex") return null;
+  return {
+    kind: "turn-on-agent",
+    target: row.lifecycleTarget,
+    agent: row.harness,
+    agentLabel: row.harnessLabel,
+  };
+}
+
 /** `rowMenu`'s result: the plain entries, the danger entries (rendered after a separator), and an optional hint line. */
 interface RowMenuResult {
   entries: MenuEntry[];
@@ -1007,8 +1022,7 @@ export function rowMenu(
     condition.menu.forEach((entry, j) => push(entry, i === 0 && j === 0));
   });
   const hasOff = row.conditions.some((c) => c.level === "off");
-  // A copy an agent's own setting turns off shows a disabled switch (Skill Studio never edits
-  // that setting), so its Park lives here.
+  // A copy an agent's own setting turns off has a switch for that setting, so its Park lives here.
   const park = row.switchOn ? null : parkActionFor(row, scopeLabel, projectPath);
   if (park) {
     push(

@@ -644,7 +644,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. A skill in the shared folder gets its own copy for each agent that reads it, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Codex, Claude Code and OpenCode hide it in their own settings (the last two by name, in every project). For other agents, a shared-folder skill becomes one copy per agent, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "warnings"])
@@ -667,7 +667,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills back on for one agent",
-        description = "Turn skills back on for one agent: brings back the copy parked from that agent's folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Turn skills back on for one agent: brings back what turn_off hid in that agent's settings or parked from its folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to"])

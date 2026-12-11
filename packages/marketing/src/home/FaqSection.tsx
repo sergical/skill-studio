@@ -29,7 +29,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "Does it change my agent settings?",
     answer:
-      "A scan reads your settings. You can preview a different listing budget and choose to save a supported Claude Code or Codex setting.",
+      "A scan reads your settings. You can preview a different listing budget and choose to save a supported Claude Code or Codex setting. Turning a skill off for one agent can also change that agent’s settings, and turning it on again takes the change out.",
   },
   {
     question: "How accurate is the listing?",

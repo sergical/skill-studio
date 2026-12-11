@@ -1013,6 +1013,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("agent_off_outcome", || {
             schemars::schema_for!(skill_studio_core::dto::AgentOffOutcome)
         }),
+        ("agent_on_outcome", || {
+            schemars::schema_for!(skill_studio_core::dto::AgentOnOutcome)
+        }),
         ("agent_off_check", || {
             schemars::schema_for!(skill_studio_core::dto::AgentOffCheck)
         }),

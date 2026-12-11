@@ -1127,31 +1127,48 @@ esac
         }
         "Turn off for one agent" => {
             let id = f.deployment("universal");
+            // Codex has a setting for it, so nothing moves.
+            let input = json!({"skills":["gamma"],"agent":"codex"});
+            let config = f.home.path().join(".codex/config.toml");
+            for (args, tool, operation, off) in [
+                ("turn-off", "turn_off", "turn_off_for_agent", true),
+                ("turn-on", "turn_on", "turn_on_for_agent", false),
+            ] {
+                f.write(
+                    &[args, "--id", &id, "--agent", "codex"],
+                    tool,
+                    operation,
+                    &input,
+                );
+                let text = std::fs::read_to_string(&config).unwrap_or_default();
+                assert_eq!(text.contains("enabled = false"), off, "{args}: {text}");
+                assert!(f.path("gamma").exists());
+            }
             let parked = if matches!(f.surface, Surface::Cli) {
                 let check = f.call(
-                    &["turn-off", "--id", &id, "--agent", "codex", "--check"],
+                    &["turn-off", "--id", &id, "--agent", "pi", "--check"],
                     "",
                     "turn_off_for_agent",
                     &json!({}),
                 );
                 assert!(check["data"]["refusal"].is_null(), "{check}");
                 let result = f.call(
-                    &["turn-off", "--id", &id, "--agent", "codex", "--confirm"],
+                    &["turn-off", "--id", &id, "--agent", "pi", "--confirm"],
                     "",
                     "turn_off_for_agent",
                     &json!({}),
                 );
-                assert_eq!(result["data"]["agent"], "codex");
+                assert_eq!(result["data"]["agent"], "pi");
                 PathBuf::from(result["data"]["parked_path"].as_str().unwrap())
             } else {
                 let result = f.write(
                     &[],
                     "turn_off",
                     "turn_off_for_agent",
-                    &json!({"skills":["gamma"],"agent":"codex"}),
+                    &json!({"skills":["gamma"],"agent":"pi"}),
                 );
-                assert_eq!(result["changed"][0]["to"], "parked/codex", "{result}");
-                f.home.path().join(".agents/skills-parked/codex/gamma")
+                assert_eq!(result["changed"][0]["to"], "parked/pi", "{result}");
+                f.home.path().join(".agents/skills-parked/pi/gamma")
             };
             assert!(!f.path("gamma").exists());
             assert!(parked.join("SKILL.md").exists());
@@ -1444,7 +1461,7 @@ executable_coverage! {
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Park / unpark" => (cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path, mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path),
     "Park for every agent" => (cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path, mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path),
-    "Turn off for one agent" => (cli_agent_off_parks_codex_and_keeps_cursor_or_names_the_wrong_agent, mcp_agent_off_parks_codex_and_keeps_cursor_or_names_the_wrong_agent),
+    "Turn off for one agent" => (cli_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent, mcp_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent),
     "Split" => (cli_split_writes_claude_and_codex_copies_or_names_the_missing_copy, mcp_split_writes_claude_and_codex_copies_or_names_the_missing_copy),
     "Remove + undo" => (cli_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore, mcp_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore),
     "Fix" => (cli_fix_repairs_yaml_or_names_the_still_broken_header, mcp_fix_repairs_yaml_or_names_the_still_broken_header),

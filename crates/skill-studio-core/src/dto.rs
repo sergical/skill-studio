@@ -990,14 +990,33 @@ pub struct AgentOffOutcome {
     pub skill: SkillName,
     /// The agent the skill is now off for.
     pub agent: AgentId,
-    /// One entry per agent that got its own copy, including `agent`.
-    pub copies: Vec<SplitCopy>,
-    /// Where `agent`'s copy now lives, under the parked root.
+    /// The agent's settings file that now hides the skill. `None` when the
+    /// agent has no such setting and the shared folder was split instead.
     #[schemars(extend("x-untrusted" = true))]
-    pub parked_path: PathBuf,
-    /// Plain-language note: `npx skills update` updates only a Universal
-    /// copy, so these copies no longer get updates from it.
-    pub update_note: String,
+    pub settings_file: Option<PathBuf>,
+    /// After a split, one entry per agent that got its own copy, including
+    /// `agent`.
+    pub copies: Vec<SplitCopy>,
+    /// After a split, where `agent`'s copy now lives, under the parked root.
+    #[schemars(extend("x-untrusted" = true))]
+    pub parked_path: Option<PathBuf>,
+    /// After a split: `npx skills update` updates only a Universal copy, so
+    /// these copies no longer get updates from it.
+    pub update_note: Option<String>,
+}
+
+/// Result of `turn_on_for_agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentOnOutcome {
+    /// The event Activity can undo. `None` when the skill was already on.
+    pub event_id: Option<EventId>,
+    /// The skill's name.
+    pub skill: SkillName,
+    /// The agent the skill is now on for.
+    pub agent: AgentId,
+    /// The agent's settings file.
+    #[schemars(extend("x-untrusted" = true))]
+    pub settings_file: PathBuf,
 }
 
 /// Why `turn_off_for_agent` would write nothing.
@@ -1015,6 +1034,10 @@ pub struct AgentOffRefusal {
 pub struct AgentOffCheck {
     /// Set when `turn_off_for_agent` would refuse.
     pub refusal: Option<AgentOffRefusal>,
+    /// The agent's settings file the turn-off would edit. `None` when it
+    /// would split the shared folder instead.
+    #[schemars(extend("x-untrusted" = true))]
+    pub settings_file: Option<PathBuf>,
     /// The shared folder's `park_check` answer: git tracks it, so the move
     /// shows as deleted files. `None` when git could not be asked.
     pub git_tracked: Option<bool>,

@@ -23,9 +23,11 @@ import type {
   AddSkillOperationEvent,
   AgentId,
   AgentOffOutcome,
+  AgentOnOutcome,
   AgentOffRefusal,
   BackgroundStatus,
   Deployment,
+  DisabledBy,
   DiscoverySourceSetting,
   FixSkillOutcome,
   HarnessesChoice,
@@ -651,6 +653,64 @@ export function installMockTauri(
       };
     }
     return null;
+  }
+
+  /** Mirrors `ops_agent_switch`: the settings file of an agent with a switch of its own. */
+  const AGENT_SWITCH_FILES = new Map<AgentId, { file: string; disabledBy: DisabledBy }>([
+    ["codex", { file: `${HARNESS_HOME}/.codex/config.toml`, disabledBy: "codex-config" }],
+    [
+      "claude-code",
+      { file: `${HARNESS_HOME}/.claude/settings.json`, disabledBy: "claude-skill-overrides" },
+    ],
+    [
+      "opencode",
+      {
+        file: `${HARNESS_HOME}/.config/opencode/opencode.json`,
+        disabledBy: "opencode-permission",
+      },
+    ],
+  ]);
+
+  /** The agent's switch for `copy`, or nothing: only Codex has one for a project copy. */
+  function agentSwitch(copy: Deployment, agent: AgentId) {
+    return copy.scope === "global" || agent === "codex" ? AGENT_SWITCH_FILES.get(agent) : undefined;
+  }
+
+  /** Sets the agent's switch for the skill on its own folder, or as a reader of the shared one. */
+  async function setAgentSwitch(item: InstalledSkill, agent: AgentId, off: boolean) {
+    const found = AGENT_SWITCH_FILES.get(agent);
+    if (!found) throw new Error(`harness: ${agent} has no switch`);
+    const own = item.deployments.some(
+      (d) => d.scope === "global" && agentIdFromDeploymentLabel(d.agent) === agent,
+    );
+    const next: InstalledSkill = {
+      ...item,
+      deployments: item.deployments.map((d) => {
+        if (d.scope !== "global") return d;
+        const config = off ? [{ agent, path: found.file }] : [];
+        if (own && agentIdFromDeploymentLabel(d.agent) === agent) {
+          return {
+            ...d,
+            disabled: off,
+            disabled_by: off ? found.disabledBy : null,
+            disabling_config_files: config,
+          };
+        }
+        if (!own && d.agent === "shared") {
+          const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
+          return {
+            ...d,
+            disabled_readers: off ? [...others, agent] : others,
+            disabling_config_files: config,
+          };
+        }
+        return d;
+      }),
+    };
+    await updateSkill(item.name, () => next);
+    const event = recordEvent(off ? "agent_switch_off" : "agent_switch_on", item.name, true, agent);
+    rememberInverse(event.id, item, next);
+    return { event, file: found.file };
   }
 
   /** Mirrors the core's `split`: a real copy of the shared folder for each agent in `harnesses`,
@@ -1641,19 +1701,38 @@ export function installMockTauri(
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
+          const own = agentSwitch(shared, agent);
+          if (own && sharedReaders(item, shared).includes(agent)) {
+            return { refusal: null, settings_file: own.file, git_tracked: null, project: null };
+          }
           return {
             refusal: turnOffRefusal(item, shared, agent),
+            settings_file: null,
             git_tracked: false,
             project: shared.project_path ?? null,
           };
         }
         case "turn_off_for_agent": {
-          // Mirrors `ops_agent_off::turn_off_for_agent`: split the shared folder into one copy
+          // Mirrors `ops_agent_off::turn_off_for_agent`: the agent's own switch, or, for an agent
+          // with none, split the shared folder into one copy
           // per agent that read it, then park `agent`'s copy. The split's row is the one Activity
           // shows and undoes; the park adds a row of its own.
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
+          if (agentSwitch(shared, agent) && sharedReaders(item, shared).includes(agent)) {
+            const { event, file } = await setAgentSwitch(item, agent, true);
+            return {
+              event_id: event.id,
+              deployment_id: shared.id,
+              skill: item.name,
+              agent,
+              settings_file: file,
+              copies: [],
+              parked_path: null,
+              update_note: null,
+            } satisfies AgentOffOutcome;
+          }
           const refused = turnOffRefusal(item, shared, agent);
           if (refused) throw new Error(refused.reason);
           const split = splitShared(item, shared, sharedReaders(item, shared));
@@ -1677,9 +1756,22 @@ export function installMockTauri(
             skill: item.name,
             agent,
             copies: split.copies,
+            settings_file: null,
             parked_path: parked.path,
             update_note: SPLIT_UPDATE_NOTE,
           } satisfies AgentOffOutcome;
+        }
+        case "turn_on_for_agent": {
+          const { deployment_id } = lifecycleTarget.parse(payload.target);
+          const agent = agentIdSchema.parse(payload.agent);
+          const { item } = findCopy(deployment_id ?? "");
+          const { event, file } = await setAgentSwitch(item, agent, false);
+          return {
+            event_id: event.id,
+            skill: item.name,
+            agent,
+            settings_file: file,
+          } satisfies AgentOnOutcome;
         }
 
         case "restore_moved_deployment": {

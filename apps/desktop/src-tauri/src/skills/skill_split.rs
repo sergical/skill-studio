@@ -10,7 +10,8 @@
 use std::path::PathBuf;
 
 use skill_studio_core::dto::{
-    AgentOffCheck, AgentOffOutcome, AgentOffRequest, SplitCopy, SplitOutcome, SplitRequest,
+    AgentOffCheck, AgentOffOutcome, AgentOffRequest, AgentOnOutcome, SplitCopy, SplitOutcome,
+    SplitRequest,
 };
 use skill_studio_core::identity::{AgentId, CorrelationId, DeploymentId, ProjectRef, RootScope};
 use skill_studio_core::ops::{self, Operation};
@@ -115,8 +116,8 @@ fn agent_off_request(
     })
 }
 
-/// Give every agent under the shared folder its own copy, then park
-/// `agent`'s copy: one journal event, one undo.
+/// Turn the skill off in `agent`'s own settings, or, when it has no switch
+/// there, give every agent its own copy and park `agent`'s. One undo.
 #[tauri::command]
 pub async fn turn_off_for_agent(
     trace: crate::timing_log::IpcTrace,
@@ -138,6 +139,29 @@ pub async fn turn_off_for_agent(
             result,
         )?;
         emit_snapshot_for_names(&state_app, "turn_off_for_agent", names);
+        Ok(outcome)
+    })
+    .await
+}
+
+/// Take out the line in `agent`'s settings that turned the skill off.
+#[tauri::command]
+pub async fn turn_on_for_agent(
+    trace: crate::timing_log::IpcTrace,
+    target: LifecycleTarget,
+    agent: String,
+    app: tauri::AppHandle,
+) -> Result<AgentOnOutcome, String> {
+    let state_app = app.clone();
+    crate::timing_log::time_core_command_blocking(&app, trace, "turn_on_for_agent", move || {
+        let request = agent_off_request(&target, &agent)?;
+        let names = skill_names_for_deployments([&request.deployment_id]);
+        let rt = super::core_runtime::build_runtime_write()?;
+        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+        let result = skill_studio_core::ops_agent_off::turn_on_for_agent(&rt, &ctx, &request);
+        let outcome =
+            super::core_runtime::finish_core_command(Operation::TurnOnForAgent, &rt, &ctx, result)?;
+        emit_snapshot_for_names(&state_app, "turn_on_for_agent", names);
         Ok(outcome)
     })
     .await

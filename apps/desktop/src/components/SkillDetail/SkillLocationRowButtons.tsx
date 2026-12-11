@@ -155,7 +155,7 @@ export function SkillLocationRowButtons({
   if (!row.switchOn) {
     return (
       <TooltipControl
-        content={`${row.caption || "Off"}. Skill Studio doesn't change that setting; park it from the ⋯ menu.`}
+        content={`${row.caption || "Off"}. Change it in its settings file, or park it from the ⋯ menu.`}
       >
         <span className={ROW_SWITCH_SLOT}>
           <SwitchControl

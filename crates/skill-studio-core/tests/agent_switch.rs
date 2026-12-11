@@ -1,0 +1,273 @@
+// Integration test binaries aren't covered by the lib crate's
+// `cfg_attr(test, allow(...))`: this file compiles as its own crate.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! Turning a skill off for one agent in that agent's own settings, on a
+//! real disk, in the layout dotfiles users have: every skill in
+//! `~/.agents/skills`, and `~/.claude/skills` a link to that folder.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
+use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
+use skill_studio_core::dto::{DeploymentDto, RestoreRequest, ScanRequest};
+use skill_studio_core::harness::HarnessCatalog;
+use skill_studio_core::identity::{AgentId, EventId};
+use skill_studio_core::ops;
+use skill_studio_core::ports::{Ports, Runtime};
+use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
+use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
+use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+
+const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
+const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
+const OPENCODE: &str =
+    "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+
+/// Agent, its settings file, what the file holds, and a later edit to it.
+const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
+    ("codex", ".codex/config.toml", CODEX, ("\"x\"", "\"y\"")),
+    (
+        "claude-code",
+        ".claude/settings.json",
+        CLAUDE,
+        ("\"opus\"", "\"sonnet\""),
+    ),
+    (
+        "open-code",
+        ".config/opencode/opencode.json",
+        OPENCODE,
+        ("\"bash\": \"ask\"", "\"bash\": \"deny\""),
+    ),
+];
+
+fn home(tag: &str) -> std::path::PathBuf {
+    let home = unique_temp_dir(tag);
+    for name in ["alpha", "beta"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: a skill\n---\nBody.\n"),
+        )
+        .unwrap();
+    }
+    for (_, file, text, _) in AGENTS {
+        let path = home.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
+    std::fs::canonicalize(home).unwrap()
+}
+
+fn runtime(home: &Path) -> Runtime {
+    let mut scope = RuntimeScope::fixture(home);
+    scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+    let ports = Ports {
+        fs: Arc::new(RealFs::new()),
+        clock: Arc::new(FakeClock::at(0)),
+        ids: Arc::new(FakeIds::default()),
+        leases: Arc::new(FileLease::new(home.join(".leases"))),
+        history: Arc::new(SqliteHistoryOpener::new(
+            home.join(".history").join("events.sqlite3"),
+        )),
+        sink: Arc::new(RecordingSink::default()),
+        spawner: None,
+        discovery: None,
+        tools: None,
+        catalog: Arc::new(HarnessCatalog::builtin()),
+        telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
+        scan_memo: None,
+    };
+    Runtime::new(&scope, ports).unwrap()
+}
+
+fn request(agent: &str) -> AgentWriteRequest {
+    AgentWriteRequest {
+        skills: vec!["alpha".into()],
+        agent: agent.into(),
+        detail: Default::default(),
+        dry_run: false,
+    }
+}
+
+/// The agents whose own settings hide `alpha`, as a scan reports them.
+fn hidden_from(rt: &Runtime) -> Vec<String> {
+    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
+    let copies: Vec<DeploymentDto> = inventory
+        .skills
+        .into_iter()
+        .filter(|skill| skill.name.0 == "alpha")
+        .flat_map(|skill| skill.deployments)
+        .collect();
+    let mut agents: Vec<String> = copies
+        .iter()
+        .flat_map(|copy| {
+            let own = copy
+                .disabled_by
+                .and(copy.harness.as_ref())
+                .map(ToString::to_string);
+            copy.disabled_readers
+                .iter()
+                .map(ToString::to_string)
+                .chain(own)
+        })
+        .collect();
+    agents.sort();
+    agents.dedup();
+    agents
+}
+
+fn undo_id(answer: &WriteAnswer) -> String {
+    answer.undo.clone().expect("the write has an undo handle")
+}
+
+/// Flow, for each agent with a setting of its own: turn `alpha` off, let the
+/// agent edit its own file, undo. The skill is off for that agent only, no
+/// skill file moves, and the undo keeps the agent's edit. Then turn it off
+/// and on again without undo: the file reads as it did at the start.
+#[test]
+fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else() {
+    for (agent, file, text, (before, after)) in AGENTS {
+        let home = home("agent_switch_round_trip");
+        let rt = runtime(&home);
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        let path = home.join(file);
+
+        let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}: {off:?}");
+        assert!(home.join(".agents/skills/alpha/SKILL.md").is_file());
+        assert!(home.join(".claude/skills").is_symlink());
+
+        let edited = std::fs::read_to_string(&path).unwrap();
+        assert!(edited.contains(before), "{agent} lost a setting: {edited}");
+        std::fs::write(&path, edited.replace(before, after)).unwrap();
+
+        let undo = writes::undo(
+            &rt,
+            &ctx(),
+            &UndoRequest {
+                handle: undo_id(&off),
+                detail: Default::default(),
+                force: false,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        assert!(undo.failed.is_none(), "{undo:?}");
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}: undo");
+        assert!(std::fs::read_to_string(&path).unwrap().contains(after));
+
+        std::fs::write(&path, text).unwrap();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}: turn on");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{agent}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Undo puts back the choice the user had made for the skill, not the default.
+#[test]
+fn undo_restores_the_choice_the_switch_replaced() {
+    for (agent, file, text) in [
+        (
+            "claude-code",
+            ".claude/settings.json",
+            r#"{"skillOverrides":{"alpha":"name-only"}}"#,
+        ),
+        (
+            "open-code",
+            ".config/opencode/opencode.json",
+            r#"{"permission":{"skill":{"*":"deny","alpha":"allow"}}}"#,
+        ),
+    ] {
+        let home = home("agent_switch_choice");
+        std::fs::write(home.join(file), text).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        ops::restore_event(&rt, &ctx(), &restore).unwrap();
+        let read = std::fs::read_to_string(home.join(file)).unwrap();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&read), json(text), "{agent}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// A skill kept in a dotfiles folder and linked into the shared one.
+#[test]
+fn a_linked_skill_goes_off_and_comes_back() {
+    let home = home("agent_switch_linked");
+    let shared = home.join(".agents/skills/alpha");
+    let source = home.join("dotfiles/alpha");
+    std::fs::create_dir_all(home.join("dotfiles")).unwrap();
+    std::fs::rename(&shared, &source).unwrap();
+    std::os::unix::fs::symlink(&source, &shared).unwrap();
+    let rt = runtime(&home);
+    for (agent, ..) in AGENTS {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// The desktop and the CLI undo through `restore_event`, which must run the
+/// same opposite edit.
+#[test]
+fn restore_event_turns_the_skill_back_on() {
+    let home = home("agent_switch_restore");
+    let rt = runtime(&home);
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&off)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    assert!(
+        ops::restore_event(&rt, &ctx(), &restore)
+            .unwrap()
+            .already_restored
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A file chezmoi renders whole would lose the switch on the next apply, so
+/// the answer names the source and the line. A `modify_` script keeps what
+/// the agent wrote, so the switch is set as usual.
+#[test]
+fn a_chezmoi_template_is_refused_and_a_modify_script_is_not() {
+    let home = home("agent_switch_chezmoi");
+    let source = home.join(".local/share/chezmoi");
+    for file in [
+        "dot_codex/modify_private_config.toml",
+        "private_dot_claude/private_settings.json.tmpl",
+    ] {
+        let path = source.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    let rt = runtime(&home);
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    for part in ["private_settings.json.tmpl", "\"alpha\": \"off\""] {
+        assert!(refused.message.contains(part), "{}", refused.message);
+    }
+    assert_eq!(
+        std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),
+        CLAUDE
+    );
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    std::fs::remove_dir_all(&home).ok();
+}

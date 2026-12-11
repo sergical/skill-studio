@@ -35,8 +35,19 @@ export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAc
   };
 }
 
-/** The confirm text: what the backend does, in the words the user sees. */
-export function turnOffConfirmText(skillName: string, agentLabel: string): string {
+/**
+ * The confirm text: what the backend does, in the words the user sees. Claude
+ * Code and OpenCode switch a skill off by name, so every project is affected.
+ */
+export function turnOffConfirmText(
+  skillName: string,
+  { agent, agentLabel }: Pick<TurnOffAction, "agent" | "agentLabel">,
+  inSettings: boolean,
+): string {
+  if (inSettings) {
+    const where = agent === "codex" ? "" : `, along with any project copy that has the same name`;
+    return `Skill Studio turns ${skillName} off in ${agentLabel}'s settings${where}. Other agents keep it.`;
+  }
   return `${skillName} is shared by every agent. To turn it off for ${agentLabel} only, Skill Studio gives each agent its own copy, then parks the ${agentLabel} copy. You will see one copy per agent from now on. After you turn the ${agentLabel} copy back on, it is a manual copy and Skill Studio will not update it.`;
 }
 
@@ -55,6 +66,7 @@ export function turnOffView(check: AgentOffCheck): TurnOffView {
 }
 
 /** The toast after a successful turn-off. Activity holds the one undo. */
-export function turnOffSuccessMessage(agentLabel: string): string {
+export function turnOffSuccessMessage(agentLabel: string, inSettings: boolean): string {
+  if (inSettings) return `Takes effect in new ${agentLabel} sessions. Other agents keep it.`;
   return `Parked the ${agentLabel} copy. Every other agent keeps its own copy. Undo it from Activity.`;
 }

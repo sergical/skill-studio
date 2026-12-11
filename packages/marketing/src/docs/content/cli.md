@@ -100,14 +100,16 @@ npx skill-studio@latest enable my-skill
 
 `disable` and `enable` are the same as `park` and `unpark`.
 
-To turn a skill off for one agent only, check first, then confirm:
+To turn a skill off for one agent only:
 
 ```sh
-npx skill-studio@latest turn-off my-skill --agent codex --check
-npx skill-studio@latest turn-off my-skill --agent codex --confirm
+npx skill-studio@latest turn-off my-skill --agent codex
+npx skill-studio@latest turn-on my-skill --agent codex
 ```
 
-This splits a shared skill into one copy for each agent, then parks the copy of the agent you name. After this, `npx skills update` does not update these copies.
+For Codex, Claude Code and OpenCode this changes one line in that agent's settings. For Claude Code and OpenCode it applies in every project.
+
+For other agents, add `--check` to see what would happen, then `--confirm`. This splits a shared skill into one copy for each agent, then parks the copy of the agent you name. After this, `npx skills update` does not update these copies.
 
 ## Undo
 
