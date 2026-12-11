@@ -84,7 +84,7 @@ const UNUSED = [
 ];
 
 // Copies of a skill in another folder.
-const COPY_COUNT = 112;
+const COPY_COUNT = 136;
 
 // A fixed seed, so the prerender and every visit draw the same pile.
 export function seededRandom(seed: number) {

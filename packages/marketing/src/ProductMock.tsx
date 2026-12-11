@@ -95,6 +95,8 @@ interface SkillRow {
   uses?: Partial<Record<AgentId, number>>;
   usesThisWeek?: number;
   lastUsed?: string;
+  /** Added in this demo, so no uses say nothing yet. */
+  isNew?: boolean;
   /** The smallest Claude Code budget, in percent, at which its list keeps the description. */
   fitsAt?: number;
   listTokens: number;
@@ -459,11 +461,13 @@ interface Advice {
   why: string;
 }
 
-/** The advice on a skill's page. Matches the app's rules in usage_compare.rs. */
+/** The advice on a skill's page: the part of usage_compare.rs's rules these skills reach. */
 function adviceFor(skill: SkillRow): Advice {
   const uses = usesOf(skill);
   const listed = seenBy([skill], "claude").length > 0;
   const claudeUses = usesBy(skill, "claude");
+  if (skill.isNew)
+    return { label: "Not enough evidence", why: "No uses, but it is only 0 days old here." };
   if (uses === 0 && listed && !fits(skill))
     return {
       label: "Not enough evidence",
@@ -2256,19 +2260,23 @@ const AGENT_TABS = [
   { id: "sees", label: "What it sees" },
   { id: "used", label: "What it used" },
 ] as const;
+type AgentTab = (typeof AGENT_TABS)[number]["id"];
 
 function AgentsScreen({
   rows,
   agent,
+  tab,
+  onPickTab,
   onPickAgent,
   onOpenSkill,
 }: {
   rows: readonly SkillRow[];
   agent: AgentId;
+  tab: AgentTab;
+  onPickTab: (tab: AgentTab) => void;
   onPickAgent: (agent: AgentId) => void;
   onOpenSkill: (skill: SkillRow) => void;
 }) {
-  const [tab, setTab] = useState<(typeof AGENT_TABS)[number]["id"]>("sees");
   return (
     <>
       <PageHeader
@@ -2305,7 +2313,7 @@ function AgentsScreen({
             key={id}
             type="button"
             aria-pressed={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => onPickTab(id)}
             {...stylex.props(styles.pageTab, tab === id && styles.pageTabOn)}
           >
             {label}
@@ -2412,6 +2420,7 @@ function AddSkillSheet({
       harnesses,
       claudeLink: picked.includes("claude") && universal ? "linked" : undefined,
       method,
+      isNew: true,
       listTokens: 12,
       fullTokens: "1.4k",
     });
@@ -2731,6 +2740,7 @@ function SkillAgents({ skill }: { skill: SkillRow }) {
               </span>
               <span {...stylex.props(styles.number, styles.end)}>
                 {uses > 0 ? plural(uses, "use") : "No uses"}
+                <span {...stylex.props(styles.srOnly)}> in the last 30 days</span>
               </span>
             </div>
           );
@@ -2995,6 +3005,7 @@ export function ProductMock({
   const [installOpen, setInstallOpen] = useState(false);
   const [skillsFilter, setSkillsFilter] = useState<SkillsFilter>("all");
   const [agent, setAgent] = useState<AgentId>("claude");
+  const [agentTab, setAgentTab] = useState<AgentTab>("sees");
   const [compareSkill, setCompareSkill] = useState<string | null>(null);
   const [library, setLibrary] = useState<readonly SkillRow[]>(() => [...skills, ...initialParked]);
   const rows = library.filter((skill) => skill.state !== "parked");
@@ -3012,6 +3023,7 @@ export function ProductMock({
   const navigate = (view: ProductMockRootView) => {
     setActiveView(view);
     setSkillsFilter("all");
+    setAgentTab("sees");
     setDetail(null);
     setInstallOpen(false);
     setCompareSkill(null);
@@ -3093,6 +3105,8 @@ export function ProductMock({
             <AgentsScreen
               rows={rows}
               agent={agent}
+              tab={agentTab}
+              onPickTab={setAgentTab}
               onPickAgent={setAgent}
               onOpenSkill={openSkill}
             />
@@ -3648,6 +3662,14 @@ const styles = stylex.create({
     gap: 16,
   },
   end: { textAlign: "right" },
+  srOnly: {
+    clipPath: "inset(50%)",
+    height: 1,
+    overflow: "hidden",
+    position: "absolute",
+    whiteSpace: "nowrap",
+    width: 1,
+  },
   hideBelowMedium: { display: { default: null, [PANEL_BELOW_MEDIUM]: "none" } },
   weekButton: {
     alignItems: "flex-end",

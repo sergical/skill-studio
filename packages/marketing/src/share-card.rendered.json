@@ -4,194 +4,74 @@
     "host": "useskillstudio.com",
     "pile": [
       {
-        "name": "mcp-builder",
-        "folder": "~/.claude",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "commit",
-        "folder": "~/.codex",
-        "status": "broken",
-        "inUse": true
-      },
-      {
-        "name": "tailwind",
-        "folder": "~/.cursor",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "theme-factory",
-        "folder": "~/.cursor",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "figma-handoff",
-        "folder": "opencode",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "auth-flows",
-        "folder": "~/.cursor",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "frontend-design",
-        "folder": "~/.agents",
-        "status": "broken",
-        "inUse": true
-      },
-      {
-        "name": "terraform",
-        "folder": "acme-api",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "react-native",
-        "folder": "design-system",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "figma-handoff",
-        "folder": "vercel plugin",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "postgres-tuning",
-        "folder": "acme-api",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "pr-writer",
-        "folder": "opencode",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "deploy-preview",
-        "folder": "acme-api",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "cypress",
-        "folder": "vercel plugin",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "i18n",
-        "folder": "opencode",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "i18n",
-        "folder": "design-system",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "db-migrate",
-        "folder": "opencode",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "skill-creator",
-        "folder": "sentry plugin",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "a11y-audit",
-        "folder": "acme-web",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "postgres-tuning",
-        "folder": "~/.claude",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "linear-triage",
-        "folder": "~/.claude",
-        "status": "fine",
-        "inUse": false
-      },
-      {
         "name": "webapp-testing",
         "folder": "~/.codex",
         "status": "warning",
         "inUse": false
       },
       {
-        "name": "deploy-preview",
-        "folder": "vercel plugin",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "canvas-design",
-        "folder": "old-prototype",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "playwright",
-        "folder": "old-prototype",
-        "status": "fine",
-        "inUse": false
-      },
-      {
         "name": "terraform",
-        "folder": "vercel plugin",
+        "folder": "acme-api",
         "status": "broken",
         "inUse": false
       },
       {
-        "name": "internal-comms",
-        "folder": "~/.agents",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "code-review",
-        "folder": "~/.cursor",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "deploy-preview",
-        "folder": "acme-web",
+        "name": "supabase",
+        "folder": "~/.codex",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "canvas-design",
-        "folder": "~/.agents",
+        "name": "db-migrate",
+        "folder": "old-prototype",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "swiftui",
+        "name": "api-docs",
+        "folder": "acme-api",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "a11y-audit",
         "folder": "design-system",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "linear-triage",
+        "folder": "old-prototype",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "eslint-config",
+        "folder": "vercel plugin",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "postgres-tuning",
+        "folder": "acme-web",
         "status": "warning",
         "inUse": false
       },
       {
-        "name": "canvas-design",
-        "folder": "acme-web",
+        "name": "docx",
+        "folder": "opencode",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "prepare-videos",
+        "folder": "~/.agents",
+        "status": "warning",
+        "inUse": true
+      },
+      {
+        "name": "eslint-config",
+        "folder": "acme-api",
         "status": "fine",
         "inUse": false
       },
@@ -202,15 +82,21 @@
         "inUse": true
       },
       {
-        "name": "i18n",
-        "folder": "~/.agents",
-        "status": "broken",
+        "name": "theme-factory",
+        "folder": "~/.cursor",
+        "status": "fine",
         "inUse": false
       },
       {
-        "name": "postgres-tuning",
-        "folder": "acme-web",
-        "status": "warning",
+        "name": "canvas-design",
+        "folder": "vercel plugin",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "expo-router",
+        "folder": "vercel plugin",
+        "status": "fine",
         "inUse": false
       },
       {
@@ -220,9 +106,15 @@
         "inUse": false
       },
       {
-        "name": "k8s-debug",
-        "folder": "~/.claude",
-        "status": "fine",
+        "name": "cypress",
+        "folder": "~/.cursor",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "agent-browser",
+        "folder": "old-prototype",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -232,45 +124,9 @@
         "inUse": true
       },
       {
-        "name": "agent-browser",
-        "folder": "~/.codex",
-        "status": "broken",
-        "inUse": true
-      },
-      {
-        "name": "terraform",
-        "folder": "~/.codex",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "auth-flows",
-        "folder": "acme-api",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "code-review",
-        "folder": "~/.codex",
-        "status": "warning",
-        "inUse": true
-      },
-      {
-        "name": "postgres-tuning",
-        "folder": "opencode",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "writing-skills",
-        "folder": "acme-api",
+        "name": "playwright",
+        "folder": "sentry plugin",
         "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "skill-creator",
-        "folder": "vercel plugin",
-        "status": "warning",
         "inUse": false
       },
       {
@@ -280,68 +136,134 @@
         "inUse": false
       },
       {
-        "name": "figma-handoff",
-        "folder": "old-prototype",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "db-migrate",
-        "folder": "old-prototype",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "release-notes",
-        "folder": "~/.codex",
-        "status": "warning",
-        "inUse": true
-      },
-      {
-        "name": "storybook",
-        "folder": "old-prototype",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "agent-browser",
-        "folder": "design-system",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "internal-comms",
-        "folder": "vercel plugin",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "internal-comms",
-        "folder": "design-system",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "prisma",
-        "folder": "vercel plugin",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "eslint-config",
+        "name": "graphql-schema",
         "folder": "acme-api",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "k8s-debug",
+        "name": "eslint-config",
+        "folder": "~/.cursor",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "stripe-checkout",
+        "folder": "acme-web",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "eslint-config",
+        "folder": "~/.codex",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "postgres-tuning",
+        "folder": "~/.claude",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "i18n",
+        "folder": "~/.agents",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "mcp-builder",
+        "folder": "~/.claude",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "expo-router",
+        "folder": "vercel plugin",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "eslint-config",
+        "folder": "~/.agents",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "motion",
+        "folder": "acme-web",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "figma-handoff",
+        "folder": "opencode",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "pdf-tools",
+        "folder": "sentry plugin",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "skill-creator",
+        "folder": "vercel plugin",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "playwright",
+        "folder": "~/.codex",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "a11y-audit",
         "folder": "sentry plugin",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "swiftui",
-        "folder": "vercel plugin",
+        "name": "pdf-tools",
+        "folder": "~/.codex",
+        "status": "warning",
+        "inUse": true
+      },
+      {
+        "name": "vitest-setup",
+        "folder": "old-prototype",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "expo-router",
+        "folder": "design-system",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "skill-creator",
+        "folder": "~/.agents",
+        "status": "warning",
+        "inUse": true
+      },
+      {
+        "name": "pr-writer",
+        "folder": "opencode",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "terraform",
+        "folder": "~/.codex",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "webapp-testing",
+        "folder": "design-system",
         "status": "warning",
         "inUse": false
       },
@@ -352,146 +274,92 @@
         "inUse": false
       },
       {
-        "name": "stripe-checkout",
-        "folder": "sentry plugin",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "mcp-builder",
-        "folder": "acme-api",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "prepare-videos",
-        "folder": "~/.agents",
-        "status": "warning",
-        "inUse": true
-      },
-      {
-        "name": "sentry-debug",
-        "folder": "~/.agents",
-        "status": "fine",
-        "inUse": true
-      },
-      {
-        "name": "graphql-schema",
-        "folder": "acme-api",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "theme-factory",
-        "folder": "design-system",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "playwright",
-        "folder": "~/.codex",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "seo-audit",
-        "folder": "opencode",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "supabase",
-        "folder": "vercel plugin",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "slack-gif",
-        "folder": "acme-web",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "prisma",
-        "folder": "opencode",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "linear-triage",
-        "folder": "acme-web",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "expo-router",
-        "folder": "vercel plugin",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "sentry-debug",
-        "folder": "opencode",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "mcp-builder",
-        "folder": "acme-web",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "internal-comms",
+        "name": "agent-browser",
         "folder": "old-prototype",
         "status": "broken",
         "inUse": false
       },
       {
-        "name": "internal-comms",
+        "name": "react-native",
+        "folder": "~/.claude",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "pdf-tools",
         "folder": "~/.agents",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "i18n",
+        "folder": "opencode",
         "status": "broken",
         "inUse": false
       },
       {
-        "name": "tailwind",
-        "folder": "~/.agents",
-        "status": "broken",
-        "inUse": true
+        "name": "figma-handoff",
+        "folder": "~/.cursor",
+        "status": "warning",
+        "inUse": false
       },
       {
-        "name": "release-notes",
+        "name": "react-native",
+        "folder": "acme-web",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "postgres-tuning",
         "folder": "opencode",
         "status": "warning",
         "inUse": false
       },
       {
-        "name": "eslint-config",
-        "folder": "~/.codex",
+        "name": "graphql-schema",
+        "folder": "~/.agents",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "api-docs",
-        "folder": "acme-api",
+        "name": "changelog",
+        "folder": "opencode",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "stripe-checkout",
+        "folder": "acme-web",
         "status": "fine",
         "inUse": false
       },
       {
         "name": "deploy-preview",
-        "folder": "~/.codex",
-        "status": "fine",
-        "inUse": true
-      },
-      {
-        "name": "canvas-design",
-        "folder": "old-prototype",
+        "folder": "acme-api",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "agent-browser",
-        "folder": "old-prototype",
+        "name": "writing-skills",
+        "folder": "~/.cursor",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "expo-router",
+        "folder": "sentry plugin",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "supabase",
+        "folder": "~/.cursor",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "internal-comms",
+        "folder": "~/.codex",
         "status": "broken",
         "inUse": false
       },
@@ -502,56 +370,50 @@
         "inUse": false
       },
       {
-        "name": "seo-audit",
-        "folder": "vercel plugin",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "webapp-testing",
-        "folder": "~/.claude",
-        "status": "warning",
-        "inUse": false
-      },
-      {
-        "name": "playwright",
-        "folder": "acme-api",
-        "status": "fine",
-        "inUse": false
-      },
-      {
-        "name": "pr-writer",
+        "name": "swiftui",
         "folder": "~/.cursor",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "prisma",
-        "folder": "~/.codex",
-        "status": "broken",
-        "inUse": false
-      },
-      {
-        "name": "skill-creator",
-        "folder": "~/.agents",
         "status": "warning",
-        "inUse": true
+        "inUse": false
       },
       {
-        "name": "api-docs",
-        "folder": "sentry plugin",
+        "name": "seo-audit",
+        "folder": "opencode",
         "status": "fine",
         "inUse": false
       },
       {
-        "name": "db-migrate",
-        "folder": "~/.codex",
+        "name": "sentry-debug",
+        "folder": "opencode",
         "status": "fine",
-        "inUse": true
+        "inUse": false
       },
       {
-        "name": "excel-reports",
+        "name": "pptx",
+        "folder": "design-system",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "k8s-debug",
         "folder": "~/.claude",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "slack-gif",
+        "folder": "design-system",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "swiftui",
+        "folder": "vercel plugin",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "auth-flows",
+        "folder": "vercel plugin",
         "status": "warning",
         "inUse": false
       },
@@ -562,8 +424,146 @@
         "inUse": false
       },
       {
-        "name": "expo-router",
+        "name": "agent-browser",
         "folder": "design-system",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "deploy-preview",
+        "folder": "acme-web",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "commit",
+        "folder": "~/.codex",
+        "status": "broken",
+        "inUse": true
+      },
+      {
+        "name": "vitest-setup",
+        "folder": "design-system",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "eslint-config",
+        "folder": "design-system",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "db-migrate",
+        "folder": "opencode",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "linear-triage",
+        "folder": "acme-web",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "mcp-builder",
+        "folder": "acme-web",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "slack-gif",
+        "folder": "acme-web",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "api-docs",
+        "folder": "sentry plugin",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "expo-router",
+        "folder": "acme-api",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "figma-handoff",
+        "folder": "vercel plugin",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "docx",
+        "folder": "acme-api",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "frontend-design",
+        "folder": "~/.agents",
+        "status": "broken",
+        "inUse": true
+      },
+      {
+        "name": "storybook",
+        "folder": "old-prototype",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "prepare-videos",
+        "folder": "vercel plugin",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "a11y-audit",
+        "folder": "acme-api",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "writing-skills",
+        "folder": "acme-api",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "tailwind",
+        "folder": "~/.agents",
+        "status": "broken",
+        "inUse": true
+      },
+      {
+        "name": "swiftui",
+        "folder": "acme-api",
+        "status": "warning",
+        "inUse": false
+      },
+      {
+        "name": "i18n",
+        "folder": "design-system",
+        "status": "broken",
+        "inUse": false
+      },
+      {
+        "name": "canvas-design",
+        "folder": "old-prototype",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "canvas-design",
+        "folder": "acme-web",
+        "status": "fine",
+        "inUse": false
+      },
+      {
+        "name": "eslint-config",
+        "folder": "opencode",
         "status": "fine",
         "inUse": false
       },
@@ -574,22 +574,22 @@
         "inUse": false
       },
       {
-        "name": "stripe-checkout",
-        "folder": "old-prototype",
-        "status": "fine",
+        "name": "excel-reports",
+        "folder": "acme-api",
+        "status": "warning",
         "inUse": false
       }
     ],
-    "sorted": ["commit", "frontend-design", "motion", "changelog", "agent-browser", "code-review"],
+    "sorted": ["prepare-videos", "motion", "changelog", "pdf-tools", "skill-creator", "commit"],
     "cleanup": {
-      "parked": 144,
+      "parked": 168,
       "fixed": 5,
       "updated": 5
     }
   },
   "files": {
-    "public/og.jpg": "86f98bd2fc1ac30d0311badcbe5a7d5ce4ac466dd7e220d94c4efa9544713e07",
-    "public/og.png": "a9e2681ffaf0b298fdfb6bfdcab0d5175fd6f0785c2557f3e20caa3c4faecfcf",
+    "public/og.jpg": "7c64b6e0131511cea71131c3cf8f681edbfebf45e9d74090680f757175497408",
+    "public/og.png": "02532fd22811bcdb3feb0e480bdd5e7a65552b5a93ad1eff43607884cd62ba2c",
     "public/skill-studio-logo-512.webp": "6bb4425e47b7b147df3898d70958c672460c7cdb241e61a43e25f4dd81a1d64e",
     "src/remotion/OgCard.tsx": "f7342dea963842a30acb1dcf2527e8bde12da11bfe09267e9617fc2957bc92d1",
     "src/home/dither-colors.ts": "07a36530cfb465a7e8a9fc5928a16614eef35990114d1c9de0fcf0941881765a"
