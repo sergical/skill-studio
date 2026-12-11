@@ -27,7 +27,7 @@ export function SwitchControl({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={ariaLabel}
-      className="data-checked:bg-accent-solid data-unchecked:border-text-tertiary data-unchecked:bg-bg-active"
+      className="data-checked:bg-accent-solid data-unchecked:border-text-tertiary"
     />
   );
 }
