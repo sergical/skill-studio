@@ -307,7 +307,7 @@ export function SkillVisibility({
       )}
       {agents.length === 0 && hasListing && (
         <p className="m-0 text-body text-text-secondary">
-          No agent lists this copy or used the skill.
+          No agent lists this copy{invocations && " or used the skill in the last 30 days"}.
         </p>
       )}
       <ul
