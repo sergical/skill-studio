@@ -16,7 +16,7 @@ export const homeSpacing = stylex.defineVars({
   panelStackGap: "24px",
   contentEdge: {
     default: "448px",
-    "@media (max-width: 1200px)": "392px",
+    "@media (max-width: 1200px)": "384px",
     "@media (max-width: 1000px)": "292px",
   },
   textGutter: {
