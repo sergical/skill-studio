@@ -78,8 +78,7 @@ interface MaterializeLocationRequest {
 
 /**
  * Routes the explicit "Convert to per-skill links…" action to the conversion
- * dialog. The Enabled switch never does: every harness switch writes its own
- * setting and leaves a whole-folder link in place.
+ * dialog. The Enabled switch never does: it leaves a whole-folder link in place.
  */
 export function materializeRequestForLocationAction(
   action: LocationAction,
@@ -157,6 +156,7 @@ export function useLocationActions(
       removeSkill,
       repairSkillLink,
       restoreMovedDeployment,
+      turnOnForAgent,
       setPluginEnabled,
       updatePlugin,
       unlistParkedDotagents,
@@ -275,6 +275,10 @@ export function useLocationActions(
         return Promise.resolve(true);
       case "turn-off-agent":
         return new Promise((settle) => setTurnOffRequest({ action, settle }));
+      case "turn-on-agent":
+        return runWithErrorToast(`Couldn't turn on for ${action.agentLabel}`, async () => {
+          await turnOnForAgent(action.target, action.agent);
+        });
       case "remove-scope":
         setRemoveRequest({ scopeLabel: action.scopeLabel, projectPath: action.projectPath });
         return Promise.resolve(true);

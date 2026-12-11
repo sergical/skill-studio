@@ -552,7 +552,7 @@ fn pack_update_skips_a_skill_turned_off_for_one_agent_instead_of_failing_it() {
         &ctx(),
         &skill_studio_core::dto::AgentOffRequest {
             deployment_id: shared.id,
-            agent: AgentId::parse("codex").unwrap(),
+            agent: AgentId::parse("pi").unwrap(),
         },
     )
     .unwrap();

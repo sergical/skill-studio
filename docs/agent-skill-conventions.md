@@ -141,24 +141,26 @@ parked copy) or **Keep parked** (delete the live copy). Keep parked is off when
 an installer owns the live copy; remove it with `npx skills remove` or
 `dotagents remove` first.
 
-### Agent settings that hide a skill (read only)
+### Agent settings that hide a skill
 
-Park is the only way Skill Studio turns a skill off. It never writes these
-off settings. (The listing budget settings in
-[Model listing budgets](#model-listing-budgets) are the one place it edits an
-agent's config file.) It does read these settings and shows them on the
-skill page as "Hidden by <agent> setting", with an "Open" action for the file:
+Three agents have a setting that hides one skill. "Turn off for <agent>"
+writes it (`ops_agent_switch`), and the same switch takes it out. The scan
+reads it and the skill page shows "Hidden by <agent> setting":
 
 - **Claude Code**: `~/.claude/settings.json` → `skillOverrides.<name> = "off"`.
 - **Codex**: `~/.codex/config.toml` → `[[skills.config]] path = "…/SKILL.md" enabled = false`,
-  matched by the skill's canonical SKILL.md path. Park and unpark leave this
-  file byte-identical.
+  matched by the skill's canonical SKILL.md path, so one project's copy has its own switch.
 - **OpenCode**: `~/.config/opencode/opencode.json` → `permission.skill.<name-or-glob> = "deny"`.
-- **pi and Cursor**: this flow offers Park.
+- **pi and Cursor**: no such setting. Turn off splits the shared folder and parks the agent's copy.
 - **Grok Build**: its native `[skills]` settings include `disabled` names and `ignore` paths.
-  Skill Studio currently offers Park. [xAI’s skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
+  Skill Studio splits and parks here too. [xAI’s skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
 
-A skill a setting hides stays hidden after unpark: edit the file to change it.
+Claude Code and OpenCode go by name in every project, so Skill Studio sets
+their switch for global copies only. Skill Studio does not write a file that
+chezmoi renders whole, a link, a read-only file or `opencode.jsonc`: it names
+the line to add. A chezmoi `modify_` script keeps the agent's edits, so its
+file is written. Undo makes the opposite edit, because agents write these
+files too. A skill a setting hides stays hidden after unpark.
 Older builds also wrote these files and, for Claude Code, removed the per-skill
 link. Scans still report those leftovers (`disabled_by`), and the journal still
 loads their events.
@@ -371,6 +373,7 @@ lock (`ExclusiveGuard`). These are the only such writes:
 | Set `skillFolderHash` after a skills.sh update                   | `.skill-lock.json`                                                                                                                                                                                                     | `lock_file.rs`, `set_skill_folder_hash_with_undo`                             |
 | Undo of a dotagents or skills.sh Remove or Update                | Remove: the saved `.skill-lock.json` entry, or the saved `agents.toml` and `agents.lock` sections, keeping other edits. Update: the saved `.skill-lock.json` entry, or the whole saved `agents.toml` and `agents.lock` | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
 | Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml`                                                                                                                                                                       | `listing_setting_edit.rs`                                                     |
+| Turn a skill off or on for one agent                             | Claude Code `settings.json`, Codex `config.toml`, OpenCode `opencode.json`                                                                                                                                             | `ops_agent_switch.rs`                                                         |
 
 Turning a parked dotagents skill back on keeps no backup to restore; its backup is for
 recovery by hand. Undo of a dotagents park or turn-on runs the opposite move

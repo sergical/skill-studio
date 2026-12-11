@@ -18,7 +18,7 @@ import {
   RowActionSwitch,
   SkillLocationRowButtons,
 } from "./SkillLocationRowButtons";
-import { parkActionFor, rowMenu, tipLines } from "./skill-location-status";
+import { parkActionFor, rowMenu, tipLines, turnOnActionFor } from "./skill-location-status";
 import type { LocationAction, LocationRow } from "./skill-location-status";
 
 const STATUS_TEXT = { error: "text-error", warning: "text-warning" } as const;
@@ -51,7 +51,6 @@ function labelTipFor(row: LocationRow) {
 /**
  * The switch slot: only a disabled, explained switch (an always-on reader, or a
  * plugin Claude Code disabled), or an empty placeholder to keep columns aligned.
- * An agent's own off setting is shown, not switched here.
  */
 function LocationRowSwitch({ row, scopeLabel }: { row: LocationRow; scopeLabel: string }) {
   const isAlwaysOnReader = row.kind === "reader";
@@ -115,6 +114,7 @@ export function SkillLocationRow({
 }) {
   const menu = rowMenu(row, scopeLabel, projectPath);
   const hasButton = row.kind === "parked" || parkActionFor(row, scopeLabel, projectPath) !== null;
+  const turnOn = turnOnActionFor(row, projectPath);
   const tip = tipLines(row.conditions);
   const labelTip = labelTipFor(row);
 
@@ -149,7 +149,18 @@ export function SkillLocationRow({
         <RowCaption row={row} />
       </span>
       <span className="flex shrink-0 items-center gap-1">
-        {hasButton ? (
+        {turnOn ? (
+          <RowActionSwitch
+            key="off"
+            checked={false}
+            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${row.kind === "copy" ? " copy" : ""}`}
+            focusKey={`${scopeLabel}|${row.harness}`}
+            title={`Off in ${row.harnessLabel}'s settings. Turn on to use it there again.`}
+            action={turnOn}
+            onAction={onAction}
+            changesAtOnce
+          />
+        ) : hasButton ? (
           <SkillLocationRowButtons
             row={row}
             scopeLabel={scopeLabel}
@@ -162,7 +173,7 @@ export function SkillLocationRow({
             checked
             ariaLabel={`${scopeLabel} · ${row.harnessLabel}`}
             focusKey={`${scopeLabel}|${row.harness}`}
-            title={`On. Turn off to stop ${row.harnessLabel} only: every agent gets its own copy, then the ${row.harnessLabel} copy is parked.`}
+            title={`On. Turn off for ${row.harnessLabel} only.`}
             action={turnOff}
             onAction={onAction}
           />

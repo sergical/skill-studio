@@ -1,5 +1,5 @@
-//! Constants for reading the per-skill settings that agents keep in their
-//! own config files. Skill Studio only reads them; Park is the only off.
+//! Constants for the per-skill settings that agents keep in their own config
+//! files. `ops_agent_switch` writes them.
 
 /// Cap on a harness config file this crate reads, matching the order of
 /// magnitude `crate::ops::SKILL_MD_MAX_BYTES` uses for `SKILL.md` - these

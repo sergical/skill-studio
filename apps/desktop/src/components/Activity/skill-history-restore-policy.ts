@@ -24,7 +24,9 @@ export function eventLabel(event: SkillEvent, agentLabel: string | null): string
   if (event.kind === "install" && event.method === "unfork") return "Un-forked";
   if (event.kind === "restore" && event.pinned_commit)
     return `Restored and pinned to ${event.pinned_commit.slice(0, 8)}`;
-  if (event.kind === "split" && agentLabel) return `Turned off for ${agentLabel}`;
+  if (event.kind === "agent_switch_on" && agentLabel) return `Turned on for ${agentLabel}`;
+  if ((event.kind === "split" || event.kind === "agent_switch_off") && agentLabel)
+    return `Turned off for ${agentLabel}`;
   return kindLabel(event.kind);
 }
 
@@ -35,6 +37,8 @@ const EVENT_LABELS = new Map([
   ["park", "Parked"],
   ["unpark", "Unparked"],
   ["harness_disable", "Turned off"],
+  ["agent_switch_off", "Turned off"],
+  ["agent_switch_on", "Turned on"],
   ["harness_enable", "Turned on"],
   ["move_aside_disable", "Moved aside"],
   ["move_aside_restore", "Moved back"],

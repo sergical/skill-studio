@@ -73,6 +73,7 @@ import type {
   SplitOutcome,
   AgentOffCheck,
   AgentOffOutcome,
+  AgentOnOutcome,
   TrackedProjects,
   UpdateAllOutcome,
   UpdateAllProgress,
@@ -840,15 +841,24 @@ export async function splitSkillTargets(
 }
 
 /**
- * Turn the skill off for one agent that reads the shared folder: split the
- * folder into a copy per agent, then park the chosen agent's copy. `target`
- * names the shared (Universal) deployment. One Activity event holds the undo.
+ * Turn the skill off for one agent that reads the shared folder: in the
+ * agent's own settings, or, when it has no switch there, by a split into a
+ * copy per agent and a park of that agent's copy. `target` names the shared
+ * (Universal) deployment. One Activity event holds the undo.
  */
 export async function turnOffForAgent(
   target: LifecycleTarget,
   agent: AgentId,
 ): Promise<AgentOffOutcome> {
   return callCommand("turn_off_for_agent", { target, agent });
+}
+
+/** Take out the line in the agent's own settings that turned the skill off. */
+export async function turnOnForAgent(
+  target: LifecycleTarget,
+  agent: AgentId,
+): Promise<AgentOnOutcome> {
+  return callCommand("turn_on_for_agent", { target, agent });
 }
 
 /**

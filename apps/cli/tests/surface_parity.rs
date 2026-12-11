@@ -17,7 +17,7 @@ fn shared(home: &std::path::Path) {
 }
 
 #[test]
-fn turn_off_parks_only_codex_or_names_the_surface() {
+fn turn_off_parks_only_pi_or_names_the_surface() {
     for surface in ["cli", "mcp"] {
         let home = tempfile::tempdir().unwrap();
         shared(home.path());
@@ -30,38 +30,39 @@ fn turn_off_parks_only_codex_or_names_the_surface() {
                 .to_owned();
             let preview = cli(
                 home.path(),
-                &["turn-off", "--id", &id, "--agent", "codex", "--check"],
+                &["turn-off", "--id", &id, "--agent", "pi", "--check"],
             );
             assert_eq!(preview["status"], "ok", "{preview}");
             assert!(preview["data"]["refusal"].is_null(), "{preview}");
-            let refused = cli(home.path(), &["turn-off", "--id", &id, "--agent", "codex"]);
+            let refused = cli(home.path(), &["turn-off", "--id", &id, "--agent", "pi"]);
             assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
             assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
             let result = cli(
                 home.path(),
-                &["turn-off", "--id", &id, "--agent", "codex", "--confirm"],
+                &["turn-off", "--id", &id, "--agent", "pi", "--confirm"],
             );
-            assert_eq!(result["data"]["agent"], "codex", "{result}");
+            assert_eq!(result["data"]["agent"], "pi", "{result}");
         } else {
             // MCP applies at once (rule 5) and answers what moved.
             let result = mcp(
                 home.path(),
                 "turn_off",
-                &json!({"skills":["gamma"],"agent":"codex"}),
+                &json!({"skills":["gamma"],"agent":"pi"}),
             )["result"]["structuredContent"]
                 .clone();
             assert!(result.get("error").is_none(), "{result}");
-            assert_eq!(result["changed"][0]["to"], "parked/codex", "{result}");
+            assert_eq!(result["changed"][0]["to"], "parked/pi", "{result}");
             assert!(result["undo"].is_string(), "{result}");
         }
         assert!(
-            !home.path().join(".codex/skills/gamma").exists(),
+            !home.path().join(".pi/agent/skills/gamma").exists(),
             "{surface}"
         );
         for path in [
             ".config/opencode/skills/gamma/SKILL.md",
+            ".codex/skills/gamma/SKILL.md",
             ".cursor/skills/gamma/SKILL.md",
-            ".agents/skills-parked/codex/gamma/SKILL.md",
+            ".agents/skills-parked/pi/gamma/SKILL.md",
         ] {
             assert!(home.path().join(path).exists(), "{surface}: missing {path}");
         }
@@ -153,10 +154,10 @@ fn capabilities_accepts_both_opencode_spellings_and_returns_the_same_agent_id() 
 fn assert_linked_agent_roots_refused(surface: &str) {
     let home = tempfile::tempdir().unwrap();
     shared(home.path());
-    std::fs::create_dir_all(home.path().join(".codex/skills")).unwrap();
+    std::fs::create_dir_all(home.path().join(".pi/agent/skills")).unwrap();
     std::fs::create_dir_all(home.path().join(".cursor")).unwrap();
     std::os::unix::fs::symlink(
-        home.path().join(".codex/skills"),
+        home.path().join(".pi/agent/skills"),
         home.path().join(".cursor/skills"),
     )
     .unwrap();
@@ -169,13 +170,13 @@ fn assert_linked_agent_roots_refused(surface: &str) {
     if surface == "cli" {
         let preview = cli(
             home.path(),
-            &["turn-off", "--id", id, "--agent", "codex", "--check"],
+            &["turn-off", "--id", id, "--agent", "pi", "--check"],
         );
         let result = cli(
             home.path(),
-            &["turn-off", "--id", id, "--agent", "codex", "--confirm"],
+            &["turn-off", "--id", id, "--agent", "pi", "--confirm"],
         );
-        for name in ["Codex", "Cursor"] {
+        for name in ["pi", "Cursor"] {
             assert!(
                 preview["data"]["refusal"]["reason"]
                     .as_str()
@@ -189,11 +190,11 @@ fn assert_linked_agent_roots_refused(surface: &str) {
         let result = mcp(
             home.path(),
             "turn_off",
-            &json!({"skills":["gamma"],"agent":"codex"}),
+            &json!({"skills":["gamma"],"agent":"pi"}),
         )["result"]["structuredContent"]
             .clone();
         assert_eq!(result["error"]["code"], "unsupported", "{result}");
-        for name in ["Codex", "Cursor"] {
+        for name in ["pi", "Cursor"] {
             assert!(
                 result["error"]["message"].as_str().unwrap().contains(name),
                 "{result}"

@@ -36,8 +36,6 @@ function actionsByAgent(installed: ReturnType<typeof skill>) {
   );
 }
 
-describe("turn off for one agent: confirm text", () => {});
-
 describe("turn off for one agent: which rows offer it", () => {
   it("reader_and_link_rows_under_a_live_shared_folder_offer_it_with_the_shared_target_or_the_split_would_run_on_the_link", () => {
     const actions = actionsByAgent(sharedWithClaudeLink());

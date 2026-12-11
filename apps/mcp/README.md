@@ -132,13 +132,15 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 `skills`: up to 100 skill names, copy refs or full ids.
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
-  it for the others. A shared folder copy is split into a copy for each
-  other agent that reads it, and the agent's own copy is parked; the
-  `changed` row names those agents in `kept_by`. A copy another agent also
+  it for the others. Codex, Claude Code and OpenCode get a line in their own
+  settings (`to` is `off/<agent>`) and no file moves. For other agents a
+  shared folder copy is split into a copy for each other agent that reads
+  it, and the agent's own copy is parked. The `changed` row names the
+  agents that keep it in `kept_by`. A copy another agent also
   reads that cannot be split, or a plugin's copy, is refused with the
   reason. It applies at once: there is no separate check, and `undo`
   reverses it.
-- `turn_on {skills, agent}` unparks the copies a `turn_off` (or a park
+- `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that
   reads that folder would start loading the skill too, and suggests `unpark`.
 - `set_mode {skills, mode, agent?}` sets `manual` (the user calls the

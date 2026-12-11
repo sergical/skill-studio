@@ -49,6 +49,14 @@
           }
         ],
         "description": "Set when `turn_off_for_agent` would refuse."
+      },
+      "settings_file": {
+        "description": "The agent's settings file the turn-off would edit. `None` when it\nwould split the shared folder instead.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
       }
     },
     "title": "AgentOffCheck",
@@ -101,7 +109,7 @@
         "description": "The agent the skill is now off for."
       },
       "copies": {
-        "description": "One entry per agent that got its own copy, including `agent`.",
+        "description": "After a split, one entry per agent that got its own copy, including\n`agent`.",
         "items": {
           "$ref": "#/$defs/SplitCopy"
         },
@@ -116,8 +124,19 @@
         "description": "The one event Activity can undo: it puts the shared folder back and\nremoves the per-agent copies and the parked copy."
       },
       "parked_path": {
-        "description": "Where `agent`'s copy now lives, under the parked root.",
-        "type": "string",
+        "description": "After a split, where `agent`'s copy now lives, under the parked root.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
+      "settings_file": {
+        "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and the shared folder was split instead.",
+        "type": [
+          "string",
+          "null"
+        ],
         "x-untrusted": true
       },
       "skill": {
@@ -125,8 +144,11 @@
         "description": "The skill's name."
       },
       "update_note": {
-        "description": "Plain-language note: `npx skills update` updates only a Universal\ncopy, so these copies no longer get updates from it.",
-        "type": "string"
+        "description": "After a split: `npx skills update` updates only a Universal copy, so\nthese copies no longer get updates from it.",
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -134,9 +156,7 @@
       "deployment_id",
       "skill",
       "agent",
-      "copies",
-      "parked_path",
-      "update_note"
+      "copies"
     ],
     "title": "AgentOffOutcome",
     "type": "object"
@@ -169,6 +189,58 @@
       "agent"
     ],
     "title": "AgentOffRequest",
+    "type": "object"
+  },
+  "crates/skill-studio-core/schema/agent_on_outcome.schema.json": {
+    "$defs": {
+      "AgentIdentity": {
+        "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+        "type": "string"
+      },
+      "EventId": {
+        "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
+        "type": "string"
+      },
+      "SkillName": {
+        "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+        "type": "string",
+        "x-untrusted": true
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Result of `turn_on_for_agent`.",
+    "properties": {
+      "agent": {
+        "$ref": "#/$defs/AgentIdentity",
+        "description": "The agent the skill is now on for."
+      },
+      "event_id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EventId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The event Activity can undo. `None` when the skill was already on."
+      },
+      "settings_file": {
+        "description": "The agent's settings file.",
+        "type": "string",
+        "x-untrusted": true
+      },
+      "skill": {
+        "$ref": "#/$defs/SkillName",
+        "description": "The skill's name."
+      }
+    },
+    "required": [
+      "skill",
+      "agent",
+      "settings_file"
+    ],
+    "title": "AgentOnOutcome",
     "type": "object"
   },
   "crates/skill-studio-core/schema/capabilities.schema.json": {

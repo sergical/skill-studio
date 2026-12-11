@@ -1,5 +1,8 @@
 //! `turn_off_for_agent`: turns a skill in the shared folder off for one
-//! agent. The shared folder cannot hide a skill from one reader, so the op
+//! agent. An agent with a switch of its own (`ops_agent_switch`) gets one
+//! line in its settings file, and `turn_on_for_agent` takes it out again.
+//!
+//! For the rest, the shared folder cannot hide a skill from one reader, so the op
 //! splits it (a real copy for every agent that reads the folder) and then
 //! parks the chosen agent's copy.
 //!
@@ -13,8 +16,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::dto::{
-    AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, DeploymentDto,
-    InstalledSkillDto, Inventory, ParkCheckRequest, ScanRequest, SplitRequest,
+    AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, AgentOnOutcome,
+    DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ScanRequest, SplitRequest,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::harness::{RootRole, ScopeLevel};
@@ -23,6 +26,7 @@ use crate::identity::{
     PARKED_ROOT_RELATIVE,
 };
 use crate::ops::{self, Operation, Outcome, ParkedCopy};
+use crate::ops_agent_switch::Switch;
 use crate::ops_split::{is_whole_folder_link, split_body, split_target_root, AgentOffHook};
 use crate::ports::{MutationSession, OpContext, Runtime};
 
@@ -34,9 +38,16 @@ impl Outcome for AgentOffOutcome {
     }
 }
 
-/// Turns the skill in the shared folder off for `req.agent`.
+impl Outcome for AgentOnOutcome {
+    fn event_id(&self) -> Option<EventId> {
+        self.event_id.clone()
+    }
+}
+
+/// Turns the skill in the shared folder off for `req.agent`, in the agent's
+/// own settings when it has a switch there.
 ///
-/// Preconditions, all checked before the first write ([`plan`]): the
+/// Preconditions of the split, all checked before the first write ([`plan`]): the
 /// deployment is the live Universal folder; it is not a plugin copy and not
 /// managed by dotagents (whose `install` would put the shared folder back);
 /// `agent` reads the shared folder in that scope; no reader's skills folder
@@ -76,7 +87,18 @@ pub fn turn_off_check(
     ctx: &OpContext,
     req: &AgentOffRequest,
 ) -> Result<AgentOffCheck, CoreError> {
-    let refusal = plan(rt, ctx, req)?.err();
+    let inventory = scan_target(rt, ctx, req)?;
+    if let Some(switch) = switch_in(rt, &inventory, req)? {
+        return Ok(AgentOffCheck {
+            refusal: switch_refusal(rt, &switch),
+            settings_file: Some(switch.file(rt)),
+            git_tracked: None,
+            project: None,
+        });
+    }
+    // Preview only: fold pending reconcile Adds/Removes into the reader
+    // list so `--check` matches confirm without writing those links.
+    let refusal = plan_from_inventory(rt, &inventory, req, PendingLinks::Include)?.err();
     let park = ops::park_check(
         rt,
         ctx,
@@ -86,9 +108,94 @@ pub fn turn_off_check(
     )?;
     Ok(AgentOffCheck {
         refusal,
+        settings_file: None,
         git_tracked: park.git_tracked,
         project: park.project,
     })
+}
+
+/// Turns a skill back on for `req.agent` by taking out the line in the
+/// agent's own settings that turned it off.
+pub fn turn_on_for_agent(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentOffRequest,
+) -> Result<AgentOnOutcome, CoreError> {
+    turn_on_for_agent_with_request(rt, ctx, || Ok(req))
+}
+
+/// Includes target resolution in the same trace as the requested operation.
+pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<R, CoreError>,
+) -> Result<AgentOnOutcome, CoreError> {
+    rt.run(Operation::TurnOnForAgent, ctx, || {
+        let req = request()?;
+        let req = req.borrow();
+        let inventory = scan_target(rt, ctx, req)?;
+        let switch = switch_in(rt, &inventory, req)?.ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} has no setting for this copy. Turn a parked copy back on with unpark.",
+                    harness_label(rt, &req.agent)
+                ),
+            )
+        })?;
+        Ok(AgentOnOutcome {
+            event_id: switch.set(rt, ctx, false)?,
+            skill: switch.skill.clone(),
+            agent: req.agent.clone(),
+            settings_file: switch.file(rt),
+        })
+    })
+}
+
+fn scan_target(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentOffRequest,
+) -> Result<Inventory, CoreError> {
+    ops::scan(
+        rt,
+        ctx,
+        &ScanRequest {
+            skills: req.deployment_id.skill_name().into_iter().collect(),
+            timings: false,
+            ..Default::default()
+        },
+    )
+}
+
+/// The agent's own switch for the copy `req` names, if it has one.
+fn switch_in(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+) -> Result<Option<Switch>, CoreError> {
+    let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    Ok(skill
+        .deployments
+        .iter()
+        .find(|d| d.id == req.deployment_id)
+        .and_then(|copy| Switch::find(rt, skill, copy, &req.agent)))
+}
+
+fn switch_refusal(rt: &Runtime, switch: &Switch) -> Option<AgentOffRefusal> {
+    if switch.is_off(rt) {
+        return Some(refusal(
+            format!(
+                "{} is already off for {}",
+                switch.skill,
+                harness_label(rt, &switch.agent)
+            ),
+            false,
+        ));
+    }
+    switch
+        .refusal(rt, true)
+        .map(|error| refusal(error.message, false))
 }
 
 pub(crate) struct Plan {
@@ -110,6 +217,28 @@ fn turn_off_for_agent_body(
     req: &AgentOffRequest,
 ) -> Result<AgentOffOutcome, CoreError> {
     ctx.checkpoint()?;
+    let inventory = scan_target(rt, ctx, req)?;
+    if let Some(switch) = switch_in(rt, &inventory, req)? {
+        if let Some(refused) = switch_refusal(rt, &switch) {
+            return Err(CoreError::new(ErrorCode::Unsupported, refused.reason));
+        }
+        let event_id = switch.set(rt, ctx, true)?.ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::DriftConflict,
+                "another change turned it off first",
+            )
+        })?;
+        return Ok(AgentOffOutcome {
+            event_id,
+            deployment_id: req.deployment_id.clone(),
+            settings_file: Some(switch.file(rt)),
+            skill: switch.skill,
+            agent: req.agent.clone(),
+            copies: Vec::new(),
+            parked_path: None,
+            update_note: None,
+        });
+    }
     // Plan after `MutationSession::begin` reconciles split folders. A plan
     // built from a pre-begin scan can miss an agent that only reaches the
     // skill through a link the session-start reconcile is about to add
@@ -143,9 +272,10 @@ fn turn_off_for_agent_body(
         deployment_id: split.deployment_id,
         skill: split.skill,
         agent: req.agent.clone(),
+        settings_file: None,
         copies: split.copies,
-        parked_path,
-        update_note: split.update_note,
+        parked_path: Some(parked_path),
+        update_note: Some(split.update_note),
     })
 }
 
@@ -385,27 +515,6 @@ pub(crate) fn refuse_shared_agent_roots(
     Ok(())
 }
 
-/// Checks every precondition without writing. The inner `Err` is a refusal
-/// with a plain reason; the outer `Err` is a failure to look.
-fn plan(
-    rt: &Runtime,
-    ctx: &OpContext,
-    req: &AgentOffRequest,
-) -> Result<Result<Plan, AgentOffRefusal>, CoreError> {
-    let inventory = ops::scan(
-        rt,
-        ctx,
-        &ScanRequest {
-            skills: req.deployment_id.skill_name().into_iter().collect(),
-            timings: false,
-            ..Default::default()
-        },
-    )?;
-    // Preview only: fold pending reconcile Adds/Removes into the reader
-    // list so `--check` matches confirm without writing those links.
-    plan_from_inventory(rt, &inventory, req, PendingLinks::Include)
-}
-
 /// Plans the turn-off from the inventory taken after session-start reconcile.
 pub(crate) fn plan_under_lease(
     rt: &Runtime,
@@ -434,6 +543,9 @@ pub(crate) fn refusal_in(
     inventory: &Inventory,
     req: &AgentOffRequest,
 ) -> Result<Option<AgentOffRefusal>, CoreError> {
+    if let Some(switch) = switch_in(rt, inventory, req)? {
+        return Ok(switch_refusal(rt, &switch));
+    }
     Ok(plan_from_inventory(rt, inventory, req, PendingLinks::Ignore)?.err())
 }
 
@@ -443,6 +555,8 @@ enum PendingLinks {
     Ignore,
 }
 
+/// Checks every precondition without writing. The inner `Err` is a refusal
+/// with a plain reason; the outer `Err` is a failure to look.
 fn plan_from_inventory(
     rt: &Runtime,
     inventory: &Inventory,

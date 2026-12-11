@@ -43,6 +43,9 @@ import {
 import { PageSection } from "../Shell/PageSection";
 import { CappedList } from "./ActivityParts";
 
+/** Kinds whose label already says which agent changed. */
+const KINDS_THAT_NAME_THEIR_AGENT = new Set(["split", "agent_switch_off", "agent_switch_on"]);
+
 /** Icon per event kind - see the Materialize section of spec-event-store.md for what each kind does. */
 function iconForKind(kind: string, className: string) {
   const props = { size: 14, className: `shrink-0 ${className}` };
@@ -61,6 +64,8 @@ function iconForKind(kind: string, className: string) {
       return <GitFork {...props} />;
     case "listing_setting_change":
     case "invocation_change":
+    case "agent_switch_off":
+    case "agent_switch_on":
       return <SlidersHorizontal {...props} />;
     case "repair_skill_frontmatter":
       return <FilePenLine {...props} />;
@@ -248,7 +253,10 @@ function EventRow({ event, onRestored }: { event: SkillEvent; onRestored: () => 
   const harnessLabel = event.harness ? deploymentLabelFromAgentId(event.harness) : null;
   const subject = event.skill || (harnessLabel ?? kindLabel(event.kind));
   // An agent-only event names the agent as its subject; a skill event for one agent names it here.
-  const agent = event.skill && harnessLabel && event.kind !== "split" ? ` · ${harnessLabel}` : "";
+  const agent =
+    event.skill && harnessLabel && !KINDS_THAT_NAME_THEIR_AGENT.has(event.kind)
+      ? ` · ${harnessLabel}`
+      : "";
   const id = useId();
   // A row with no button takes focus itself, so Tab still shows why it cannot be restored. As a
   // named group, a screen reader says what happened on focus, then why it cannot be restored.

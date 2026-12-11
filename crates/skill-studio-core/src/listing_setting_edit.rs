@@ -23,7 +23,7 @@ fn stale() -> CoreError {
     )
 }
 
-fn file_contents(rt: &Runtime, file: &Path) -> Result<Option<Vec<u8>>, CoreError> {
+pub(crate) fn file_contents(rt: &Runtime, file: &Path) -> Result<Option<Vec<u8>>, CoreError> {
     match rt.ports.fs.read_capped(file, CONFIG_LIMIT) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -39,7 +39,7 @@ fn revision(file: &Path, bytes: Option<&[u8]>) -> String {
     )
 }
 
-fn editable_path(rt: &Runtime, file: &Path) -> Option<()> {
+pub(crate) fn editable_path(rt: &Runtime, file: &Path) -> Option<()> {
     let root = rt.scope.root_holding(file)?;
     // Project-wide config belongs to the project. Open it in the editor, where
     // the shared change is visible. Personal and project-local config can be saved here.
@@ -166,31 +166,6 @@ pub fn save(
     if old.as_deref() == Some(next.as_slice()) || (old.is_none() && value.is_none()) {
         return Ok(None);
     }
-    let fs = rt.ports.fs.as_ref();
-    let parent = file
-        .parent()
-        .ok_or_else(|| invalid("No configuration folder"))?;
-    let allowed = rt
-        .scope
-        .root_holding(parent)
-        .ok_or_else(|| invalid("Configuration outside scope"))?;
-    let root = Root::open(fs, allowed.into()).map_err(|e| invalid(&e.to_string()))?;
-    root.create_dirs(
-        parent
-            .strip_prefix(allowed)
-            .map_err(|_| invalid("Configuration outside scope"))?,
-    )
-    .map_err(|e| invalid(&e.to_string()))?;
-    let relative = file
-        .strip_prefix(allowed)
-        .map_err(|_| invalid("Configuration outside scope"))?;
-    let stamp = match old.as_deref() {
-        None => ReadStamp::Absent,
-        Some(bytes) => {
-            use sha2::{Digest, Sha256};
-            ReadStamp::Present(Sha256::digest(bytes).into())
-        }
-    };
     let id = rt.ports.ids.next_event_id();
     let manifest = session
         .store
@@ -218,6 +193,46 @@ pub fn save(
             backup_dir: Some(manifest.backup_dir),
         },
     )?;
+    write(rt, &mut session, &id, &file, old.as_deref(), &next)?;
+    session.finish(rt, ctx);
+    Ok(Some(id))
+}
+
+/// Writes `next` over `file`, which held `old`, and finishes the change `id`
+/// that the caller recorded. Refuses when the file changed since it was read.
+pub(crate) fn write(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    id: &EventId,
+    file: &Path,
+    old: Option<&[u8]>,
+    next: &[u8],
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let parent = file
+        .parent()
+        .ok_or_else(|| invalid("No configuration folder"))?;
+    let allowed = rt
+        .scope
+        .root_holding(parent)
+        .ok_or_else(|| invalid("Configuration outside scope"))?;
+    let root = Root::open(fs, allowed.into()).map_err(|e| invalid(&e.to_string()))?;
+    root.create_dirs(
+        parent
+            .strip_prefix(allowed)
+            .map_err(|_| invalid("Configuration outside scope"))?,
+    )
+    .map_err(|e| invalid(&e.to_string()))?;
+    let relative = file
+        .strip_prefix(allowed)
+        .map_err(|_| invalid("Configuration outside scope"))?;
+    let stamp = match old {
+        None => ReadStamp::Absent,
+        Some(bytes) => {
+            use sha2::{Digest, Sha256};
+            ReadStamp::Present(Sha256::digest(bytes).into())
+        }
+    };
     crate::ops_install::ensure_journal_root(rt, &session.guard, fs)?;
     let journal = crate::journal::FsJournal::new(
         crate::ops_install::journal_root(&rt.scope.home.lexical),
@@ -228,11 +243,11 @@ pub fn save(
         &session.guard,
         PlanId(id.0.clone()),
         rt.ports.clock.now(),
-        "listing_setting",
+        "agent_settings",
         allowed.into(),
         Vec::new(),
     )?;
-    crate::fsops::write_file_with_create_mode(&root, &plan, relative, &next, &stamp, 0o600)
+    crate::fsops::write_file_with_create_mode(&root, &plan, relative, next, &stamp, 0o600)
         .map_err(|err| match err {
             FsOpsError::StaleRead { .. } => stale(),
             _ => CoreError::new(ErrorCode::Io, err.to_string()),
@@ -240,10 +255,9 @@ pub fn save(
     plan.finish(PlanStatus::Done)?;
     session.store.finish(
         &session.guard,
-        &id,
+        id,
         EventStatus::Done,
-        crate::events::fingerprint_path(fs, &file)?,
+        crate::events::fingerprint_path(fs, file)?,
     )?;
-    session.finish(rt, ctx);
-    Ok(Some(id))
+    Ok(())
 }

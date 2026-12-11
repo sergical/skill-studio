@@ -84,6 +84,7 @@ export type {
   SplitOutcome,
   AgentOffCheck,
   AgentOffOutcome,
+  AgentOnOutcome,
   AgentOffRefusal,
   SkillDetails,
   InstallCount,

@@ -22,7 +22,8 @@ pack            List, add, update, remove or switch the source of packs: one sou
 recovery        List or drop interrupted writes that recovery cannot undo
 usage           Show which skills your agents used in the last 30 days, and which they did not
 park            Turn a skill off for all agents. You can turn it on again later
-turn-off        Split a shared skill and park one agent's copy. Stops source updates for the copies
+turn-off        Turn a skill off for one agent and keep it on for the others
+turn-on         Turn a skill back on for one agent, after turn-off in its settings
 unpark          Turn a parked skill on again
 enable          Same as `unpark`: turn a parked skill on again
 disable         Same as `park`: turn a skill off for all agents

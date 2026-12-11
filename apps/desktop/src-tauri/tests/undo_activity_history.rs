@@ -449,7 +449,7 @@ fn activity_hides_restore_and_points_to_turn_off_on_a_turn_offs_park_row() {
         &ctx(),
         &skill_studio_core::dto::AgentOffRequest {
             deployment_id,
-            agent: skill_studio_core::identity::AgentId::from("codex"),
+            agent: skill_studio_core::identity::AgentId::from("pi"),
         },
     )
     .unwrap();

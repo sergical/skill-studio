@@ -128,14 +128,6 @@ describe("leftBehindFix", () => {
 });
 
 describe("agent rows", () => {
-  it("offers no per-agent switch on any row of a Global Universal skill, or names the row that does", () => {
-    const groups = buildScopeGroups(skillWithDeployments([sharedDeployment()]));
-    const global = groups.find((g) => g.isGlobal)!;
-    const withSwitch = global.rows
-      .filter((row) => row.kind !== "shared" && row.hasSwitch)
-      .map((row) => row.harness);
-    expect(withSwitch, "these agent rows still offer an on/off switch").toEqual([]);
-  });
   it("opens_the_global_settings_file_from_a_project_row_hidden_by_a_setting_or_names_the_path_it_opens", () => {
     const projectClaude = withScannerIdentity({
       ...sharedDeployment({

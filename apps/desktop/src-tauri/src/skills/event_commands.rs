@@ -227,7 +227,7 @@ fn project_event(
     let force_restorable = restorable
         && !matches!(
             row.kind.as_str(),
-            "make_independent_copy" | "park" | "unpark"
+            "make_independent_copy" | "park" | "unpark" | "agent_switch_off" | "agent_switch_on"
         )
         && (row.kind != "explode_shared_dir"
             || skill_studio_core::ops_materialize::conversion_undo_refusal(store, fs, scope, &row)

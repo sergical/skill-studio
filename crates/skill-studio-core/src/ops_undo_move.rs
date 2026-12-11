@@ -1,4 +1,4 @@
-//! Undo of a park or an unpark: the copy moves back the other way.
+//! Undo of a park, an unpark, or an agent's own switch: the opposite change.
 //!
 //! A park or unpark keeps no backup, so its undo is the opposite move, run
 //! through `ops::unpark` or `ops::park`. `ops::restore_event` sends these
@@ -16,6 +16,7 @@ use crate::dto::{
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventFilter, EventKind, EventRecord, EventStatus};
 use crate::identity::{EventId, RootKind};
+use crate::ops_agent_switch::{is_switch, reverses};
 use crate::ports::{HistoryAccess, HistoryStore, OpContext, Runtime};
 
 /// Payload key of a `park` row a turn-off wrote for one agent's copy,
@@ -40,12 +41,20 @@ pub enum MoveBack {
         /// Where the copy is now.
         path: PathBuf,
     },
-    /// The copy is already where the change took it from.
+    /// The agent's own setting was set back.
+    Switched {
+        /// The change that set it back.
+        event: EventId,
+        /// The settings file.
+        path: PathBuf,
+    },
+    /// The change is already reversed.
     AlreadyBack,
 }
 
-fn is_move(row: &EventRecord) -> bool {
-    matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark))
+/// Whether undoing `row` runs the opposite change instead of restoring files.
+pub(crate) fn is_move(row: &EventRecord) -> bool {
+    matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) || is_switch(row)
 }
 
 fn path_of(row: &EventRecord, key: &str) -> Option<PathBuf> {
@@ -58,6 +67,9 @@ fn path_of(row: &EventRecord, key: &str) -> Option<PathBuf> {
 /// Whether `newer`, a change recorded after the park or unpark `row`, took
 /// the copy back from where `row` left it.
 fn spends(row: &EventRecord, newer: &EventRecord) -> bool {
+    if is_switch(row) {
+        return newer.status == EventStatus::Done && reverses(row, newer);
+    }
     let opposite = match row.kind() {
         Some(EventKind::Park) => EventKind::Unpark,
         Some(EventKind::Unpark) => EventKind::Park,
@@ -220,7 +232,7 @@ fn move_capability(
             status: row.status.as_str().to_owned(),
         };
     }
-    if path_of(row, "to").is_none() {
+    if !is_switch(row) && path_of(row, "to").is_none() {
         return RestoreCapability::NoInverse;
     }
     match spent {
@@ -304,6 +316,12 @@ fn find_by_path<'a>(
 /// Moves the copy that the park or unpark `row` moved back where it came
 /// from. The caller checked [`undo_capability`] first.
 pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<MoveBack, CoreError> {
+    if is_switch(row) {
+        return Ok(match crate::ops_agent_switch::reverse(rt, ctx, row)? {
+            Some((event, path)) => MoveBack::Switched { event, path },
+            None => MoveBack::AlreadyBack,
+        });
+    }
     let parked = row.kind() == Some(EventKind::Park);
     let to = path_of(row, "to").ok_or_else(|| {
         CoreError::new(
@@ -417,13 +435,15 @@ pub(crate) fn restore_move(
         }
     };
     match move_back(rt, ctx, &row)? {
-        MoveBack::Moved { event, path, .. } => Ok(Some(RestoreOutcome {
-            pinned_commit: None,
-            already_restored: false,
-            restore_event_id: event,
-            reverted_event_id: row.id.clone(),
-            restored_paths: vec![path],
-        })),
+        MoveBack::Moved { event, path, .. } | MoveBack::Switched { event, path } => {
+            Ok(Some(RestoreOutcome {
+                pinned_commit: None,
+                already_restored: false,
+                restore_event_id: event,
+                reverted_event_id: row.id.clone(),
+                restored_paths: vec![path],
+            }))
+        }
         // No recorded move put it back (a hand move, or a quit before the
         // move's row finished), so the receipt names the change itself.
         MoveBack::AlreadyBack => Ok(Some(RestoreOutcome {

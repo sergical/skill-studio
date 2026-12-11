@@ -21,7 +21,12 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
       (err) => {
         if (ignore) return;
         const reason = err instanceof Error ? err.message : String(err);
-        setCheck({ refusal: { reason, off_everywhere: false }, git_tracked: null, project: null });
+        setCheck({
+          refusal: { reason, off_everywhere: false },
+          settings_file: null,
+          git_tracked: null,
+          project: null,
+        });
       },
     );
     return () => {

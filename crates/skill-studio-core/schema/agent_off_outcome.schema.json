@@ -20,21 +20,35 @@
       "description": "The agent the skill is now off for.",
       "$ref": "#/$defs/AgentIdentity"
     },
+    "settings_file": {
+      "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and the shared folder was split instead.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-untrusted": true
+    },
     "copies": {
-      "description": "One entry per agent that got its own copy, including `agent`.",
+      "description": "After a split, one entry per agent that got its own copy, including\n`agent`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/SplitCopy"
       }
     },
     "parked_path": {
-      "description": "Where `agent`'s copy now lives, under the parked root.",
-      "type": "string",
+      "description": "After a split, where `agent`'s copy now lives, under the parked root.",
+      "type": [
+        "string",
+        "null"
+      ],
       "x-untrusted": true
     },
     "update_note": {
-      "description": "Plain-language note: `npx skills update` updates only a Universal\ncopy, so these copies no longer get updates from it.",
-      "type": "string"
+      "description": "After a split: `npx skills update` updates only a Universal copy, so\nthese copies no longer get updates from it.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -42,9 +56,7 @@
     "deployment_id",
     "skill",
     "agent",
-    "copies",
-    "parked_path",
-    "update_note"
+    "copies"
   ],
   "$defs": {
     "EventId": {

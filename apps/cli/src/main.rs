@@ -327,7 +327,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Split a shared skill and park one agent's copy. Stops source updates for the copies.
+    /// Turn a skill off for one agent, in that agent's own settings when it has one.
+    ///
+    /// Codex, Claude Code and OpenCode have a setting. For other agents this splits a
+    /// shared skill into copies and parks one, which needs --confirm and stops source
+    /// updates for the copies.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -335,12 +339,23 @@ enum Command {
         target: TargetArgs,
         #[arg(long)]
         agent: String,
-        /// Preview refusals and git status without changing files.
+        /// Show what would change, without changing it.
         #[arg(long, conflicts_with = "confirm")]
         check: bool,
-        /// Confirm the split and park after reviewing --check.
+        /// Confirm a split and park after reviewing --check.
         #[arg(long)]
         confirm: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn a skill back on for one agent, after `turn-off` changed that agent's settings.
+    TurnOn {
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[command(flatten)]
+        target: TargetArgs,
+        #[arg(long)]
+        agent: String,
         #[arg(long)]
         json: bool,
     },
@@ -1446,6 +1461,12 @@ fn dispatch(cli: Cli) -> ExitCode {
             };
             run_turn_off(&scope, &target, &agent, mode, json, time)
         }
+        Command::TurnOn {
+            scope,
+            target,
+            agent,
+            json,
+        } => run_turn_on(&scope, &target, &agent, json, time),
         Command::Remove {
             scope,
             target,
@@ -3318,10 +3339,8 @@ fn run_turn_off(
     // uses the write runtime.
     let rt = if mode == TurnOffMode::Check {
         build_runtime_history_read::<AgentOffCheck>(scope, operation, json)
-    } else if mode == TurnOffMode::Apply {
-        build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     } else {
-        build_runtime::<AgentOffCheck>(scope, operation, json)
+        build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     };
     let rt = match rt {
         Ok(rt) => rt,
@@ -3349,7 +3368,12 @@ fn run_turn_off(
     }
     let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
         let req = request()?;
-        if mode == TurnOffMode::Unconfirmed {
+        // One line in the agent's settings needs no confirm; a split does.
+        if mode == TurnOffMode::Unconfirmed
+            && ops_agent_off::turn_off_check(&rt, &ctx, &req)?
+                .settings_file
+                .is_none()
+        {
             return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
                 "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
         }
@@ -3358,9 +3382,60 @@ fn run_turn_off(
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish(&envelope, json, time, |e| {
         if let Some(data) = &e.data {
+            match (&data.settings_file, &data.update_note) {
+                (Some(file), _) => println!(
+                    "Turned {} off for {} in {}. Turn it back on with `turn-on {} --agent {}`.",
+                    data.skill,
+                    data.agent,
+                    file.display(),
+                    data.skill,
+                    data.agent
+                ),
+                (None, note) => println!(
+                    "Parked {} for {}. {}",
+                    data.skill,
+                    data.agent,
+                    note.as_deref().unwrap_or_default()
+                ),
+            }
+        }
+    })
+}
+
+fn run_turn_on(
+    scope: &ScopeArgs,
+    target: &TargetArgs,
+    agent: &str,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    use skill_studio_core::dto::{AgentOffRequest, AgentOnOutcome};
+    let operation = Operation::TurnOnForAgent;
+    let rt = match build_runtime_write::<AgentOnOutcome>(scope, operation, json) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result =
+        skill_studio_core::ops_agent_off::turn_on_for_agent_with_request(&rt, &ctx, || {
+            Ok(AgentOffRequest {
+                deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOff)?,
+                agent: AgentId::parse_harness(agent)?,
+            })
+        });
+    let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, |e| {
+        if let Some(data) = &e.data {
+            let already = if data.event_id.is_none() {
+                "already "
+            } else {
+                ""
+            };
             println!(
-                "Parked {} for {}. {}",
-                data.skill, data.agent, data.update_note
+                "{} is {already}on for {}. Its setting is in {}.",
+                data.skill,
+                data.agent,
+                data.settings_file.display()
             );
         }
     })

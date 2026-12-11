@@ -46,6 +46,10 @@ pub enum EventKind {
     InvocationChange,
     /// A client listing setting changed.
     ListingSettingChange,
+    /// A skill turned off in one agent's own settings.
+    AgentSwitchOff,
+    /// A skill turned back on in one agent's own settings.
+    AgentSwitchOn,
     /// Fork created.
     Fork,
     /// Per-skill harness link removed.
@@ -84,7 +88,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every kind, in declaration order.
-    pub const ALL: [EventKind; 27] = [
+    pub const ALL: [EventKind; 29] = [
         EventKind::Install,
         EventKind::Remove,
         EventKind::Update,
@@ -96,6 +100,8 @@ impl EventKind {
         EventKind::MoveAsideRestore,
         EventKind::InvocationChange,
         EventKind::ListingSettingChange,
+        EventKind::AgentSwitchOff,
+        EventKind::AgentSwitchOn,
         EventKind::Fork,
         EventKind::UnlinkHarness,
         EventKind::RelinkHarness,
@@ -128,6 +134,8 @@ impl EventKind {
             EventKind::MoveAsideRestore => "move_aside_restore",
             EventKind::InvocationChange => "invocation_change",
             EventKind::ListingSettingChange => "listing_setting_change",
+            EventKind::AgentSwitchOff => "agent_switch_off",
+            EventKind::AgentSwitchOn => "agent_switch_on",
             EventKind::Fork => "fork",
             EventKind::UnlinkHarness => "unlink_harness",
             EventKind::RelinkHarness => "relink_harness",

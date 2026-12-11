@@ -139,8 +139,10 @@ pub enum Operation {
     SweepQuarantine,
     /// Replace a Universal folder with one real copy per chosen harness.
     Split,
-    /// Split a shared skill into per-agent copies, then park one agent's.
+    /// Turn a skill off for one agent.
     TurnOffForAgent,
+    /// Turn a skill back on in one agent's own settings.
+    TurnOnForAgent,
     /// Per-skill use counts over a rolling window. No `ops` function backs
     /// it: the host crate's `usage_report` reads agent session history,
     /// which the core never touches.
@@ -2811,7 +2813,18 @@ fn codex_skill_disabled(
     let Some(doc) = &sources.codex_config else {
         return false;
     };
-    let path = codex_path_form(fs, &dir.join("SKILL.md"));
+    codex_disables(fs, doc, &dir.join("SKILL.md"), name)
+}
+
+/// Whether the `[[skills.config]]` rows of `doc` turn off the skill at
+/// `skill_md`, or named `name`.
+pub(crate) fn codex_disables(
+    fs: &dyn ScopeFs,
+    doc: &toml_edit::DocumentMut,
+    skill_md: &Path,
+    name: &str,
+) -> bool {
+    let path = codex_path_form(fs, skill_md);
     let mut disabled = false;
     for row in codex_skills_config_rows(doc) {
         let matches = match (row.get("path"), row.get("name")) {
@@ -10517,6 +10530,7 @@ mod tests {
                     Operation::SweepQuarantine => "sweep_quarantine",
                     Operation::Split => "split",
                     Operation::TurnOffForAgent => "turn_off_for_agent",
+                    Operation::TurnOnForAgent => "turn_on_for_agent",
                     Operation::SkillUsage => "skill_usage",
                     Operation::Library => "library",
                     Operation::Extras => "extras",
