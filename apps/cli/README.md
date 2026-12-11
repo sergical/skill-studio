@@ -56,6 +56,10 @@ Run `skill-studio <command> --help` for each command's flags.
   `already_parked: true`. Only a copy moved by this request gets a new event id.
 - `usage` lists skills not used in the last `--days` (default and maximum 30) when an agent that loads them has readable history. With no such
   history, the skill stays in the report under “Usage unknown.”
+- `usage --compare` shows each skill agent by agent: uses, whether you asked
+  or the agent chose it, how much of its description the agent sees, and
+  whether to keep it. `--harness claude-code --not-used-by codex` keeps the
+  skills Claude Code uses and Codex does not.
 - `mcp` serves the Skill Studio MCP server over stdio.
 
 The [CLI contract snapshot](../../.gate/snapshots/cli.snap) also records

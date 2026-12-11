@@ -311,6 +311,17 @@ enum Command {
         /// Show only the N most used skills.
         #[arg(long, value_name = "N")]
         top: Option<usize>,
+        /// Compare agents: who uses each skill, who does not see its full
+        /// description, and whether to keep it.
+        #[arg(long, conflicts_with_all = ["since", "until", "top"])]
+        compare: bool,
+        /// With --compare: this skill only.
+        #[arg(long, value_name = "NAME", requires = "compare")]
+        skill: Option<String>,
+        /// With --compare: only skills this agent id did not use. Add
+        /// --harness for skills one agent uses and another does not.
+        #[arg(long, value_name = "AGENT", requires = "compare")]
+        not_used_by: Option<String>,
         #[command(flatten)]
         view: ViewArgs,
         /// Print the result as JSON.
@@ -1305,7 +1316,20 @@ fn dispatch(cli: Cli) -> ExitCode {
             view,
             json,
             harness,
+            compare,
+            skill,
+            not_used_by,
         } => {
+            if compare {
+                return run_usage_compare(
+                    &scope,
+                    days,
+                    (harness, not_used_by, skill),
+                    &view.into(),
+                    json,
+                    time,
+                );
+            }
             let filter = skill_studio_host::UsageFilter {
                 harness,
                 projects: scope.project_paths().to_vec(),
@@ -2882,6 +2906,63 @@ fn run_usage(
         json,
         time,
         output::print_usage_table,
+    )
+}
+
+/// Compares each skill across agents, via
+/// [`skill_studio_host::agent_reads::usage_compare_answer`]. `filters` are
+/// the agent that uses it, the agent that does not, and the skill.
+fn run_usage_compare(
+    scope: &ScopeArgs,
+    days: u32,
+    filters: (Option<String>, Option<String>, Option<String>),
+    view: &ViewRequest,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
+    use skill_studio_core::identity::AgentId;
+    let rt = match build_runtime::<UsageAnswer>(scope, Operation::SkillUsage, json) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let cache = scope.desktop_usage_cache();
+    let cli_cache = cache
+        .as_ref()
+        .map(|path| skill_studio_host::cli_usage_cache_path(path))
+        .filter(|path| path.exists());
+    let agent = |id: Option<String>| id.map(|id| AgentId::parse_harness(&id)).transpose();
+    let (used_by, not_used_by, skill) = filters;
+    let result = agent(used_by).and_then(|used_by| {
+        let request = UsageRequest {
+            days: Some(days),
+            agent: used_by,
+            not_used_by: agent(not_used_by)?,
+            skill,
+            compare: true,
+            ..UsageRequest::default()
+        };
+        let answer = skill_studio_host::agent_reads::usage_compare_answer(
+            &rt,
+            &ctx,
+            &request,
+            cli_cache.as_deref().or(cache.as_deref()),
+        )?;
+        Ok((request, answer))
+    });
+    let (request, result) = match result {
+        Ok((request, answer)) => (request, Ok(answer)),
+        Err(error) => (UsageRequest::default(), Err(error)),
+    };
+    let envelope = ResultEnvelope::from_result(Operation::SkillUsage, &rt.scope, &ctx, result);
+    finish_view(
+        &envelope,
+        view,
+        &request,
+        json,
+        time,
+        output::print_usage_compare,
     )
 }
 

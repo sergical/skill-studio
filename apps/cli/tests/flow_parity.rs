@@ -865,6 +865,67 @@ fn exercise(flow: &str, surface: Surface) {
             assert_eq!(row["triggers"]["agent"], 1, "{report}");
             assert_eq!(report["data"]["observations"], json!([]), "{report}");
         }
+        // Claude Code uses `gamma`; Codex runs too, but its one-token skill
+        // list cuts every description. `delta` is new and unused.
+        "Compare agents" => {
+            f.install("delta");
+            let home = f.home.path();
+            let at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+            for root in [".claude/projects/work", ".codex/sessions"] {
+                std::fs::create_dir_all(home.join(root)).unwrap();
+            }
+            std::fs::write(
+                home.join(".codex/config.toml"),
+                "[skills]\nmax_context_tokens = 1\n",
+            )
+            .unwrap();
+            let claude = json!({"type": "assistant", "timestamp": at, "sessionId": "s", "cwd": "/work",
+                "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "gamma"}}]}});
+            std::fs::write(
+                home.join(".claude/projects/work/s.jsonl"),
+                format!("{claude}\n"),
+            )
+            .unwrap();
+            let codex = json!({"type": "response_item", "timestamp": at, "payload": {
+                "type": "function_call", "name": "shell",
+                "arguments": json!({"command": ["cat", "/x/.agents/skills/removed/SKILL.md"]}).to_string()}});
+            std::fs::write(home.join(".codex/sessions/s.jsonl"), format!("{codex}\n")).unwrap();
+
+            let answer = f.raw(
+                &["usage", "--compare"],
+                "usage",
+                "skill_usage",
+                &json!({"compare": true}),
+            );
+            let rows = |answer: &Value| match f.surface {
+                Surface::Cli => answer["data"]["rows"].as_array().unwrap().clone(),
+                Surface::Mcp => answer["rows"].as_array().unwrap().clone(),
+            };
+            let all = rows(&answer);
+            let row = |name: &str| &all.iter().find(|r| r["skill"] == name).unwrap()["compare"];
+            let gamma = row("gamma");
+            assert_eq!(gamma["advice"], "make_visible", "{answer}");
+            assert_eq!(gamma["advice_agent"], "codex", "{answer}");
+            assert_eq!(gamma["agents"]["claude-code"]["chose"], 1, "{answer}");
+            assert_eq!(gamma["agents"]["codex"]["uses"], 0, "{answer}");
+            assert_eq!(row("delta")["advice"], "not_enough_evidence", "{answer}");
+            let ignored = f.raw(
+                &[
+                    "usage",
+                    "--compare",
+                    "--harness",
+                    "claude-code",
+                    "--not-used-by",
+                    "codex",
+                ],
+                "usage",
+                "skill_usage",
+                &json!({"compare": true, "agent": "claude-code", "not_used_by": "codex"}),
+            );
+            let ignored = rows(&ignored);
+            assert_eq!(ignored.len(), 1, "{ignored:?}");
+            assert_eq!(ignored[0]["skill"], "gamma", "{ignored:?}");
+        }
         "Install" => {
             assert_eq!(installed["data"]["skill"], "gamma");
             let history =
@@ -1449,6 +1510,7 @@ executable_coverage! {
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),
     "Missing locked skills" => (cli_reports_missing_locked_skills, mcp_reports_missing_locked_skills),
     "Usage history" => (cli_usage_history_counts_uses_or_names_the_missing_evidence, mcp_usage_history_counts_uses_or_names_the_missing_evidence),
+    "Compare agents" => (cli_compare_names_the_agent_that_does_not_see_a_used_skill, mcp_compare_names_the_agent_that_does_not_see_a_used_skill),
     "Invocation policy" => (cli_invocation_manual_sets_both_keys_or_names_the_auto_copy, mcp_invocation_manual_sets_both_keys_or_names_the_auto_copy),
     "Invocation check" => (cli_invocation_check_reports_mismatch_or_names_the_missing_policy, mcp_invocation_check_reports_mismatch_or_names_the_missing_policy),
     "First launch harness detect" => (cli_harness_detection_reports_codex_or_names_the_missing_agent, mcp_harness_detection_reports_codex_or_names_the_missing_agent),

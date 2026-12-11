@@ -25,6 +25,8 @@
 //!   [`check_updates`]: the builders behind the other reads, over the
 //!   listing estimate, extras, the use index, the event store, local packs
 //!   and the update check.
+//! - [`usage_compare`]: `usage` with `compare`, each skill by agent with
+//!   advice.
 //! - [`writes`]: the writes that apply at once (`park`, `unpark`) and
 //!   `undo`, with the answer and the undo handle every write shares.
 //! - [`agent_writes`]: the writes for one agent (`turn_off`, `turn_on`)
@@ -47,6 +49,7 @@ pub mod skill_writes;
 pub mod skills_list;
 pub mod untrusted_paths;
 pub mod usage;
+pub mod usage_compare;
 pub mod where_label;
 pub mod writes;
 

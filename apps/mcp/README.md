@@ -102,7 +102,8 @@ tools keep the schema 1 envelope until later slices replace them.
 - `extras`: hook events, MCP server names and instruction files per agent
   and place. Names only, never config values or file contents.
 - `usage`: uses in a window by `skill`, `agent` or `project`;
-  `sessions: true` adds recent sessions.
+  `sessions: true` adds recent sessions. `compare: true` gives, per skill,
+  each agent's uses, how its skill list shows the skill, and advice.
 - `history`: changes between `since` and `until` (default 7 days), newest
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never
