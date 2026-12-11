@@ -85,6 +85,17 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
                 "{surface}: {name}: {undone}"
             );
         }
+        // A second `undo` parks them both again.
+        let redone = cli(home.path(), &["undo"]);
+        assert_eq!(redone["status"], "ok", "{surface}: {redone}");
+        for name in ["alpha", "beta"] {
+            assert!(
+                !skills_dir.join(name).exists(),
+                "{surface}: {name}: {redone}"
+            );
+        }
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
         let result = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(result["status"], "ok", "{surface}: {result}");
         let items = result["data"]["items"].as_array().unwrap();

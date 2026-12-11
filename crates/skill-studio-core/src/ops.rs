@@ -5945,12 +5945,15 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 /// a park or unpark of several skills, also reverses the batch's other
 /// changes still in effect, newest first. If one of them fails, the ones
 /// before it stay reverted, and a second call carries on with the rest.
+/// The opposite moves form a batch of their own, so the next undo reverses
+/// all of them again.
 pub fn restore_event_and_batch(
     rt: &Runtime,
     ctx: &OpContext,
     request: impl FnOnce() -> Result<RestoreRequest, CoreError>,
 ) -> Result<RestoreOutcome, CoreError> {
-    rt.run(Operation::RestoreEvent, ctx, || {
+    ctx.set_batch(Some(rt.ports.ids.next_event_id()));
+    let result = rt.run(Operation::RestoreEvent, ctx, || {
         let mut force = false;
         let mut outcome = restore_event_with_request(rt, ctx, || {
             let request = request()?;
@@ -5979,7 +5982,9 @@ pub fn restore_event_and_batch(
             }
         }
         Ok(outcome)
-    })
+    });
+    ctx.set_batch(None);
+    result
 }
 
 /// The other changes, newest first, that the park or unpark batch of
