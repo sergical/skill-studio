@@ -8963,9 +8963,9 @@ fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
 /// cannot be run safely: on macOS without the command line tools,
 /// `/usr/bin/git` is a stub that opens an install dialog.
 ///
-/// A batch checks many folders with one parent, so the tools check and the
-/// work tree check run once per request and parent. Only a folder inside a
-/// work tree needs its own `git ls-files`.
+/// A batch checks many folders with one parent, so the tools check runs once
+/// per request, and once git says a parent is not in a repository, its other
+/// folders are not asked about again.
 fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
     let Some(spawner) = rt.ports.spawner.as_ref() else {
         return Some(false);
@@ -8976,7 +8976,7 @@ fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<boo
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
         return Some(false);
     };
-    if inside_git_work_tree(rt, spawner.as_ref(), ctx, parent) == Some(false) {
+    if ctx.git_probe().outside_repository.contains(parent) {
         return Some(false);
     }
     let output = run_git(
@@ -8993,7 +8993,12 @@ fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<boo
     )?;
     match output.status {
         Some(0) => Some(!output.stdout.trim().is_empty()),
-        Some(_) if output.stderr.contains("not a git repository") => Some(false),
+        Some(_) if output.stderr.contains("not a git repository") => {
+            ctx.git_probe()
+                .outside_repository
+                .insert(parent.to_path_buf());
+            Some(false)
+        }
         _ => None,
     }
 }
@@ -9014,32 +9019,6 @@ fn command_line_tools_installed(spawner: &dyn ProcessSpawner, ctx: &OpContext) -
         .is_ok_and(|output| output.status == Some(0));
     ctx.git_probe().tools_installed = Some(installed);
     installed
-}
-
-/// Whether `dir` is inside a git work tree, asked once per request.
-fn inside_git_work_tree(
-    rt: &Runtime,
-    spawner: &dyn ProcessSpawner,
-    ctx: &OpContext,
-    dir: &Path,
-) -> Option<bool> {
-    if let Some(known) = ctx.git_probe().work_tree.get(dir) {
-        return *known;
-    }
-    let answer = run_git(
-        rt,
-        spawner,
-        ctx,
-        dir,
-        vec!["rev-parse".to_string(), "--is-inside-work-tree".to_string()],
-    )
-    .and_then(|output| match output.status {
-        Some(0) => Some(output.stdout.trim() == "true"),
-        Some(_) if output.stderr.contains("not a git repository") => Some(false),
-        _ => None,
-    });
-    ctx.git_probe().work_tree.insert(dir.to_path_buf(), answer);
-    answer
 }
 
 /// Runs git in `cwd` with the user's home and plain messages. `None` when it

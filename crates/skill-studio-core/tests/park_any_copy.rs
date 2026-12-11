@@ -1423,28 +1423,41 @@ fn parking_many_skills_outside_git_asks_git_once_for_the_folder() {
         }
     }
 
-    let home = unique_temp_dir("park-many-git");
-    let names: Vec<SkillName> = (0..20).map(|i| SkillName(format!("skill-{i}"))).collect();
-    for name in &names {
-        write_skill(&home.join(".codex/skills").join(&name.0), &name.0);
-    }
-    let spawner = Arc::new(Counting(RealProcessSpawner::default(), AtomicUsize::new(0)));
-    let rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
-    let result = ops::park_batch(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::BatchParkRequest {
+    // A preview asks git the same questions as the park itself.
+    for dry_run in [true, false] {
+        let home = unique_temp_dir("park-many-git");
+        let names: Vec<String> = (0..20).map(|i| format!("skill-{i}")).collect();
+        for name in &names {
+            write_skill(&home.join(".codex/skills").join(name), name);
+        }
+        let spawner = Arc::new(Counting(RealProcessSpawner::default(), AtomicUsize::new(0)));
+        let rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
+        let request = skill_studio_core::agent::writes::SkillsWriteRequest {
             skills: names.clone(),
-        },
-    )
-    .unwrap();
+            detail: Default::default(),
+            dry_run,
+        };
+        let answer = skill_studio_core::dry_run::run_write(
+            &rt,
+            &ctx(),
+            &request,
+            0o022,
+            || rt.ports.leases.clone(),
+            skill_studio_core::agent::writes::park,
+        )
+        .unwrap();
 
-    assert_eq!(result.items.len(), names.len());
-    assert!(result.items.iter().all(|item| item.warnings.is_empty()));
-    // One tools check on macOS and one work tree check for the folder,
-    // not two processes per skill.
-    assert!(spawner.1.load(Ordering::SeqCst) <= 2);
-    std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(answer.changed.len(), names.len(), "dry run {dry_run}");
+        assert!(
+            !answer.notes.iter().any(|note| note.contains("git")),
+            "{:?}",
+            answer.notes
+        );
+        // One tools check on macOS and one git ls-files for the folder, not
+        // two processes per skill.
+        assert!(spawner.1.load(Ordering::SeqCst) <= 2, "dry run {dry_run}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }
 
 #[test]

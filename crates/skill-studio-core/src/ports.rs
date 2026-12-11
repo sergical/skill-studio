@@ -1642,9 +1642,8 @@ pub struct OpContext {
 pub(crate) struct GitProbeMemo {
     /// Whether macOS has the command line tools, so `git` is not a stub.
     pub(crate) tools_installed: Option<bool>,
-    /// Whether each folder is inside a git work tree; `None` when git could
-    /// not say.
-    pub(crate) work_tree: std::collections::HashMap<PathBuf, Option<bool>>,
+    /// Folders git said are not in a repository.
+    pub(crate) outside_repository: std::collections::HashSet<PathBuf>,
 }
 
 #[derive(Default)]
