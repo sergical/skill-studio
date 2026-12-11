@@ -284,7 +284,7 @@ export function SkillVisibility({
       uses > 0 && !listedHarnesses.has(harness) ? [{ harness, row: null, entry: null }] : [],
   );
   const agents = [...listed, ...usedOnly];
-  if (agents.length === 0)
+  if (agents.length === 0 && !compare)
     return error ? (
       <p role="alert" className="text-small text-text-secondary">
         {error}
@@ -299,11 +299,22 @@ export function SkillVisibility({
       title="Agents"
       meta={<span className="text-text-tertiary">{project ? "Project" : "Global"} skill list</span>}
     >
-      <div className={cn(ROW_GRID, "min-h-0 pb-1 text-caption text-text-tertiary")}>
-        <span className="col-start-4">Skill list</span>
-        {invocations && <span className="text-right">Last 30 days</span>}
-      </div>
-      <ul aria-label="Agents" className="m-0 flex list-none flex-col p-0">
+      {agents.length > 0 && (
+        <div className={cn(ROW_GRID, "min-h-0 pb-1 text-caption text-text-tertiary")}>
+          <span className="col-start-4">Skill list</span>
+          {invocations && <span className="text-right">Last 30 days</span>}
+        </div>
+      )}
+      {agents.length === 0 && hasListing && (
+        <p className="m-0 text-body text-text-secondary">
+          No agent lists this copy or used the skill.
+        </p>
+      )}
+      <ul
+        hidden={agents.length === 0}
+        aria-label="Agents"
+        className="m-0 flex list-none flex-col p-0 [&[hidden]]:hidden"
+      >
         {agents.map((agent) => {
           const state = stateOf(agent, hasListing, stale);
           const expandable = hasDetail(agent);

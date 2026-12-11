@@ -382,7 +382,7 @@ export function SkillListFilterBar({
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
-          {usedAgents.length > 1 && (
+          {usedAgents.length > 0 && (
             <>
               <MenuSeparator />
               {USED_BY_FIELDS.map(([field, label]) => {
