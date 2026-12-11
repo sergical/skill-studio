@@ -17,6 +17,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@skill-studio/ui";
 
@@ -63,6 +66,27 @@ interface MenuControlProps {
   popupClassName?: string;
   /** Notified on open/close - e.g. the row's `.`/Shift+F10 shortcut refocuses the row once its menu closes. */
   onOpenChange?: (open: boolean) => void;
+}
+
+/** A menu row that opens a second menu beside it; `value` is the pick it holds now. */
+export function MenuSub({
+  label,
+  value,
+  children,
+}: {
+  label: string;
+  value?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className={DEFAULT_ITEM_CLASS}>
+        {label}
+        {value && <span className="ml-auto pl-4 text-text-tertiary">{value}</span>}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className={DEFAULT_POPUP_CLASS}>{children}</DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
 }
 
 /** The root + trigger + popup shell of a menu; `children` is the item list. */

@@ -37,6 +37,7 @@ import type {
   InvocationConflictChoice,
   ListingReport,
   ListingRequest,
+  UsageAnswer,
   SkillSessionsReport,
   SkillSessionsRequest,
   LocalEditsDto,
@@ -685,6 +686,11 @@ export function saveListingSetting(
 
 export async function openListingSetting(key: string, projectPath: string | null): Promise<void> {
   return callCommand("open_listing_setting", { key, projectPath });
+}
+
+/** How each agent uses each skill over 30 days, with advice. Reads only. */
+export async function skillUsageCompare(): Promise<UsageAnswer> {
+  return callCommand("skill_usage_compare");
 }
 
 /**

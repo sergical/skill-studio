@@ -76,7 +76,7 @@ Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src
 
 ## Desktop commands
 
-The 103 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs`, by module.
+The 104 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs`, by module.
 
 | Module                             | Commands                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -108,6 +108,7 @@ The 103 commands the desktop app registers in `apps/desktop/src-tauri/src/lib.rs
 | `skills::skill_split`              | `split_skill`, `split_skill_targets`, `turn_off_check`, `turn_off_for_agent`, `turn_on_for_agent`                                                                                                                                                                                                                                                                                  |
 | `skills::skill_update`             | `check_for_update`, `get_automatic_updates`, `get_update_status`, `install_update`, `set_automatic_updates`                                                                                                                                                                                                                                                                        |
 | `skills::skill_update_check`       | `check_skill_updates_now`                                                                                                                                                                                                                                                                                                                                                          |
+| `skills::skill_usage_compare`      | `skill_usage_compare`                                                                                                                                                                                                                                                                                                                                                              |
 | `skills::telemetry_commands`       | `feedback_available`, `get_saved_telemetry_choice`, `get_telemetry_enabled`, `get_webview_telemetry`, `send_feedback`, `send_webview_envelope`, `set_telemetry_enabled`                                                                                                                                                                                                            |
 
 ## History database

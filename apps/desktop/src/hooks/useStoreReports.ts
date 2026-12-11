@@ -44,6 +44,28 @@ export function useListingReport(projectPath: string | null, contentHash = "", e
   return report;
 }
 
+/** The comparison reads every skill's text, so opening page after page shares one read. */
+const USAGE_COMPARE_FRESH_MS = 5 * 60_000;
+let usageCompareReadAt = 0;
+
+/** The cached comparison of how agents use skills. A new `skillState` while the caller is on
+ * screen, as after a switch, reads it again. */
+export function useUsageCompare(skillState: string) {
+  const lastState = useRef(skillState);
+
+  useEffect(() => {
+    const changed = lastState.current !== skillState;
+    lastState.current = skillState;
+    const { usageCompare, refreshUsageCompare } = useAppStore.getState();
+    const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
+    if (fresh && !changed) return;
+    usageCompareReadAt = Date.now();
+    refreshUsageCompare();
+  }, [skillState]);
+
+  return useAppStore((state) => state.usageCompare);
+}
+
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */
 export function useSessionsReport(projectPath: string | null, sessions: number, contentHash = "") {
   const report = useAppStore(

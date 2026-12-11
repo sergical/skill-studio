@@ -8,6 +8,7 @@ import {
   LISTING_STATE_LABEL,
 } from "@skill-studio/lib";
 import type {
+  AgentCompare,
   AgentId,
   Deployment,
   HarnessListing,
@@ -21,6 +22,8 @@ import { useClientRows } from "../../hooks/useClientRows";
 import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { hasAssumedClaudeWindow } from "../Listing/client-allocation";
+import { useUsageCompare } from "../../hooks/useStoreReports";
+import { SkillAdvice } from "./SkillAdvice";
 import { useSkillVisibility } from "../Listing/useSkillVisibility";
 
 interface KnownListing {
@@ -221,6 +224,14 @@ function usesLabel(harness: string, stats: SkillInvocationStats[], name: string)
   return historyByHarness(stats, "all")[harness] ? "No uses" : "No readable history";
 }
 
+/** " · you asked 1 · it chose 8": how the uses started, when the agent records it. */
+function startedLabel(side: AgentCompare | undefined): string {
+  return [
+    side?.asked ? ` · you asked ${side.asked}` : "",
+    side?.chose ? ` · it chose ${side.chose}` : "",
+  ].join("");
+}
+
 /** One agent's line: chevron, icon, name, skill-list state, uses. The 16px chevron slot stays
  * on rows that do not open, so every row's columns line up. */
 const ROW_GRID =
@@ -250,6 +261,8 @@ export function SkillVisibility({
     project,
     deployment.content_hash,
   );
+  const usage = useUsageCompare(JSON.stringify(skill.deployments));
+  const compare = usage?.data?.rows.find((row) => row.skill === skill.name)?.compare;
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy
@@ -271,7 +284,7 @@ export function SkillVisibility({
       uses > 0 && !listedHarnesses.has(harness) ? [{ harness, row: null, entry: null }] : [],
   );
   const agents = [...listed, ...usedOnly];
-  if (agents.length === 0)
+  if (agents.length === 0 && !compare)
     return error ? (
       <p role="alert" className="text-small text-text-secondary">
         {error}
@@ -286,11 +299,22 @@ export function SkillVisibility({
       title="Agents"
       meta={<span className="text-text-tertiary">{project ? "Project" : "Global"} skill list</span>}
     >
-      <div className={cn(ROW_GRID, "min-h-0 pb-1 text-caption text-text-tertiary")}>
-        <span className="col-start-4">Skill list</span>
-        {invocations && <span className="text-right">Last 30 days</span>}
-      </div>
-      <ul aria-label="Agents" className="m-0 flex list-none flex-col p-0">
+      {agents.length > 0 && (
+        <div className={cn(ROW_GRID, "min-h-0 pb-1 text-caption text-text-tertiary")}>
+          <span className="col-start-4">Skill list</span>
+          {invocations && <span className="text-right">Last 30 days</span>}
+        </div>
+      )}
+      {agents.length === 0 && hasListing && (
+        <p className="m-0 text-body text-text-secondary">
+          No agent lists this copy{invocations && " or used the skill in the last 30 days"}.
+        </p>
+      )}
+      <ul
+        hidden={agents.length === 0}
+        aria-label="Agents"
+        className="m-0 flex list-none flex-col p-0 [&[hidden]]:hidden"
+      >
         {agents.map((agent) => {
           const state = stateOf(agent, hasListing, stale);
           const expandable = hasDetail(agent);
@@ -333,6 +357,7 @@ export function SkillVisibility({
               {invocations && (
                 <span className="text-right text-small text-text-secondary tabular-nums">
                   {usesLabel(agent.harness, invocations, skill.name)}
+                  {startedLabel(compare?.agents[agent.harness])}
                 </span>
               )}
             </>
@@ -365,6 +390,10 @@ export function SkillVisibility({
           );
         })}
       </ul>
+      {compare && <SkillAdvice compare={compare} showAge={!skill.installed_at} />}
+      {usage?.error && (
+        <p className="mt-2 text-caption text-text-tertiary">No advice: {usage.error}</p>
+      )}
       {error && <p className="mt-2 text-caption text-text-tertiary">{error}</p>}
     </PageSection>
   );

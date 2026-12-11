@@ -126,6 +126,9 @@ pub fn detect_links(skills: &[SkillText], other_names: &BTreeSet<String>) -> Det
 
 pub(crate) struct LinkVocabulary<'a> {
     names: BTreeSet<&'a str>,
+    /// Names with a character that also ends a word, such as `vercel:deploy`.
+    /// Looking up single words cannot find these.
+    split_names: Vec<&'a str>,
     by_folder: BTreeMap<&'a str, &'a str>,
     packs: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
@@ -146,6 +149,11 @@ impl<'a> LinkVocabulary<'a> {
             }
         }
         Self {
+            split_names: names
+                .iter()
+                .copied()
+                .filter(|name| !name.chars().all(is_word_char))
+                .collect(),
             names,
             by_folder,
             packs,
@@ -175,7 +183,7 @@ impl<'a> LinkVocabulary<'a> {
                     index,
                     list_line: in_list,
                 };
-                scan_line(skill, at, line, &self.names, &self.by_folder, &mut rows);
+                scan_line(self, skill, at, line, &mut rows);
             }
         }
         let index = skill
@@ -254,13 +262,18 @@ struct LineAt<'a> {
 }
 
 fn scan_line(
+    vocabulary: &LinkVocabulary<'_>,
     skill: &SkillText,
     at: LineAt<'_>,
     line: &str,
-    names: &BTreeSet<&str>,
-    by_folder: &BTreeMap<&str, &str>,
     rows: &mut Vec<Found>,
 ) {
+    let LinkVocabulary {
+        names,
+        split_names,
+        by_folder,
+        ..
+    } = vocabulary;
     if line.is_empty() {
         return;
     }
@@ -388,19 +401,27 @@ fn scan_line(
             }
         }
     }
-    for name in names {
-        if *name == skill.name || (file.contains('/') && first_dir == *name) {
+    // Look each word up, instead of searching the line for each name: a name
+    // counts only as a whole word, and there can be hundreds of names.
+    let mut next = 0;
+    let words = cleaned
+        .split_inclusive(|c: char| !is_word_char(c))
+        .map(|part| {
+            let start = next;
+            next += part.len();
+            (start, part.trim_end_matches(|c: char| !is_word_char(c)))
+        })
+        .filter(|(_, word)| names.contains(word));
+    let split = split_names
+        .iter()
+        .flat_map(|name| cleaned.match_indices(name))
+        .filter(|(start, name)| is_boundary(&cleaned, *start, start + name.len()));
+    for (start, name) in words.chain(split) {
+        if name == skill.name || (file.contains('/') && first_dir == name) {
             continue;
         }
-        for (start, _) in cleaned.match_indices(name) {
-            let end = start + name.len();
-            if !is_boundary(&cleaned, start, end) {
-                continue;
-            }
-            if mentions(&cleaned, start, end) {
-                rows.push(row(name, LinkStrength::Mentions, None));
-                break;
-            }
+        if mentions(&cleaned, start, start + name.len()) {
+            rows.push(row(name, LinkStrength::Mentions, None));
         }
     }
 }
@@ -460,9 +481,12 @@ fn negated(line: &str, start: usize) -> bool {
 }
 
 fn is_boundary(line: &str, start: usize, end: usize) -> bool {
-    let joins = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    !line[..start].chars().next_back().is_some_and(joins)
-        && !line[end..].chars().next().is_some_and(joins)
+    !line[..start].chars().next_back().is_some_and(is_word_char)
+        && !line[end..].chars().next().is_some_and(is_word_char)
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
 fn is_list_line(line: &str) -> bool {

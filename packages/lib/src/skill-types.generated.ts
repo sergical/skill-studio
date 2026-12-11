@@ -19,6 +19,10 @@ export type ProjectRef = string;
  */
 export type ListingState = "described" | "truncated" | "name_only" | "omitted" | "hidden";
 /**
+ * How an agent's list shows one skill.
+ */
+export type ListedAs = "full" | "shortened" | "name_only" | "left_out";
+/**
  * A finding about one skill across sessions.
  */
 export type SkillSessionFlag =
@@ -552,6 +556,194 @@ export interface ListingRequest {
    * Codex loaded and the alias order.
    */
   codex_transcript: string | null;
+}
+/**
+ * The `usage` answer.
+ */
+export interface UsageAnswer {
+  window: UsageWindow;
+  /**
+   * Uses in the window.
+   */
+  uses: number;
+  /**
+   * Skills used in the window.
+   */
+  used: number;
+  /**
+   * Skills with no use in the window; `skills {unused}` lists them.
+   */
+  not_used: number;
+  /**
+   * What `rows` groups by.
+   */
+  by: "skill" | "agent" | "project";
+  /**
+   * With `compare`: skills per advice.
+   */
+  advice?: {
+    [k: string]: number;
+  };
+  /**
+   * Most uses first; with `compare`, rows to act on first.
+   */
+  rows: UsageRow[];
+  /**
+   * With `sessions: true`: sessions in the window by `at`, newest
+   * first, each with skills it loaded where supported.
+   */
+  sessions?: UsageSession[];
+  /**
+   * Some of the disk or history could not be read.
+   */
+  partial?: boolean;
+  /**
+   * What could not be read.
+   */
+  notes?: string[];
+}
+/**
+ * The window.
+ */
+export interface UsageWindow {
+  /**
+   * Days back from now, when the window is rolling.
+   */
+  days?: number | null;
+  /**
+   * Start, RFC 3339.
+   */
+  since: string;
+  /**
+   * End, RFC 3339, when one was given.
+   */
+  until?: string | null;
+}
+/**
+ * One skill, agent or project.
+ */
+export interface UsageRow {
+  /**
+   * Skill name, by skill.
+   */
+  skill?: string | null;
+  /**
+   * Agent id, by agent.
+   */
+  agent?: string | null;
+  /**
+   * `project:<name>`, or the folder for a project outside the scope,
+   * by project.
+   */
+  project?: string | null;
+  /**
+   * Uses in the window.
+   */
+  uses: number;
+  /**
+   * By agent or project: skills used.
+   */
+  skills?: number | null;
+  /**
+   * By skill: uses per agent.
+   */
+  agents?: {
+    [k: string]: number;
+  };
+  /**
+   * By skill: the last use in the last 30 days, RFC 3339.
+   */
+  last_used?: string | null;
+  /**
+   * With `compare`: each agent's side and the advice.
+   */
+  compare?: SkillCompare | null;
+}
+/**
+ * The comparison for one skill.
+ */
+export interface SkillCompare {
+  /**
+   * What to do.
+   */
+  advice: "make_visible" | "turn_off" | "manual_only" | "park" | "not_enough_evidence" | "keep";
+  /**
+   * The agent the advice is about, when it is about one.
+   */
+  advice_agent?: string | null;
+  /**
+   * Why, in one sentence.
+   */
+  why: string;
+  /**
+   * Each agent with history that reads or used it.
+   */
+  agents: {
+    [k: string]: AgentCompare;
+  };
+  /**
+   * Days since its folder or install record appeared on this computer.
+   */
+  days_here?: number | null;
+  /**
+   * Skills whose text reads it, runs it or points to it.
+   */
+  linked_from?: string[];
+}
+/**
+ * One agent's side of the comparison.
+ */
+export interface AgentCompare {
+  /**
+   * Uses in the window.
+   */
+  uses: number;
+  /**
+   * Uses the person typed.
+   */
+  asked?: number;
+  /**
+   * Uses the agent chose. The rest of `uses` are file reads, which do
+   * not say who started them.
+   */
+  chose?: number;
+  /**
+   * How its skill list shows the skill now, when Skill Studio can tell.
+   */
+  listed_as?: ListedAs | null;
+  /**
+   * Description characters it shows, when shortened.
+   */
+  shown_chars?: number | null;
+  /**
+   * Characters in the whole description, when shortened.
+   */
+  full_chars?: number | null;
+}
+/**
+ * One recent session.
+ */
+export interface UsageSession {
+  /**
+   * Agent id.
+   */
+  agent: string;
+  /**
+   * Start (`OpenCode`: last update), RFC 3339.
+   */
+  at?: string | null;
+  /**
+   * The project it ran in.
+   */
+  project?: string | null;
+  /**
+   * Skills it loaded.
+   */
+  used?: string[];
+  /**
+   * Skills its first prompt suggests it needed but did not use (a guess).
+   */
+  missed?: string[];
 }
 /**
  * Every agent's sessions.
