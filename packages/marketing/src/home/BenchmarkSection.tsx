@@ -431,8 +431,8 @@ export function BenchmarkSection() {
         <h2 {...stylex.props(homeSectionStyles.title)}>The trust me bro benchmark.</h2>
         <p {...stylex.props(homeSectionStyles.intro)}>
           {secondsText(summary.byHand.seconds)} by hand, {secondsText(summary.studio.seconds)} with
-          MCP. {summary.byHand.wrong} wrong answers by hand and {summary.studio.wrong} with MCP, out
-          of {summary.byHand.answers} each.
+          MCP. {summary.byHand.wrong} of {summary.byHand.answers} answers wrong by hand,{" "}
+          {summary.studio.wrong} with MCP.
         </p>
         <div {...stylex.props(styles.taskPicker)}>
           <TaskRail value={task} onChange={pick} />

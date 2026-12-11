@@ -21,6 +21,7 @@ The hero headline and the large benchmark and calculator numbers have their own 
 
 - Put each section in `siteLayout.container` to share the outer edges. Use `homeSectionStyles.title` and `homeSectionStyles.intro` for its heading and introduction. They sit 14 px apart. When the title leads into a control or a link, account for the space already inside its hit target.
 - Use `homeSpacing.contentGap` between an introduction and its main content. It gives the content 44 px of space, or 28 px on narrow screens. Use `homeSpacing.sectionGap`, 160 px or 104 px on narrow screens, between sections. The first section after the supported-agents strip sits closer to the strip.
+- Keep a wide gap between a section's left column and its panel: 88 px between a list and its panel and 96 px beside text on wide screens. The strip shows only the agent logos and names; it needs no label.
 - Use `homeSectionStyles.columns` for text beside content and `cardColumns` when a section includes an interactive panel. Both take their right-column position from `homeSpacing.contentEdge`. The panels stack at 1000 px to keep the controls usable. Text beside a plain list can stay side by side down to 761 px.
 - Use `homeSpacing.panelInset` inside full-size interactive panels. It gives controls 32 px of breathing room, or 20 px on phones. Use `homeSpacing.panelStackGap` between the parts inside one. Compact illustrations, table cells and buttons use their own internal padding.
 

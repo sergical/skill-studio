@@ -35,11 +35,10 @@ function AgentStrip() {
   return (
     <section {...stylex.props(styles.agentProof)} aria-label="Supported agents">
       <div {...stylex.props(styles.agentProofRow)}>
-        <span {...stylex.props(styles.agentProofLabel)}>Works with</span>
         <div {...stylex.props(styles.desktopAgentList)}>
           {AGENTS.map((agent) => (
             <span key={agent.id} {...stylex.props(styles.agentMark)}>
-              <AgentIcon agent={agent.id} size={20} />
+              <AgentIcon agent={agent.id} size={24} />
               {agent.name}
             </span>
           ))}
@@ -50,7 +49,7 @@ function AgentStrip() {
               <div key={copy} {...stylex.props(styles.marqueeSet)}>
                 {AGENTS.map((agent) => (
                   <span key={`${copy}-${agent.id}`} {...stylex.props(styles.agentMark)}>
-                    <AgentIcon agent={agent.id} size={20} />
+                    <AgentIcon agent={agent.id} size={24} />
                     {agent.name}
                   </span>
                 ))}
@@ -153,7 +152,7 @@ export function HomeShell({
 
 const styles = stylex.create({
   anchor: { scrollMarginTop: 72 },
-  // The first section under the "Works with" strip sits closer to it than the
+  // The first section under the supported-agents strip sits closer to it than the
   // sections below sit to each other.
   afterStrip: {
     paddingTop: 112,
@@ -173,7 +172,7 @@ const styles = stylex.create({
     fontSize: siteType.caption,
     justifyContent: "center",
     overflow: "hidden",
-    padding: "22px 28px",
+    padding: "28px 28px",
     "@media (max-width: 600px)": { paddingInline: 20 },
   },
   agentProofRow: {
@@ -186,16 +185,10 @@ const styles = stylex.create({
     width: { default: "auto", "@media (max-width: 860px)": "100%" },
     "@media (max-width: 600px)": { gap: 18 },
   },
-  agentProofLabel: {
-    color: siteTokens.muted,
-    flexShrink: 0,
-    fontSize: siteType.caption,
-    whiteSpace: "nowrap",
-  },
   desktopAgentList: {
     alignItems: "center",
     display: "flex",
-    gap: 34,
+    gap: { default: 48, "@media (max-width: 1100px)": 32 },
     justifyContent: "center",
     "@media (max-width: 860px)": { display: "none" },
   },
@@ -224,9 +217,9 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.text,
     display: "flex",
-    fontSize: siteType.label,
+    fontSize: siteType.intro,
     fontWeight: 560,
-    gap: 9,
+    gap: 10,
     whiteSpace: "nowrap",
   },
   visuallyHidden: {

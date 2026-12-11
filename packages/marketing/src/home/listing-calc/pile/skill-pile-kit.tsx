@@ -361,7 +361,9 @@ export function PileFrame({
 }) {
   return (
     <div {...stylex.props(styles.frame)}>
-      <span {...stylex.props(styles.exampleCaption)}>Example skill folders</span>
+      <span {...stylex.props(styles.exampleCaption)}>
+        {sorted ? `${ACTIVE_PILE_CHIPS.length} skills in use` : "Example skill folders"}
+      </span>
       <div ref={stageRef} {...stylex.props(styles.stage, !ready && styles.stageHidden)}>
         {children}
       </div>

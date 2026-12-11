@@ -15,12 +15,20 @@ export const homeSpacing = stylex.defineVars({
   panelInset: { default: "32px", "@media (max-width: 600px)": "20px" },
   panelStackGap: "24px",
   contentEdge: {
-    default: "424px",
-    "@media (max-width: 1200px)": "384px",
+    default: "448px",
+    "@media (max-width: 1200px)": "392px",
     "@media (max-width: 1000px)": "292px",
   },
-  textGutter: { default: "72px", "@media (max-width: 1000px)": "32px" },
-  panelGutter: { default: "56px", "@media (max-width: 1200px)": "32px" },
+  textGutter: {
+    default: "96px",
+    "@media (max-width: 1200px)": "72px",
+    "@media (max-width: 1000px)": "32px",
+  },
+  panelGutter: {
+    default: "88px",
+    "@media (max-width: 1200px)": "48px",
+    "@media (max-width: 1000px)": "32px",
+  },
 });
 
 export const homeSectionStyles = stylex.create({

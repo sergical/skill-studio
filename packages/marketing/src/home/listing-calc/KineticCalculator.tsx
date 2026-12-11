@@ -238,6 +238,7 @@ const styles = stylex.create({
   },
   calcTitle: { marginBottom: homeSpacing.contentGap },
   panel: {
+    alignSelf: "start",
     backgroundColor: siteTokens.surface,
     borderRadius: 16,
     border: `1px solid ${siteTokens.border}`,

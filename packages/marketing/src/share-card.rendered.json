@@ -6,7 +6,7 @@
       {
         "name": "webapp-testing",
         "folder": "~/.codex",
-        "status": "warning",
+        "status": "fine",
         "inUse": false
       },
       {
@@ -18,7 +18,7 @@
       {
         "name": "supabase",
         "folder": "~/.codex",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -30,7 +30,7 @@
       {
         "name": "api-docs",
         "folder": "acme-api",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -42,13 +42,13 @@
       {
         "name": "linear-triage",
         "folder": "old-prototype",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "eslint-config",
         "folder": "vercel plugin",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -60,7 +60,7 @@
       {
         "name": "docx",
         "folder": "opencode",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -72,7 +72,7 @@
       {
         "name": "eslint-config",
         "folder": "acme-api",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -84,13 +84,13 @@
       {
         "name": "theme-factory",
         "folder": "~/.cursor",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "canvas-design",
         "folder": "vercel plugin",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -108,7 +108,7 @@
       {
         "name": "cypress",
         "folder": "~/.cursor",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -144,19 +144,19 @@
       {
         "name": "eslint-config",
         "folder": "~/.cursor",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "stripe-checkout",
         "folder": "acme-web",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "eslint-config",
         "folder": "~/.codex",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -168,13 +168,13 @@
       {
         "name": "i18n",
         "folder": "~/.agents",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "mcp-builder",
         "folder": "~/.claude",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -186,7 +186,7 @@
       {
         "name": "eslint-config",
         "folder": "~/.agents",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -198,7 +198,7 @@
       {
         "name": "figma-handoff",
         "folder": "opencode",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -234,7 +234,7 @@
       {
         "name": "vitest-setup",
         "folder": "old-prototype",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -264,7 +264,7 @@
       {
         "name": "webapp-testing",
         "folder": "design-system",
-        "status": "warning",
+        "status": "fine",
         "inUse": false
       },
       {
@@ -282,7 +282,7 @@
       {
         "name": "react-native",
         "folder": "~/.claude",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -294,19 +294,19 @@
       {
         "name": "i18n",
         "folder": "opencode",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "figma-handoff",
         "folder": "~/.cursor",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "react-native",
         "folder": "acme-web",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -330,7 +330,7 @@
       {
         "name": "stripe-checkout",
         "folder": "acme-web",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -354,13 +354,13 @@
       {
         "name": "supabase",
         "folder": "~/.cursor",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "internal-comms",
         "folder": "~/.codex",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -372,13 +372,13 @@
       {
         "name": "swiftui",
         "folder": "~/.cursor",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "seo-audit",
         "folder": "opencode",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -390,25 +390,25 @@
       {
         "name": "pptx",
         "folder": "design-system",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "k8s-debug",
         "folder": "~/.claude",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "slack-gif",
         "folder": "design-system",
-        "status": "broken",
+        "status": "fine",
         "inUse": false
       },
       {
         "name": "swiftui",
         "folder": "vercel plugin",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -420,7 +420,7 @@
       {
         "name": "pptx",
         "folder": "~/.codex",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -444,13 +444,13 @@
       {
         "name": "vitest-setup",
         "folder": "design-system",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "eslint-config",
         "folder": "design-system",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -462,25 +462,25 @@
       {
         "name": "linear-triage",
         "folder": "acme-web",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "mcp-builder",
         "folder": "acme-web",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "slack-gif",
         "folder": "acme-web",
-        "status": "broken",
+        "status": "fine",
         "inUse": false
       },
       {
         "name": "api-docs",
         "folder": "sentry plugin",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -492,13 +492,13 @@
       {
         "name": "figma-handoff",
         "folder": "vercel plugin",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "docx",
         "folder": "acme-api",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
@@ -540,31 +540,31 @@
       {
         "name": "swiftui",
         "folder": "acme-api",
-        "status": "warning",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "i18n",
         "folder": "design-system",
-        "status": "broken",
+        "status": "warning",
         "inUse": false
       },
       {
         "name": "canvas-design",
         "folder": "old-prototype",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "canvas-design",
         "folder": "acme-web",
-        "status": "fine",
+        "status": "broken",
         "inUse": false
       },
       {
         "name": "eslint-config",
         "folder": "opencode",
-        "status": "fine",
+        "status": "warning",
         "inUse": false
       },
       {
@@ -588,8 +588,8 @@
     }
   },
   "files": {
-    "public/og.jpg": "7c64b6e0131511cea71131c3cf8f681edbfebf45e9d74090680f757175497408",
-    "public/og.png": "02532fd22811bcdb3feb0e480bdd5e7a65552b5a93ad1eff43607884cd62ba2c",
+    "public/og.jpg": "5404e33c8c308c774b2bfb38052560fd92a32665a3cf9f30ba9a753b5e9d25ce",
+    "public/og.png": "4fb0529777d440e35e81799fe14fde6aba3f31024dad1d7394180300647fadb6",
     "public/skill-studio-logo-512.webp": "6bb4425e47b7b147df3898d70958c672460c7cdb241e61a43e25f4dd81a1d64e",
     "src/remotion/OgCard.tsx": "f7342dea963842a30acb1dcf2527e8bde12da11bfe09267e9617fc2957bc92d1",
     "src/home/dither-colors.ts": "07a36530cfb465a7e8a9fc5928a16614eef35990114d1c9de0fcf0941881765a"

@@ -112,7 +112,8 @@ function buildPile(): PileChip[] {
       name,
       inUse: false,
       folder: pick(FOLDERS),
-      status: index % 4 === 0 ? "broken" : index % 3 === 0 ? "warning" : "fine",
+      // Show more broken (2 in 5) and out-of-date (2 in 5) skills than fine ones.
+      status: index % 5 < 2 ? "broken" : index % 5 < 4 ? "warning" : "fine",
     })),
   ];
   const originals = [...entries];

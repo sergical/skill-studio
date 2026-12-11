@@ -103,7 +103,7 @@ function StageViewContent({
               <ArrowRight size={15} />
             </span>
           </button>
-          <span {...stylex.props(styles.solveHint)}>Explore the example</span>
+          <span {...stylex.props(styles.solveHint)}>Uses example data, not your files</span>
         </div>
       </div>
     );
@@ -927,13 +927,11 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "grid",
     fontSize: siteType.label,
-    gap: "8px 18px",
-    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: 8,
     lineHeight: 1.45,
     listStyle: "none",
     margin: 0,
     padding: 0,
-    "@media (max-width: 680px)": { gridTemplateColumns: "minmax(0, 1fr)" },
   },
   painItem: { alignItems: "flex-start", display: "flex", gap: 8 },
   stepDot: {
