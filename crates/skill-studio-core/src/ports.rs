@@ -1631,6 +1631,20 @@ pub struct OpContext {
     /// Warnings a mutation's commit recorded for the answer, such as a
     /// converted agent folder the reconcile pass could not update.
     warnings: std::sync::Mutex<Vec<String>>,
+    /// What git checks in this request already learned, so a batch of
+    /// parks asks once per folder instead of once per skill.
+    git_probe: std::sync::Mutex<GitProbeMemo>,
+}
+
+/// Git facts one request learned. Kept only for the request: a later call
+/// asks again, since the user can install tools or create a repository.
+#[derive(Default)]
+pub(crate) struct GitProbeMemo {
+    /// Whether macOS has the command line tools, so `git` is not a stub.
+    pub(crate) tools_installed: Option<bool>,
+    /// Whether each folder is inside a git work tree; `None` when git could
+    /// not say.
+    pub(crate) work_tree: std::collections::HashMap<PathBuf, Option<bool>>,
 }
 
 #[derive(Default)]
@@ -1659,7 +1673,15 @@ impl OpContext {
             observations: std::sync::Mutex::new(OpObservations::default()),
             root_start: std::sync::Mutex::new(None),
             warnings: std::sync::Mutex::new(Vec::new()),
+            git_probe: std::sync::Mutex::new(GitProbeMemo::default()),
         }
+    }
+
+    /// The git facts this request already learned.
+    pub(crate) fn git_probe(&self) -> std::sync::MutexGuard<'_, GitProbeMemo> {
+        self.git_probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Records a warning the operation's answer should carry. The write

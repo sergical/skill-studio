@@ -1163,13 +1163,25 @@ fn with_requested_leaf(resolved: PathBuf, requested: &Path) -> PathBuf {
     }
 }
 
+/// The layer keys below `parent`, in key order. Paths order by component, so
+/// every key under one folder sits in one run of the map: a lookup reads that
+/// run, not every change the preview has made.
+fn keys_under<'a>(layer: &'a Layer, parent: &'a Path) -> impl Iterator<Item = &'a PathBuf> + 'a {
+    use std::ops::Bound;
+    layer
+        .nodes
+        .range::<Path, _>((Bound::Excluded(parent), Bound::Unbounded))
+        .map(|(key, _)| key)
+        .take_while(move |key| key.starts_with(parent))
+}
+
 /// The layer key of the sibling of `parent` named `name`, preferring a live
 /// node over a tombstone. An exact live spelling wins immediately.
 fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Option<PathBuf> {
     let mut exact_gone = None;
     let mut folded_live = None;
     let mut folded_gone = None;
-    for key in layer.nodes.keys() {
+    for key in keys_under(layer, parent) {
         if key.parent() != Some(parent) {
             continue;
         }
@@ -1250,7 +1262,7 @@ fn layer_descendant_spelling(
     name: &OsStr,
     fold: bool,
 ) -> Option<std::ffi::OsString> {
-    for key in layer.nodes.keys() {
+    for key in keys_under(layer, parent) {
         let Ok(relative) = key.strip_prefix(parent) else {
             continue;
         };

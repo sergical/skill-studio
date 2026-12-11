@@ -1407,6 +1407,47 @@ fn parked_scan_keeps_the_project_owner_type_but_reports_the_current_git_location
 }
 
 #[test]
+fn parking_many_skills_outside_git_asks_git_once_for_the_folder() {
+    use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpec};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting(RealProcessSpawner, AtomicUsize);
+    impl ProcessSpawner for Counting {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.run(spec, cancel)
+        }
+    }
+
+    let home = unique_temp_dir("park-many-git");
+    let names: Vec<SkillName> = (0..20).map(|i| SkillName(format!("skill-{i}"))).collect();
+    for name in &names {
+        write_skill(&home.join(".codex/skills").join(&name.0), &name.0);
+    }
+    let spawner = Arc::new(Counting(RealProcessSpawner::default(), AtomicUsize::new(0)));
+    let rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
+    let result = ops::park_batch(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::BatchParkRequest {
+            skills: names.clone(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.items.len(), names.len());
+    assert!(result.items.iter().all(|item| item.warnings.is_empty()));
+    // One tools check on macOS and one work tree check for the folder,
+    // not two processes per skill.
+    assert!(spawner.1.load(Ordering::SeqCst) <= 2);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn failed_git_probe_is_reported_in_park_result_warnings() {
     use skill_studio_core::testing::FakeProcessSpawner;
     let home = unique_temp_dir("park-probe-warning");
