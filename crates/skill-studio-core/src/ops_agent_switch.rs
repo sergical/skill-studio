@@ -274,7 +274,7 @@ impl Switch {
     }
 
     /// Whether the agent's settings are in a format Skill Studio does not read.
-    fn only_jsonc(&self, rt: &Runtime) -> bool {
+    pub(crate) fn only_jsonc(&self, rt: &Runtime) -> bool {
         self.agent.as_str() == AgentId::OPEN_CODE
             && crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), &opencode_dir(rt))
                 == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)

@@ -519,8 +519,8 @@ fn plan_turn_off(
             },
         ));
     }
-    // Copies in folders of their own that the agent loads: parked when no
-    // other agent loads them. Links into the shared folder went with it.
+    // Copies in folders of their own that the agent loads: hidden by its own
+    // setting, or parked when it has none and no other agent loads them. Links into the shared folder went with it.
     for copy in loaded(skill, facts, only.as_ref())
         .into_iter()
         .filter(|copy| !is_shared_folder_copy(copy))
@@ -539,7 +539,10 @@ fn plan_turn_off(
             continue;
         }
         let others = other_readers(rt, targets, skill, copy, agent);
-        if copy.is_symlink || !others.is_empty() {
+        let settable = switch
+            .as_ref()
+            .is_some_and(|switch| switch.refusal(rt, true).is_none());
+        if copy.is_symlink || settable || !others.is_empty() {
             if let Some(switch) = switch {
                 if let Some(refused) = switch.refusal(rt, true) {
                     return Err(refused);
@@ -673,7 +676,7 @@ fn plan_turn_on(
         .iter()
         .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
         .filter_map(|copy| Some((copy, Switch::find(rt, skill, copy, agent)?)))
-        .filter(|(_, switch)| switch.is_off(rt))
+        .filter(|(_, switch)| switch.is_off(rt) || switch.only_jsonc(rt))
         .collect();
     hidden.sort_by_key(|(copy, _)| copy.is_symlink);
     let mut seen: Vec<Switch> = Vec::new();
