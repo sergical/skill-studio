@@ -782,19 +782,17 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
     };
     if outcome.already_restored && outcome.restore_event_id == outcome.reverted_event_id {
         println!("{} is already undone", outcome.reverted_event_id.0);
-        return;
-    }
-    if outcome.already_restored {
+    } else if outcome.already_restored {
         println!(
             "{} was already restored by {}",
             outcome.reverted_event_id.0, outcome.restore_event_id.0
         );
-        return;
+    } else {
+        println!(
+            "reverted {} (restore event {})",
+            outcome.reverted_event_id.0, outcome.restore_event_id.0
+        );
     }
-    println!(
-        "reverted {} (restore event {})",
-        outcome.reverted_event_id.0, outcome.restore_event_id.0
-    );
     if !outcome.also_reverted.is_empty() {
         println!(
             "and {} more from the same change: {}",
@@ -806,6 +804,8 @@ pub fn print_restore_outcome_table(envelope: &ResultEnvelope<RestoreOutcome>) {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+    } else if outcome.already_restored {
+        return;
     }
     if let Some(commit) = &outcome.pinned_commit {
         println!("Pinned to {commit} because this skill changed upstream.");

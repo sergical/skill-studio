@@ -75,7 +75,6 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
             assert!(!item["event_id"].as_str().unwrap().is_empty());
         }
         assert_ne!(items[0]["event_id"], items[1]["event_id"]);
-        // One `undo` turns the whole park back, not only its last skill.
         let undone = cli(home.path(), &["undo"]);
         assert_eq!(undone["status"], "ok", "{surface}: {undone}");
         let skills_dir = home.path().join(".agents/skills");
@@ -85,7 +84,6 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
                 "{surface}: {name}: {undone}"
             );
         }
-        // A second `undo` parks them both again.
         let redone = cli(home.path(), &["undo"]);
         assert_eq!(redone["status"], "ok", "{surface}: {redone}");
         for name in ["alpha", "beta"] {
@@ -94,11 +92,6 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
                 "{surface}: {name}: {redone}"
             );
         }
-        let undone = cli(home.path(), &["undo"]);
-        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
-        let result = park(home.path(), surface, &["alpha", "beta"]);
-        assert_eq!(result["status"], "ok", "{surface}: {result}");
-        let items = result["data"]["items"].as_array().unwrap();
         let repeated = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(repeated["status"], "ok", "{surface}: {repeated}");
         let repeated_items = repeated["data"]["items"].as_array().unwrap();
@@ -330,6 +323,12 @@ fn mid_batch_io_failure_keeps_done_event_and_names_failed_and_untried_items() {
             );
             assert_eq!(result["data"]["failure"]["skill"], "beta");
             assert_eq!(result["data"]["not_tried"], json!(["gamma"]));
+            let undone = cli(home.path(), &["undo"]);
+            assert_eq!(undone["status"], "ok", "{undone}");
+            assert!(
+                home.path().join(".agents/skills/alpha/SKILL.md").exists(),
+                "{undone}"
+            );
         }
         assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
     }
