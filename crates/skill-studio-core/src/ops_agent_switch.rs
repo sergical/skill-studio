@@ -96,7 +96,7 @@ impl Switch {
         let name = &self.skill.0;
         match self.agent.as_str() {
             AgentId::CODEX => format!(
-                "[[skills.config]] path = \"{}\" enabled = false",
+                "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
                 self.skill_md.display()
             ),
             AgentId::CLAUDE_CODE => format!("\"skillOverrides\": {{\"{name}\": \"off\"}}"),
@@ -128,9 +128,37 @@ impl Switch {
         }
     }
 
+    fn rules_path(&self) -> &'static [&'static str] {
+        if self.agent.as_str() == AgentId::CLAUDE_CODE {
+            &["skillOverrides"]
+        } else {
+            &["permission", "skill"]
+        }
+    }
+
+    /// The choice `text` holds for this skill, in an agent that goes by name.
+    fn choice_in(&self, text: &[u8]) -> Option<Value> {
+        if self.agent.as_str() == AgentId::CODEX {
+            return None;
+        }
+        let root: Value = serde_json::from_slice(text).ok()?;
+        self.rules_path()
+            .iter()
+            .try_fold(&root, |value, key| value.get(*key))?
+            .get(&self.skill.0)
+            .cloned()
+    }
+
     /// The bytes to write over `old` so the skill is off, or on again.
     /// Fails when another rule in the file would still decide otherwise.
-    fn edit(&self, rt: &Runtime, old: Option<&[u8]>, off: bool) -> Result<Vec<u8>, CoreError> {
+    /// `before` is the choice an undo puts back, such as `name-only`.
+    fn edit(
+        &self,
+        rt: &Runtime,
+        old: Option<&[u8]>,
+        off: bool,
+        before: Option<&Value>,
+    ) -> Result<Vec<u8>, CoreError> {
         let file = self.file(rt);
         let name = self.skill.0.as_str();
         let by_hand = |why: &str| {
@@ -179,13 +207,8 @@ impl Switch {
                 None => Map::new(),
             };
             let claude = self.agent.as_str() == AgentId::CLAUDE_CODE;
-            let path: &[&str] = if claude {
-                &["skillOverrides"]
-            } else {
-                &["permission", "skill"]
-            };
             let mut rules = &mut root;
-            for key in path {
+            for key in self.rules_path() {
                 let item = rules
                     .entry(*key)
                     .or_insert_with(|| Value::Object(Map::new()));
@@ -201,6 +224,8 @@ impl Switch {
             rules.shift_remove(name);
             if off {
                 rules.insert(name.to_owned(), if claude { "off" } else { "deny" }.into());
+            } else if let Some(before) = before {
+                rules.insert(name.to_owned(), before.clone());
             }
             let mut bytes = serde_json::to_vec_pretty(&root)
                 .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()))?;
@@ -215,6 +240,10 @@ impl Switch {
 
     /// Why this switch cannot be set from here, if it cannot.
     pub(crate) fn refusal(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
+        self.refusal_to(rt, off, None)
+    }
+
+    fn refusal_to(&self, rt: &Runtime, off: bool, before: Option<&Value>) -> Option<CoreError> {
         let file = self.file(rt);
         let unsupported = |message| Some(CoreError::new(ErrorCode::Unsupported, message));
         if let Some(source) = chezmoi_whole_file(rt, &file) {
@@ -232,10 +261,7 @@ impl Switch {
                 file.display()
             ));
         }
-        if self.agent.as_str() == AgentId::OPEN_CODE
-            && crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), &opencode_dir(rt))
-                == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)
-        {
+        if self.only_jsonc(rt) {
             return unsupported(format!(
                 "OpenCode's settings are in opencode.jsonc. {} {} there by hand.",
                 if off { "Add" } else { "Remove" },
@@ -243,8 +269,15 @@ impl Switch {
             ));
         }
         settings::file_contents(rt, &file)
-            .and_then(|old| self.edit(rt, old.as_deref(), off))
+            .and_then(|old| self.edit(rt, old.as_deref(), off, before))
             .err()
+    }
+
+    /// Whether the agent's settings are in a format Skill Studio does not read.
+    fn only_jsonc(&self, rt: &Runtime) -> bool {
+        self.agent.as_str() == AgentId::OPEN_CODE
+            && crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), &opencode_dir(rt))
+                == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)
     }
 
     /// Turns the skill off or on for the agent. `None` when it already is.
@@ -254,16 +287,26 @@ impl Switch {
         ctx: &OpContext,
         off: bool,
     ) -> Result<Option<EventId>, CoreError> {
+        self.set_to(rt, ctx, off, None)
+    }
+
+    fn set_to(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        off: bool,
+        before: Option<&Value>,
+    ) -> Result<Option<EventId>, CoreError> {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
-        if self.is_off(rt) == off {
+        if self.is_off(rt) == off && !self.only_jsonc(rt) {
             return Ok(None);
         }
-        if let Some(refused) = self.refusal(rt, off) {
+        if let Some(refused) = self.refusal_to(rt, off, before) {
             return Err(refused);
         }
         let file = self.file(rt);
         let old = settings::file_contents(rt, &file)?;
-        let next = self.edit(rt, old.as_deref(), off)?;
+        let next = self.edit(rt, old.as_deref(), off, before)?;
         let id = rt.ports.ids.next_event_id();
         session.store.record(
             &session.guard,
@@ -285,7 +328,11 @@ impl Switch {
                     .to_owned(),
                 ),
                 project_path: self.project.clone(),
-                payload: serde_json::json!({ "file": file, "skill_md": self.skill_md }),
+                payload: serde_json::json!({
+                    "file": file,
+                    "skill_md": self.skill_md,
+                    "before": old.as_deref().and_then(|text| self.choice_in(text)),
+                }),
                 inverse: None,
                 backup_dir: None,
             },
@@ -325,7 +372,14 @@ pub(crate) fn reverse(
         )
     })?;
     let off = row.kind() == Some(EventKind::AgentSwitchOn);
-    Ok(switch.set(rt, ctx, off)?.map(|id| (id, switch.file(rt))))
+    Ok(switch
+        .set_to(
+            rt,
+            ctx,
+            off,
+            Some(&row.payload["before"]).filter(|v| !v.is_null()),
+        )?
+        .map(|id| (id, switch.file(rt))))
 }
 
 fn files_of(copy: &DeploymentDto) -> &Path {

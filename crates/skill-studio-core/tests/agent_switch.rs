@@ -170,6 +170,57 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
     }
 }
 
+/// Undo puts back the choice the user had made for the skill, not the default.
+#[test]
+fn undo_restores_the_choice_the_switch_replaced() {
+    for (agent, file, text) in [
+        (
+            "claude-code",
+            ".claude/settings.json",
+            r#"{"skillOverrides":{"alpha":"name-only"}}"#,
+        ),
+        (
+            "open-code",
+            ".config/opencode/opencode.json",
+            r#"{"permission":{"skill":{"*":"deny","alpha":"allow"}}}"#,
+        ),
+    ] {
+        let home = home("agent_switch_choice");
+        std::fs::write(home.join(file), text).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        ops::restore_event(&rt, &ctx(), &restore).unwrap();
+        let read = std::fs::read_to_string(home.join(file)).unwrap();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&read), json(text), "{agent}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// A skill kept in a dotfiles folder and linked into the shared one.
+#[test]
+fn a_linked_skill_goes_off_and_comes_back() {
+    let home = home("agent_switch_linked");
+    let shared = home.join(".agents/skills/alpha");
+    let source = home.join("dotfiles/alpha");
+    std::fs::create_dir_all(home.join("dotfiles")).unwrap();
+    std::fs::rename(&shared, &source).unwrap();
+    std::os::unix::fs::symlink(&source, &shared).unwrap();
+    let rt = runtime(&home);
+    for (agent, ..) in AGENTS {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// The desktop and the CLI undo through `restore_event`, which must run the
 /// same opposite edit.
 #[test]

@@ -478,7 +478,7 @@ fn plan_turn_off(
     let mut switches: Vec<Switch> = Vec::new();
     let by_path = agent.as_str() == AgentId::CODEX;
     // The shared folder: every copy the agent reads there, directly or
-    // through a link, is turned off by one split.
+    // through a link, is turned off by one setting or one split.
     for copy in skill.deployments.iter().filter(|copy| {
         is_shared_folder_copy(copy)
             && only.as_ref().is_none_or(|id| *id == copy.id)
@@ -523,7 +523,7 @@ fn plan_turn_off(
     // other agent loads them. Links into the shared folder went with it.
     for copy in loaded(skill, facts, only.as_ref())
         .into_iter()
-        .filter(|copy| !copy.is_symlink && !is_shared_folder_copy(copy))
+        .filter(|copy| !is_shared_folder_copy(copy))
     {
         // The agent's own setting already covers these files, or, when it
         // goes by name, every copy.
@@ -534,8 +534,12 @@ fn plan_turn_off(
         {
             continue;
         }
+        // A link has no files to park: only a setting turns it off.
+        if copy.is_symlink && switch.is_none() {
+            continue;
+        }
         let others = other_readers(rt, targets, skill, copy, agent);
-        if !others.is_empty() {
+        if copy.is_symlink || !others.is_empty() {
             if let Some(switch) = switch {
                 if let Some(refused) = switch.refusal(rt, true) {
                     return Err(refused);
@@ -667,11 +671,18 @@ fn plan_turn_on(
     let mut hidden: Vec<_> = skill
         .deployments
         .iter()
-        .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id) && !copy.is_symlink)
+        .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
         .filter_map(|copy| Some((copy, Switch::find(rt, skill, copy, agent)?)))
         .filter(|(_, switch)| switch.is_off(rt))
         .collect();
-    hidden.dedup_by(|(_, a), (_, b)| a == b);
+    hidden.sort_by_key(|(copy, _)| copy.is_symlink);
+    let mut seen: Vec<Switch> = Vec::new();
+    hidden.retain(|(_, switch)| {
+        !seen.contains(switch) && {
+            seen.push(switch.clone());
+            true
+        }
+    });
     let mut steps = Vec::new();
     for (copy, switch) in hidden {
         if let Some(refused) = switch.refusal(rt, false) {

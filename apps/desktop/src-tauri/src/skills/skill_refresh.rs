@@ -2447,11 +2447,6 @@ pub(crate) fn apply_skill_snapshot_overlays(
     );
     let claude_skills_dir = skill_studio_host::agent_path(home, ".claude").join("skills");
     for skill in skills.iter_mut() {
-        let open_code_deployment_count = skill
-            .deployments
-            .iter()
-            .filter(|deployment| deployment.agent == "OpenCode")
-            .count();
         let claude_off = claude_overrides
             .get(&skill.name)
             .and_then(|value| value.as_str())
@@ -2470,7 +2465,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
                 deployment.codex_implicit_invocation =
                     read_codex_allow_implicit_invocation(&PathBuf::from(&deployment.path));
             } else if deployment.agent == "OpenCode" {
-                if open_code_deployment_count == 1 && opencode_rules.is_denied(&skill.name) {
+                if opencode_rules.is_denied(&skill.name) {
                     deployment.disabled = true;
                     deployment.disabled_by = Some(super::skill_dto::DisabledBy::OpencodePermission);
                     deployment

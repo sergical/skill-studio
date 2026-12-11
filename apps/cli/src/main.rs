@@ -327,6 +327,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// Turn a skill off for one agent, in that agent's own settings when it has one.
     ///
     /// Codex, Claude Code and OpenCode have a setting. For other agents this splits a
