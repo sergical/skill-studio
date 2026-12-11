@@ -20,7 +20,9 @@ use skill_studio_core::dto::{Completeness, Inventory};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{RootKind, RootScope};
 use skill_studio_core::ops::{OpStatus, Outcome};
-use skill_studio_core::skill_uses::{history_start, SkillInvocation, SkillTrigger, HISTORY_DAYS};
+use skill_studio_core::skill_uses::{
+    history_start, SkillInvocation, SkillTrigger, SkillTriggerCounts, HISTORY_DAYS,
+};
 use skill_studio_core::view::ViewList;
 
 use crate::fs::RealFs;
@@ -67,6 +69,10 @@ pub struct SkillUsageRow {
     pub last_used: Option<String>,
     /// Uses in the last `days` days, by agent id.
     pub agents: BTreeMap<String, u32>,
+    /// Uses in the window, by agent and how each started, for `compare`.
+    #[serde(skip_serializing)]
+    #[schemars(skip)]
+    pub agent_triggers: BTreeMap<String, SkillTriggerCounts>,
     /// Uses in the window, by the recorded project folder, for the schema 2
     /// `usage` read.
     #[serde(skip_serializing)]
@@ -463,11 +469,16 @@ impl SkillUsage {
                     .sessions
                     .insert((use_.harness.clone(), session.clone()));
             }
-            let trigger = match use_.trigger {
-                skill_studio_core::skill_uses::SkillTrigger::User => "user",
-                skill_studio_core::skill_uses::SkillTrigger::Agent => "agent",
-                skill_studio_core::skill_uses::SkillTrigger::FileRead => "file_read",
+            let counts = tally
+                .agent_triggers
+                .entry(use_.harness.clone())
+                .or_default();
+            let (trigger, count) = match use_.trigger {
+                SkillTrigger::User => ("user", &mut counts.user),
+                SkillTrigger::Agent => ("agent", &mut counts.agent),
+                SkillTrigger::FileRead => ("file_read", &mut counts.file_read),
             };
+            *count += 1;
             *tally.triggers.entry(trigger.to_string()).or_default() += 1;
         }
 
@@ -488,6 +499,7 @@ impl SkillUsage {
                 recent_uses: tally.recent,
                 last_used: tally.last_used.map(|at| at.to_rfc3339()),
                 agents: tally.agents,
+                agent_triggers: tally.agent_triggers,
                 projects: tally.projects,
             })
             .collect();
@@ -546,6 +558,7 @@ struct Tally {
     recent: u32,
     last_used: Option<DateTime<Utc>>,
     agents: BTreeMap<String, u32>,
+    agent_triggers: BTreeMap<String, SkillTriggerCounts>,
     projects: BTreeMap<String, u32>,
 }
 

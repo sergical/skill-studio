@@ -74,7 +74,7 @@ pub enum ListedAs {
 }
 
 impl ListedAs {
-    fn of(state: ListingState) -> Option<Self> {
+    pub(crate) fn of(state: ListingState) -> Option<Self> {
         match state {
             ListingState::Described => Some(Self::Full),
             ListingState::Truncated => Some(Self::Shortened),

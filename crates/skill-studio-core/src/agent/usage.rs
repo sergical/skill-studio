@@ -13,7 +13,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
+use crate::agent::usage_compare::{SkillCompare, UsageAdvice};
 use crate::identity::AgentId;
+use crate::ops::{OpStatus, Outcome};
 use crate::view::{ViewList, ViewRequest};
 
 /// What `usage` groups uses by.
@@ -47,6 +49,11 @@ pub struct UsageRequest {
     pub skill: Option<String>,
     /// `skill` (default), `agent` or `project`.
     pub by: UsageBy,
+    /// Compare agents: each skill's uses per agent, how its list shows the
+    /// skill, and advice. Includes unused skills.
+    pub compare: bool,
+    /// With `compare` and this agent: skills it did not use.
+    pub not_used_by: Option<AgentId>,
     /// Also list the recent sessions with the skills each used and the
     /// skills it may have missed.
     pub sessions: bool,
@@ -109,7 +116,10 @@ pub struct UsageAnswer {
     pub not_used: usize,
     /// What `rows` groups by.
     pub by: UsageBy,
-    /// Most uses first.
+    /// With `compare`: skills per advice.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub advice: BTreeMap<UsageAdvice, usize>,
+    /// Most uses first; with `compare`, rows to act on first.
     pub rows: Vec<UsageRow>,
     /// With `sessions: true`: sessions in the window by `at`, newest
     /// first, each with skills it loaded where supported.
@@ -122,6 +132,18 @@ pub struct UsageAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub notes: Vec<String>,
+}
+
+impl Outcome for UsageAnswer {
+    const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/rows", &["/skill"])];
+
+    fn status(&self) -> OpStatus {
+        if self.partial {
+            OpStatus::Partial
+        } else {
+            OpStatus::Ok
+        }
+    }
 }
 
 impl AnswerPayload for UsageAnswer {
@@ -162,6 +184,9 @@ pub struct UsageRow {
     /// By skill: the last use in the last 30 days, RFC 3339.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used: Option<String>,
+    /// With `compare`: each agent's side and the advice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compare: Option<SkillCompare>,
 }
 
 /// One recent session.
@@ -225,6 +250,7 @@ pub fn build_usage(
                 skills: None,
                 agents: t.agents.clone(),
                 last_used: t.last_used.clone(),
+                compare: None,
             })
             .collect(),
         UsageBy::Agent => group(&used, |t| &t.agents, |key, row| row.agent = Some(key)),
@@ -241,6 +267,7 @@ pub fn build_usage(
         used: used.len(),
         not_used,
         by,
+        advice: BTreeMap::new(),
         rows,
         sessions,
         partial,
@@ -272,6 +299,7 @@ fn group(
                 skills: Some(skills.len()),
                 agents: BTreeMap::new(),
                 last_used: None,
+                compare: None,
             };
             key(name.to_owned(), &mut row);
             row

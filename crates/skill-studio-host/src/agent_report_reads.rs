@@ -101,6 +101,12 @@ pub fn usage_answer(
     request: &UsageRequest,
     cache: Option<&Path>,
 ) -> Result<UsageAnswer, CoreError> {
+    if request.compare {
+        return crate::agent_reads::usage_compare_answer(rt, ctx, request, cache);
+    }
+    if request.not_used_by.is_some() {
+        return Err(invalid("not_used_by needs compare: true."));
+    }
     let days = request.days.unwrap_or(DEFAULT_USAGE_DAYS);
     let now = rt.ports.clock.now();
     let filter = UsageFilter {

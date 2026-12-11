@@ -3323,6 +3323,11 @@
             }
           ]
         },
+        "compare": {
+          "default": false,
+          "description": "Compare agents: each skill's uses per agent, how its list shows the\nskill, and advice. Includes unused skills.",
+          "type": "boolean"
+        },
         "cursor": {
           "default": null,
           "description": "Continue the rows with the `next` of their `page`.",
@@ -3374,6 +3379,19 @@
             "integer",
             "null"
           ]
+        },
+        "not_used_by": {
+          "anyOf": [
+            {
+              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With `compare` and this agent: skills it did not use."
         },
         "project": {
           "default": null,

@@ -16,13 +16,15 @@ use skill_studio_core::agent::skill_detail::{
 };
 use skill_studio_core::agent::skill_facts::AgentReadInputs;
 use skill_studio_core::agent::skills_list::{build_skills_list, SkillsAnswer, SkillsRequest};
+use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
+use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
 use skill_studio_core::agent::AnswerDetail;
 use skill_studio_core::dto::{Completeness, Inventory, ListEventsRequest};
 use skill_studio_core::identity::SkillName;
 use skill_studio_core::library::{AgentReadLibrary, LibraryUses};
 use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
 use skill_studio_core::ports::{OpContext, Runtime};
-use skill_studio_core::skill_uses::HISTORY_DAYS;
+use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
 use skill_studio_core::{CoreError, ErrorCode};
 
 use crate::usage_report::{SkillUsage, UsageFilter};
@@ -32,11 +34,14 @@ struct AgentReadData {
     inventory: Inventory,
     library: AgentReadLibrary,
     agents_with_history: BTreeSet<String>,
+    triggers: BTreeMap<String, BTreeMap<String, SkillTriggerCounts>>,
     links: Vec<NamedSkillLink>,
     review_due: BTreeSet<String>,
     review_dates: BTreeMap<String, chrono::NaiveDate>,
     window_days: u32,
     park_evidence_complete: bool,
+    /// The scan and the session history were read in full.
+    uses_complete: bool,
     partial: bool,
     notes: Vec<String>,
 }
@@ -109,13 +114,17 @@ fn gather_agent_read_data(
                 .to_owned(),
         );
     }
+    let mut triggers = BTreeMap::new();
     let uses: Vec<LibraryUses> = window
         .rows
         .into_iter()
-        .map(|row| LibraryUses {
-            name: row.skill,
-            uses: row.recent_uses,
-            agents: row.agents,
+        .map(|row| {
+            triggers.insert(row.skill.clone(), row.agent_triggers);
+            LibraryUses {
+                name: row.skill,
+                uses: row.recent_uses,
+                agents: row.agents,
+            }
         })
         .collect();
     let library =
@@ -147,8 +156,8 @@ fn gather_agent_read_data(
             }
         }
     }
-    let park_evidence_complete =
-        inventory.completeness != Completeness::Partial && !history_partial && links_complete;
+    let uses_complete = inventory.completeness != Completeness::Partial && !history_partial;
+    let park_evidence_complete = uses_complete && links_complete;
     let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
         Ok(dates) => dates,
         Err(error) => {
@@ -166,11 +175,13 @@ fn gather_agent_read_data(
         inventory,
         library,
         agents_with_history: window.agents_with_history,
+        triggers,
         links,
         review_due,
         review_dates,
         window_days,
         park_evidence_complete,
+        uses_complete,
         partial,
         notes,
     })
@@ -312,6 +323,86 @@ pub fn skill_answer(
         data.partial,
         data.notes.clone(),
     )
+}
+
+/// The `usage` answer with `compare: true`: every live skill by agent, with
+/// advice.
+pub fn usage_compare_answer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &UsageRequest,
+    cache: Option<&Path>,
+) -> Result<UsageAnswer, CoreError> {
+    if request.since.is_some()
+        || request.until.is_some()
+        || request.project.is_some()
+        || request.sessions
+        || request.by != UsageBy::Skill
+    {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "compare takes days, agent, not_used_by and skill only.",
+        ));
+    }
+    let days = request.days.unwrap_or(HISTORY_DAYS);
+    let mut data = gather_agent_read_data(rt, ctx, days, true, cache)?;
+    let listing = skill_studio_core::listing_visibility::listing(
+        rt,
+        ctx,
+        &skill_studio_core::listing_visibility::ListingRequest::default(),
+    )
+    .map_err(|error| {
+        data.partial = true;
+        data.notes.push(format!(
+            "Skill lists could not be estimated: {}",
+            error.text()
+        ));
+    })
+    .ok();
+    if let Some(skill) = &request.skill {
+        find_skill(&data.inputs(rt), skill)?;
+    }
+    let now = rt.ports.clock.now();
+    let days_here = data
+        .inventory
+        .skills
+        .iter()
+        .filter_map(|skill| Some((skill.name.0.clone(), days_here(&skill.deployments, now)?)))
+        .collect();
+    let answer = build_usage_compare(
+        &data.inputs(rt),
+        CompareEvidence {
+            triggers: &data.triggers,
+            listing: listing.as_ref(),
+            days_here: &days_here,
+            complete: data.uses_complete && listing.is_some(),
+            links_complete: data.park_evidence_complete,
+        },
+        request,
+        UsageWindow {
+            days: Some(days),
+            since: (now - chrono::Duration::days(i64::from(days))).to_rfc3339(),
+            until: None,
+        },
+        data.partial,
+        data.notes.clone(),
+    );
+    Ok(answer)
+}
+
+/// Days since a skill's oldest live folder was created. An update that
+/// replaces the folder makes it look newer, which only delays a Park
+/// suggestion.
+fn days_here(
+    copies: &[skill_studio_core::dto::DeploymentDto],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<u32> {
+    copies
+        .iter()
+        .filter_map(|copy| std::fs::metadata(&copy.path).ok()?.created().ok())
+        .map(chrono::DateTime::<chrono::Utc>::from)
+        .min()
+        .and_then(|at| u32::try_from((now - at).num_days()).ok())
 }
 
 #[cfg(test)]

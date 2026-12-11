@@ -578,6 +578,72 @@ pub fn print_usage_table(envelope: &ResultEnvelope<UsageReport>) {
     }
 }
 
+/// Prints `usage --compare`: one block per skill, the ones to act on first.
+pub fn print_usage_compare(
+    envelope: &ResultEnvelope<skill_studio_core::agent::usage::UsageAnswer>,
+) {
+    use skill_studio_core::agent::skill_lists::ListedAs;
+    use skill_studio_core::agent::usage_compare::UsageAdvice;
+    let Some(answer) = &envelope.data else {
+        return;
+    };
+    let words = |advice: UsageAdvice| match advice {
+        UsageAdvice::MakeVisible => "make visible",
+        UsageAdvice::TurnOff => "turn off for one agent",
+        UsageAdvice::ManualOnly => "manual only",
+        UsageAdvice::Park => "park",
+        UsageAdvice::NotEnoughEvidence => "not enough evidence",
+        UsageAdvice::Keep => "keep",
+    };
+    for row in &answer.rows {
+        let (Some(skill), Some(compare)) = (&row.skill, &row.compare) else {
+            continue;
+        };
+        println!("{skill}: {}. {}", words(compare.advice), compare.why);
+        for (agent, side) in &compare.agents {
+            let mut facts = vec![match side.uses {
+                0 => "no uses".to_owned(),
+                1 => "1 use".to_owned(),
+                n => format!("{n} uses"),
+            }];
+            if side.asked > 0 {
+                facts.push(format!("you asked {}", side.asked));
+            }
+            if side.chose > 0 {
+                facts.push(format!("it chose {}", side.chose));
+            }
+            match (side.listed_as, side.shown_chars, side.full_chars) {
+                (Some(ListedAs::Shortened), Some(shown), Some(full)) => {
+                    facts.push(format!("sees {shown} of {full} description characters"));
+                }
+                (Some(ListedAs::Full), ..) => facts.push("sees the full description".into()),
+                (Some(ListedAs::NameOnly), ..) => facts.push("sees only the name".into()),
+                (Some(ListedAs::LeftOut), ..) => facts.push("does not see it".into()),
+                _ => {}
+            }
+            println!("  {agent}: {}", facts.join(", "));
+        }
+        if !compare.linked_from.is_empty() {
+            println!("  linked from {}", compare.linked_from.join(", "));
+        }
+    }
+    let totals: Vec<String> = answer
+        .advice
+        .iter()
+        .map(|(advice, count)| format!("{count} {}", words(*advice)))
+        .collect();
+    println!();
+    let noun = if answer.rows.len() == 1 {
+        "skill"
+    } else {
+        "skills"
+    };
+    println!("{} {noun}: {}", answer.rows.len(), totals.join(", "));
+    for note in &answer.notes {
+        println!("{note}");
+    }
+}
+
 /// The date part of a row's last use, or "not in 30 days".
 fn last_used(row: &SkillUsageRow) -> &str {
     row.last_used
