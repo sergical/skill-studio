@@ -4,7 +4,7 @@
 // calls and wrong answers, by hand against Skill Studio, one bar per side.
 // Every run stays in the table below.
 // ============================================================================
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { ChevronDown } from "lucide-react";
 
@@ -29,7 +29,6 @@ import {
   type BenchTask,
 } from "./benchmark-summary";
 import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
-import { Segmented } from "./listing-calc/controls";
 
 // SAFETY: `bench.py report` writes this file in the BenchData shape.
 const data = rawData as BenchData;
@@ -72,6 +71,12 @@ const TASK_CHANGE_MS = 260;
 const MEASURE_IN_VIEW = 0.5;
 const WIN_RATIO = 1.25;
 const MIN_BAR_PX = 3;
+const RAIL_STEPS = new Map([
+  ["ArrowDown", 1],
+  ["ArrowRight", 1],
+  ["ArrowUp", -1],
+  ["ArrowLeft", -1],
+]);
 const HARNESS_ORDER = [...HARNESS_NAMES.keys()];
 
 interface BarValue {
@@ -155,8 +160,6 @@ const SUMMARIES = TASKS.flatMap((task) => {
   const summary = benchSummary(data, task.id);
   return summary ? [{ ...task, ...summary, measures: measuresFor(summary) }] : [];
 });
-
-const TASK_OPTIONS = SUMMARIES.map(({ id, label }) => ({ value: id, label }));
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -265,11 +268,11 @@ function MeasureRow({ measure, duration, swapped }: MeasureRowProps) {
       </p>
       <div
         role="img"
-        aria-label={`By hand: ${byHand.text(byHand.value)}. Skill Studio: ${studio.text(studio.value)}.`}
+        aria-label={`By hand: ${byHand.text(byHand.value)}. Skill Studio MCP: ${studio.text(studio.value)}.`}
         {...stylex.props(styles.bars)}
       >
         <BarLine name="By hand" tone="byHand" bar={byHand} grown={grown} />
-        <BarLine name="Skill Studio" tone="studio" bar={studio} grown={grown} />
+        <BarLine name="Skill Studio MCP" tone="studio" bar={studio} grown={grown} />
       </div>
     </li>
   );
@@ -327,6 +330,71 @@ function ResultsTable({ task }: { task: BenchTask }) {
   );
 }
 
+interface TaskRailProps {
+  value: BenchTask;
+  onChange: (next: BenchTask, viaKeyboard: boolean) => void;
+}
+
+/** The questions the agents answered, as the same kind of rail as the jobs section. */
+function TaskRail({ value, onChange }: TaskRailProps) {
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const selected = SUMMARIES.findIndex((item) => item.id === value);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = RAIL_STEPS.get(event.key);
+    if (!step) return;
+    event.preventDefault();
+    const next = (selected + step + SUMMARIES.length) % SUMMARIES.length;
+    onChange(SUMMARIES[next].id, true);
+    itemRefs.current[next]?.focus();
+  };
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Task"
+      onKeyDown={onKeyDown}
+      {...stylex.props(homeSectionStyles.rail)}
+    >
+      {SUMMARIES.map((item, index) => {
+        const on = index === selected;
+        return (
+          <button
+            key={item.id}
+            ref={(el) => {
+              itemRefs.current[index] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-labelledby={`benchmark-task-${item.id}`}
+            aria-describedby={`benchmark-question-${item.id}`}
+            tabIndex={on ? 0 : -1}
+            onClick={() => onChange(item.id, false)}
+            {...stylex.props(
+              homeSectionStyles.railItem,
+              on && homeSectionStyles.railItemOn,
+              on && styles.taskOn,
+            )}
+          >
+            <span aria-hidden="true" {...stylex.props(homeSectionStyles.railMark)}>
+              <span {...stylex.props(styles.radio, on && styles.radioOn)} />
+            </span>
+            <span {...stylex.props(homeSectionStyles.railCopy)}>
+              <span id={`benchmark-task-${item.id}`} {...stylex.props(homeSectionStyles.railTitle)}>
+                {item.label}
+              </span>
+              <span id={`benchmark-question-${item.id}`} {...stylex.props(styles.question)}>
+                “{item.question}”
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function BenchmarkSection() {
   const [selection, setSelection] = useState({
     task: SUMMARIES[0]?.id ?? "usage",
@@ -360,32 +428,14 @@ export function BenchmarkSection() {
   return (
     <div {...stylex.props(homeSectionStyles.cardColumns, styles.layout)}>
       <div>
-        <h2 {...stylex.props(homeSectionStyles.title)}>
-          {secondsText(summary.byHand.seconds)} by hand, {secondsText(summary.studio.seconds)} with
-          MCP
-        </h2>
+        <h2 {...stylex.props(homeSectionStyles.title)}>The trust me bro benchmark.</h2>
         <p {...stylex.props(homeSectionStyles.intro)}>
-          {summary.label} had {summary.byHand.wrong} wrong answers by hand and{" "}
-          {summary.studio.wrong} with MCP, out of {summary.byHand.answers} answers each.{" "}
-          {data.tasks[task]?.runs} of the {shownRuns} scored runs tested this task on{" "}
-          <a href={`${GITHUB_REPOSITORY_URL}/commit/${revision}`}>commit {revision.slice(0, 8)}</a>.
+          {secondsText(summary.byHand.seconds)} by hand, {secondsText(summary.studio.seconds)} with
+          MCP. {summary.byHand.wrong} wrong answers by hand and {summary.studio.wrong} with MCP, out
+          of {summary.byHand.answers} each.
         </p>
         <div {...stylex.props(styles.taskPicker)}>
-          {SUMMARIES.length > 1 && (
-            <Segmented label="Task" options={TASK_OPTIONS} value={task} onChange={pick} sliding />
-          )}
-          {/* Reserve room for the longest question at the current width. */}
-          <div {...stylex.props(styles.questions)}>
-            {SUMMARIES.map((item) => (
-              <p
-                key={item.id}
-                id={`benchmark-question-${item.id}`}
-                {...stylex.props(styles.question, item.id !== task && styles.inactiveQuestion)}
-              >
-                “{item.question}”
-              </p>
-            ))}
-          </div>
+          <TaskRail value={task} onChange={pick} />
         </div>
       </div>
 
@@ -426,12 +476,19 @@ export function BenchmarkSection() {
             <div {...stylex.props(homeSectionStyles.disclosureClip)}>
               <p {...stylex.props(styles.methodText)}>
                 Across these tasks, we ran {harnesses} agents and {models} models for a total of{" "}
-                {shownRuns} scored runs. The last run started on {runDate}. Each run started with a
-                fresh copy of the same synthetic home with {data.size} library skills and short
-                session logs, inside a macOS sandbox. By hand, agents searched skill files and
-                session logs. With Skill Studio, they queried the same data through its MCP server.
-                We scored the answers against their known contents. The table gives each group’s
-                median and full range. Codex and OpenCode costs use list prices.
+                {shownRuns} scored runs, {data.tasks[task]?.runs} of them on this task, at{" "}
+                <a
+                  href={`${GITHUB_REPOSITORY_URL}/commit/${revision}`}
+                  {...stylex.props(styles.methodLink)}
+                >
+                  commit {revision.slice(0, 8)}
+                </a>
+                . The last run started on {runDate}. Each run started with a fresh copy of the same
+                synthetic home with {data.size} library skills and short session logs, inside a
+                macOS sandbox. By hand, agents searched skill files and session logs. With Skill
+                Studio, they queried the same data through its MCP server. We scored the answers
+                against their known contents. The table gives each group’s median and full range.
+                Codex and OpenCode costs use list prices.
               </p>
               {rawData.load_1m && (
                 <p {...stylex.props(styles.methodText)}>
@@ -460,9 +517,6 @@ export function BenchmarkSection() {
         </div>
 
         <div {...stylex.props(styles.links)}>
-          <a href="#download" {...stylex.props(homeSectionStyles.textLink)}>
-            Get the Mac app <span aria-hidden="true">→</span>
-          </a>
           <a href={MCP_DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
             Set up MCP <span aria-hidden="true">→</span>
           </a>
@@ -492,18 +546,23 @@ const barTone = stylex.create({
 const styles = stylex.create({
   layout: { alignItems: "start", rowGap: homeSpacing.contentGap },
   taskPicker: { marginTop: homeSpacing.contentGap },
-  questions: { display: "grid", marginTop: 14 },
+  taskOn: { backgroundColor: siteTokens.surface, borderColor: siteTokens.border },
+  radio: {
+    borderColor: siteTokens.muted,
+    borderRadius: 999,
+    borderStyle: "solid",
+    borderWidth: 2,
+    height: 20,
+    transition: "border-color 150ms ease, border-width 150ms ease",
+    width: 20,
+  },
+  radioOn: { borderColor: siteTokens.text, borderWidth: 6 },
   question: {
-    color: siteTokens.text,
-    fontSize: siteType.body,
-    fontWeight: 550,
-    gridArea: "1 / 1",
-    lineHeight: 1.5,
-    margin: 0,
-    maxWidth: "52ch",
+    color: siteTokens.muted,
+    fontSize: siteType.note,
+    lineHeight: 1.45,
     textWrap: "pretty",
   },
-  inactiveQuestion: { visibility: "hidden" },
   results: { minWidth: 0 },
   panel: {
     backgroundColor: siteTokens.surface,
@@ -630,6 +689,7 @@ const styles = stylex.create({
     maxWidth: "64ch",
     textWrap: "pretty",
   },
+  methodLink: { color: siteTokens.text, textUnderlineOffset: 3 },
   links: { display: "flex", flexWrap: "wrap", gap: "0 20px", marginTop: 8 },
   visuallyHidden: {
     clip: "rect(0 0 0 0)",

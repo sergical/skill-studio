@@ -16,5 +16,5 @@ export const MCP_DOCS_URL = "/docs/mcp/";
 export const SITE_SENTRY_TUNNEL_PATH = "/m";
 
 // Keep in step with bundle.macOS.minimumSystemVersion in apps/desktop/src-tauri/tauri.conf.json.
-const REQUIREMENTS = "macOS 13+";
+const REQUIREMENTS = "macOS\u00a013+";
 export const TRUST_LINE = `Free and open source · ${REQUIREMENTS}`;

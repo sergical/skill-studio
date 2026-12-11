@@ -84,7 +84,7 @@ const UNUSED = [
 ];
 
 // Copies of a skill in another folder.
-const COPY_COUNT = 44;
+const COPY_COUNT = 112;
 
 // A fixed seed, so the prerender and every visit draw the same pile.
 export function seededRandom(seed: number) {
@@ -105,14 +105,14 @@ function buildPile(): PileChip[] {
     ...IN_USE.map<PileEntry>((name, index) => ({
       name,
       inUse: true,
-      status: index < 4 ? "broken" : index < 7 ? "warning" : "fine",
+      status: index < 5 ? "broken" : index < 10 ? "warning" : "fine",
       folder: pick(FOLDERS.slice(0, 3)),
     })),
     ...UNUSED.map<PileEntry>((name, index) => ({
       name,
       inUse: false,
       folder: pick(FOLDERS),
-      status: index % 7 === 0 ? "broken" : index % 3 === 0 ? "warning" : "fine",
+      status: index % 4 === 0 ? "broken" : index % 3 === 0 ? "warning" : "fine",
     })),
   ];
   const originals = [...entries];

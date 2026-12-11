@@ -495,9 +495,9 @@ const styles = stylex.create({
     display: { default: "none", "@media (max-width: 520px)": "inline" },
   },
   tabPill: {
-    backgroundColor: "oklch(0.985 0.004 290)",
+    backgroundColor: "oklch(1 0 0 / .15)",
     borderRadius: 9,
-    boxShadow: "0 2px 10px oklch(0 0 0 / .28), inset 0 1px 0 oklch(1 0 0 / .85)",
+    boxShadow: "inset 0 0 0 1px oklch(1 0 0 / .1)",
     left: 0,
     opacity: 0,
     pointerEvents: "none",
@@ -534,8 +534,7 @@ const styles = stylex.create({
     [MOBILE]: { gap: 6, paddingInline: 10 },
   },
   tabBtnOn: {
-    color: "oklch(0.14 0.02 290)",
-    [HOVER]: { ":hover": { color: "oklch(0.14 0.02 290)" } },
+    color: "#fff",
   },
   tabTrackLight: {
     backgroundColor: "oklch(1 0 0 / .78)",
@@ -543,8 +542,8 @@ const styles = stylex.create({
       "inset 0 0 0 1px oklch(0.36 0.08 293 / .16), 0 8px 24px -8px oklch(0.3 0.08 293 / .24)",
   },
   tabPillLight: {
-    backgroundColor: siteTokens.text,
-    boxShadow: "0 1px 2px oklch(0 0 0 / .16)",
+    backgroundColor: "oklch(0.36 0.08 293 / .12)",
+    boxShadow: "inset 0 0 0 1px oklch(0.36 0.08 293 / .12)",
   },
   tabBtnLight: {
     color: siteTokens.muted,
@@ -552,8 +551,7 @@ const styles = stylex.create({
     ":focus-visible": { outline: `2px solid ${siteTokens.text}`, outlineOffset: 2 },
   },
   tabBtnOnLight: {
-    color: siteTokens.background,
-    [HOVER]: { ":hover": { color: siteTokens.background } },
+    color: siteTokens.text,
   },
   barLight: {
     backgroundColor: {

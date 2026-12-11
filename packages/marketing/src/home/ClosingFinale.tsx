@@ -11,7 +11,8 @@ import { siteLayout } from "../SiteChrome";
 import { finaleCtaMarker } from "./ClosingFinale.stylex";
 import { DITHER_COLORS } from "./dither-colors";
 import { WarpDither } from "./WarpDither";
-import type { SiteTheme } from "../SiteTheme.stylex";
+import { homeSpacing } from "./HomeSection.stylex";
+import { siteTokens, type SiteTheme } from "../SiteTheme.stylex";
 
 const WORDMARK_TEXT = "Skill Studio";
 const WORDMARK_FONT =
@@ -145,17 +146,22 @@ export function ClosingFinale({ theme, children }: ClosingFinaleProps) {
 
 const styles = stylex.create({
   finale: {
+    // A line above and the footer's line below frame the closing section.
+    borderTopColor: siteTokens.border,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
     isolation: "isolate",
+    marginTop: homeSpacing.sectionGap,
     position: "relative",
     // The glow swells toward the download button while it is hovered.
     "--finale-glow-alpha": {
-      default: 0.18,
+      default: 0.32,
       "@media (hover: hover) and (pointer: fine)": {
         [stylex.when.descendant(":hover", finaleCtaMarker)]: 0.6,
       },
     },
     "--finale-glow-reach": {
-      default: "40%",
+      default: "78%",
       "@media (hover: hover) and (pointer: fine)": {
         [stylex.when.descendant(":hover", finaleCtaMarker)]: "95%",
       },

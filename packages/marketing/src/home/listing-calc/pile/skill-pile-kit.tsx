@@ -2,7 +2,7 @@
 // Skill Studio - Skill pile kit
 // Stage size, chip poses and flights for the hero pile. Chips and the mascot
 // move by inline transforms that the Web Animations API drives, so React never
-// re-renders 92 chips for a frame of motion.
+// re-renders 160 chips for a frame of motion.
 // ============================================================================
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import * as stylex from "@stylexjs/stylex";
@@ -114,7 +114,7 @@ function keepInside(g: Geometry, bottom: number, pose: Pose, size: ChipSize): Po
 // A small stage packs chips closer so the mound stays as low as the free band allows.
 export function heapPoses(g: Geometry, sizes: ChipSize[]): Pose[] {
   const { top, bottom } = heapBounds(g);
-  const rise = g.narrow ? 17 : 21;
+  const rise = g.narrow ? 17 : 26;
   const maxRows = Math.max(1, Math.floor((bottom - top - 40) / rise));
   const span = (row: number) => g.w * Math.max(0.18, 0.96 - row * 0.075);
   let spacing = g.narrow ? 30 : 46;
@@ -509,7 +509,11 @@ const styles = stylex.create({
   pillCountTicking: { minWidth: "2ch", textAlign: "right" },
   frame: { textAlign: "center", width: "100%" },
   stage: {
-    height: { default: 480, "@media (max-width: 600px)": 440 },
+    height: {
+      default: "clamp(480px, 60svh, 600px)",
+      "@media (max-width: 1080px)": 480,
+      "@media (max-width: 600px)": 440,
+    },
     position: "relative",
     width: "100%",
   },

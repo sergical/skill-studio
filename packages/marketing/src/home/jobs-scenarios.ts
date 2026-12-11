@@ -21,7 +21,7 @@ export interface Scenario {
 export const SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: "ignored",
-    question: "“Why did Claude ignore my skill?”",
+    question: "“Why was my skill ignored?”",
     painSummary:
       "You installed a skill, asked for it, and the agent ignored it. No error, just silence.",
     painCost: "Inspect files and logs",
@@ -42,13 +42,13 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     fixVerb: "Inspect the example",
     solutionHeadline: "Inspect recorded use and repair a malformed description.",
     solutionSummary:
-      "Sessions shows evidence of a load. Diagnose identifies a malformed skill, and Fix can repair an unquoted colon in its description.",
+      "The Agents page shows what each session used. Diagnose identifies a malformed skill, and Fix can repair an unquoted colon in its description.",
     solutionOutcome: "Frontmatter repaired",
     command: "npx skill-studio@latest sessions",
   },
   {
     id: "unused",
-    question: "“Which skills are wasting my budget?”",
+    question: "“Which skills can I drop?”",
     painSummary:
       "Dozens of skills you tried once still eat listing budget every session, pushing the skills you actually need down to name-only.",
     painCost: "Compare usage across agents",
@@ -74,7 +74,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
   },
   {
     id: "budget",
-    question: "“Will raising my budget actually fix it?”",
+    question: "“Will more budget help?”",
     painSummary:
       "Changing Claude’s listing fraction or Codex’s token cap is blind guesswork until you restart and run a real session.",
     painCost: "Edit JSON · Restart · Guess",
@@ -94,13 +94,13 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     fixVerb: "Preview 2% budget diff",
     solutionHeadline: "Preview which descriptions fit at a different budget.",
     solutionSummary:
-      "Model listing predicts how a different Claude Code or Codex budget affects this library.",
+      "The Agents page predicts how a different Claude Code or Codex budget affects this library.",
     solutionOutcome: "Compare listing estimates",
     command: "npx skill-studio@latest listing",
   },
   {
     id: "update",
-    question: "“Which agent has the stale copy?”",
+    question: "“Which copy is out of date?”",
     painSummary:
       "Claude Code has Tuesday’s skill, Codex has last month’s, and running a blind update risks clobbering the skill you tweaked locally.",
     painCost: "Compare copies and edits",
@@ -125,7 +125,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
   },
   {
     id: "share",
-    question: "“How do I share my skills with teammates?”",
+    question: "“Can I share my skills?”",
     painSummary:
       "Onboarding a teammate means pasting repo links into Slack and hoping they put every folder in the right agent directory.",
     painCost: "Collect repository links",
