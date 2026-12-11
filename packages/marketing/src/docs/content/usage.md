@@ -6,7 +6,7 @@ You need readable agent history and installed skills to match against it. A skil
 
 ## Desktop
 
-Open **Home**. **This week** shows the uses of the last seven days and the skills used most. The unused count in the top card opens **Skills** filtered to **Not used in 30 days**. Open **Agents**, then **What it used**, and pick an agent to inspect its recent sessions and the evidence.
+Open **Home**. **This week** shows the uses of the last seven days and the skills used most. The unused count in the top card opens **Skills** filtered to **Not used in 30 days**. Open **Agents**, then **What it used**, and pick an agent to inspect its recent sessions and the evidence. A skill's own page shows its uses for each agent, with advice.
 
 | Agent       | Local evidence                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -25,8 +25,15 @@ npx -y skill-studio@latest usage
 
 Read the used and unused groups in the output. The final line gives the unused count and the total for the selected window.
 
+To see which agent uses each skill, and whether to keep it, add `--compare`:
+
+```sh
+npx -y skill-studio@latest usage --compare
+npx -y skill-studio@latest usage --compare --skill example-review
+```
+
 ## MCP
 
-Call `library` with `{"days":30,"fields":["name","uses"]}` for counts per skill, or `skill_sessions` for recent sessions. The report includes the window and whether the data is partial.
+Call `library` with `{"days":30,"fields":["name","uses"]}` for counts per skill, or `skill_sessions` for recent sessions. The report includes the window and whether the data is partial. Call `usage` with `{"compare":true}` for each agent's uses of a skill, with advice.
 
 These reports leave skills and sessions alone. If you expected a use that isn't shown, check that the agent is enabled in Skill Studio and that its session file still exists. Claude Code deletes transcripts after 30 days by default. [Claude Code settings](https://code.claude.com/docs/en/settings)

@@ -21,8 +21,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP `set_review` sets or clears review dates for up to 100 skills and answers one `undo` handle.
 - MCP `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`, `set_review` and `undo` take `dry_run: true`: the call answers what it would change, with the files it would add, remove, move or change, and changes nothing, not even history.
 
+- Turn a skill off for one agent in Codex, Claude Code or OpenCode without moving a file: Skill Studio writes that agent's own setting. Turning it on again, or Undo, takes the setting out.
+- `skill-studio usage --compare`, and MCP `usage` with `compare: true`, show how each agent uses and lists a skill, with advice to keep it, make it visible, turn it off for one agent, make it manual only or park it.
+- Desktop: a skill's page gives the same advice, and the Skills filter has **Used by** and **Not used by** for one agent.
+
 ### Changed
 
+- Reading the links between skills is about 5 times faster.
 - CLI and MCP envelope `schema_version` is 2: `scope` no longer lists every covered project path on each answer (that list dominated replies such as `invocation`). `scan` still returns the paths on `data.projects`. A typed schema-1 reader that required `scope.projects` must move to `data.projects` or accept schema 2.
 - MCP `park` and `unpark` no longer take `deployment_id`; pass the id or the copy's ref in `skills`. An argument a tool does not take is refused with a call that would work.
 - MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.

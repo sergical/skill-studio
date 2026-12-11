@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export type AgentId = "claude" | "codex" | "opencode" | "pi" | "cursor" | "grok";
 
-const agentLabels = {
+export const agentLabels = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
