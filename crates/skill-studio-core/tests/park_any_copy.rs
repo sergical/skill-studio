@@ -1448,11 +1448,7 @@ fn parking_many_skills_outside_git_asks_git_once_for_the_folder() {
         .unwrap();
 
         assert_eq!(answer.changed.len(), names.len(), "dry run {dry_run}");
-        assert!(
-            !answer.notes.iter().any(|note| note.contains("git")),
-            "{:?}",
-            answer.notes
-        );
+        assert!(answer.warnings.is_empty(), "{:?}", answer.warnings);
         // One tools check on macOS and one git ls-files for the folder, not
         // two processes per skill.
         assert!(spawner.1.load(Ordering::SeqCst) <= 2, "dry run {dry_run}");
