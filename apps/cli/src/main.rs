@@ -1094,7 +1094,7 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(stopped) => stopped.exit_code(),
             Err(err) => {
                 eprintln!("The MCP server stopped: {err}");
                 ExitCode::FAILURE

@@ -5,6 +5,6 @@
 //! directly without spawning a child process, and so the `skill-studio mcp`
 //! subcommand runs the same server.
 
-fn main() -> anyhow::Result<()> {
-    skill_studio_mcp::run_stdio()
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    Ok(skill_studio_mcp::run_stdio()?.exit_code())
 }

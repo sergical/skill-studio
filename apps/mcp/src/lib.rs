@@ -222,12 +222,32 @@ pub struct SkillUsageRequest {
     pub top: Option<usize>,
 }
 
+/// How the MCP server stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The client closed the connection, or SIGTERM asked the server to stop.
+    Closed,
+    /// SIGINT (Ctrl-C) stopped the server. The process should exit 130, as
+    /// shells expect of a command the user interrupted.
+    Interrupted,
+}
+
+impl Stopped {
+    /// The process exit code for this stop.
+    pub fn exit_code(self) -> std::process::ExitCode {
+        match self {
+            Stopped::Closed => std::process::ExitCode::SUCCESS,
+            Stopped::Interrupted => std::process::ExitCode::from(130),
+        }
+    }
+}
+
 /// Runs the MCP server over stdin and stdout until the client disconnects,
 /// with crash reporting set up as the MCP surface. Blocks the calling thread
 /// on its own tokio runtime, so a synchronous caller (the `skill-studio mcp`
 /// subcommand) can run it without one. Writes nothing to stdout itself:
 /// stdout carries only JSON-RPC.
-pub fn run_stdio() -> anyhow::Result<()> {
+pub fn run_stdio() -> anyhow::Result<Stopped> {
     // Consent lives on the real machine, same as the CLI's own startup
     // resolution; there is no scope flag here to point it anywhere else.
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
@@ -254,21 +274,21 @@ pub fn run_stdio() -> anyhow::Result<()> {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         let shutdown = async {
             tokio::select! {
-                _ = terminate.recv() => {}
-                _ = interrupt.recv() => {}
+                _ = terminate.recv() => Stopped::Closed,
+                _ = interrupt.recv() => Stopped::Interrupted,
             }
         };
         tokio::pin!(shutdown);
         let service = tokio::select! {
             result = handler.serve(stdio()) => result?,
-            () = &mut shutdown => return Ok(()),
+            stopped = &mut shutdown => return Ok(stopped),
         };
         let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
-        let completed = tokio::select! {
-            result = &mut waiting => Some(result),
-            () = shutdown => None,
+        let (completed, stopped) = tokio::select! {
+            result = &mut waiting => (Some(result), Stopped::Closed),
+            stopped = shutdown => (None, stopped),
         };
         stopping.store(true, Ordering::Release);
         stop.cancel();
@@ -280,7 +300,7 @@ pub fn run_stdio() -> anyhow::Result<()> {
         // Wait for GitHub children to be reaped and in-flight writes to finish.
         let _drained = active.write().await;
         result?;
-        anyhow::Ok(())
+        anyhow::Ok(stopped)
     });
     // The client may keep stdin open after the transport stops.
     runtime.shutdown_background();
