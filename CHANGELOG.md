@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.
 - MCP `fix` takes `skills` (or `all: true`), applies at once, and answers what it fixed on each copy, what is left and why, and one `undo` handle. `preview_frontmatter_repair` and `apply_frontmatter_repair` are gone; `fix` does the same repair.
 - MCP `split` takes `skills` and gives every agent that reads the shared folder its own copy, with one `undo` handle. It no longer takes `deployment_id` and `harnesses`; to drop an agent, use `turn_off`.
-- Parking many skills at once is about 12 times faster: CLI `park` of 100 skills takes under a second instead of over 10 s, and an MCP `park` preview of 100 takes 8.7 s instead of 20.6 s. Skill Studio now asks git once per folder instead of twice per skill.
+- Parking many skills at once is about 12 times faster: CLI `park` of 100 skills takes under a second instead of over 10 s, and an MCP `park` preview of 100 takes 8.7 s instead of 20.6 s. For skills outside a git repository, Skill Studio now asks git once per folder instead of twice per skill.
 
 ### Fixed
 
