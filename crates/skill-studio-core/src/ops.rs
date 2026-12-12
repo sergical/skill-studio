@@ -49,8 +49,8 @@ use crate::ops_install;
 use crate::ownership;
 use crate::ports::{
     acquire_shared, Clock, DirEntryFacts, ExclusiveGuard, FileKind, HistoryAccess, LeaseHandle,
-    LeaseKey, LeaseMode, OpContext, PlanStatus, ProcessSpec, Runtime, ScopeFs, ScopedPath,
-    ScopedReads,
+    LeaseKey, LeaseMode, OpContext, PlanStatus, ProcessOutput, ProcessSpawner, ProcessSpec,
+    Runtime, ScopeFs, ScopedPath, ScopedReads,
 };
 use crate::scope::{EffectiveScope, NormalizedScope, PhysicalRoot};
 use crate::skill_health::{header_problem_level, ProblemLevel};
@@ -9101,37 +9101,78 @@ fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
 /// under it (or the folder itself, for a tracked symlink). `None` when git
 /// cannot be run safely: on macOS without the command line tools,
 /// `/usr/bin/git` is a stub that opens an install dialog.
+///
+/// A batch checks many folders with one parent, so the tools check runs once
+/// per request, and once git says a parent is not in a repository, its other
+/// folders are not asked about again.
 fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
     let Some(spawner) = rt.ports.spawner.as_ref() else {
         return Some(false);
     };
-    if cfg!(target_os = "macos") {
-        let probe = ProcessSpec {
-            program: "xcode-select".to_string(),
-            args: vec!["-p".to_string()],
-            cwd: None,
-            env: Vec::new(),
-            timeout_ms: 5_000,
-        };
-        let tools_installed = spawner
-            .run(&probe, ctx.cancel.as_ref())
-            .is_ok_and(|output| output.status == Some(0));
-        if !tools_installed {
-            return None;
-        }
+    if cfg!(target_os = "macos") && !command_line_tools_installed(spawner.as_ref(), ctx) {
+        return None;
     }
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
         return Some(false);
     };
-    let spec = ProcessSpec {
-        program: "git".to_string(),
-        args: vec![
+    if ctx.git_probe().outside_repository.contains(parent) {
+        return Some(false);
+    }
+    let output = run_git(
+        rt,
+        spawner.as_ref(),
+        ctx,
+        parent,
+        vec![
             "--literal-pathspecs".to_string(),
             "ls-files".to_string(),
             "--".to_string(),
             name.to_string_lossy().into_owned(),
         ],
-        cwd: Some(parent.to_path_buf()),
+    )?;
+    match output.status {
+        Some(0) => Some(!output.stdout.trim().is_empty()),
+        Some(_) if output.stderr.contains("not a git repository") => {
+            ctx.git_probe()
+                .outside_repository
+                .insert(parent.to_path_buf());
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+fn command_line_tools_installed(spawner: &dyn ProcessSpawner, ctx: &OpContext) -> bool {
+    if let Some(known) = ctx.git_probe().tools_installed {
+        return known;
+    }
+    let probe = ProcessSpec {
+        program: "xcode-select".to_string(),
+        args: vec!["-p".to_string()],
+        cwd: None,
+        env: Vec::new(),
+        timeout_ms: 5_000,
+    };
+    let installed = spawner
+        .run(&probe, ctx.cancel.as_ref())
+        .is_ok_and(|output| output.status == Some(0));
+    ctx.git_probe().tools_installed = Some(installed);
+    installed
+}
+
+/// Runs git in `cwd` with the user's home and plain messages. `None` when it
+/// could not run or ran out of time.
+fn run_git(
+    rt: &Runtime,
+    spawner: &dyn ProcessSpawner,
+    ctx: &OpContext,
+    cwd: &Path,
+    args: Vec<String>,
+) -> Option<ProcessOutput> {
+    let spec = ProcessSpec {
+        program: "git".to_string(),
+        args,
+        cwd: Some(cwd.to_path_buf()),
         env: vec![
             (
                 "HOME".to_string(),
@@ -9142,14 +9183,7 @@ fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<boo
         timeout_ms: 10_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref()).ok()?;
-    if output.timed_out {
-        return None;
-    }
-    match output.status {
-        Some(0) => Some(!output.stdout.trim().is_empty()),
-        Some(_) if output.stderr.contains("not a git repository") => Some(false),
-        _ => None,
-    }
+    (!output.timed_out).then_some(output)
 }
 
 /// Payload key on a failed `park` row whose rollback could not move the copy

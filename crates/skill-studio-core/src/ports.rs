@@ -1634,6 +1634,19 @@ pub struct OpContext {
     /// The park or unpark batch in progress. Each item's history row
     /// records it, so `undo` can reverse the whole batch.
     batch: std::sync::Mutex<Option<EventId>>,
+    /// What git checks in this request already learned, so a batch of
+    /// parks asks once per folder instead of once per skill.
+    git_probe: std::sync::Mutex<GitProbeMemo>,
+}
+
+/// Git facts one request learned. Kept only for the request: a later call
+/// asks again, since the user can install tools or create a repository.
+#[derive(Default)]
+pub(crate) struct GitProbeMemo {
+    /// Whether macOS has the command line tools, so `git` is not a stub.
+    pub(crate) tools_installed: Option<bool>,
+    /// Folders git said are not in a repository.
+    pub(crate) outside_repository: std::collections::HashSet<PathBuf>,
 }
 
 #[derive(Default)]
@@ -1663,6 +1676,7 @@ impl OpContext {
             root_start: std::sync::Mutex::new(None),
             warnings: std::sync::Mutex::new(Vec::new()),
             batch: std::sync::Mutex::new(None),
+            git_probe: std::sync::Mutex::new(GitProbeMemo::default()),
         }
     }
 
@@ -1678,6 +1692,13 @@ impl OpContext {
 
     fn batch_slot(&self) -> std::sync::MutexGuard<'_, Option<EventId>> {
         self.batch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The git facts this request already learned.
+    pub(crate) fn git_probe(&self) -> std::sync::MutexGuard<'_, GitProbeMemo> {
+        self.git_probe
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
