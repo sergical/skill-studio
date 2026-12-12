@@ -5934,10 +5934,7 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 ) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
         let request = request()?;
-        if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request.borrow())? {
-            return Ok(outcome);
-        }
-        restore_event_body(rt, ctx, request.borrow())
+        restore_one(rt, ctx, request.borrow())
     })
 }
 
@@ -5950,42 +5947,48 @@ pub fn restore_event_and_batch(
     ctx: &OpContext,
     request: impl FnOnce() -> Result<RestoreRequest, CoreError>,
 ) -> Result<RestoreOutcome, CoreError> {
-    let request = match request() {
-        Ok(request) => request,
-        Err(error) => {
-            return restore_event_with_request(rt, ctx, || Err::<RestoreRequest, _>(error))
-        }
-    };
-    let Some(rows) = batch_rows(rt, &request.event_id)? else {
-        return restore_event(rt, ctx, &request);
-    };
-    ctx.set_batch(Some(rt.ports.ids.next_event_id()));
-    let result = restore_rows(rt, ctx, &rows, request.force);
-    ctx.set_batch(None);
-    result
+    rt.run(Operation::RestoreEvent, ctx, || {
+        let request = request()?;
+        let Some(rows) = batch_rows(rt, &request.event_id)? else {
+            return restore_one(rt, ctx, &request);
+        };
+        ctx.set_batch(Some(rt.ports.ids.next_event_id()));
+        let result = restore_rows(rt, ctx, &rows, request.force);
+        ctx.set_batch(None);
+        result
+    })
 }
 
-/// Reverses each row, newest first. A failure stops there and names the
-/// skills not undone; the ones before it stay undone.
+/// The body of one `restore_event`, inside the caller's operation.
+fn restore_one(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &RestoreRequest,
+) -> Result<RestoreOutcome, CoreError> {
+    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request)? {
+        return Ok(outcome);
+    }
+    restore_event_body(rt, ctx, request)
+}
+
+/// Reverses each row, newest first. The answer's receipt is the first row
+/// that this call moved back. A failure stops there and names the skills
+/// not undone; the ones before it stay undone.
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
     rows: &[(EventId, SkillName)],
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
-    let mut answer: Option<RestoreOutcome> = None;
+    let mut outcomes = Vec::new();
     for (index, (event_id, _)) in rows.iter().enumerate() {
         let request = RestoreRequest {
             event_id: event_id.clone(),
             force,
         };
-        match (restore_event(rt, ctx, &request), answer.as_mut()) {
-            (Ok(outcome), None) => answer = Some(outcome),
-            (Ok(outcome), Some(answer)) => {
-                answer.restored_paths.extend(outcome.restored_paths);
-                answer.also_reverted.push(outcome.reverted_event_id);
-            }
-            (Err(mut error), _) => {
+        match restore_one(rt, ctx, &request) {
+            Ok(outcome) => outcomes.push(outcome),
+            Err(mut error) => {
                 let left: Vec<&str> = rows[index..]
                     .iter()
                     .map(|(_, skill)| skill.0.as_str())
@@ -6000,12 +6003,22 @@ fn restore_rows(
             }
         }
     }
-    answer.ok_or_else(|| {
-        CoreError::new(
+    if outcomes.is_empty() {
+        return Err(CoreError::new(
             ErrorCode::NotFound,
             "No skill of that change is still moved, so there is nothing to undo.",
-        )
-    })
+        ));
+    }
+    let receipt = outcomes
+        .iter()
+        .position(|outcome| !outcome.already_restored)
+        .unwrap_or(0);
+    let mut answer = outcomes.remove(receipt);
+    for outcome in outcomes {
+        answer.restored_paths.extend(outcome.restored_paths);
+        answer.also_reverted.push(outcome.reverted_event_id);
+    }
+    Ok(answer)
 }
 
 /// The changes of the park or unpark batch that recorded `event_id`, newest
