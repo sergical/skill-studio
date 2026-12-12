@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP `turn_off_check` and `turn_off_for_agent` are replaced by `turn_off`, which applies at once instead of asking for `confirmed: true` after a check. Undo it with its `undo` handle.
 - MCP `fix` takes `skills` (or `all: true`), applies at once, and answers what it fixed on each copy, what is left and why, and one `undo` handle. `preview_frontmatter_repair` and `apply_frontmatter_repair` are gone; `fix` does the same repair.
 - MCP `split` takes `skills` and gives every agent that reads the shared folder its own copy, with one `undo` handle. It no longer takes `deployment_id` and `harnesses`; to drop an agent, use `turn_off`.
+- Parking many skills at once is about 12 times faster: CLI `park` of 100 skills takes under a second instead of over 10 s, and an MCP `park` preview of 100 takes 8.7 s instead of 20.6 s. For skills outside a git repository, Skill Studio now asks git once per folder instead of twice per skill.
 
 ### Fixed
 
@@ -36,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - OpenCode and Grok Build now count as reading the Claude Code skills folder, as they do, in skill lists, links and per-agent counts. Before, only Cursor's extra folders counted, so a skill OpenCode read from `~/.claude/skills` looked missing for it.
 - Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
+- CLI `undo` after `park` or `unpark` of several skills reverses all of them. Before, it reversed only the last skill, and a second `undo` parked that skill again.
 
 ## v0.4.2
 

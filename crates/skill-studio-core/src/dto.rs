@@ -772,6 +772,11 @@ pub struct RestoreOutcome {
     /// Paths put back.
     #[schemars(extend("x-untrusted" = true))]
     pub restored_paths: Vec<PathBuf>,
+    /// The other changes of the same park or unpark of several skills that
+    /// this undo also reverted, newest first. Their paths are in
+    /// `restored_paths`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_reverted: Vec<EventId>,
 }
 
 /// One command's health over the rollup window (see [`crate::health::health_rollup`]):

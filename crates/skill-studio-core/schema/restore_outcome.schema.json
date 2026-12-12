@@ -30,6 +30,13 @@
         "type": "string"
       },
       "x-untrusted": true
+    },
+    "also_reverted": {
+      "description": "The other changes of the same park or unpark of several skills that\nthis undo also reverted, newest first. Their paths are in\n`restored_paths`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EventId"
+      }
     }
   },
   "required": [

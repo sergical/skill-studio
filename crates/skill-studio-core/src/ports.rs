@@ -1631,6 +1631,9 @@ pub struct OpContext {
     /// Warnings a mutation's commit recorded for the answer, such as a
     /// converted agent folder the reconcile pass could not update.
     warnings: std::sync::Mutex<Vec<String>>,
+    /// The park or unpark batch in progress. Each item's history row
+    /// records it, so `undo` can reverse the whole batch.
+    batch: std::sync::Mutex<Option<EventId>>,
     /// What git checks in this request already learned, so a batch of
     /// parks asks once per folder instead of once per skill.
     git_probe: std::sync::Mutex<GitProbeMemo>,
@@ -1672,8 +1675,25 @@ impl OpContext {
             observations: std::sync::Mutex::new(OpObservations::default()),
             root_start: std::sync::Mutex::new(None),
             warnings: std::sync::Mutex::new(Vec::new()),
+            batch: std::sync::Mutex::new(None),
             git_probe: std::sync::Mutex::new(GitProbeMemo::default()),
         }
+    }
+
+    /// The park or unpark batch in progress, if any.
+    pub(crate) fn batch(&self) -> Option<EventId> {
+        self.batch_slot().clone()
+    }
+
+    /// Starts or ends a park or unpark batch.
+    pub(crate) fn set_batch(&self, batch: Option<EventId>) {
+        *self.batch_slot() = batch;
+    }
+
+    fn batch_slot(&self) -> std::sync::MutexGuard<'_, Option<EventId>> {
+        self.batch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The git facts this request already learned.

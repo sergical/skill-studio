@@ -5927,18 +5927,155 @@ pub fn restore_event(
 }
 
 /// Includes selecting the latest Activity event in the Undo operation.
-pub fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
+fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
     rt: &Runtime,
     ctx: &OpContext,
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
         let request = request()?;
-        if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request.borrow())? {
-            return Ok(outcome);
-        }
-        restore_event_body(rt, ctx, request.borrow())
+        restore_one(rt, ctx, request.borrow())
     })
+}
+
+/// Reverses the change `request` picks. When that change was one skill of
+/// a park or unpark of several skills, reverses every change of that batch
+/// still in effect instead, newest first. The opposite moves form a batch of
+/// their own, so the next undo reverses all of them again.
+pub fn restore_event_and_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: impl FnOnce() -> Result<RestoreRequest, CoreError>,
+) -> Result<RestoreOutcome, CoreError> {
+    rt.run(Operation::RestoreEvent, ctx, || {
+        let request = request()?;
+        let Some(rows) = batch_rows(rt, &request.event_id)? else {
+            return restore_one(rt, ctx, &request);
+        };
+        ctx.set_batch(Some(rt.ports.ids.next_event_id()));
+        let result = restore_rows(rt, ctx, &rows, request.force);
+        ctx.set_batch(None);
+        result
+    })
+}
+
+/// The body of one `restore_event`, inside the caller's operation.
+fn restore_one(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &RestoreRequest,
+) -> Result<RestoreOutcome, CoreError> {
+    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request)? {
+        return Ok(outcome);
+    }
+    restore_event_body(rt, ctx, request)
+}
+
+/// Reverses each row, newest first. The answer's receipt is the first row
+/// that this call moved back. A failure stops there and names the skills
+/// not undone; the ones before it stay undone.
+fn restore_rows(
+    rt: &Runtime,
+    ctx: &OpContext,
+    rows: &[(EventId, SkillName)],
+    force: bool,
+) -> Result<RestoreOutcome, CoreError> {
+    let mut outcomes = Vec::new();
+    for (index, (event_id, _)) in rows.iter().enumerate() {
+        let request = RestoreRequest {
+            event_id: event_id.clone(),
+            force,
+        };
+        match restore_one(rt, ctx, &request) {
+            Ok(outcome) => outcomes.push(outcome),
+            Err(mut error) => {
+                let left: Vec<&str> = rows[index..]
+                    .iter()
+                    .map(|(_, skill)| skill.0.as_str())
+                    .collect();
+                error.message = format!(
+                    "Undid {index} of the {} skills that change moved, then stopped: {} Not undone: {}.",
+                    rows.len(),
+                    error.message,
+                    left.join(", ")
+                );
+                return Err(error);
+            }
+        }
+    }
+    if outcomes.is_empty() {
+        return Err(CoreError::new(
+            ErrorCode::NotFound,
+            "No skill of that change is still moved, so there is nothing to undo.",
+        ));
+    }
+    let receipt = outcomes
+        .iter()
+        .position(|outcome| !outcome.already_restored)
+        .unwrap_or(0);
+    let mut answer = outcomes.remove(receipt);
+    for outcome in outcomes {
+        answer.restored_paths.extend(outcome.restored_paths);
+        answer.also_reverted.push(outcome.reverted_event_id);
+    }
+    Ok(answer)
+}
+
+/// The changes of the park or unpark batch that recorded `event_id`, newest
+/// first, that finished and are not undone yet; `None` when `event_id` was
+/// not part of a batch.
+fn batch_rows(
+    rt: &Runtime,
+    event_id: &EventId,
+) -> Result<Option<Vec<(EventId, SkillName)>>, CoreError> {
+    const PAGE: u32 = 500;
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(None);
+    };
+    let batch_of = |row: &crate::events::EventRecord| {
+        row.payload
+            .get("batch")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let Some(newest) = store.get(event_id)? else {
+        return Ok(None);
+    };
+    let Some(batch) = batch_of(&newest) else {
+        return Ok(None);
+    };
+    let in_effect = |row: &crate::events::EventRecord| {
+        row.status == crate::events::EventStatus::Done && row.reverted_by.is_none()
+    };
+    let mut rows = Vec::new();
+    if in_effect(&newest) {
+        rows.push((newest.id.clone(), newest.skill.clone()));
+    }
+    let mut after = Some(event_id.clone());
+    loop {
+        let page = store.list(&crate::events::EventFilter {
+            skill: None,
+            limit: PAGE,
+            after: after.clone(),
+        })?;
+        for row in &page {
+            // The batch id sorts before every row the batch recorded.
+            if row.id.0 <= batch {
+                return Ok(Some(rows));
+            }
+            if batch_of(row).as_deref() == Some(batch.as_str()) && in_effect(row) {
+                rows.push((row.id.clone(), row.skill.clone()));
+            }
+        }
+        if (page.len() as u32) < PAGE {
+            return Ok(Some(rows));
+        }
+        after = page.last().map(|row| row.id.clone());
+    }
 }
 
 /// Follows `target_event` links through `Restore` rows. An old restore of a
@@ -6075,6 +6212,7 @@ fn completed_restore_receipt(
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
         restored_paths: Vec::new(),
+        also_reverted: Vec::new(),
     }))
 }
 
@@ -7271,6 +7409,7 @@ fn restore_event_body(
                     .map(|(path, _)| path),
             )
             .collect(),
+        also_reverted: Vec::new(),
     })
 }
 
@@ -7465,6 +7604,9 @@ fn run_resolved_batch<T>(
     let mut failed_item = None;
     // A mid-batch failure belongs to the operation trace. Its caller still
     // needs the successfully completed items to know what landed on disk.
+    // The batch id is a fresh event id, so it sorts before every row the
+    // batch records.
+    ctx.set_batch(Some(rt.ports.ids.next_event_id()));
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
         for (index, (_, id)) in resolved.iter().enumerate() {
@@ -7472,6 +7614,7 @@ fn run_resolved_batch<T>(
         }
         Ok(())
     });
+    ctx.set_batch(None);
     match result {
         Ok(()) => Ok((items, None, Vec::new())),
         Err(error) => {
@@ -8206,6 +8349,9 @@ pub(crate) fn park_found_copy(
         "links": links,
         "link_targets": link_targets,
     });
+    if let Some(batch) = ctx.batch() {
+        payload["batch"] = serde_json::json!(batch.0);
+    }
     // Undo of a directory move is out of this build's scope: `Park` carries
     // no inverse, and turn-on is the way back. A dotagents skill still gets
     // `agents.toml` and `agents.lock` backed up, for recovery by hand.
@@ -8520,12 +8666,18 @@ fn unpark_body(
         harness: None,
         scope: Some(scope_label),
         project_path,
-        payload: serde_json::json!({
-            "deployment_id": deployment.id.as_str(),
-            "from": deployment.path,
-            "to": restored_dir,
-            "links": links,
-        }),
+        payload: {
+            let mut payload = serde_json::json!({
+                "deployment_id": deployment.id.as_str(),
+                "from": deployment.path,
+                "to": restored_dir,
+                "links": links,
+            });
+            if let Some(batch) = ctx.batch() {
+                payload["batch"] = serde_json::json!(batch.0);
+            }
+            payload
+        },
         inverse: None,
         backup_dir,
     };

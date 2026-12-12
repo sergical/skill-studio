@@ -75,6 +75,23 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
             assert!(!item["event_id"].as_str().unwrap().is_empty());
         }
         assert_ne!(items[0]["event_id"], items[1]["event_id"]);
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
+        let skills_dir = home.path().join(".agents/skills");
+        for name in ["alpha", "beta"] {
+            assert!(
+                skills_dir.join(name).join("SKILL.md").exists(),
+                "{surface}: {name}: {undone}"
+            );
+        }
+        let redone = cli(home.path(), &["undo"]);
+        assert_eq!(redone["status"], "ok", "{surface}: {redone}");
+        for name in ["alpha", "beta"] {
+            assert!(
+                !skills_dir.join(name).exists(),
+                "{surface}: {name}: {redone}"
+            );
+        }
         let repeated = park(home.path(), surface, &["alpha", "beta"]);
         assert_eq!(repeated["status"], "ok", "{surface}: {repeated}");
         let repeated_items = repeated["data"]["items"].as_array().unwrap();
@@ -99,12 +116,15 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
         assert_eq!(restored["status"], "ok", "{surface}: {restored}");
         assert_eq!(restored["data"]["items"].as_array().unwrap().len(), 2);
         for name in ["alpha", "beta"] {
-            assert!(home
-                .path()
-                .join(".agents/skills")
-                .join(name)
-                .join("SKILL.md")
-                .exists());
+            assert!(skills_dir.join(name).join("SKILL.md").exists());
+        }
+        let undone = cli(home.path(), &["undo"]);
+        assert_eq!(undone["status"], "ok", "{surface}: {undone}");
+        for name in ["alpha", "beta"] {
+            assert!(
+                !skills_dir.join(name).exists(),
+                "{surface}: {name}: {undone}"
+            );
         }
     }
 }
@@ -303,6 +323,12 @@ fn mid_batch_io_failure_keeps_done_event_and_names_failed_and_untried_items() {
             );
             assert_eq!(result["data"]["failure"]["skill"], "beta");
             assert_eq!(result["data"]["not_tried"], json!(["gamma"]));
+            let undone = cli(home.path(), &["undo"]);
+            assert_eq!(undone["status"], "ok", "{undone}");
+            assert!(
+                home.path().join(".agents/skills/alpha/SKILL.md").exists(),
+                "{undone}"
+            );
         }
         assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
     }
