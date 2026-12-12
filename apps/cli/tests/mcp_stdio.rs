@@ -193,30 +193,32 @@ impl Drop for UndoMcp {
 
 #[test]
 fn stopping_mcp_before_initialize_exits_while_the_client_keeps_stdin_open() {
-    let home = tempfile::tempdir().unwrap();
-    let mut server = UndoMcp::uninitialized(
-        home.path(),
-        test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path()),
-    );
-    // A pre-initialize ping proves the server has entered the handshake and installed its handlers.
-    server.rpc("ping", &serde_json::json!({}));
-    assert!(test_home::command("/bin/kill", home.path())
-        .args(["-TERM", &server.child.id().to_string()])
-        .status()
-        .unwrap()
-        .success());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        server
-            .child
-            .try_wait()
+    // SIGTERM is a clean stop (0); Ctrl-C is an interrupt, which shells and
+    // the npm launcher expect to see as 130.
+    for (signal, code) in [("-TERM", 0), ("-INT", 130)] {
+        let home = tempfile::tempdir().unwrap();
+        let mut server = UndoMcp::uninitialized(
+            home.path(),
+            test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path()),
+        );
+        // A pre-initialize ping proves the server has entered the handshake and installed its handlers.
+        server.rpc("ping", &serde_json::json!({}));
+        assert!(test_home::command("/bin/kill", home.path())
+            .args([signal, &server.child.id().to_string()])
+            .status()
             .unwrap()
-            .is_some_and(|status| status.success()),
-        "MCP did not stop during initialization"
-    );
+            .success());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while server.child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = server.child.try_wait().unwrap();
+        assert_eq!(
+            status.and_then(|status| status.code()),
+            Some(code),
+            "{signal}: MCP did not stop during initialization with {code}: {status:?}"
+        );
+    }
 }
 
 #[test]

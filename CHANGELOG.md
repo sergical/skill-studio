@@ -43,6 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Reading history (`list_events`, `skill`, `history`) no longer leaves SQLite `-wal` and `-shm` files in the history folder, so a read changes no file.
 - `usage` and `library` (MCP `skill_usage` and `library`) answer a `since`, or an `until` with `days`, that starts up to 5 minutes before the 30-day history: they count from the history start and echo it as `since`. Before, an agent that worked out "30 days ago" and passed it a few seconds later got `invalid_request`, because by then that start was slightly more than 30 days ago. A start earlier than that is still refused.
 - CLI `undo` after `park` or `unpark` of several skills reverses all of them. Before, it reversed only the last skill, and a second `undo` parked that skill again.
+- `skill-studio mcp` stopped with Ctrl-C exits 130, as shells expect of an interrupted command, instead of 0. Stopping it with SIGTERM or by closing the connection still exits 0.
 
 ## v0.4.2
 
