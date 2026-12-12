@@ -34,7 +34,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "How accurate is the listing?",
     answer:
-      "The listing predicts which descriptions fit using the skills and settings on your Mac. Compare that prediction with the recorded list when a session includes one. Sessions labels possible misses as guesses.",
+      "The listing predicts which descriptions fit using the skills and settings on your Mac. Compare that prediction with the recorded list when a session includes one. The app labels possible misses as guesses.",
   },
   {
     question: "Does parking delete a skill?",
@@ -58,12 +58,12 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "Can I turn a skill off for one agent only?",
     answer:
-      "Yes. Park turns a skill off for every agent. To turn it off for one agent only, Skill Studio first splits a shared skill into one copy for each agent, then parks the copy of that agent. It shows what changes before it does anything, and you can undo it.",
+      "Yes. For Claude Code, Codex and OpenCode, Skill Studio writes that agent’s own setting and moves no files. For Cursor, pi and Grok Build, it gives each agent its own copy and parks that one. You see the change first, and you can undo it.",
   },
   {
     question: "Does it send my data anywhere?",
     answer:
-      "The app runs on your Mac without an account. Browsing, installing and checking for updates use the network. You can turn off crash reports and performance telemetry in Settings. If you connect an MCP client, its model provider can receive the tool results.",
+      "The app runs on your Mac without an account. A scan reads agent settings, session files and skill folders, and does not search the rest of your disk. Browsing, installing and checking for updates use the network. You can turn off crash reports and performance telemetry in Settings. If you connect an MCP client, its model provider can receive the tool results.",
   },
   {
     question: "Is it free?",

@@ -157,7 +157,7 @@ function BudgetPreview() {
       <div {...stylex.props(styles.head)}>
         <span {...stylex.props(styles.headTitle)}>
           <AgentIcon agent="claude" size={14} />
-          Model listing compare
+          Skill list budget
         </span>
         <div role="group" aria-label="Budget comparison" {...stylex.props(styles.seg)}>
           {([1, 2] as const).map((pct) => (

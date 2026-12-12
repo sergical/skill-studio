@@ -6,9 +6,9 @@ import { siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { HERO_SUBLINE, HERO_TITLE } from "./hero-copy";
 import {
   CopyAgentPromptButton,
-  DownloadButton,
+  HERO_ACTIONS_ID,
   HeroDither,
-  TrustLine,
+  HeroMeta,
   heroGlow,
   heroPartStyles,
 } from "./HeroParts";
@@ -26,11 +26,10 @@ export function BaselineHero({ theme }: { theme: SiteTheme }) {
         <div {...stylex.props(styles.copy)}>
           <h1 {...stylex.props(styles.title)}>{HERO_TITLE}</h1>
           <p {...stylex.props(styles.lede)}>{HERO_SUBLINE}</p>
-          <div {...stylex.props(heroPartStyles.actions)}>
-            <DownloadButton place="hero" />
+          <div id={HERO_ACTIONS_ID} {...stylex.props(heroPartStyles.actions)}>
             <CopyAgentPromptButton />
           </div>
-          <TrustLine />
+          <HeroMeta />
         </div>
         <div {...stylex.props(styles.visual)}>
           <SkillThrow />
@@ -43,16 +42,22 @@ export function BaselineHero({ theme }: { theme: SiteTheme }) {
 const styles = stylex.create({
   heroWrap: { isolation: "isolate", position: "relative" },
   hero: {
-    alignItems: "center",
+    alignItems: "end",
     display: "grid",
     gap: "clamp(32px,4vw,64px)",
     gridTemplateColumns: "minmax(0,.9fr) minmax(0,1.1fr)",
     minHeight: 460,
-    paddingBlock: "36px 48px",
-    "@media (max-width: 1080px)": { gridTemplateColumns: "1fr", justifyItems: "center" },
-    "@media (max-width: 600px)": { gap: 28, paddingBlock: "28px 40px" },
+    // No space below: the pile lands on the product frame's top edge.
+    paddingBlock: "40px 0",
+    "@media (max-width: 1080px)": {
+      gridTemplateColumns: "1fr",
+      justifyItems: "center",
+      paddingBottom: 64,
+    },
+    "@media (max-width: 600px)": { gap: 28, paddingBlock: "28px 56px" },
   },
   copy: {
+    alignSelf: "center",
     maxWidth: 560,
     "@media (max-width: 1080px)": {
       alignItems: "center",

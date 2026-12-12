@@ -103,7 +103,7 @@ function StageViewContent({
               <ArrowRight size={15} />
             </span>
           </button>
-          <span {...stylex.props(styles.solveHint)}>Explore the example</span>
+          <span {...stylex.props(styles.solveHint)}>Uses example data, not your files</span>
         </div>
       </div>
     );
@@ -472,12 +472,12 @@ export function JobsSection() {
           role="tablist"
           aria-label="Skill problems to fix"
           onKeyDown={onTabKey}
-          {...stylex.props(styles.rail)}
+          {...stylex.props(homeSectionStyles.rail)}
         >
           <span
             ref={railHighlightRef}
             aria-hidden="true"
-            {...stylex.props(styles.railHighlight, !railReady && styles.noTransition)}
+            {...stylex.props(homeSectionStyles.railHighlight, !railReady && styles.noTransition)}
           />
           {SCENARIOS.map((item, i) => {
             const on = item.id === active.id;
@@ -495,9 +495,9 @@ export function JobsSection() {
                 aria-controls="fixer-panel"
                 tabIndex={on ? 0 : -1}
                 onClick={() => pickScenario(i, false)}
-                {...stylex.props(styles.tab, on && styles.tabOn)}
+                {...stylex.props(homeSectionStyles.railItem, on && homeSectionStyles.railItemOn)}
               >
-                <span aria-hidden="true" {...stylex.props(styles.iconSlot)}>
+                <span aria-hidden="true" {...stylex.props(homeSectionStyles.railMark)}>
                   <span
                     {...stylex.props(
                       styles.iconFace,
@@ -505,16 +505,16 @@ export function JobsSection() {
                       !solved && styles.iconFaceOn,
                     )}
                   >
-                    <AlertCircle size={15} />
+                    <AlertCircle size={20} />
                   </span>
                   <span
                     {...stylex.props(styles.iconFace, styles.iconGood, solved && styles.iconFaceOn)}
                   >
-                    <CheckCircle2 size={15} />
+                    <CheckCircle2 size={20} />
                   </span>
                 </span>
-                <span {...stylex.props(styles.tabCopy)}>
-                  <span {...stylex.props(styles.tabTitle)}>{item.question}</span>
+                <span {...stylex.props(homeSectionStyles.railCopy)}>
+                  <span {...stylex.props(homeSectionStyles.railTitle)}>{item.question}</span>
                   <span {...stylex.props(styles.metaMask)}>
                     <span
                       {...stylex.props(
@@ -689,55 +689,7 @@ const styles = stylex.create({
     textAlign: "center",
   },
   split: { alignItems: "start" },
-  rail: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 6,
-    position: "relative",
-  },
-  railHighlight: {
-    backgroundColor: siteTokens.surface,
-    borderColor: siteTokens.border,
-    borderRadius: 12,
-    borderStyle: "solid",
-    borderWidth: 1,
-    left: 0,
-    pointerEvents: "none",
-    position: "absolute",
-    right: 0,
-    top: 0,
-  },
   noTransition: { transition: "none" },
-  tab: {
-    alignItems: "flex-start",
-    backgroundColor: "transparent",
-    borderColor: "transparent",
-    borderRadius: 12,
-    borderStyle: "solid",
-    borderWidth: 1,
-    color: siteTokens.muted,
-    cursor: "pointer",
-    display: "flex",
-    fontFamily: "inherit",
-    gap: 10,
-    minHeight: 62,
-    padding: "12px 14px",
-    position: "relative",
-    textAlign: "left",
-    transition: `color 150ms ease, transform 150ms ${PRESS_EASE}`,
-    [HOVER]: { ":hover": { color: siteTokens.text } },
-    ":active": { transform: "scale(.985)" },
-    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
-  },
-  tabOn: { color: siteTokens.text },
-  iconSlot: {
-    display: "inline-grid",
-    flexShrink: 0,
-    height: 16,
-    marginTop: 2,
-    placeItems: "center",
-    width: 16,
-  },
   iconFace: {
     display: "inline-flex",
     gridArea: "1 / 1",
@@ -754,14 +706,6 @@ const styles = stylex.create({
   },
   iconWarn: { color: siteTokens.warning },
   iconGood: { color: siteTokens.success },
-  tabCopy: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 },
-  tabTitle: {
-    color: "inherit",
-    fontSize: siteType.label,
-    fontWeight: 620,
-    letterSpacing: "-.01em",
-    lineHeight: 1.3,
-  },
   metaMask: {
     display: "inline-grid",
     lineHeight: 1.35,
@@ -983,13 +927,11 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "grid",
     fontSize: siteType.label,
-    gap: "8px 18px",
-    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: 8,
     lineHeight: 1.45,
     listStyle: "none",
     margin: 0,
     padding: 0,
-    "@media (max-width: 680px)": { gridTemplateColumns: "minmax(0, 1fr)" },
   },
   painItem: { alignItems: "flex-start", display: "flex", gap: 8 },
   stepDot: {

@@ -18,7 +18,7 @@ If the launcher says it couldn't find the platform binary, npm may have cached t
 
 ## Too many open files in 0.4.1
 
-With many skills, the desktop app can run out of open-file slots and fail to load Model listing, Sessions or Packs. Check the local log at `~/Library/Application Support/com.skillstudio.app/timing.jsonl` for `Too many open files`. A fix is in progress. Use the matching CLI or MCP read in the meantime. [Machine requirements and open-file limits](https://github.com/sergical/skill-studio/blob/main/docs/capabilities.md#macos-open-file-limit)
+With many skills, the desktop app can run out of open-file slots and fail to load Agents or Packs. Check the local log at `~/Library/Application Support/com.skillstudio.app/timing.jsonl` for `Too many open files`. Use the matching CLI or MCP read in the meantime. [Machine requirements and open-file limits](https://github.com/sergical/skill-studio/blob/main/docs/capabilities.md#macos-open-file-limit)
 
 ## Diagnose exits with code 1
 

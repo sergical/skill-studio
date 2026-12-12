@@ -7,8 +7,7 @@ export type ProductMockRootView =
   | "skills"
   | "plugins"
   | "packs"
-  | "listing"
-  | "sessions"
+  | "agents"
   | "activity"
   | "parked";
 
@@ -23,10 +22,8 @@ export function productMockDetailBackLabel(from: ProductMockRootView): string {
       return "Plugins";
     case "packs":
       return "Packs";
-    case "listing":
-      return "Model listing";
-    case "sessions":
-      return "Sessions";
+    case "agents":
+      return "Agents";
     case "activity":
       return "Activity";
     case "parked":

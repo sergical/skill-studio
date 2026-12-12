@@ -1,5 +1,6 @@
-// Hero CTAs, trust line, and the dither layer whose glow rises while the download button is hovered.
-import type { Ref } from "react";
+// Hero and closing CTAs, their one-line notes, and the dither layer whose glow rises while the
+// hero button is hovered.
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Check, Copy, Download } from "lucide-react";
 import { AGENT_SETUP_PROMPT } from "@skill-studio/lib/agent-setup";
@@ -34,20 +35,39 @@ const labelIn = stylex.keyframes({
   to: { opacity: 1, transform: "translateY(0)" },
 });
 
-export function DownloadButton({
-  place,
-  buttonRef,
-}: {
-  place: "hero" | "finale";
-  buttonRef?: Ref<HTMLAnchorElement>;
-}) {
-  const marker = place === "hero" ? heroCtaMarker : finaleCtaMarker;
+/** Where a touch screen goes instead of a download: the product tour, which can send a link. */
+function TourLink({ place }: { place: "hero" | "finale" }) {
+  return (
+    <a
+      href="#product"
+      data-theme-bound
+      {...stylex.props(
+        place === "hero" ? heroCtaMarker : finaleCtaMarker,
+        styles.primaryButton,
+        styles.touchOnly,
+      )}
+    >
+      <span>Get Skill Studio</span>
+      <span
+        aria-hidden="true"
+        {...stylex.props(
+          styles.primaryButtonArrow,
+          place === "finale" ? styles.arrowUp : styles.arrowDown,
+        )}
+      >
+        <Arrow />
+      </span>
+    </a>
+  );
+}
+
+/** The closing section's download. */
+export function DownloadButton() {
   return (
     <>
       <a
-        ref={buttonRef}
         href={DOWNLOAD_URL}
-        {...stylex.props(marker, styles.primaryButton, styles.pointerOnly)}
+        {...stylex.props(finaleCtaMarker, styles.primaryButton, styles.pointerOnly)}
       >
         <span>Download for macOS</span>
         <span aria-hidden="true" {...stylex.props(styles.primaryButtonArrow)}>
@@ -56,112 +76,131 @@ export function DownloadButton({
           </span>
         </span>
       </a>
-      <a
-        href="#product"
-        data-theme-bound
-        {...stylex.props(marker, styles.primaryButton, styles.touchOnly)}
-      >
-        <span>Get Skill Studio</span>
-        <span
-          aria-hidden="true"
-          {...stylex.props(
-            styles.primaryButtonArrow,
-            place === "finale" ? styles.arrowUp : styles.arrowDown,
-          )}
-        >
-          <Arrow />
-        </span>
-      </a>
-    </>
-  );
-}
-
-export function CopyAgentPromptButton() {
-  const { copied, copy } = useCopyFlash();
-  return (
-    <button
-      type="button"
-      onClick={() => copy(AGENT_SETUP_PROMPT)}
-      aria-label={copied ? "Copied. Paste it into your agent" : "Copy agent prompt"}
-      {...stylex.props(styles.sourceLink, copied && styles.sourceLinkCopied)}
-    >
-      <span aria-hidden="true" {...stylex.props(styles.copyVisual)}>
-        <span {...stylex.props(styles.copyIconSlot)}>
-          <span {...stylex.props(styles.copyIconFace, !copied && styles.copyFaceOn)}>
-            <Copy size={18} />
-          </span>
-          {/* Remount on each copy so the pop keyframe always plays (emil-css-animations). */}
-          {copied ? (
-            <span key="check" {...stylex.props(styles.copyIconFace, styles.copyCheckPop)}>
-              <Check size={18} />
-            </span>
-          ) : null}
-        </span>
-        <span {...stylex.props(styles.copyLabelSlot)}>
-          <span {...stylex.props(styles.copyLabelFace, !copied && styles.copyFaceOn)}>
-            Copy agent prompt
-          </span>
-          {copied ? (
-            <span key="copied" {...stylex.props(styles.copyLabelFace, styles.copyLabelPop)}>
-              Copied
-            </span>
-          ) : null}
-        </span>
-      </span>
-      <span aria-live="polite" {...stylex.props(styles.visuallyHidden)}>
-        {copied ? "Copied. Paste it into your agent" : ""}
-      </span>
-    </button>
-  );
-}
-
-export function TrustLine() {
-  return (
-    <>
-      <p {...stylex.props(styles.fineprint, styles.pointerOnlyBlock)}>
-        Also as a{" "}
-        <a href={CLI_DOCS_URL} {...stylex.props(homeSectionStyles.textLink, styles.inlineLink)}>
-          CLI
-        </a>{" "}
-        ·{" "}
-        <a href={MCP_DOCS_URL} {...stylex.props(homeSectionStyles.textLink, styles.inlineLink)}>
-          MCP server
-        </a>
-        <br />
-        {TRUST_LINE} ·{" "}
-        <a
-          href={DOWNLOAD_INTEL_URL}
-          {...stylex.props(homeSectionStyles.textLink, styles.inlineLink)}
-        >
-          Intel build
-        </a>
-      </p>
-      <p {...stylex.props(styles.fineprint, styles.touchOnlyBlock)}>
-        Mac app, CLI and MCP server. Free and open source.
-        <br />
-        Download the Mac app on your computer.
-      </p>
-    </>
-  );
-}
-
-export function HeaderDownload() {
-  return (
-    <>
-      <a href={DOWNLOAD_URL} {...stylex.props(styles.headerCta, styles.pointerOnly)}>
-        <Download aria-hidden="true" size={15} />
-        Download
-      </a>
-      <a href="#product" data-theme-bound {...stylex.props(styles.headerCta, styles.touchOnly)}>
-        Get it
-      </a>
+      <TourLink place="finale" />
     </>
   );
 }
 
 /**
+ * The hero's one button. A phone cannot run the prompt, so a touch screen gets the link to the
+ * product tour instead.
+ */
+export function CopyAgentPromptButton() {
+  const { copied, copy } = useCopyFlash();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => copy(AGENT_SETUP_PROMPT)}
+        aria-label={copied ? "Copied. Paste it into your agent" : "Copy agent prompt"}
+        {...stylex.props(heroCtaMarker, styles.primaryButton, styles.pointerOnly)}
+      >
+        <span aria-hidden="true" {...stylex.props(styles.copyLabelSlot)}>
+          <span {...stylex.props(styles.copyLabelFace, !copied && styles.copyFaceOn)}>
+            Copy agent prompt
+          </span>
+          {copied ? (
+            <span key="copied" {...stylex.props(styles.copyLabelFace, styles.copyLabelPop)}>
+              Paste it into an agent
+            </span>
+          ) : null}
+        </span>
+        <span aria-hidden="true" {...stylex.props(styles.primaryButtonArrow)}>
+          <span {...stylex.props(styles.copyIconSlot)}>
+            <span {...stylex.props(styles.copyIconFace, !copied && styles.copyFaceOn)}>
+              <Copy size={18} />
+            </span>
+            {/* Remount on each copy so the pop keyframe always plays (emil-css-animations). */}
+            {copied ? (
+              <span key="check" {...stylex.props(styles.copyIconFace, styles.copyCheckPop)}>
+                <Check size={18} />
+              </span>
+            ) : null}
+          </span>
+        </span>
+        <span aria-live="polite" {...stylex.props(styles.visuallyHidden)}>
+          {copied ? "Copied. Paste it into your agent" : ""}
+        </span>
+      </button>
+      <TourLink place="hero" />
+    </>
+  );
+}
+
+function TextLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} {...stylex.props(homeSectionStyles.textLink, styles.inlineLink)}>
+      {children}
+    </a>
+  );
+}
+
+/** One line under the hero button. It is the hero's only way to the download. */
+export function HeroMeta() {
+  return (
+    <p {...stylex.props(styles.fineprint)}>
+      Free and open source · <TextLink href={DOWNLOAD_URL}>Mac app</TextLink> ·{" "}
+      <TextLink href={CLI_DOCS_URL}>CLI</TextLink> ·{" "}
+      <TextLink href={MCP_DOCS_URL}>MCP server</TextLink>
+    </p>
+  );
+}
+
+/** One line under the closing download button. */
+export function TrustLine() {
+  return (
+    <>
+      <p {...stylex.props(styles.fineprint, styles.pointerOnlyBlock)}>
+        {TRUST_LINE} · <TextLink href={DOWNLOAD_INTEL_URL}>Intel build</TextLink> ·{" "}
+        <TextLink href={CLI_DOCS_URL}>CLI</TextLink> ·{" "}
+        <TextLink href={MCP_DOCS_URL}>MCP server</TextLink>
+      </p>
+      <p {...stylex.props(styles.fineprint, styles.touchOnlyBlock)}>
+        {TRUST_LINE} · Download it on your Mac
+      </p>
+    </>
+  );
+}
+
+export const HERO_ACTIONS_ID = "hero-actions";
+
+/**
+ * The header's download appears when the hero's button scrolls away, so the first screen asks
+ * for one thing.
+ */
+export function HeaderDownload() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const actions = document.getElementById(HERO_ACTIONS_ID);
+    if (!actions || !("IntersectionObserver" in window)) {
+      setShown(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      setShown(!last.isIntersecting && last.boundingClientRect.top < 0);
+    });
+    observer.observe(actions);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div {...stylex.props(styles.headerCtaSlot, shown && styles.headerCtaSlotOn)}>
+      <div {...stylex.props(styles.headerCtaClip, shown && styles.headerCtaClipOn)}>
+        <a href={DOWNLOAD_URL} {...stylex.props(styles.headerCta, styles.pointerOnly)}>
+          <Download aria-hidden="true" size={15} />
+          Download
+        </a>
+        <a href="#product" data-theme-bound {...stylex.props(styles.headerCta, styles.touchOnly)}>
+          Get it
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/**
  * The hero's warp dither. The outer layer reads the glow variables the hero sets while its
- * download button is hovered; the inner layer is the one a pointer engine may move or brighten.
+ * button is hovered; the inner layer is the one a pointer engine may move or brighten.
  */
 export function HeroDither({
   theme,
@@ -183,7 +222,7 @@ export function HeroDither({
 const glowIn = `--hero-glow-alpha 500ms ${SETTLE}, --hero-glow-reach 600ms ${SETTLE}, --hero-glow-x 600ms ${SETTLE}`;
 const glowOut = `--hero-glow-alpha 300ms ${SETTLE}, --hero-glow-reach 350ms ${SETTLE}, --hero-glow-x 350ms ${SETTLE}`;
 
-/** How far the dither glows at rest and toward the hovered download button. */
+/** How far the dither glows at rest and toward the hovered hero button. */
 export const heroGlow = stylex.create({
   baseline: {
     "--hero-glow-alpha": {
@@ -238,6 +277,21 @@ const styles = stylex.create({
     position: "absolute",
     translate: "calc(var(--hero-px, 0) * 18px) calc(var(--hero-py, 0) * 12px)",
   },
+  // The slot grows from nothing, so the links beside it slide over instead of jumping.
+  headerCtaSlot: {
+    display: "grid",
+    gridTemplateColumns: "0fr",
+    marginLeft: -26,
+    opacity: 0,
+    transition: {
+      default: `grid-template-columns 260ms ${SETTLE}, margin-left 260ms ${SETTLE}, opacity 180ms ease-out, visibility 260ms`,
+      "@media (prefers-reduced-motion: reduce)": "opacity 150ms ease-out",
+    },
+    visibility: "hidden",
+  },
+  headerCtaSlotOn: { gridTemplateColumns: "1fr", marginLeft: 0, opacity: 1, visibility: "visible" },
+  headerCtaClip: { display: "flex", minWidth: 0, overflow: "hidden" },
+  headerCtaClipOn: { overflow: "visible" },
   headerCta: {
     alignItems: "center",
     backgroundColor: { default: siteTokens.accent, [HOVER]: { ":hover": siteTokens.accentHover } },
@@ -250,15 +304,16 @@ const styles = stylex.create({
     paddingInline: "12px 14px",
     position: "relative",
     textDecoration: "none",
+    whiteSpace: "nowrap",
     transition: "background-color 150ms ease, transform 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94)",
     ":active": { transform: "scale(.97)" },
     "::before": { content: '""', inset: "-4px 0", position: "absolute" },
   },
   fineprint: {
     color: siteTokens.muted,
-    fontSize: siteType.caption,
+    fontSize: siteType.note,
     lineHeight: 1.5,
-    margin: "14px 0 0",
+    margin: "18px 0 0",
     textWrap: "balance",
   },
   inlineLink: {
@@ -294,8 +349,11 @@ const styles = stylex.create({
     gap: 18,
     justifyContent: "space-between",
     minHeight: 54,
-    minWidth: 248,
+    cursor: "pointer",
+    minWidth: 264,
     padding: "6px 6px 6px 18px",
+    position: "relative",
+    touchAction: "manipulation",
     transition:
       "background-color 150ms ease-out, box-shadow 150ms ease-out, transform 150ms ease-out",
     [HOVER]: {
@@ -333,46 +391,10 @@ const styles = stylex.create({
     transform: {
       default: "none",
       [HOVER]: {
-        [stylex.when.ancestor(":hover", heroCtaMarker)]: "translateX(3px)",
         [stylex.when.ancestor(":hover", finaleCtaMarker)]: "translateX(3px)",
       },
     },
     transition: `transform 200ms ${SETTLE}`,
-  },
-  sourceLink: {
-    alignItems: "center",
-    backgroundColor: { default: "transparent", [HOVER]: { ":hover": siteTokens.surface } },
-    cursor: "pointer",
-    fontFamily: "inherit",
-    borderColor: { default: siteTokens.border, [HOVER]: { ":hover": siteTokens.muted } },
-    borderRadius: 12,
-    borderStyle: "solid",
-    borderWidth: 1,
-    color: siteTokens.text,
-    display: "inline-flex",
-    fontSize: siteType.body,
-    fontWeight: 620,
-    justifyContent: "center",
-    minHeight: 54,
-    paddingInline: 16,
-    position: "relative",
-    textDecoration: "none",
-    transitionProperty: "background-color, border-color, color, transform",
-    transitionDuration: "180ms",
-    transitionTimingFunction: "ease-out",
-    // Press feedback stays at 0.97 — below that reads as exaggeration (emil-animations).
-    ":active": { transform: "scale(.97)" },
-    "@media (max-width: 600px)": { minHeight: 48, width: "100%" },
-  },
-  sourceLinkCopied: {
-    borderColor: { default: siteTokens.success, [HOVER]: { ":hover": siteTokens.success } },
-    color: siteTokens.success,
-  },
-  // Fixed slots so the idle → copied swap never changes the button width or wraps.
-  copyVisual: {
-    alignItems: "center",
-    display: "inline-flex",
-    gap: 9,
   },
   copyIconSlot: {
     display: "inline-grid",

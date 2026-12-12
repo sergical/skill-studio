@@ -26,13 +26,14 @@ Add a stdio MCP server named `skill-studio` with the command `npx` and the argum
 
 - List your skills and find problems.
 - Find unused skills, and skills that are past their review date.
+- Compare how each agent uses a skill, with advice to keep, park or turn it off.
 - Find skills that have copies with different content.
-- Check how much of each agent's skill listing budget your skills use.
+- Check how much of each agent's skill list budget your skills use.
 - Fix broken skills.
 - List hook events, MCP server names and instruction file paths.
 - Set or clear a review date.
 - Park and unpark skills. Parking turns a skill off for every agent.
-- Turn a skill off for one agent only. The agent checks first, then splits the shared skill and parks one copy.
+- Turn a skill off for one agent only. In Claude Code, Codex and OpenCode it uses the agent's own settings, so no files move.
 - Set whether a skill runs only when you ask for it, or when the model picks it too.
 - Split a shared skill into separate copies for selected agents.
 - Remove a duplicate copy.
@@ -49,7 +50,7 @@ Find my unused and broken skills and park the ones I don't need.
 
 ## Undo
 
-Changes with a restore action appear in the same history as app changes. Open **Activity** and select **Restore**, or use `restore_event` with the event ID. The CLI command `npx skill-studio@latest undo` tries the latest change. Undoing a park turns the skill back on; undoing an unpark parks it again.
+Each change answers with an `undo` handle. Pass it to the `undo` tool to reverse everything that call changed. The same changes appear in the app: open **Activity** and select **Restore**. The CLI command `npx skill-studio@latest undo` tries the latest change. Undoing a park turns the skill back on; undoing an unpark parks it again.
 
 ## Preview a change
 

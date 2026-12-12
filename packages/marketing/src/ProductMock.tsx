@@ -17,6 +17,7 @@ import * as stylex from "@stylexjs/stylex";
 import {
   Activity,
   BookOpen,
+  Bot,
   Boxes,
   Check,
   ChevronDown,
@@ -24,11 +25,11 @@ import {
   CircleAlert,
   CircleArrowDown,
   CirclePause,
+  Copy,
   Folder,
   FolderGit2,
   GitFork,
   Globe,
-  Info,
   Layers,
   LayoutDashboard,
   LayoutGrid,
@@ -36,11 +37,8 @@ import {
   Link2Off,
   List,
   ListFilter,
-  ListTree,
-  MessagesSquare,
   Moon,
   MoreHorizontal,
-  OctagonAlert,
   PackageOpen,
   Plus,
   Puzzle,
@@ -52,7 +50,7 @@ import {
   X,
 } from "lucide-react";
 
-import { AgentIcon, type AgentId } from "./AgentIcon";
+import { AgentIcon, agentLabels, type AgentId } from "./AgentIcon";
 import { useCopyFlash } from "./home/useCopyFlash";
 import { productDemoLightTheme, productDemoTokens as tokens } from "./ProductDemoTokens.stylex";
 import type { SiteTheme } from "./SiteTheme.stylex";
@@ -73,11 +71,11 @@ interface ProductMockProps {
 type Harness = AgentId | "universal";
 type SkillLocation = "Global" | "agent-studio";
 type RowState = "broken" | "warning" | "update" | "parked";
-type FixLabel = "Fix" | "Compare" | "Update" | "Park" | "Unpark";
+type FixLabel = "Fix" | "Compare" | "Update" | "Unpark";
 type Scope = "All" | "Global" | "Project";
-type ActivityWindow = "24h" | "7d" | "14d" | "30d";
 type InvocationPolicy = "Both" | "User only" | "Model only";
-type HomeFilter = "broken" | "warning" | "update" | null;
+/** What the Skills page shows: everything, or the skills behind one of Home's counts. */
+type SkillsFilter = "all" | "attention" | "unused" | "broken" | "warning" | "update";
 type InstallMethod = "skills.sh" | "dotagents" | "Copy";
 
 interface SkillRow {
@@ -88,13 +86,20 @@ interface SkillRow {
   harnesses: readonly Harness[];
   claudeLink?: "linked" | "broken";
   state?: RowState;
-  specViolation?: boolean;
+  /** What is wrong, in Home's words and in the Skills list's words. */
+  why?: string;
   note?: string;
   fix?: FixLabel;
   method?: InstallMethod;
-  installed?: string;
-  recentUse?: { where: string; when: string; uses: number };
-  promptTokens: number;
+  /** Uses in the last 30 days, by agent. */
+  uses?: Partial<Record<AgentId, number>>;
+  usesThisWeek?: number;
+  lastUsed?: string;
+  /** Added in this demo, so no uses say nothing yet. */
+  isNew?: boolean;
+  /** The smallest Claude Code budget, in percent, at which its list keeps the description. */
+  fitsAt?: number;
+  listTokens: number;
   fullTokens: string;
 }
 
@@ -112,9 +117,11 @@ const skills: readonly SkillRow[] = [
     harnesses: ["universal", "claude"],
     claudeLink: "broken",
     state: "broken",
-    note: "Claude Code · broken link at ~/.claude/skills/motion",
-    fix: "Fix",
-    promptTokens: 11,
+    why: "Link points nowhere · Claude Code",
+    note: "1 broken link · Claude Code",
+    uses: { codex: 4 },
+    lastUsed: "6d ago",
+    listTokens: 11,
     fullTokens: "1.4k",
   },
   {
@@ -124,10 +131,10 @@ const skills: readonly SkillRow[] = [
     locations: ["Global"],
     harnesses: ["universal"],
     state: "broken",
-    specViolation: true,
+    why: "No description an agent can read",
     note: "SKILL.md has no description in its frontmatter",
     fix: "Fix",
-    promptTokens: 6,
+    listTokens: 6,
     fullTokens: "980",
   },
   {
@@ -136,38 +143,31 @@ const skills: readonly SkillRow[] = [
     source: "tailwindlabs/skills",
     locations: ["Global", "agent-studio"],
     harnesses: ["universal", "claude"],
-    claudeLink: "linked",
+    claudeLink: "broken",
     state: "broken",
-    specViolation: true,
-    note: "SKILL.md has no name in its frontmatter",
-    fix: "Fix",
-    promptTokens: 8,
+    why: "Link points nowhere · agent-studio · Claude Code",
+    note: "1 broken link · Claude Code",
+    uses: { opencode: 3, cursor: 3 },
+    lastUsed: "9d ago",
+    listTokens: 8,
     fullTokens: "2.1k",
-  },
-  {
-    name: "writing-skills",
-    description: "Write and test new agent skills.",
-    source: "obra/superpowers",
-    locations: ["Global"],
-    harnesses: ["universal"],
-    state: "broken",
-    specViolation: true,
-    note: "Name does not match its directory",
-    fix: "Fix",
-    promptTokens: 12,
-    fullTokens: "1.6k",
   },
   {
     name: "commit",
     description: "Create commits that follow repository conventions.",
     source: "sergical/skills",
     locations: ["Global", "agent-studio"],
-    harnesses: ["universal", "claude", "codex"],
+    harnesses: ["universal", "claude"],
     claudeLink: "linked",
     state: "warning",
-    note: "3 copies differ: Global · Universal folder · agent-studio",
+    why: "2 copies differ",
+    note: "2 copies differ · agent-studio",
     fix: "Compare",
-    promptTokens: 18,
+    uses: { claude: 98, codex: 21, cursor: 8 },
+    usesThisWeek: 26,
+    lastUsed: "1h ago",
+    fitsAt: 0.2,
+    listTokens: 18,
     fullTokens: "1.1k",
   },
   {
@@ -177,9 +177,11 @@ const skills: readonly SkillRow[] = [
     locations: ["Global"],
     harnesses: ["universal", "claude"],
     state: "warning",
-    note: "2 copies differ: Universal folder · Claude Code",
+    why: "Copy differs · Claude Code",
+    note: "1 copy differs · Claude Code",
     fix: "Compare",
-    promptTokens: 14,
+    fitsAt: 1.8,
+    listTokens: 14,
     fullTokens: "1.7k",
   },
   {
@@ -187,11 +189,15 @@ const skills: readonly SkillRow[] = [
     description: "Simplify code without changing what it does.",
     source: "anthropics/skills",
     locations: ["Global"],
-    harnesses: ["universal", "claude", "codex"],
+    harnesses: ["universal", "claude"],
     state: "warning",
-    note: "4 copies differ: Universal folder · Claude Code · Codex",
+    why: "Copy differs · Claude Code",
+    note: "1 copy differs · Claude Code",
     fix: "Compare",
-    promptTokens: 10,
+    uses: { codex: 5 },
+    lastUsed: "4d ago",
+    fitsAt: 0.9,
+    listTokens: 10,
     fullTokens: "890",
   },
   {
@@ -199,26 +205,17 @@ const skills: readonly SkillRow[] = [
     description: "Automate a browser from the terminal.",
     source: "vercel-labs/agent-browser",
     locations: ["Global"],
-    harnesses: ["universal", "claude", "codex", "opencode", "cursor"],
-    claudeLink: "linked",
-    state: "update",
-    note: "716c069 → 021d925",
-    fix: "Update",
-    promptTokens: 18,
-    fullTokens: "2.4k",
-  },
-  {
-    name: "cmux",
-    description: "Manage cmux workspaces, panes, and terminals.",
-    source: "manaflow-ai/cmux",
-    locations: ["Global"],
     harnesses: ["universal", "claude"],
     claudeLink: "linked",
     state: "update",
-    note: "652d0c8 → 1349bc0",
+    why: "New version available",
     fix: "Update",
-    promptTokens: 9,
-    fullTokens: "1.3k",
+    uses: { claude: 20, codex: 9, grok: 6 },
+    usesThisWeek: 9,
+    lastUsed: "just now",
+    fitsAt: 1.2,
+    listTokens: 18,
+    fullTokens: "2.4k",
   },
   {
     name: "docker-multistage",
@@ -228,9 +225,10 @@ const skills: readonly SkillRow[] = [
     harnesses: ["universal", "claude"],
     claudeLink: "linked",
     state: "update",
-    note: "v1 → abc1234",
+    why: "New version available",
     fix: "Update",
-    promptTokens: 9,
+    fitsAt: 1.5,
+    listTokens: 9,
     fullTokens: "560",
   },
   {
@@ -240,19 +238,36 @@ const skills: readonly SkillRow[] = [
     locations: ["Global"],
     harnesses: ["universal", "claude"],
     claudeLink: "linked",
-    installed: "3 months ago",
-    promptTokens: 12,
+    fitsAt: 2.4,
+    listTokens: 12,
     fullTokens: "2.7k",
+  },
+  {
+    name: "cmux",
+    description: "Manage cmux workspaces, panes, and terminals.",
+    source: "manaflow-ai/cmux",
+    locations: ["Global"],
+    harnesses: ["universal", "claude"],
+    claudeLink: "linked",
+    uses: { claude: 9 },
+    usesThisWeek: 5,
+    lastUsed: "5h ago",
+    fitsAt: 0.6,
+    listTokens: 9,
+    fullTokens: "1.3k",
   },
   {
     name: "code-review",
     description: "Review changes against standards and the spec.",
     source: "getsentry/skills",
     locations: ["Global"],
-    harnesses: ["universal", "claude", "codex"],
+    harnesses: ["universal", "claude"],
     claudeLink: "linked",
-    recentUse: { where: "agent-studio", when: "3d ago", uses: 14 },
-    promptTokens: 18,
+    uses: { claude: 64, codex: 14, opencode: 6 },
+    usesThisWeek: 17,
+    lastUsed: "2h ago",
+    fitsAt: 0.3,
+    listTokens: 18,
     fullTokens: "1.5k",
   },
   {
@@ -260,10 +275,13 @@ const skills: readonly SkillRow[] = [
     description: "Precise language for interface and product design.",
     source: "emilkowalski/skills",
     locations: ["Global"],
-    harnesses: ["universal", "claude", "codex", "opencode", "pi", "cursor"],
+    harnesses: ["universal", "claude"],
     claudeLink: "linked",
-    recentUse: { where: "Global", when: "1d ago", uses: 14 },
-    promptTokens: 11,
+    uses: { claude: 14, opencode: 8 },
+    usesThisWeek: 7,
+    lastUsed: "1d ago",
+    fitsAt: 0.4,
+    listTokens: 11,
     fullTokens: "1.5k",
   },
   {
@@ -272,31 +290,32 @@ const skills: readonly SkillRow[] = [
     source: "sergical/skills",
     locations: ["agent-studio"],
     harnesses: ["claude"],
-    installed: "5 weeks ago",
-    promptTokens: 7,
+    listTokens: 7,
     fullTokens: "792",
-  },
-  {
-    name: "pstack-technical-writing",
-    description: "Layered standards for clear technical writing.",
-    source: "pstack/skills",
-    locations: ["agent-studio"],
-    harnesses: ["universal", "claude"],
-    claudeLink: "linked",
-    installed: "2 months ago",
-    promptTokens: 10,
-    fullTokens: "2.7k",
   },
   {
     name: "sentry-cli",
     description: "Query Sentry issues and releases from the terminal.",
     source: "getsentry/cli",
     locations: ["Global"],
-    harnesses: ["universal", "claude", "codex"],
+    harnesses: ["universal", "claude"],
     claudeLink: "linked",
-    recentUse: { where: "Global", when: "12h ago", uses: 11 },
-    promptTokens: 9,
+    uses: { claude: 12, codex: 6 },
+    usesThisWeek: 6,
+    lastUsed: "12h ago",
+    fitsAt: 0.5,
+    listTokens: 9,
     fullTokens: "1.2k",
+  },
+  {
+    name: "technical-writing",
+    description: "Layered standards for clear technical writing.",
+    source: "pstack/skills",
+    locations: ["agent-studio"],
+    harnesses: ["universal", "claude"],
+    claudeLink: "linked",
+    listTokens: 10,
+    fullTokens: "2.7k",
   },
 ];
 
@@ -310,7 +329,7 @@ const initialParked: readonly SkillRow[] = [
     state: "parked",
     note: "Parked 3 days ago",
     fix: "Unpark",
-    promptTokens: 9,
+    listTokens: 9,
     fullTokens: "1.9k",
   },
   {
@@ -322,7 +341,7 @@ const initialParked: readonly SkillRow[] = [
     state: "parked",
     note: "Parked 2 weeks ago",
     fix: "Unpark",
-    promptTokens: 13,
+    listTokens: 13,
     fullTokens: "1.1k",
   },
   {
@@ -334,7 +353,7 @@ const initialParked: readonly SkillRow[] = [
     state: "parked",
     note: "Parked last month",
     fix: "Unpark",
-    promptTokens: 8,
+    listTokens: 8,
     fullTokens: "640",
   },
 ];
@@ -350,19 +369,125 @@ function skillNamed(name: string): SkillRow {
       locations: ["Global"],
       harnesses: ["universal", "claude"],
       claudeLink: "linked",
-      promptTokens: 10,
+      listTokens: 10,
       fullTokens: "1.2k",
     }
   );
+}
+
+// Every count in the preview comes from the rows above, so the pages agree with each other.
+const AGENTS = [
+  "claude",
+  "codex",
+  "opencode",
+  "pi",
+  "cursor",
+  "grok",
+] as const satisfies readonly AgentId[];
+
+const READS_UNIVERSAL: readonly Harness[] = ["codex", "opencode", "pi", "cursor", "grok"];
+
+/** The agents that read a copy of `skill`, in the app's order. */
+const agentsOf = (skill: SkillRow) =>
+  AGENTS.filter(
+    (agent) =>
+      skill.harnesses.includes(agent) ||
+      (skill.harnesses.includes("universal") && READS_UNIVERSAL.includes(agent)),
+  );
+
+const usesBy = (skill: SkillRow, agent: AgentId) => skill.uses?.[agent] ?? 0;
+const usesOf = (skill: SkillRow) => AGENTS.reduce((sum, agent) => sum + usesBy(skill, agent), 0);
+const total = (counts: readonly number[]) => counts.reduce((sum, count) => sum + count, 0);
+const plural = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`;
+
+/** The global skills `agent` finds. A broken link hides the skill from the agent that links it. */
+const seenBy = (rows: readonly SkillRow[], agent: AgentId) =>
+  rows.filter(
+    (skill) =>
+      skill.locations.includes("Global") &&
+      agentsOf(skill).includes(agent) &&
+      !(agent === "claude" && skill.claudeLink === "broken"),
+  );
+
+/** Claude Code's skill list budget, in percent of its context window. */
+const BUDGET_PERCENT = 1;
+const BUDGET_CHARACTERS_PER_PERCENT = 8000;
+const fits = (skill: SkillRow, percent = BUDGET_PERCENT) => (skill.fitsAt ?? 0) <= percent;
+/** The skills that do not fit Claude Code's skill list, which shows only their names. */
+const nameOnlyIn = (rows: readonly SkillRow[]) =>
+  seenBy(rows, "claude")
+    .filter((skill) => !fits(skill))
+    .sort((a, b) => usesBy(a, "claude") - usesBy(b, "claude"));
+
+const inState = (rows: readonly SkillRow[], state: RowState) =>
+  rows.filter((skill) => skill.state === state);
+const unusedIn = (rows: readonly SkillRow[]) => rows.filter((skill) => usesOf(skill) === 0);
+
+const namesOf = (rows: readonly SkillRow[]) => rows.map((skill) => skill.name).join(", ");
+
+/** `line`, only when some skills need it. */
+const only = (rows: readonly SkillRow[], line: string) => (rows.length > 0 ? [line] : []);
+
+/** Home's prompt: one line for each thing that needs the user. Matches the app's home-asks. */
+function homePromptLines(rows: readonly SkillRow[]): string[] {
+  const broken = inState(rows, "broken");
+  const warnings = inState(rows, "warning");
+  const updates = inState(rows, "update");
+  const cut = nameOnlyIn(rows);
+  const unused = unusedIn(rows);
+  return [
+    ...only(broken, `Fix the ${plural(broken.length, "broken skill")}: ${namesOf(broken)}.`),
+    ...only(
+      warnings,
+      `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${namesOf(warnings)}.`,
+    ),
+    ...only(
+      updates,
+      `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${namesOf(updates)}.`,
+    ),
+    ...only(
+      cut,
+      `Make room in Claude Code's skill list. It lists ${plural(cut.length, "skill")} by name only: ${namesOf(cut)}. Suggest which skills I use least to park.`,
+    ),
+    ...only(
+      unused,
+      `Park the ${plural(unused.length, "skill")} I have not used in 30 days, after I confirm the list: ${namesOf(unused)}.`,
+    ),
+  ];
+}
+
+interface Advice {
+  label: string;
+  why: string;
+}
+
+/** The advice on a skill's page: the part of usage_compare.rs's rules these skills reach. */
+function adviceFor(skill: SkillRow): Advice {
+  const uses = usesOf(skill);
+  const listed = seenBy([skill], "claude").length > 0;
+  const claudeUses = usesBy(skill, "claude");
+  if (skill.isNew)
+    return { label: "Not enough evidence", why: "No uses, but it is only 0 days old here." };
+  if (uses === 0 && listed && !fits(skill))
+    return {
+      label: "Not enough evidence",
+      why: "No uses, but Claude Code cuts its description short.",
+    };
+  if (uses === 0)
+    return { label: "Park", why: "No agent used it in 30 days, and no skill points to it." };
+  if (listed && claudeUses === 0)
+    return {
+      label: "Turn off for Claude Code",
+      why: `Claude Code shows it in full and never used it; other agents used it ${uses} times.`,
+    };
+  return { label: "Keep", why: `Used ${uses} times in 30 days.` };
 }
 
 const homeGroups = [
   { state: "broken", label: "Broken" },
   { state: "warning", label: "Warnings" },
   { state: "update", label: "Updates" },
-] satisfies ReadonlyArray<{ state: Exclude<HomeFilter, null>; label: string }>;
-
-const isUnused = (skill: SkillRow) => Boolean(skill.installed) && !skill.state;
+] as const;
 
 const pluginGroups = [
   {
@@ -402,8 +527,7 @@ const navItems: ReadonlyArray<{
   { id: "skills", label: "Skills", Icon: Layers, count: SKILL_TOTAL },
   { id: "plugins", label: "Plugins", Icon: Puzzle, count: pluginGroups.length },
   { id: "packs", label: "Packs", Icon: Boxes },
-  { id: "listing", label: "Model listing", Icon: ListTree },
-  { id: "sessions", label: "Sessions", Icon: MessagesSquare },
+  { id: "agents", label: "Agents", Icon: Bot },
   { id: "activity", label: "Activity", Icon: Activity },
 ];
 
@@ -557,14 +681,10 @@ function PageHeader({
   );
 }
 
-function StateGlyph({ state, specViolation }: { state?: RowState; specViolation?: boolean }) {
+function StateGlyph({ state }: { state?: RowState }) {
   switch (state) {
     case "broken":
-      return specViolation ? (
-        <OctagonAlert aria-label="Spec violation" size={14} {...stylex.props(styles.danger)} />
-      ) : (
-        <CircleAlert aria-label="Broken" size={14} {...stylex.props(styles.danger)} />
-      );
+      return <CircleAlert aria-label="Broken" size={14} {...stylex.props(styles.danger)} />;
     case "warning":
       return <TriangleAlert aria-label="Warning" size={14} {...stylex.props(styles.warning)} />;
     case "update":
@@ -578,19 +698,31 @@ function StateGlyph({ state, specViolation }: { state?: RowState; specViolation?
   }
 }
 
+/** An agent's icon and name. The name says what the icon shows, so the icon stays silent. */
+function AgentName({ agent }: { agent: AgentId }) {
+  return (
+    <span {...stylex.props(styles.agentName)}>
+      <span aria-hidden="true" {...stylex.props(styles.agentMark)}>
+        <AgentIcon agent={agent} size={14} />
+      </span>
+      {agentLabels[agent]}
+    </span>
+  );
+}
+
 function LocationCell({ locations }: { locations: readonly SkillLocation[] }) {
-  const [first, ...rest] = locations;
+  const project = locations.find((location) => location !== "Global");
   return (
     <span {...stylex.props(styles.locationCell)}>
-      <span {...stylex.props(styles.locationChip)}>
-        {first === "Global" ? (
-          <Globe aria-hidden="true" size={13} {...stylex.props(styles.faint)} />
-        ) : (
-          <FolderGit2 aria-hidden="true" size={13} {...stylex.props(styles.faint)} />
-        )}
-        <span {...stylex.props(styles.truncate)}>{first}</span>
-      </span>
-      {rest.length > 0 && <span {...stylex.props(styles.faint)}>+{rest.length}</span>}
+      {locations.includes("Global") && (
+        <Globe aria-label="Global" size={13} {...stylex.props(styles.faint, styles.fixed)} />
+      )}
+      {project && (
+        <span {...stylex.props(styles.locationChip)}>
+          <FolderGit2 aria-hidden="true" size={13} {...stylex.props(styles.faint, styles.fixed)} />
+          <span {...stylex.props(styles.truncate)}>{project}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -598,24 +730,20 @@ function LocationCell({ locations }: { locations: readonly SkillLocation[] }) {
 const MAX_DISCS = 5;
 
 function HarnessDiscs({
-  harnesses,
+  agents,
   claudeLink,
 }: {
-  harnesses: readonly Harness[];
+  agents: readonly AgentId[];
   claudeLink?: SkillRow["claudeLink"];
 }) {
-  const shown = harnesses.slice(0, MAX_DISCS);
-  const overflow = harnesses.length - shown.length;
+  const shown = agents.slice(0, MAX_DISCS);
+  const overflow = agents.length - shown.length;
   return (
     <span {...stylex.props(styles.discs)}>
-      {shown.map((harness, index) => (
-        <span key={harness} {...stylex.props(styles.disc, index > 0 && styles.discOverlap)}>
-          {harness === "universal" ? (
-            <Layers aria-label="Universal folder" size={11} />
-          ) : (
-            <AgentIcon agent={harness} size={11} />
-          )}
-          {harness === "claude" && claudeLink && (
+      {shown.map((agent, index) => (
+        <span key={agent} {...stylex.props(styles.disc, index > 0 && styles.discOverlap)}>
+          <AgentIcon agent={agent} size={11} />
+          {agent === "claude" && claudeLink && (
             <span {...stylex.props(styles.discBadge)}>
               {claudeLink === "broken" ? (
                 <Link2Off aria-label="Broken link" size={7} {...stylex.props(styles.danger)} />
@@ -640,24 +768,22 @@ function SkillListRow({
   onOpen: () => void;
   onFix: () => void;
 }) {
+  const uses = usesOf(skill);
   return (
     <div {...stylex.props(styles.row)}>
       <span {...stylex.props(styles.rowSlot)}>
-        <StateGlyph state={skill.state} specViolation={skill.specViolation} />
+        <StateGlyph state={skill.state} />
       </span>
       <button type="button" onClick={onOpen} {...stylex.props(styles.rowName)}>
         <span {...stylex.props(styles.truncate)}>{skill.name}</span>
       </button>
       <LocationCell locations={skill.locations} />
       <span {...stylex.props(styles.hideBelowNarrow)}>
-        <HarnessDiscs harnesses={skill.harnesses} claudeLink={skill.claudeLink} />
+        <HarnessDiscs agents={agentsOf(skill)} claudeLink={skill.claudeLink} />
       </span>
       <span {...stylex.props(styles.noteCell)}>
         <span {...stylex.props(styles.noteText)}>{skill.note}</span>
-        <span {...stylex.props(styles.tokenPair)}>
-          <span {...stylex.props(styles.faint)}>{skill.promptTokens}</span>
-          <span>{skill.fullTokens}</span>
-        </span>
+        {uses > 0 && <span {...stylex.props(styles.rowUses)}>{plural(uses, "use")}</span>}
       </span>
       <span {...stylex.props(styles.fixCell)}>
         {skill.fix && (
@@ -715,29 +841,23 @@ function GroupHead({
 
 function SkillGroup({
   label,
-  count,
   rows,
   action,
-  defaultOpen = true,
   onOpenSkill,
   onFix,
-  children,
 }: {
   label: string;
-  count: number;
   rows: readonly SkillRow[];
   action?: GroupAction;
-  defaultOpen?: boolean;
   onOpenSkill: (skill: SkillRow) => void;
   onFix: (skill: SkillRow) => void;
-  children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(true);
   return (
     <section {...stylex.props(styles.group)}>
       <GroupHead
         label={label}
-        count={count}
+        count={rows.length}
         open={open}
         onToggle={() => setOpen(!open)}
         action={action}
@@ -751,7 +871,255 @@ function SkillGroup({
             onFix={() => onFix(skill)}
           />
         ))}
-      {open && children}
+    </section>
+  );
+}
+
+const NEED_ROWS = 6;
+
+function HomeNeeds({
+  rows,
+  onOpenSkill,
+  onShowSkills,
+}: {
+  rows: readonly SkillRow[];
+  onOpenSkill: (skill: SkillRow) => void;
+  onShowSkills: (show: SkillsFilter) => void;
+}) {
+  const { copied, copy } = useCopyFlash();
+  const [promptOpen, setPromptOpen] = useState(false);
+  const counts = [
+    { show: "broken", word: "broken", count: inState(rows, "broken").length },
+    { show: "warning", word: "warnings", count: inState(rows, "warning").length },
+    { show: "update", word: "updates", count: inState(rows, "update").length },
+    { show: "unused", word: "unused", count: unusedIn(rows).length },
+  ] satisfies ReadonlyArray<{ show: SkillsFilter; word: string; count: number }>;
+  const needs = homeGroups.flatMap((group) => inState(rows, group.state));
+  const more = needs.length - NEED_ROWS;
+  const lines = homePromptLines(rows);
+  return (
+    <section aria-label="Needs attention" {...stylex.props(styles.homeCard)}>
+      <div {...stylex.props(styles.homeCardTop)}>
+        <div {...stylex.props(styles.homeCounts)}>
+          {counts
+            .filter(({ count }) => count > 0)
+            .map(({ show, word, count }) => (
+              <button
+                key={show}
+                type="button"
+                onClick={() => onShowSkills(show)}
+                {...stylex.props(styles.homeCount)}
+              >
+                <b
+                  {...stylex.props(
+                    styles.homeCountValue,
+                    show === "broken" && styles.danger,
+                    show === "warning" && styles.warning,
+                  )}
+                >
+                  {count}
+                </b>{" "}
+                {word}
+              </button>
+            ))}
+        </div>
+        <span {...stylex.props(styles.splitButton)}>
+          <button
+            type="button"
+            aria-label="Copy prompt for your agent"
+            onClick={() =>
+              copy([PROMPT_OPENING, ...lines.map((line) => `- ${line}`), PROMPT_CLOSING].join("\n"))
+            }
+            {...stylex.props(styles.solidButton, styles.splitMain)}
+          >
+            {copied ? (
+              <Check aria-hidden="true" size={13} />
+            ) : (
+              <Copy aria-hidden="true" size={13} />
+            )}
+            <span aria-live="polite">{copied ? "Copied" : "Copy prompt"}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Show the prompt"
+            aria-expanded={promptOpen}
+            onClick={() => setPromptOpen(!promptOpen)}
+            {...stylex.props(styles.solidButton, styles.splitMenu)}
+          >
+            <ChevronDown aria-hidden="true" size={13} />
+          </button>
+        </span>
+      </div>
+      {promptOpen && (
+        <div {...stylex.props(styles.homePrompt)}>
+          <p {...stylex.props(styles.homePromptLine)}>{PROMPT_OPENING}</p>
+          {lines.map((line) => (
+            <p key={line} {...stylex.props(styles.homePromptLine)}>
+              - {line}
+            </p>
+          ))}
+          <p {...stylex.props(styles.homePromptLine)}>{PROMPT_CLOSING}</p>
+        </div>
+      )}
+      <div {...stylex.props(styles.homeNeeds)}>
+        {needs.slice(0, NEED_ROWS).map((skill) => (
+          <button
+            key={skill.name}
+            type="button"
+            onClick={() => onOpenSkill(skill)}
+            {...stylex.props(styles.homeNeed)}
+          >
+            <StateGlyph state={skill.state} />
+            <span {...stylex.props(styles.truncate)}>{skill.name}</span>
+            <span {...stylex.props(styles.truncate, styles.homeNeedWhy)}>{skill.why}</span>
+          </button>
+        ))}
+      </div>
+      <div {...stylex.props(styles.homeCardFoot)}>
+        {more > 0 ? (
+          <button
+            type="button"
+            onClick={() => onShowSkills("attention")}
+            {...stylex.props(styles.quietButton)}
+          >
+            {more} more
+            <ChevronRight aria-hidden="true" size={12} />
+          </button>
+        ) : (
+          <span />
+        )}
+        <span {...stylex.props(styles.homeCheck)}>
+          <span {...stylex.props(styles.hideBelowNarrow)}>Checked just now</span>
+          <button type="button" {...stylex.props(styles.quietButton)}>
+            <RefreshCw aria-hidden="true" size={12} />
+            Check for updates
+          </button>
+        </span>
+      </div>
+    </section>
+  );
+}
+
+const PROMPT_OPENING = "Use the Skill Studio MCP tools to sort out my skills:";
+const PROMPT_CLOSING = "Tell me what you changed.";
+
+// Saturday to today, a Friday. The sum is the sum of `usesThisWeek` over the skills.
+const weekDays = [
+  { letter: "S", uses: 4 },
+  { letter: "S", uses: 3 },
+  { letter: "M", uses: 14 },
+  { letter: "T", uses: 15 },
+  { letter: "W", uses: 12 },
+  { letter: "T", uses: 13 },
+  { letter: "F", uses: 9 },
+] as const;
+const weekByAgent = {
+  claude: 52,
+  codex: 12,
+  opencode: 3,
+  pi: 0,
+  cursor: 2,
+  grok: 1,
+} satisfies Record<AgentId, number>;
+
+function UseBar({ share, soft }: { share: number; soft?: boolean }) {
+  return (
+    <span aria-hidden="true" {...stylex.props(styles.barTrack, soft && styles.barTrackClear)}>
+      <i
+        {...stylex.props(styles.barFill, soft && styles.barFillSoft)}
+        style={{ width: `${Math.max(2, share * 100)}%` }}
+      />
+    </span>
+  );
+}
+
+function HomeWeek({
+  rows,
+  onOpenSkill,
+  onShowActivity,
+}: {
+  rows: readonly SkillRow[];
+  onOpenSkill: (skill: SkillRow) => void;
+  onShowActivity: () => void;
+}) {
+  const used = rows
+    .filter((skill) => skill.usesThisWeek)
+    .sort((a, b) => (b.usesThisWeek ?? 0) - (a.usesThisWeek ?? 0));
+  const most = used[0]?.usesThisWeek ?? 1;
+  const busiest = Math.max(...weekDays.map((day) => day.uses));
+  return (
+    <section aria-label="This week" {...stylex.props(styles.homeSection)}>
+      <h3 {...stylex.props(styles.sectionHeading)}>This week</h3>
+      <button type="button" onClick={onShowActivity} {...stylex.props(styles.weekButton)}>
+        <span>
+          <b {...stylex.props(styles.homeCountValue)}>{total(weekDays.map((day) => day.uses))}</b>{" "}
+          <span {...stylex.props(styles.muted)}>uses</span>
+        </span>
+        <span aria-hidden="true" {...stylex.props(styles.weekBars)}>
+          {weekDays.map((day, index) => {
+            const today = index === weekDays.length - 1;
+            return (
+              <span key={index} {...stylex.props(styles.weekDay)}>
+                <i
+                  {...stylex.props(styles.weekBar, today && styles.weekBarToday)}
+                  style={{ height: Math.round((day.uses / busiest) * 28) }}
+                />
+                <span {...stylex.props(today ? styles.muted : styles.faint)}>{day.letter}</span>
+              </span>
+            );
+          })}
+        </span>
+      </button>
+      {used.map((skill) => (
+        <button
+          key={skill.name}
+          type="button"
+          onClick={() => onOpenSkill(skill)}
+          {...stylex.props(styles.homeRow, styles.weekRow)}
+        >
+          <span {...stylex.props(styles.truncate)}>{skill.name}</span>
+          <UseBar soft share={(skill.usesThisWeek ?? 0) / most} />
+          <span {...stylex.props(styles.number, styles.end)}>{skill.usesThisWeek}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function HomeAgents({
+  rows,
+  onOpenAgent,
+}: {
+  rows: readonly SkillRow[];
+  onOpenAgent: (agent: AgentId) => void;
+}) {
+  const cut = nameOnlyIn(rows).length;
+  return (
+    <section aria-label="Agents" {...stylex.props(styles.homeSection)}>
+      <div {...stylex.props(styles.sectionTop)}>
+        <h3 {...stylex.props(styles.sectionHeading)}>Agents</h3>
+        <span {...stylex.props(styles.sectionMeta)}>Uses this week</span>
+      </div>
+      {AGENTS.map((agent) => (
+        <button
+          key={agent}
+          type="button"
+          onClick={() => onOpenAgent(agent)}
+          {...stylex.props(styles.homeRow, styles.agentRow)}
+        >
+          <AgentName agent={agent} />
+          <span {...stylex.props(styles.agentSees)}>
+            <span>
+              {seenBy(rows, agent).length}{" "}
+              {LISTS_SKILLS.has(agent) ? "in skill list" : "in its folders"}
+            </span>
+            {agent === "claude" && cut > 0 && (
+              <span {...stylex.props(styles.warning)}>{cut} name only</span>
+            )}
+          </span>
+          <span {...stylex.props(styles.number, styles.end)}>{weekByAgent[agent]}</span>
+        </button>
+      ))}
     </section>
   );
 }
@@ -759,136 +1127,25 @@ function SkillGroup({
 function HomeScreen({
   rows,
   onOpenSkill,
-  onFix,
-  onUpdateAll,
+  onShowSkills,
   onShowActivity,
+  onOpenAgent,
 }: {
   rows: readonly SkillRow[];
   onOpenSkill: (skill: SkillRow) => void;
-  onFix: (skill: SkillRow) => void;
-  onUpdateAll: () => void;
+  onShowSkills: (show: SkillsFilter) => void;
   onShowActivity: () => void;
+  onOpenAgent: (agent: AgentId) => void;
 }) {
-  const [filter, setFilter] = useState<HomeFilter>(null);
-  const toggleFilter = (next: Exclude<HomeFilter, null>) =>
-    setFilter((current) => (current === next ? null : next));
-  const groups = homeGroups.map((group) => {
-    const groupRows = rows.filter((skill) => skill.state === group.state);
-    return {
-      ...group,
-      total: groupRows.length,
-      rows: groupRows,
-    };
-  });
-  const unused = rows.filter(isUnused).map((skill): SkillRow => ({
-    ...skill,
-    note: `${skill.locations[0]} · installed ${skill.installed}`,
-    fix: "Park",
-  }));
-  const recent = rows.flatMap((skill): SkillRow[] =>
-    skill.recentUse && !skill.state
-      ? [
-          {
-            ...skill,
-            note: `${skill.recentUse.where} · ${skill.recentUse.when} · ${skill.recentUse.uses} uses`,
-          },
-        ]
-      : [],
-  );
   return (
     <>
       <PageHeader title="Home" />
       <div {...stylex.props(styles.view)}>
         <section {...stylex.props(styles.page)}>
-          <div {...stylex.props(styles.statGrid)}>
-            {groups.map((group) => (
-              <div key={group.state} {...stylex.props(styles.statWrap)}>
-                <button
-                  type="button"
-                  aria-pressed={filter === group.state}
-                  onClick={() => toggleFilter(group.state)}
-                  {...stylex.props(styles.statTile, filter === group.state && styles.statTileOn)}
-                >
-                  <span
-                    {...stylex.props(styles.statLabel, filter === group.state && styles.accent)}
-                  >
-                    {group.label}
-                  </span>
-                  <span
-                    {...stylex.props(
-                      styles.statValue,
-                      group.state === "broken" && styles.danger,
-                      group.state === "warning" && styles.warning,
-                    )}
-                  >
-                    {group.total}
-                  </span>
-                  {group.state === "update" && (
-                    <span {...stylex.props(styles.statCaption)}>Checked just now</span>
-                  )}
-                </button>
-                {group.state === "update" && (
-                  <button
-                    type="button"
-                    aria-label="Check now"
-                    {...stylex.props(styles.iconButton, styles.statCheck)}
-                  >
-                    <RefreshCw aria-hidden="true" size={14} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <LaneCard rows={rows} />
-          <div {...stylex.props(styles.groups)}>
-            {groups
-              .filter(
-                (group) => group.rows.length > 0 && (filter === null || filter === group.state),
-              )
-              .map((group) => (
-                <SkillGroup
-                  key={group.state}
-                  label={group.label}
-                  count={group.total}
-                  rows={group.rows}
-                  action={
-                    group.state === "update"
-                      ? { label: "Update all", onClick: onUpdateAll }
-                      : undefined
-                  }
-                  onOpenSkill={onOpenSkill}
-                  onFix={onFix}
-                />
-              ))}
-            {filter === null && unused.length > 0 && (
-              <SkillGroup
-                label="Not used in the last 30 days"
-                count={unused.length}
-                rows={unused}
-                defaultOpen={false}
-                onOpenSkill={onOpenSkill}
-                onFix={onFix}
-              />
-            )}
-            {filter === null && recent.length > 0 && (
-              <SkillGroup
-                label="Recently used"
-                count={recent.length}
-                rows={recent}
-                onOpenSkill={onOpenSkill}
-                onFix={onFix}
-              >
-                <div {...stylex.props(styles.groupFoot)}>
-                  <button
-                    type="button"
-                    onClick={onShowActivity}
-                    {...stylex.props(styles.groupAction)}
-                  >
-                    See all activity
-                  </button>
-                </div>
-              </SkillGroup>
-            )}
+          <HomeNeeds rows={rows} onOpenSkill={onOpenSkill} onShowSkills={onShowSkills} />
+          <div {...stylex.props(styles.homeColumns)}>
+            <HomeWeek rows={rows} onOpenSkill={onOpenSkill} onShowActivity={onShowActivity} />
+            <HomeAgents rows={rows} onOpenAgent={onOpenAgent} />
           </div>
         </section>
       </div>
@@ -896,77 +1153,36 @@ function HomeScreen({
   );
 }
 
-function LaneSegment({
-  value,
-  long,
-  short,
-  weight,
-  tone,
-}: {
-  value: string;
-  long: string;
-  short: string;
-  weight: number;
-  tone: "soft" | "softer" | "plain";
-}) {
-  return (
-    <button
-      type="button"
-      {...stylex.props(
-        styles.laneSegment,
-        tone === "soft" && styles.laneSoft,
-        tone === "softer" && styles.laneSofter,
-      )}
-      style={{ flexGrow: weight }}
-    >
-      <b {...stylex.props(styles.laneValue)}>{value}</b>
-      <span {...stylex.props(styles.laneLongLabel)}>{long}</span>
-      <span {...stylex.props(styles.laneShortLabel)}>{short}</span>
-    </button>
-  );
-}
+const FILTER_LABEL = {
+  attention: "Needs attention",
+  unused: "Not used in 30 days",
+  broken: "Broken",
+  warning: "Warnings",
+  update: "Updates",
+} satisfies Record<Exclude<SkillsFilter, "all">, string>;
 
-function LaneCard({ rows }: { rows: readonly SkillRow[] }) {
-  const used = rows.filter((row) => row.recentUse);
-  const usedTokens = used.reduce((sum, row) => sum + row.promptTokens, 0);
-  const totalTokens = rows.reduce((sum, row) => sum + row.promptTokens, 0);
-  const idleTokens = totalTokens - usedTokens;
-  return (
-    <article {...stylex.props(styles.laneCard)}>
-      <div {...stylex.props(styles.laneRow)}>
-        <span {...stylex.props(styles.laneTitle)}>
-          Prompt cost <b {...stylex.props(styles.laneTotal)}>{totalTokens} tokens</b>
-          <Info aria-hidden="true" size={12} {...stylex.props(styles.faint)} />
-        </span>
-        <div {...stylex.props(styles.laneSegments)}>
-          <LaneSegment
-            value={String(usedTokens)}
-            long={`· ${used.length} skills with recent use`}
-            short="used"
-            weight={usedTokens}
-            tone="soft"
-          />
-          <LaneSegment
-            value={String(idleTokens)}
-            long={`· ${rows.length - used.length} without recorded use`}
-            short="idle"
-            weight={idleTokens}
-            tone="plain"
-          />
-        </div>
-      </div>
-    </article>
-  );
-}
+const isShown = (skill: SkillRow, show: SkillsFilter) =>
+  show === "all" ||
+  (show === "attention"
+    ? Boolean(skill.state)
+    : show === "unused"
+      ? usesOf(skill) === 0
+      : skill.state === show);
 
 function SkillsScreen({
   rows,
+  show,
+  onShow,
   onOpenSkill,
   onFix,
+  onUpdateAll,
 }: {
   rows: readonly SkillRow[];
+  show: SkillsFilter;
+  onShow: (show: SkillsFilter) => void;
   onOpenSkill: (skill: SkillRow) => void;
   onFix: (skill: SkillRow) => void;
+  onUpdateAll: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("All");
@@ -974,18 +1190,21 @@ function SkillsScreen({
     const normalized = query.trim().toLowerCase();
     return rows.filter(
       (skill) =>
+        isShown(skill, show) &&
         (!normalized ||
           skill.name.includes(normalized) ||
           skill.description.toLowerCase().includes(normalized)) &&
         (scope === "All" ||
           skill.locations.includes(scope === "Global" ? "Global" : "agent-studio")),
     );
-  }, [rows, query, scope]);
-  const attention = visibleSkills.filter((skill) => skill.state);
+  }, [rows, show, query, scope]);
   const healthy = visibleSkills.filter((skill) => !skill.state);
   return (
     <>
-      <PageHeader title="Skills" />
+      <PageHeader
+        title="Skills"
+        subtitle="Skill folders on this Mac. Skills that MCP servers serve are not shown."
+      />
       <div {...stylex.props(styles.toolbar)}>
         <label {...stylex.props(styles.filterInput)}>
           <Search aria-hidden="true" size={13} />
@@ -1000,7 +1219,7 @@ function SkillsScreen({
         <div
           role="group"
           aria-label="Skill scope"
-          {...stylex.props(styles.segmented, styles.inlineHideBelowNarrow)}
+          {...stylex.props(styles.segmented, styles.inlineHideBelowNarrow, styles.segmentedInBar)}
         >
           {(["All", "Global", "Project"] satisfies Scope[]).map((item) => (
             <button
@@ -1015,10 +1234,25 @@ function SkillsScreen({
             </button>
           ))}
         </div>
-        <button type="button" {...stylex.props(styles.outlineButton, styles.inlineHideBelowMedium)}>
-          <ListFilter aria-hidden="true" size={13} />
-          Filter
-        </button>
+        {show === "all" ? (
+          <button
+            type="button"
+            {...stylex.props(styles.outlineButton, styles.inlineHideBelowMedium)}
+          >
+            <ListFilter aria-hidden="true" size={13} />
+            Filter
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={`Clear filter: ${FILTER_LABEL[show]}`}
+            onClick={() => onShow("all")}
+            {...stylex.props(styles.outlineButton)}
+          >
+            {FILTER_LABEL[show]}
+            <X aria-hidden="true" size={12} />
+          </button>
+        )}
         <span {...stylex.props(styles.toolbarEnd)}>
           <span {...stylex.props(styles.toolbarCount)}>{visibleSkills.length} skills</span>
           <button type="button" {...stylex.props(styles.outlineButton, styles.inlineHideBelowWide)}>
@@ -1028,7 +1262,7 @@ function SkillsScreen({
           <span
             role="group"
             aria-label="Layout"
-            {...stylex.props(styles.segmented, styles.inlineHideBelowWide)}
+            {...stylex.props(styles.segmented, styles.inlineHideBelowWide, styles.segmentedInBar)}
           >
             <button
               type="button"
@@ -1052,23 +1286,27 @@ function SkillsScreen({
       <div {...stylex.props(styles.view)}>
         <section {...stylex.props(styles.page)}>
           <div {...stylex.props(styles.groups)}>
-            {attention.length > 0 && (
-              <SkillGroup
-                label="Needs attention"
-                count={attention.length}
-                rows={attention}
-                onOpenSkill={onOpenSkill}
-                onFix={onFix}
-              />
-            )}
+            {homeGroups.map((group) => {
+              const groupRows = inState(visibleSkills, group.state);
+              return (
+                groupRows.length > 0 && (
+                  <SkillGroup
+                    key={group.state}
+                    label={group.label}
+                    rows={groupRows}
+                    action={
+                      group.state === "update"
+                        ? { label: "Update all", onClick: onUpdateAll }
+                        : undefined
+                    }
+                    onOpenSkill={onOpenSkill}
+                    onFix={onFix}
+                  />
+                )
+              );
+            })}
             {healthy.length > 0 && (
-              <SkillGroup
-                label="Healthy"
-                count={healthy.length}
-                rows={healthy}
-                onOpenSkill={onOpenSkill}
-                onFix={onFix}
-              />
+              <SkillGroup label="Healthy" rows={healthy} onOpenSkill={onOpenSkill} onFix={onFix} />
             )}
             {visibleSkills.length === 0 && (
               <p {...stylex.props(styles.empty)}>No skills match this filter.</p>
@@ -1200,7 +1438,6 @@ const initialPacks: readonly MockPack[] = [
   },
 ];
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const countSkills = (packs: readonly MockPack[], want: (skill: PackSkill) => boolean | undefined) =>
   packs.reduce((sum, pack) => sum + pack.skills.filter(want).length, 0);
 
@@ -1565,565 +1802,530 @@ function PacksScreen() {
   );
 }
 
-const HEAT_WEEKS = 48;
-const heat = Array.from({ length: HEAT_WEEKS * 7 }, (_, index) => {
-  const day = index % 7;
-  const activity = (index * 37 + Math.floor(index / 7) * 13) % 101;
-  if (day >= 5) return activity < 70 ? 1 : 0;
-  if (activity < 18) return 0;
-  return 1 + (activity % 4);
-});
-const heatMonths = [
-  "Dec",
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
+// The agents whose skill list Skill Studio can estimate. The rest only show their folders.
+const LISTS_SKILLS: ReadonlySet<AgentId> = new Set(["claude", "codex"]);
+
+// One number for each of the last 30 days, oldest first. The calendar starts on a Thursday.
+const dayUses = [
+  14, 17, 5, 3, 16, 13, 18, 15, 12, 4, 2, 19, 14, 11, 6, 5, 3, 4, 17, 16, 12, 8, 6, 4, 3, 14, 15,
+  12, 13, 9,
 ];
+const DAYS_BEFORE_FIRST = 3;
+const FIRST_DAY = 12;
+const DAYS_IN_FIRST_MONTH = 30;
+const BUSIEST_DAY = Math.max(...dayUses);
 
-const activityRows = [
-  ["sdk-migration", "15h ago", 70],
-  ["commit", "just now", 47],
-  ["agent-browser", "13h ago", 35],
-  ["release-notes", "16h ago", 20],
-  ["code-review", "3d ago", 14],
-  ["design-vocabulary", "1d ago", 14],
-  ["sentry-cli", "12h ago", 11],
-] satisfies ReadonlyArray<readonly [string, string, number]>;
+function dayLabel(index: number) {
+  if (index === dayUses.length - 1) return "Today";
+  const day = FIRST_DAY + index;
+  if (index === 0) return `Nov ${day}`;
+  if (day <= DAYS_IN_FIRST_MONTH) return String(day);
+  return day === DAYS_IN_FIRST_MONTH + 1 ? "Dec 1" : String(day - DAYS_IN_FIRST_MONTH);
+}
 
-const activityBars = [
-  {
-    label: "Agent",
-    rows: [
-      { name: "Claude Code", agent: "claude", value: 297 },
-      { name: "Cursor", agent: "cursor", value: 10 },
-      { name: "Grok Build", agent: "grok", value: 3 },
-    ],
-  },
-  {
-    label: "Trigger",
-    rows: [
-      { name: "Typed", value: 91 },
-      { name: "Called by the model", value: 206 },
-      { name: "SKILL.md read", value: 13 },
-    ],
-  },
-] satisfies ReadonlyArray<{
-  label: string;
-  rows: ReadonlyArray<{ name: string; agent?: AgentId; value: number }>;
-}>;
+const heatStyle = (uses: number) =>
+  [styles.heat1, styles.heat2, styles.heat3, styles.heat4][
+    Math.min(3, Math.floor((uses / BUSIEST_DAY) * 4))
+  ];
 
-function ActivityScreen({ onOpenSkill }: { onOpenSkill: (skill: SkillRow) => void }) {
-  const [timeWindow, setTimeWindow] = useState<ActivityWindow>("30d");
+const triggers = [
+  { name: "Typed", uses: 91 },
+  { name: "Called by the model", uses: 206 },
+  { name: "SKILL.md read", uses: 13 },
+] as const;
+const projects = [
+  { name: "agent-studio", uses: 168 },
+  { name: "acme-web", uses: 84 },
+  { name: "acme-api", uses: 58 },
+] as const;
+
+function UseRow({
+  label,
+  uses,
+  of,
+  action,
+}: {
+  label: ReactNode;
+  uses: number;
+  of: number;
+  action?: () => void;
+}) {
   return (
-    <>
-      <PageHeader title="Activity" subtitle="From every agent turned on in Settings" />
-      <div {...stylex.props(styles.toolbar)}>
-        <button type="button" {...stylex.props(styles.outlineButton)}>
-          <Layers aria-hidden="true" size={13} />
-          All agents
-          <ChevronDown aria-hidden="true" size={12} />
+    <div {...stylex.props(styles.barRow)}>
+      {action ? (
+        <button type="button" onClick={action} {...stylex.props(styles.barName)}>
+          {label}
         </button>
-        <button type="button" {...stylex.props(styles.outlineButton)}>
-          Any trigger
-          <ChevronDown aria-hidden="true" size={12} />
-        </button>
-      </div>
-      <div {...stylex.props(styles.view)}>
-        <section {...stylex.props(styles.page, styles.activityLayout)}>
-          <div {...stylex.props(styles.activityMain)}>
-            <div>
-              <div {...stylex.props(styles.sectionTop)}>
-                <span {...stylex.props(styles.caption)}>Last 48 weeks</span>
-                <span {...stylex.props(styles.sectionMeta)}>6,867 uses</span>
-              </div>
-              <div {...stylex.props(styles.heatFrame)}>
-                <span />
-                <div {...stylex.props(styles.heatMonths)} aria-hidden="true">
-                  {heatMonths.map((month) => (
-                    <span key={month}>{month}</span>
-                  ))}
-                </div>
-                <div {...stylex.props(styles.weekdays)} aria-hidden="true">
-                  <span>Mon</span>
-                  <span />
-                  <span>Wed</span>
-                  <span />
-                  <span>Fri</span>
-                  <span />
-                  <span />
-                </div>
-                <div
-                  aria-label="Skill uses for the last 48 weeks"
-                  {...stylex.props(styles.heatmap)}
-                >
-                  {heat.map((level, index) => (
-                    <i
-                      key={index}
-                      {...stylex.props(
-                        styles.heatCell,
-                        level === 1 && styles.heat1,
-                        level === 2 && styles.heat2,
-                        level === 3 && styles.heat3,
-                        level === 4 && styles.heat4,
-                      )}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div {...stylex.props(styles.heatLegend)} aria-hidden="true">
-                Less
-                <i {...stylex.props(styles.legendCell, styles.heatCellEmpty)} />
-                <i {...stylex.props(styles.legendCell, styles.heat1)} />
-                <i {...stylex.props(styles.legendCell, styles.heat2)} />
-                <i {...stylex.props(styles.legendCell, styles.heat3)} />
-                <i {...stylex.props(styles.legendCell, styles.heat4)} />
-                More
-              </div>
-            </div>
-            <div>
-              <div {...stylex.props(styles.sectionTop)}>
-                <span {...stylex.props(styles.caption)}>By skill</span>
-                <div role="group" aria-label="Time window" {...stylex.props(styles.segmented)}>
-                  {(["24h", "7d", "14d", "30d"] satisfies ActivityWindow[]).map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      aria-pressed={timeWindow === item}
-                      onClick={() => setTimeWindow(item)}
-                      {...stylex.props(
-                        styles.segment,
-                        styles.segmentSmall,
-                        timeWindow === item && styles.segmentOn,
-                      )}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {activityRows.map(([name, lastUsed, uses]) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => onOpenSkill(skillNamed(name))}
-                  {...stylex.props(styles.activityRow)}
-                >
-                  <span {...stylex.props(styles.truncate)}>{name}</span>
-                  <span {...stylex.props(styles.faint)}>{lastUsed}</span>
-                  <span {...stylex.props(styles.number)}>{uses}</span>
-                </button>
-              ))}
-              <button type="button" {...stylex.props(styles.showMore)}>
-                Show 16 more
-              </button>
-            </div>
-          </div>
-          <aside {...stylex.props(styles.activitySide)}>
-            <div>
-              <strong {...stylex.props(styles.sideTitle)}>Last 30 days</strong>
-              <span {...stylex.props(styles.sideMeta)}>310 uses</span>
-            </div>
-            {activityBars.map((group) => (
-              <div key={group.label} {...stylex.props(styles.barGroup)}>
-                <span {...stylex.props(styles.sideLabel)}>{group.label}</span>
-                {group.rows.map((row) => (
-                  <div key={row.name} {...stylex.props(styles.barRow)}>
-                    <span {...stylex.props(styles.barName)}>
-                      {"agent" in row && <AgentIcon agent={row.agent} size={13} />}
-                      {row.name}
-                      <span {...stylex.props(styles.barValue)}>{row.value}</span>
-                    </span>
-                    <span {...stylex.props(styles.barTrack)}>
-                      <i
-                        {...stylex.props(styles.barFill)}
-                        style={{ width: `${Math.max(1, (row.value / 310) * 100)}%` }}
-                      />
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ))}
-            <div {...stylex.props(styles.barGroup)}>
-              <span {...stylex.props(styles.sideLabel)}>Busiest day</span>
-              <span {...stylex.props(styles.barName)}>
-                Fri, Oct 23
-                <span {...stylex.props(styles.barValue)}>20 uses</span>
-              </span>
-            </div>
-            <p {...stylex.props(styles.sideHint)}>Click a day to see its details here.</p>
-          </aside>
-        </section>
-      </div>
-    </>
+      ) : (
+        <span {...stylex.props(styles.barName)}>{label}</span>
+      )}
+      <UseBar share={uses / of} />
+      <span {...stylex.props(styles.number, styles.end)}>{uses}</span>
+    </div>
   );
 }
 
-type ListingState = "Described" | "Name only";
-
-const CURRENT_BUDGET_PERCENT = 1;
-
-// `fitsAt` is the smallest budget, in percent, at which the skill keeps its description.
-const listingRows = [
-  { name: "commit", fitsAt: 0.2, uses: 47 },
-  { name: "agent-browser", fitsAt: 0.4, uses: 35 },
-  { name: "release-notes", fitsAt: 0.6, uses: 20 },
-  { name: "code-review", fitsAt: 0.9, uses: 14 },
-  { name: "sentry-cli", fitsAt: 1.3, uses: 11 },
-  { name: "emil-interaction-details", fitsAt: 1.6, uses: 2 },
-  { name: "motion", fitsAt: 1.9, uses: 2 },
-  { name: "sql-review", fitsAt: 2.5, uses: 0 },
-  { name: "tailwind", fitsAt: 3, uses: 0 },
-  { name: "theme-factory", fitsAt: 4, uses: 0 },
-] satisfies ReadonlyArray<{ name: string; fitsAt: number; uses: number }>;
-
-const hiddenListingRows = [
-  { name: "deploy-preview", reason: "manual-only" },
-  { name: "pptx", reason: "parked" },
-] satisfies ReadonlyArray<{ name: string; reason: string }>;
-
-// All totals in this example count the rows that the reader can inspect.
-const LISTED_TOTAL = listingRows.length;
-const describedAtDefault = listingRows.filter((row) => row.fitsAt <= CURRENT_BUDGET_PERCENT).length;
-const LISTING_TOTALS = {
-  described: describedAtDefault,
-  nameOnly: LISTED_TOTAL - describedAtDefault,
-  hidden: hiddenListingRows.length,
-};
-
-const listingStateAt = (fitsAt: number, percent: number): ListingState =>
-  percent >= fitsAt ? "Described" : "Name only";
-
-function listingChangeText(percent: number) {
-  const now = listingRows.filter((row) => row.fitsAt <= CURRENT_BUDGET_PERCENT).length;
-  const then = listingRows.filter((row) => row.fitsAt <= percent).length;
-  if (then === now) return `At ${percent}%: no change in these ${listingRows.length} skills.`;
-  return then > now
-    ? `At ${percent}%: ${then - now} of these ${listingRows.length} skills gain a description.`
-    : `At ${percent}%: ${now - then} of these ${listingRows.length} skills lose their description.`;
-}
-
-function ListingStateText({ state }: { state: ListingState }) {
-  return (
-    <span {...stylex.props(state === "Described" ? styles.stateDescribed : styles.stateNameOnly)}>
-      {state}
-    </span>
-  );
-}
-
-function ListingScreen() {
-  const [budgetText, setBudgetText] = useState("");
-  const [tried, setTried] = useState<number | null>(null);
-  const [showHidden, setShowHidden] = useState(false);
-  const { copied, copy } = useCopyFlash();
-  const typed = Number(budgetText);
-  const canTry = budgetText.trim() !== "" && typed > 0 && typed <= 100;
-  const fraction = Number(((tried ?? CURRENT_BUDGET_PERCENT) / 100).toFixed(4));
-  const snippet = `"skillListingBudgetFraction": ${fraction}`;
+function ActivityScreen({
+  rows,
+  onOpenSkill,
+}: {
+  rows: readonly SkillRow[];
+  onOpenSkill: (skill: SkillRow) => void;
+}) {
+  const used = rows.filter((skill) => usesOf(skill) > 0).sort((a, b) => usesOf(b) - usesOf(a));
+  const all = total(used.map(usesOf));
+  const byAgent = AGENTS.map((agent) => ({
+    agent,
+    uses: total(used.map((skill) => usesBy(skill, agent))),
+  }));
   return (
     <>
       <PageHeader
-        title="Model listing"
-        subtitle="What each agent shows the model about your skills"
-        actions={<span {...stylex.props(styles.headerNote)}>Claude Code · Example listing</span>}
-      />
-      <div {...stylex.props(styles.view)}>
-        <section {...stylex.props(styles.page)}>
-          <div {...stylex.props(styles.listingSummary)}>
-            <p {...stylex.props(styles.listingLead)}>
-              {LISTING_TOTALS.described} of {LISTED_TOTAL} listed skills keep a description.{" "}
-              {LISTING_TOTALS.nameOnly} show a name only. {LISTING_TOTALS.hidden} are hidden.
-            </p>
-            <p {...stylex.props(styles.listingNote)}>
-              Budget: {CURRENT_BUDGET_PERCENT}% of the context window.
-            </p>
-          </div>
-          <div {...stylex.props(styles.listingSummary)}>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (canTry) setTried(typed);
-              }}
-              {...stylex.props(styles.listingForm)}
-            >
-              <label htmlFor="mock-listing-budget" {...stylex.props(styles.listingNote)}>
-                Try a budget, in percent of the context window
-              </label>
-              <span {...stylex.props(styles.filterInput, styles.budgetInput)}>
-                <input
-                  id="mock-listing-budget"
-                  inputMode="decimal"
-                  placeholder="2 (percent)"
-                  value={budgetText}
-                  onChange={(event) => setBudgetText(event.target.value)}
-                  {...stylex.props(styles.input)}
-                />
-              </span>
-              <button
-                type="submit"
-                disabled={!canTry}
-                {...stylex.props(styles.outlineButton, styles.hitArea)}
-              >
-                Compare
-              </button>
-            </form>
-            {/* The line is there before the first Compare, so the result does not move the list. */}
-            <p role="status" {...stylex.props(styles.listingNote)}>
-              {tried === null
-                ? "Compare marks each skill that gains or loses a description."
-                : listingChangeText(tried)}
-            </p>
-          </div>
-          <section aria-label="Listing setting" {...stylex.props(styles.settingCard)}>
-            <p {...stylex.props(styles.settingText)}>
-              <code {...stylex.props(styles.code)}>skillListingBudgetFraction</code> is not set. To
-              change this setting by hand, put the snippet in{" "}
-              <code {...stylex.props(styles.code)}>~/.claude/settings.json</code>.
-            </p>
-            <div {...stylex.props(styles.settingRow)}>
-              <pre {...stylex.props(styles.settingSnippet)}>{snippet}</pre>
-              <button
-                type="button"
-                onClick={() => copy(snippet)}
-                {...stylex.props(styles.outlineButton, styles.hitArea)}
-              >
-                <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-              </button>
-            </div>
-          </section>
-          <div>
-            <div aria-hidden="true" {...stylex.props(styles.listingGrid, styles.listingHead)}>
-              <span>Skill</span>
-              <span>Now</span>
-              <span>{tried !== null && "At new budget"}</span>
-              <span {...stylex.props(styles.listingUses)}>Uses</span>
-            </div>
-            <ul aria-label="Listing" {...stylex.props(styles.plainList)}>
-              {listingRows.map((row) => {
-                const now = listingStateAt(row.fitsAt, CURRENT_BUDGET_PERCENT);
-                const next = tried === null ? null : listingStateAt(row.fitsAt, tried);
-                return (
-                  <li
-                    key={row.name}
-                    {...stylex.props(
-                      styles.listingGrid,
-                      styles.listingRow,
-                      next !== null && next !== now && styles.listingRowChanged,
-                    )}
-                  >
-                    <span {...stylex.props(styles.truncate)}>{row.name}</span>
-                    <span>
-                      <ListingStateText state={now} />
-                    </span>
-                    <span>{next !== null && <ListingStateText state={next} />}</span>
-                    <span {...stylex.props(styles.number, styles.listingUses)}>
-                      {row.uses > 0 && row.uses}
-                    </span>
-                  </li>
-                );
-              })}
-              {showHidden &&
-                hiddenListingRows.map((row) => (
-                  <li key={row.name} {...stylex.props(styles.listingGrid, styles.listingRow)}>
-                    <span {...stylex.props(styles.truncate)}>
-                      {row.name} <span {...stylex.props(styles.faint)}>({row.reason})</span>
-                    </span>
-                    <span {...stylex.props(styles.stateHidden)}>Hidden</span>
-                    <span />
-                    <span />
-                  </li>
-                ))}
-            </ul>
-            <p {...stylex.props(styles.listingMore)}>
-              {LISTED_TOTAL - listingRows.length} more listed skills
-              {showHidden &&
-                ` and ${LISTING_TOTALS.hidden - hiddenListingRows.length} more hidden skills`}
-              .
-            </p>
+        title="Activity"
+        actions={
+          <>
+            <button type="button" {...stylex.props(styles.outlineButton)}>
+              <Layers aria-hidden="true" size={13} />
+              All agents
+              <ChevronDown aria-hidden="true" size={12} />
+            </button>
             <button
               type="button"
-              aria-pressed={showHidden}
-              onClick={() => setShowHidden((shown) => !shown)}
-              {...stylex.props(styles.showMore, styles.hitArea)}
+              {...stylex.props(styles.outlineButton, styles.inlineHideBelowNarrow)}
             >
-              {showHidden ? "Hide hidden skills" : `Show ${LISTING_TOTALS.hidden} hidden skills`}
+              Any trigger
+              <ChevronDown aria-hidden="true" size={12} />
             </button>
-          </div>
-        </section>
-      </div>
-    </>
-  );
-}
-
-type SessionsAgent = "claude" | "cursor";
-
-// Titles, advice and notes match apps/desktop SessionsView and the core's agent notes.
-const sessionFindings = [
-  {
-    title: "Possibly missed",
-    advice:
-      "A guess: a short first prompt matched the skill's description, and the session used no skill. If the guess is right, reword the description so it names the task, or make sure the skill keeps its description.",
-    rows: [
-      [
-        "emil-interaction-details",
-        "Example session showed the name. The prompt suggests a possible miss.",
-      ],
-    ],
-  },
-  {
-    title: "Used while listed by name only",
-    advice:
-      "The model found these from the name alone. Raise the listing budget on Model listing, or shorten other descriptions, so they keep a description.",
-    rows: [
-      ["sentry-cli", "Used in a session that listed only its name."],
-      ["motion", "Used in a session that listed only its name."],
-    ],
-  },
-  {
-    title: "Listed in nearly every session, never used",
-    advice:
-      "Each one takes listing space that other skills need. Park the skill, turn off its plugin, or in Claude Code set skillOverrides to user-invocable-only so you can still type it.",
-    rows: [
-      ["theme-factory", "Listed by name, with no recorded use."],
-      ["tailwind", "Listed by name, with no recorded use."],
-      ["sql-review", "Listed by name, with no recorded use."],
-    ],
-  },
-] satisfies ReadonlyArray<{
-  title: string;
-  advice: string;
-  rows: ReadonlyArray<readonly [name: string, sessions: string]>;
-}>;
-
-const sessionRows = [
-  {
-    prompt: "tooltips feel slow",
-    meta: `Nov 18, 2026, 2:14 PM in acme-web. Listed ${LISTED_TOTAL}: ${LISTING_TOTALS.described} described, ${LISTING_TOTALS.nameOnly} name only.`,
-    finding:
-      "Possibly missed (guess): emil-interaction-details, name only. Matched tooltips, slow.",
-  },
-  {
-    prompt: "why does checkout throw in production",
-    meta: `Nov 17, 2026, 10:02 AM in acme-api. Listed ${LISTED_TOTAL}: ${LISTING_TOTALS.described} described, ${LISTING_TOTALS.nameOnly} name only.`,
-    finding: "Used: sentry-cli (name only)",
-  },
-] satisfies ReadonlyArray<{ prompt: string; meta: string; finding: string }>;
-
-function SessionsScreen() {
-  const [agent, setAgent] = useState<SessionsAgent>("claude");
-  return (
-    <>
-      <PageHeader
-        title="Sessions"
-        subtitle="Which skills your agents saw, used and may have missed"
-        actions={
-          <div
-            role="group"
-            aria-label="Agent"
-            {...stylex.props(styles.segmented, styles.segmentedOpen)}
-          >
-            {(
-              [
-                ["claude", "Claude Code"],
-                ["cursor", "Cursor"],
-              ] satisfies ReadonlyArray<[SessionsAgent, string]>
-            ).map(([id, name]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={agent === id}
-                onClick={() => setAgent(id)}
-                {...stylex.props(
-                  styles.segment,
-                  styles.segmentSmall,
-                  styles.segmentTall,
-                  agent === id && styles.segmentOn,
-                )}
-              >
-                {/* The button text names the agent, so the icon's own label would repeat it. */}
-                <span aria-hidden="true" {...stylex.props(styles.segmentIcon)}>
-                  <AgentIcon agent={id} size={12} />
-                </span>
-                {name}
-              </button>
-            ))}
-          </div>
+          </>
         }
       />
       <div {...stylex.props(styles.view)}>
         <section {...stylex.props(styles.page)}>
-          <section aria-label="What the words mean" {...stylex.props(styles.settingCard)}>
-            <p {...stylex.props(styles.settingText)}>
-              <span {...stylex.props(styles.glossaryTerm)}>Described</span>: the model sees the
-              skill's name and description, so it can pick the skill from what you ask.
-            </p>
-            <p {...stylex.props(styles.settingText)}>
-              <span {...stylex.props(styles.glossaryTerm)}>Name only</span>: the model sees only the
-              name and must guess from it. The skill can still run.
-            </p>
-            <p {...stylex.props(styles.settingText)}>
-              <span {...stylex.props(styles.glossaryTerm)}>Not listed</span>: the model does not see
-              the skill. It can still read the SKILL.md file if it knows the path.
-            </p>
-          </section>
-          {agent === "cursor" ? (
-            <div {...stylex.props(styles.listingSummary)}>
-              <p {...stylex.props(styles.listingLead)}>This agent does not record its listing.</p>
-              <p {...stylex.props(styles.listingNote)}>
-                Cursor records skill uses but not what it listed for the model, so per-session
-                listing states are not available. Uses are on the Activity page; the current listing
-                is predicted.
-              </p>
-            </div>
-          ) : (
-            <>
-              <p {...stylex.props(styles.listingNote)}>
-                Claude Code records each session's skill listing and its skill uses. Skill Studio
-                reads the newest sessions from the last 30 days.
-              </p>
-              {sessionFindings.map((finding) => (
-                <section
-                  key={finding.title}
-                  aria-label={finding.title}
-                  {...stylex.props(styles.finding)}
-                >
-                  <h3 {...stylex.props(styles.findingTitle)}>
-                    {finding.title}{" "}
-                    <span {...stylex.props(styles.faint)}>({finding.rows.length})</span>
-                  </h3>
-                  <p {...stylex.props(styles.settingText)}>{finding.advice}</p>
-                  <ul {...stylex.props(styles.plainList)}>
-                    {finding.rows.map(([name, sessions]) => (
-                      <li key={name} {...stylex.props(styles.findingRow)}>
-                        <span {...stylex.props(styles.truncate)}>{name}</span>
-                        <span {...stylex.props(styles.findingMeta)}>{sessions}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-              <section aria-label="Sessions" {...stylex.props(styles.finding)}>
-                <h3 {...stylex.props(styles.findingTitle)}>Sessions</h3>
-                <ul {...stylex.props(styles.plainList)}>
-                  {sessionRows.map((session) => (
-                    <li key={session.prompt} {...stylex.props(styles.findingRow)}>
-                      <span {...stylex.props(styles.truncate)}>{session.prompt}</span>
-                      <span {...stylex.props(styles.findingMeta)}>{session.meta}</span>
-                      <span {...stylex.props(styles.findingMeta, styles.muted)}>
-                        {session.finding}
-                      </span>
-                    </li>
+          <p {...stylex.props(styles.pageNote)}>
+            From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the
+            skills they serve.
+          </p>
+          <div {...stylex.props(styles.activityLayout)}>
+            <div {...stylex.props(styles.activityColumn)}>
+              <section aria-label="Last 30 days">
+                <div {...stylex.props(styles.sectionTop)}>
+                  <h3 {...stylex.props(styles.sectionHeading)}>Last 30 days</h3>
+                  <span {...stylex.props(styles.sectionMeta)}>{all} uses</span>
+                </div>
+                <div {...stylex.props(styles.calendar)}>
+                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
+                    <span key={day} aria-hidden="true" {...stylex.props(styles.calendarHead)}>
+                      {day}
+                    </span>
                   ))}
-                </ul>
+                  {dayUses.map((uses, index) => (
+                    <span
+                      key={index}
+                      title={plural(uses, "use")}
+                      {...stylex.props(
+                        styles.calendarDay,
+                        heatStyle(uses),
+                        index === dayUses.length - 1 && styles.calendarToday,
+                      )}
+                      style={index === 0 ? { gridColumnStart: DAYS_BEFORE_FIRST + 1 } : undefined}
+                    >
+                      {dayLabel(index)}
+                    </span>
+                  ))}
+                </div>
+                <div {...stylex.props(styles.heatLegend)} aria-hidden="true">
+                  Uses a day 0
+                  <i {...stylex.props(styles.legendCell, styles.heat1)} />
+                  <i {...stylex.props(styles.legendCell, styles.heat2)} />
+                  <i {...stylex.props(styles.legendCell, styles.heat3)} />
+                  <i {...stylex.props(styles.legendCell, styles.heat4)} />
+                  {BUSIEST_DAY}
+                </div>
               </section>
+              <div>
+                <p {...stylex.props(styles.barLabel)}>Agents</p>
+                {byAgent.map(({ agent, uses }) => (
+                  <UseRow key={agent} label={<AgentName agent={agent} />} uses={uses} of={all} />
+                ))}
+              </div>
+              <div>
+                <p {...stylex.props(styles.barLabel)}>Trigger</p>
+                {triggers.map(({ name, uses }) => (
+                  <UseRow key={name} label={name} uses={uses} of={all} />
+                ))}
+              </div>
+            </div>
+            <div {...stylex.props(styles.activityColumn)}>
+              <section aria-label="Skills">
+                <div {...stylex.props(styles.sectionTop)}>
+                  <h3 {...stylex.props(styles.sectionHeading)}>Skills</h3>
+                  <span {...stylex.props(styles.sectionMeta)}>{used.length} skills</span>
+                </div>
+                {used.map((skill) => (
+                  <div key={skill.name} {...stylex.props(styles.barRow, styles.skillBarRow)}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSkill(skill)}
+                      {...stylex.props(styles.barName)}
+                    >
+                      <span {...stylex.props(styles.truncate)}>{skill.name}</span>
+                    </button>
+                    <span {...stylex.props(styles.barAgents)}>
+                      {AGENTS.filter((agent) => usesBy(skill, agent) > 0).map((agent) => (
+                        <AgentIcon key={agent} agent={agent} size={13} />
+                      ))}
+                    </span>
+                    <span {...stylex.props(styles.barWhen)}>{skill.lastUsed}</span>
+                    <span {...stylex.props(styles.number, styles.end)}>{usesOf(skill)}</span>
+                    <UseBar share={usesOf(skill) / usesOf(used[0])} />
+                  </div>
+                ))}
+              </section>
+              <section aria-label="Projects">
+                <div {...stylex.props(styles.sectionTop)}>
+                  <h3 {...stylex.props(styles.sectionHeading)}>Projects</h3>
+                </div>
+                {projects.map(({ name, uses }) => (
+                  <UseRow key={name} label={name} uses={uses} of={projects[0].uses} />
+                ))}
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+function BudgetPreview({ rows }: { rows: readonly SkillRow[] }) {
+  const [text, setText] = useState("");
+  const [tried, setTried] = useState<number | null>(null);
+  const typed = Number(text);
+  const canTry = text.trim() !== "" && typed > 0 && typed <= 100;
+  const seen = seenBy(rows, "claude");
+  const change =
+    tried === null
+      ? 0
+      : seen.filter((skill) => fits(skill, tried)).length -
+        seen.filter((skill) => fits(skill)).length;
+  return (
+    <div {...stylex.props(styles.box)}>
+      <p {...stylex.props(styles.boxTitle)}>Preview a different budget</p>
+      <p {...stylex.props(styles.pageNote)}>
+        An estimate only. To change the budget, edit it under Claude Code settings.
+      </p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canTry) setTried(typed);
+        }}
+        {...stylex.props(styles.budgetForm)}
+      >
+        <label htmlFor="mock-listing-budget" {...stylex.props(styles.budgetLabel)}>
+          Try a budget, in percent of the context window
+        </label>
+        <span {...stylex.props(styles.filterInput, styles.budgetInput)}>
+          <input
+            id="mock-listing-budget"
+            inputMode="decimal"
+            placeholder="2 (percent)"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            {...stylex.props(styles.input)}
+          />
+        </span>
+        <button
+          type="submit"
+          disabled={!canTry}
+          {...stylex.props(styles.outlineButton, styles.hitArea)}
+        >
+          Compare
+        </button>
+      </form>
+      <p role="status" {...stylex.props(styles.budgetResult)}>
+        {tried !== null &&
+          `At ${(tried * BUDGET_CHARACTERS_PER_PERCENT).toLocaleString("en-US")} characters, ${
+            change === 0
+              ? "0 entries change."
+              : `${Math.abs(change)} ${change > 0 ? "more" : "fewer"} fit in full.`
+          }`}
+      </p>
+    </div>
+  );
+}
+
+function AgentSees({
+  rows,
+  agent,
+  onOpenSkill,
+}: {
+  rows: readonly SkillRow[];
+  agent: AgentId;
+  onOpenSkill: (skill: SkillRow) => void;
+}) {
+  const { copied, copy } = useCopyFlash();
+  const name = agentLabels[agent];
+  const seen = seenBy(rows, agent).length;
+  const cut = agent === "claude" ? nameOnlyIn(rows) : [];
+  const described = seen - cut.length;
+  return (
+    <>
+      <p {...stylex.props(styles.pageNote)}>
+        Estimated from skill folders and recorded sessions on this Mac. Skill Studio does not ask
+        MCP servers for the skills they serve.
+      </p>
+      <section aria-label={`What ${name} sees`} {...stylex.props(styles.homeSection)}>
+        <h3 {...stylex.props(styles.sectionHeading)}>What {name} sees</h3>
+        <div {...stylex.props(styles.summaryCard)}>
+          <p {...stylex.props(styles.summaryLine)}>
+            <b {...stylex.props(styles.homeCountValue)}>
+              {LISTS_SKILLS.has(agent) ? `${described} of ${seen}` : seen}
+            </b>{" "}
+            {LISTS_SKILLS.has(agent) ? "skills keep a description" : "skills in its folders"}
+          </p>
+          {cut.length > 0 && (
+            <>
+              <div aria-hidden="true" {...stylex.props(styles.fitBar)}>
+                <i {...stylex.props(styles.fitFull)} style={{ flex: described }} />
+                <i {...stylex.props(styles.fitNameOnly)} style={{ flex: cut.length }} />
+              </div>
+              <div {...stylex.props(styles.fitLegend)}>
+                <span {...stylex.props(styles.fitLegendItem)}>
+                  <i {...stylex.props(styles.fitDot, styles.fitFull)} />
+                  Full description <b {...stylex.props(styles.fitCount)}>{described}</b>
+                </span>
+                <span {...stylex.props(styles.fitLegendItem)}>
+                  <i {...stylex.props(styles.fitDot, styles.fitNameOnly)} />
+                  Name only <b {...stylex.props(styles.fitCount)}>{cut.length}</b>
+                </span>
+              </div>
             </>
+          )}
+          <p {...stylex.props(styles.summaryNote)}>
+            {agent === "claude"
+              ? `Budget ${(BUDGET_PERCENT * BUDGET_CHARACTERS_PER_PERCENT).toLocaleString("en-US")} characters of a 200,000-token context window`
+              : agent === "codex"
+                ? "Budget 8,000 characters"
+                : `Skill Studio has no budget estimate for ${name}.`}
+          </p>
+        </div>
+      </section>
+      {agent === "claude" && (
+        <>
+          <section aria-label="Claude Code settings" {...stylex.props(styles.homeSection)}>
+            <h3 {...stylex.props(styles.sectionHeading)}>Claude Code settings</h3>
+            <div {...stylex.props(styles.settingRow)}>
+              <span {...stylex.props(styles.settingCell)}>
+                Skill list budget
+                <code {...stylex.props(styles.settingKey)}>skillListingBudgetFraction</code>
+              </span>
+              <span {...stylex.props(styles.settingCell)}>
+                {BUDGET_PERCENT}% of context
+                <span {...stylex.props(styles.settingKey, styles.settingSource)}>Default</span>
+              </span>
+              <button type="button" {...stylex.props(styles.outlineButton)}>
+                Edit
+              </button>
+            </div>
+          </section>
+          {cut.length > 0 && (
+            <section aria-label="Skills that don’t fit" {...stylex.props(styles.homeSection)}>
+              <div {...stylex.props(styles.sectionTop)}>
+                <h3 {...stylex.props(styles.sectionHeading)}>Don’t fit · {cut.length}</h3>
+                <span {...stylex.props(styles.sectionMeta)}>
+                  <span {...stylex.props(styles.hideBelowMedium)}>
+                    Fewest uses in 30 days first
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copy(
+                        `Use the Skill Studio MCP listing tool to check which skills Claude Code lists by name only or not at all. Then help me decide which to park so the rest keep their descriptions. They are: ${namesOf(cut)}.`,
+                      )
+                    }
+                    {...stylex.props(styles.quietButton)}
+                  >
+                    <Copy aria-hidden="true" size={12} />
+                    <span aria-live="polite">{copied ? "Copied" : "Copy agent prompt"}</span>
+                  </button>
+                </span>
+              </div>
+              {cut.map((skill) => (
+                <button
+                  key={skill.name}
+                  type="button"
+                  onClick={() => onOpenSkill(skill)}
+                  {...stylex.props(styles.cutRow)}
+                >
+                  <span {...stylex.props(styles.truncate)}>{skill.name}</span>
+                  <span {...stylex.props(styles.number)}>Name only</span>
+                  <span {...stylex.props(styles.number, styles.end)}>
+                    {plural(usesBy(skill, "claude"), "use")}
+                  </span>
+                </button>
+              ))}
+            </section>
+          )}
+          <BudgetPreview rows={rows} />
+        </>
+      )}
+    </>
+  );
+}
+
+// Labels and sentences match apps/desktop SessionsView.
+const sessionFindings = [
+  {
+    name: "add-customer-story",
+    sessions: "name only in 96 · possibly missed in 1",
+    flags: "Possibly missed · No description now",
+  },
+  {
+    name: "agent-browser",
+    sessions: "name only in 96 · used in 11",
+    flags: "Used by name only · No description now",
+  },
+] as const;
+
+function AgentUsed({
+  rows,
+  agent,
+  onOpenSkill,
+}: {
+  rows: readonly SkillRow[];
+  agent: AgentId;
+  onOpenSkill: (skill: SkillRow) => void;
+}) {
+  const name = agentLabels[agent];
+  const used = rows
+    .filter((skill) => usesBy(skill, agent) > 0)
+    .sort((a, b) => usesBy(b, agent) - usesBy(a, agent));
+  return (
+    <>
+      {agent === "claude" && (
+        <section aria-label="What Claude Code used" {...stylex.props(styles.homeSection)}>
+          <h3 {...stylex.props(styles.sectionHeading)}>What Claude Code used</h3>
+          <div {...stylex.props(styles.summaryCard)}>
+            <p {...stylex.props(styles.summaryLine)}>
+              <b {...stylex.props(styles.homeCountValue)}>38 of 100</b> recent sessions used a skill
+            </p>
+            <p {...stylex.props(styles.summaryNote)}>
+              1 possibly missed one · 96 recorded the skill list
+            </p>
+          </div>
+        </section>
+      )}
+      <section aria-label="Uses in 30 days" {...stylex.props(styles.homeSection)}>
+        <div {...stylex.props(styles.sectionTop)}>
+          <h3 {...stylex.props(styles.sectionHeading)}>Uses in 30 days</h3>
+          {used.length > 0 && (
+            <span {...stylex.props(styles.sectionMeta)}>
+              {total(used.map((skill) => usesBy(skill, agent)))} across{" "}
+              {plural(used.length, "skill")}
+            </span>
+          )}
+        </div>
+        {used.map((skill) => (
+          <UseRow
+            key={skill.name}
+            label={skill.name}
+            uses={usesBy(skill, agent)}
+            of={usesBy(used[0], agent)}
+            action={() => onOpenSkill(skill)}
+          />
+        ))}
+        {used.length === 0 && (
+          <p {...stylex.props(styles.pageNote)}>{name} used no skill in 30 days.</p>
+        )}
+      </section>
+      {agent === "claude" && (
+        <section aria-label="Findings" {...stylex.props(styles.homeSection)}>
+          <h3 {...stylex.props(styles.sectionHeading)}>Findings · {sessionFindings.length}</h3>
+          <ul {...stylex.props(styles.plainList)}>
+            {sessionFindings.map((finding) => (
+              <li key={finding.name} {...stylex.props(styles.findingRow)}>
+                <span>{finding.name}</span>
+                <span {...stylex.props(styles.findingFlags)}>{finding.flags}</span>
+                <span {...stylex.props(styles.findingMeta)}>Sessions: {finding.sessions}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+const AGENT_TABS = [
+  { id: "sees", label: "What it sees" },
+  { id: "used", label: "What it used" },
+] as const;
+type AgentTab = (typeof AGENT_TABS)[number]["id"];
+
+function AgentsScreen({
+  rows,
+  agent,
+  tab,
+  onPickTab,
+  onPickAgent,
+  onOpenSkill,
+}: {
+  rows: readonly SkillRow[];
+  agent: AgentId;
+  tab: AgentTab;
+  onPickTab: (tab: AgentTab) => void;
+  onPickAgent: (agent: AgentId) => void;
+  onOpenSkill: (skill: SkillRow) => void;
+}) {
+  return (
+    <>
+      <PageHeader
+        title="Agents"
+        actions={
+          <label {...stylex.props(styles.outlineButton, styles.picker)}>
+            {agentLabels[agent]}
+            <ChevronDown aria-hidden="true" size={12} />
+            <select
+              aria-label="Agent"
+              value={agent}
+              onChange={(event) => {
+                const picked = AGENTS.find((id) => id === event.target.value);
+                if (picked) onPickAgent(picked);
+              }}
+              {...stylex.props(styles.pickerSelect)}
+            >
+              {AGENTS.map((id) => (
+                <option key={id} value={id}>
+                  {agentLabels[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+        }
+      />
+      <div
+        role="group"
+        aria-label="Agent report"
+        {...stylex.props(styles.toolbar, styles.pageTabs)}
+      >
+        {AGENT_TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={tab === id}
+            onClick={() => onPickTab(id)}
+            {...stylex.props(styles.pageTab, tab === id && styles.pageTabOn)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div key={tab} {...stylex.props(styles.view)}>
+        <section {...stylex.props(styles.page, styles.pageRoomy)}>
+          {tab === "sees" ? (
+            <AgentSees rows={rows} agent={agent} onOpenSkill={onOpenSkill} />
+          ) : (
+            <AgentUsed rows={rows} agent={agent} onOpenSkill={onOpenSkill} />
           )}
         </section>
       </div>
@@ -2177,8 +2379,6 @@ const destinations = [
   { id: "grok", name: "Grok Build", global: "~/.grok/skills", project: ".grok/skills" },
 ] satisfies ReadonlyArray<{ id: Harness; name: string; global: string; project: string }>;
 
-const READS_UNIVERSAL: readonly Harness[] = ["codex", "opencode", "pi", "cursor", "grok"];
-
 const methodNotes = {
   "skills.sh": "Tracked in .skill-lock.json. Installs to Universal.",
   dotagents: "Tracked in agents.toml. Installs to Universal.",
@@ -2220,7 +2420,8 @@ function AddSkillSheet({
       harnesses,
       claudeLink: picked.includes("claude") && universal ? "linked" : undefined,
       method,
-      promptTokens: 12,
+      isNew: true,
+      listTokens: 12,
       fullTokens: "1.4k",
     });
 
@@ -2507,39 +2708,156 @@ function Toggle({ on, label, onToggle }: { on: boolean; label: string; onToggle:
   );
 }
 
-function DetailScreen({
-  detail,
-  onBack,
-  onUpdate,
-}: {
-  detail: DetailState;
-  onBack: () => void;
-  onUpdate: () => void;
-}) {
-  const { skill } = detail;
-  const [invocation, setInvocation] = useState<InvocationPolicy>("Both");
-  const [expanded, setExpanded] = useState(false);
+function SkillAgents({ skill }: { skill: SkillRow }) {
+  const advice = adviceFor(skill);
+  const isGlobal = skill.locations.includes("Global");
+  return (
+    <section aria-label="Agents" {...stylex.props(styles.homeSection)}>
+      <div {...stylex.props(styles.sectionTop)}>
+        <h4 {...stylex.props(styles.sectionHeading)}>Agents</h4>
+        <span {...stylex.props(styles.sectionMeta)}>
+          {isGlobal ? "Global" : "Project"} skill list
+        </span>
+      </div>
+      <div aria-hidden="true" {...stylex.props(styles.skillAgentRow, styles.skillAgentHead)}>
+        <span />
+        <span>Skill list</span>
+        <span {...stylex.props(styles.end)}>Last 30 days</span>
+      </div>
+      {agentsOf(skill)
+        .filter((agent) => !isGlobal || seenBy([skill], agent).length > 0)
+        .map((agent) => {
+          const cut = agent === "claude" && !fits(skill);
+          const uses = usesBy(skill, agent);
+          return (
+            <div key={agent} {...stylex.props(styles.skillAgentRow)}>
+              <AgentName agent={agent} />
+              <span {...stylex.props(styles.skillAgentState, cut && styles.warning)}>
+                {LISTS_SKILLS.has(agent) ? (cut ? "Name only" : "Full description") : "No estimate"}{" "}
+                <small {...stylex.props(styles.skillAgentNote)}>
+                  {LISTS_SKILLS.has(agent) ? "Estimate" : "Found in a folder it reads"}
+                </small>
+              </span>
+              <span {...stylex.props(styles.number, styles.end)}>
+                {uses > 0 ? plural(uses, "use") : "No uses"}
+                <span {...stylex.props(styles.srOnly)}> in the last 30 days</span>
+              </span>
+            </div>
+          );
+        })}
+      <p role="group" aria-label="Advice" {...stylex.props(styles.summaryCard, styles.advice)}>
+        <strong {...stylex.props(styles.adviceLabel)}>{advice.label}.</strong> {advice.why}
+      </p>
+    </section>
+  );
+}
+
+function SkillLocations({ skill, onCompare }: { skill: SkillRow; onCompare: () => void }) {
   const [offRows, setOffRows] = useState<readonly string[]>([]);
   const toggleRow = (row: string) =>
     setOffRows((current) =>
       current.includes(row) ? current.filter((item) => item !== row) : [...current, row],
     );
+  const readers = agentsOf(skill).filter((agent) => agent !== "claude");
+  return (
+    <section aria-label="Locations" {...stylex.props(styles.homeSection)}>
+      <div {...stylex.props(styles.sectionTop)}>
+        <h4 {...stylex.props(styles.sectionHeading)}>Locations</h4>
+        {skill.fix === "Compare" && (
+          <button type="button" onClick={onCompare} {...stylex.props(styles.groupAction)}>
+            Compare copies
+          </button>
+        )}
+      </div>
+      {skill.locations.map((location) => {
+        const rows = [
+          skill.harnesses.includes("universal") && {
+            id: `${location} folder`,
+            label: location === "Global" ? "Global folder" : "Project folder",
+            path: `${location === "Global" ? "~/" : ""}.agents/skills/${skill.name}`,
+          },
+          skill.harnesses.includes("claude") && {
+            id: `${location} Claude Code`,
+            label: "Claude Code",
+            path: `${location === "Global" ? "~/" : ""}.claude/skills/${skill.name}`,
+          },
+        ].filter((row) => row !== false);
+        return (
+          <div key={location} {...stylex.props(styles.locationGroup)}>
+            <p {...stylex.props(styles.barLabel)}>
+              {location === "Global" ? "Global" : `Project · ${location}`}
+            </p>
+            {rows.map((row) => (
+              <div key={row.id} {...stylex.props(styles.locationRow)}>
+                <span {...stylex.props(styles.locationMain)}>
+                  {row.label === "Claude Code" ? (
+                    <>
+                      <span aria-hidden="true" {...stylex.props(styles.agentMark)}>
+                        <AgentIcon agent="claude" size={14} />
+                      </span>
+                      Claude Code
+                      {skill.claudeLink === "linked" && (
+                        <Link2 aria-label="Linked" size={12} {...stylex.props(styles.faint)} />
+                      )}
+                      {skill.claudeLink === "broken" && (
+                        <Link2Off
+                          aria-label="Broken link"
+                          size={12}
+                          {...stylex.props(styles.danger)}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Folder aria-hidden="true" size={14} {...stylex.props(styles.muted)} />
+                      {row.label}
+                    </>
+                  )}
+                  <code {...stylex.props(styles.locationPath)}>{row.path}</code>
+                </span>
+                <span {...stylex.props(styles.hideBelowNarrow)}>
+                  {row.label !== "Claude Code" && <HarnessDiscs agents={readers} />}
+                </span>
+                <Toggle
+                  on={!offRows.includes(row.id)}
+                  label={`Turn on ${skill.name} in ${row.id}`}
+                  onToggle={() => toggleRow(row.id)}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function DetailScreen({
+  detail,
+  onBack,
+  onUpdate,
+  onPark,
+  onCompare,
+}: {
+  detail: DetailState;
+  onBack: () => void;
+  onUpdate: () => void;
+  onPark: () => void;
+  onCompare: () => void;
+}) {
+  const { skill } = detail;
+  const [invocation, setInvocation] = useState<InvocationPolicy>("Both");
+  const [menuOpen, setMenuOpen] = useState(false);
   const location = skill.locations[0] ?? "Global";
-  const folderLabel = location === "Global" ? "Global folder" : "Project folder";
-  const agents = skill.harnesses.filter((harness) => harness !== "universal");
-  const lifecycle = skill.source.endsWith("plugin")
+  const isPlugin = skill.source.endsWith("plugin");
+  const lifecycle = isPlugin
     ? "Plugin"
     : skill.method === "dotagents"
       ? "dotagents"
       : skill.method === "Copy"
         ? "Manual"
         : "skills.sh";
-  const locationRows = [
-    ...skill.locations.map((item) => ({ id: item, kind: "folder" as const })),
-    ...(skill.harnesses.includes("claude") && skill.harnesses.includes("universal")
-      ? [{ id: "Claude Code", kind: "claude" as const }]
-      : []),
-  ];
+  const canPark = !isPlugin && skill.state !== "parked";
   return (
     <>
       <PageHeader
@@ -2560,13 +2878,26 @@ function DetailScreen({
               <GitFork aria-hidden="true" size={13} />
               Fork
             </button>
-            <button
-              type="button"
-              aria-label="More actions"
-              {...stylex.props(styles.outlineButton, styles.squareButton)}
-            >
-              <MoreHorizontal aria-hidden="true" size={14} />
-            </button>
+            {canPark && (
+              <span {...stylex.props(styles.menuWrap)}>
+                <button
+                  type="button"
+                  aria-label="More actions"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen(!menuOpen)}
+                  {...stylex.props(styles.outlineButton, styles.squareButton)}
+                >
+                  <MoreHorizontal aria-hidden="true" size={14} />
+                </button>
+                {menuOpen && (
+                  <span {...stylex.props(styles.menu)}>
+                    <button type="button" onClick={onPark} {...stylex.props(styles.menuItem)}>
+                      Park
+                    </button>
+                  </span>
+                )}
+              </span>
+            )}
           </>
         }
       />
@@ -2587,149 +2918,56 @@ function DetailScreen({
                 <span {...stylex.props(styles.pill, styles.pillWarning)}>{skill.note}</span>
               )}
             </div>
-
-            <article {...stylex.props(styles.card)}>
-              <h4 {...stylex.props(styles.cardTitle)}>Locations</h4>
-              {locationRows.map((row, index) => (
-                <div key={row.id}>
-                  <div {...stylex.props(styles.locationRow)}>
-                    {row.kind === "folder" ? (
+            {canPark && <SkillAgents skill={skill} />}
+            {!isPlugin && <SkillLocations skill={skill} onCompare={onCompare} />}
+            <div {...stylex.props(styles.invocation)}>
+              <span {...stylex.props(styles.barLabel)}>Invocation</span>
+              <div {...stylex.props(styles.invocationRow)}>
+                <span {...stylex.props(styles.invocationName)}>
+                  <Folder aria-hidden="true" size={15} {...stylex.props(styles.muted)} />
+                  {location === "Global" ? "Global folder" : "Project folder"}
+                </span>
+                <div
+                  role="group"
+                  aria-label="Invocation policy"
+                  {...stylex.props(styles.segmented)}
+                >
+                  {(["Both", "User only", "Model only"] satisfies InvocationPolicy[]).map(
+                    (label) => (
                       <button
+                        key={label}
                         type="button"
-                        aria-expanded={index === 0 ? expanded : undefined}
-                        onClick={() => index === 0 && setExpanded(!expanded)}
-                        {...stylex.props(styles.locationMain)}
+                        aria-pressed={invocation === label}
+                        onClick={() => setInvocation(label)}
+                        {...stylex.props(styles.segment, invocation === label && styles.segmentOn)}
                       >
-                        <ChevronRight
-                          aria-hidden="true"
-                          size={14}
-                          {...stylex.props(
-                            styles.locationChevron,
-                            index === 0 && expanded && styles.locationChevronOpen,
-                          )}
-                        />
-                        <Folder aria-hidden="true" size={15} {...stylex.props(styles.muted)} />
-                        <span>{row.id}</span>
+                        {label}
                       </button>
-                    ) : (
-                      <span {...stylex.props(styles.locationMain, styles.locationIndent)}>
-                        <AgentIcon agent="claude" size={15} />
-                        <span>Claude Code</span>
-                        <Link2 aria-label="Linked" size={12} {...stylex.props(styles.faint)} />
-                      </span>
-                    )}
-                    {row.kind === "folder" && (
-                      <span {...stylex.props(styles.hideBelowNarrow)}>
-                        <HarnessDiscs
-                          harnesses={agents.filter((agent) => READS_UNIVERSAL.includes(agent))}
-                        />
-                      </span>
-                    )}
-                    <Toggle
-                      on={!offRows.includes(row.id)}
-                      label={`Turn on ${skill.name} in ${row.id}`}
-                      onToggle={() => toggleRow(row.id)}
-                    />
-                    <button
-                      type="button"
-                      aria-label={`${row.id} actions`}
-                      {...stylex.props(styles.iconButton)}
-                    >
-                      <MoreHorizontal aria-hidden="true" size={14} />
-                    </button>
-                  </div>
-                  {index === 0 && expanded && (
-                    <code {...stylex.props(styles.locationPath)}>
-                      {row.id === "Global" ? "~/" : "agent-studio/"}.agents/skills/{skill.name}
-                    </code>
+                    ),
                   )}
                 </div>
-              ))}
-              <div {...stylex.props(styles.invocation)}>
-                <span {...stylex.props(styles.caption)}>Invocation</span>
-                <div {...stylex.props(styles.invocationRow)}>
-                  <span {...stylex.props(styles.invocationName)}>
-                    <Folder aria-hidden="true" size={15} {...stylex.props(styles.muted)} />
-                    {folderLabel}
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Invocation policy"
-                    {...stylex.props(styles.segmented)}
-                  >
-                    {(["Both", "User only", "Model only"] satisfies InvocationPolicy[]).map(
-                      (label) => (
-                        <button
-                          key={label}
-                          type="button"
-                          aria-pressed={invocation === label}
-                          onClick={() => setInvocation(label)}
-                          {...stylex.props(
-                            styles.segment,
-                            invocation === label && styles.segmentOn,
-                          )}
-                        >
-                          {label}
-                        </button>
-                      ),
-                    )}
-                  </div>
-                </div>
-                <p {...stylex.props(styles.invocationNote)}>
-                  {invocation === "Both" &&
-                    `Both: you can call /${skill.name} and the model can pick it.`}
-                  {invocation === "User only" && `User only: only /${skill.name} starts it.`}
-                  {invocation === "Model only" &&
-                    `Model only: the model picks it; there is no /${skill.name} command.`}
-                </p>
               </div>
-            </article>
-
-            <article {...stylex.props(styles.card)}>
-              <div {...stylex.props(styles.cardTop)}>
-                <h4 {...stylex.props(styles.cardTitle)}>SKILL.md</h4>
-                <span {...stylex.props(styles.cardTopEnd)}>
-                  <small {...stylex.props(styles.faint)}>{location} · Universal folder</small>
-                  <button type="button" {...stylex.props(styles.outlineButton)}>
-                    Edit
-                  </button>
-                </span>
-              </div>
-              <div {...stylex.props(styles.markdown)}>
-                <h5 {...stylex.props(styles.markdownTitle)}>{skill.name}</h5>
-                <p {...stylex.props(styles.markdownParagraph)}>{skill.description}</p>
-                <h6 {...stylex.props(styles.markdownHeading)}>When to use this skill</h6>
-                <p {...stylex.props(styles.markdownParagraph)}>
-                  Use it when the work needs a repeatable workflow, clear constraints, and a result
-                  that the project can verify.
-                </p>
-              </div>
-            </article>
+              <p {...stylex.props(styles.invocationNote)}>
+                {invocation === "Both" &&
+                  `Both: you can call /${skill.name} and the model can pick it.`}
+                {invocation === "User only" && `User only: only /${skill.name} starts it.`}
+                {invocation === "Model only" &&
+                  `Model only: the model picks it; there is no /${skill.name} command.`}
+              </p>
+            </div>
           </div>
 
           <dl {...stylex.props(styles.rail)}>
-            <dt>Location</dt>
-            <dd>{skill.locations.join(", ")}</dd>
-            <dt>Agents</dt>
-            <dd {...stylex.props(styles.railAgents)}>
-              <HarnessDiscs harnesses={skill.harnesses} claudeLink={skill.claudeLink} />
-              <span {...stylex.props(styles.faint)}>{agents.length}</span>
-            </dd>
-            <dt>Source</dt>
-            <dd>
-              <code {...stylex.props(styles.railMono)}>{skill.source}</code>
-              <small {...stylex.props(styles.railSub)}>{lifecycle}</small>
-            </dd>
-            <dt>Lifecycle</dt>
+            <dt {...stylex.props(styles.faint)}>Lifecycle</dt>
             <dd>{lifecycle === "Manual" ? "Manual · Not tracked" : `${lifecycle} · Managed`}</dd>
-            <dt>Tokens</dt>
-            <dd>
-              Prompt {skill.promptTokens} · Full {skill.fullTokens}
-            </dd>
-            <dt>Installed</dt>
-            <dd>
-              Sep 2, 2026 <span {...stylex.props(styles.faint)}>· Modified Sep 3, 2026</span>
-            </dd>
+            <dt {...stylex.props(styles.faint)}>Skill list</dt>
+            <dd>{skill.listTokens} tokens</dd>
+            <dt {...stylex.props(styles.faint)}>SKILL.md</dt>
+            <dd>{skill.fullTokens} tokens</dd>
+            <dt {...stylex.props(styles.faint)}>Installed</dt>
+            <dd>Sep 2, 2026</dd>
+            <dt {...stylex.props(styles.faint)}>Modified</dt>
+            <dd>Sep 3, 2026</dd>
           </dl>
         </section>
       </div>
@@ -2744,6 +2982,7 @@ const UPDATABLE_NAMES = skills
 const clearState = (skill: SkillRow): SkillRow => ({
   ...skill,
   state: undefined,
+  why: undefined,
   note: undefined,
   fix: undefined,
 });
@@ -2758,13 +2997,15 @@ const park = (skill: SkillRow): SkillRow => ({
 export function ProductMock({
   theme,
   onToggleTheme,
-  // Opens on Sessions: it answers the headline, which skills each session saw and used.
-  initialView = "sessions",
+  initialView = "home",
   xstyle,
 }: ProductMockProps) {
   const [activeView, setActiveView] = useState<ProductMockRootView>(initialView);
   const [detail, setDetail] = useState<DetailState | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
+  const [skillsFilter, setSkillsFilter] = useState<SkillsFilter>("all");
+  const [agent, setAgent] = useState<AgentId>("claude");
+  const [agentTab, setAgentTab] = useState<AgentTab>("sees");
   const [compareSkill, setCompareSkill] = useState<string | null>(null);
   const [library, setLibrary] = useState<readonly SkillRow[]>(() => [...skills, ...initialParked]);
   const rows = library.filter((skill) => skill.state !== "parked");
@@ -2781,10 +3022,13 @@ export function ProductMock({
   };
   const navigate = (view: ProductMockRootView) => {
     setActiveView(view);
+    setSkillsFilter("all");
+    setAgentTab("sees");
     setDetail(null);
     setInstallOpen(false);
     setCompareSkill(null);
   };
+  const updateAll = () => changeSkills(UPDATABLE_NAMES, clearState);
   const openSkill = (skill: SkillRow) => {
     setDetail({ skill, from: activeView });
     setInstallOpen(false);
@@ -2794,7 +3038,6 @@ export function ProductMock({
     if (skill.fix === "Compare") setCompareSkill(skill.name);
     else if (skill.fix === "Update" || skill.fix === "Unpark")
       changeSkills([skill.name], clearState);
-    else if (skill.fix === "Park") changeSkills([skill.name], park);
     else openSkill(skill);
   };
   return (
@@ -2825,27 +3068,50 @@ export function ProductMock({
               detail={detail}
               onBack={() => setDetail(null)}
               onUpdate={() => changeSkills([detail.skill.name], clearState)}
+              onPark={() => {
+                changeSkills([detail.skill.name], park);
+                navigate("parked");
+              }}
+              onCompare={() => setCompareSkill(detail.skill.name)}
             />
           ) : activeView === "home" ? (
             <HomeScreen
               rows={rows}
               onOpenSkill={openSkill}
-              onFix={fixSkill}
-              onUpdateAll={() => changeSkills(UPDATABLE_NAMES, clearState)}
+              onShowSkills={(show) => {
+                navigate("skills");
+                setSkillsFilter(show);
+              }}
               onShowActivity={() => navigate("activity")}
+              onOpenAgent={(picked) => {
+                setAgent(picked);
+                navigate("agents");
+              }}
             />
           ) : activeView === "skills" ? (
-            <SkillsScreen rows={rows} onOpenSkill={openSkill} onFix={fixSkill} />
+            <SkillsScreen
+              rows={rows}
+              show={skillsFilter}
+              onShow={setSkillsFilter}
+              onOpenSkill={openSkill}
+              onFix={fixSkill}
+              onUpdateAll={updateAll}
+            />
           ) : activeView === "plugins" ? (
             <PluginsScreen onOpenSkill={openSkill} />
           ) : activeView === "packs" ? (
             <PacksScreen />
-          ) : activeView === "listing" ? (
-            <ListingScreen />
-          ) : activeView === "sessions" ? (
-            <SessionsScreen />
+          ) : activeView === "agents" ? (
+            <AgentsScreen
+              rows={rows}
+              agent={agent}
+              tab={agentTab}
+              onPickTab={setAgentTab}
+              onPickAgent={setAgent}
+              onOpenSkill={openSkill}
+            />
           ) : activeView === "activity" ? (
-            <ActivityScreen onOpenSkill={openSkill} />
+            <ActivityScreen rows={rows} onOpenSkill={openSkill} />
           ) : (
             <ParkedScreen parked={parked} onOpenSkill={openSkill} onFix={fixSkill} />
           )}
@@ -2875,7 +3141,6 @@ const PANEL_BELOW_WIDE = "@container (max-width: 759px)";
 const PANEL_BELOW_MEDIUM = "@container (max-width: 619px)";
 const PANEL_BELOW_NARROW = "@container (max-width: 459px)";
 const PANEL_MEDIUM_ONLY = "@container (min-width: 460px) and (max-width: 619px)";
-const LANE_LONG_LABELS = "@container (min-width: 380px)";
 
 const fontStack = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif";
 const monoStack = "ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -3153,6 +3418,7 @@ const styles = stylex.create({
     flexShrink: 0,
     overflow: "hidden",
   },
+  segmentedInBar: { alignSelf: "center" },
   segment: {
     alignItems: "center",
     backgroundColor: { default: "transparent", ":hover": tokens.hover },
@@ -3168,19 +3434,6 @@ const styles = stylex.create({
     height: 26,
     paddingInline: 10,
     whiteSpace: "nowrap",
-  },
-  segmentSmall: { fontSize: 11, height: 22, paddingInline: 8 },
-  segmentIcon: { display: "inline-flex" },
-  // A segment group clips its segments to round the ends. A group that does not clip lets each
-  // segment reach past its 22px box, so the ends round themselves.
-  segmentedOpen: { overflow: "visible" },
-  segmentTall: {
-    borderEndEndRadius: { default: 0, ":last-child": 3 },
-    borderEndStartRadius: { default: 0, ":first-child": 3 },
-    borderStartEndRadius: { default: 0, ":last-child": 3 },
-    borderStartStartRadius: { default: 0, ":first-child": 3 },
-    position: "relative",
-    "::before": { content: '""', inset: "-9px 0", position: "absolute" },
   },
   // Makes a 28px control 40px tall to the pointer. Only for controls with no control above or
   // below them.
@@ -3263,68 +3516,386 @@ const styles = stylex.create({
   hideBelowNarrow: { display: { default: null, [PANEL_BELOW_NARROW]: "none" } },
 
   // Home
-  statGrid: {
-    display: "grid",
-    gap: 12,
-    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-    [MOBILE]: { gap: 6 },
+  homeCard: {
+    backgroundColor: tokens.elevated,
+    borderColor: tokens.subtleBorder,
+    borderRadius: 8,
+    borderStyle: "solid",
+    borderWidth: 1,
   },
-  statWrap: { display: "flex", minWidth: 0, position: "relative" },
-  statTile: {
-    alignItems: "stretch",
-    backgroundColor: { default: tokens.elevated, ":hover": tokens.surface },
+  homeCardTop: {
+    alignItems: "center",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "8px 16px",
+    justifyContent: "space-between",
+    padding: "10px 14px",
+  },
+  homeCounts: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: { default: 8, [PANEL_BELOW_NARROW]: 0 },
+    marginLeft: -8,
+  },
+  homeCount: {
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
+    color: tokens.muted,
+    cursor: "pointer",
+    fontSize: 13,
+    padding: "2px 8px",
+    [MOBILE]: { fontSize: 12, paddingInline: "8px 3px" },
+  },
+  homeCountValue: {
+    color: tokens.text,
+    fontSize: 22,
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: 600,
+    letterSpacing: "-0.02em",
+    lineHeight: 1.2,
+    marginRight: 2,
+    [MOBILE]: { fontSize: 18 },
+  },
+  splitButton: { display: "inline-flex", gap: 1 },
+  splitMain: { borderEndEndRadius: 0, borderStartEndRadius: 0, gap: 6 },
+  splitMenu: {
+    borderEndStartRadius: 0,
+    borderStartStartRadius: 0,
+    justifyContent: "center",
+    paddingInline: 0,
+    width: 26,
+  },
+  homePrompt: {
+    backgroundColor: tokens.background,
     borderColor: tokens.subtleBorder,
     borderRadius: 6,
     borderStyle: "solid",
     borderWidth: 1,
+    display: "flex",
+    flexDirection: "column",
+    fontFamily: monoStack,
+    fontSize: 12,
+    gap: 4,
+    lineHeight: 1.5,
+    marginBottom: 14,
+    marginInline: 14,
+    padding: "10px 12px",
+  },
+  homePromptLine: { margin: 0 },
+  homeNeeds: {
+    borderTopColor: tokens.subtleBorder,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
+    padding: 6,
+  },
+  homeNeed: {
+    alignItems: "center",
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
+    color: tokens.text,
+    columnGap: 12,
+    cursor: "pointer",
+    display: "grid",
+    fontSize: 13,
+    gridTemplateColumns: {
+      default: "14px 136px minmax(0,1fr)",
+      [PANEL_BELOW_NARROW]: "14px minmax(0,1fr) minmax(0,1fr)",
+    },
+    height: 30,
+    paddingInline: 8,
+    textAlign: "left",
+    width: "100%",
+  },
+  homeNeedWhy: { color: tokens.muted, fontSize: 12 },
+  homeCardFoot: {
+    alignItems: "center",
+    borderTopColor: tokens.subtleBorder,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
+    display: "flex",
+    gap: 12,
+    justifyContent: "space-between",
+    paddingBlock: 4,
+    paddingInline: "14px 6px",
+  },
+  homeCheck: { alignItems: "center", color: tokens.faint, display: "flex", fontSize: 11, gap: 4 },
+  quietButton: {
+    alignItems: "center",
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
+    color: { default: tokens.muted, ":hover": tokens.text },
+    cursor: "pointer",
+    display: "inline-flex",
+    fontSize: 12,
+    gap: 6,
+    height: 26,
+    marginInline: "-8px 0",
+    paddingInline: 8,
+    position: "relative",
+    whiteSpace: "nowrap",
+    "::before": { content: '""', inset: "-4px 0", position: "absolute" },
+  },
+  homeColumns: {
+    columnGap: 40,
+    display: "grid",
+    gridTemplateColumns: { default: "minmax(0,1fr) minmax(0,1fr)", [PANEL_BELOW_MEDIUM]: "1fr" },
+    rowGap: 24,
+  },
+  homeSection: { display: "flex", flexDirection: "column", minWidth: 0 },
+  sectionHeading: { fontSize: 14, fontWeight: 600, lineHeight: "20px", margin: "0 0 8px" },
+  sectionTop: {
+    alignItems: "baseline",
+    display: "flex",
+    gap: 12,
+    justifyContent: "space-between",
+  },
+  sectionMeta: {
+    alignItems: "baseline",
+    color: tokens.faint,
+    display: "inline-flex",
+    flexShrink: 0,
+    fontSize: 12,
+    fontVariantNumeric: "tabular-nums",
+    gap: 16,
+  },
+  end: { textAlign: "right" },
+  srOnly: {
+    clipPath: "inset(50%)",
+    height: 1,
+    overflow: "hidden",
+    position: "absolute",
+    whiteSpace: "nowrap",
+    width: 1,
+  },
+  hideBelowMedium: { display: { default: null, [PANEL_BELOW_MEDIUM]: "none" } },
+  weekButton: {
+    alignItems: "flex-end",
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
     color: tokens.text,
     cursor: "pointer",
     display: "flex",
-    flex: 1,
-    flexDirection: "column",
-    gap: 4,
-    minWidth: 0,
-    padding: "14px 16px",
+    fontSize: 13,
+    justifyContent: "space-between",
+    marginBottom: 6,
+    marginInline: -8,
+    padding: "4px 8px",
     textAlign: "left",
-    transition: "background-color 150ms ease-out, transform 150ms ease-out",
-    ":active": { transform: "scale(.98)" },
-    [MOBILE]: { padding: "10px 10px" },
   },
-  statTileOn: { backgroundColor: tokens.accentSofter, borderColor: tokens.accent },
-  statLabel: {
-    color: tokens.faint,
-    fontSize: 11,
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+  weekBars: { alignItems: "flex-end", display: "flex", gap: 4 },
+  weekDay: {
+    alignItems: "center",
+    display: "flex",
+    flexDirection: "column",
+    fontSize: 10,
+    gap: 3,
+    lineHeight: 1,
   },
-  statValue: {
-    fontSize: 24,
-    fontVariantNumeric: "tabular-nums",
-    fontWeight: 600,
-    letterSpacing: "-0.02em",
-    lineHeight: 1.1,
-    [MOBILE]: { fontSize: 20 },
+  weekBar: {
+    backgroundColor: `color-mix(in oklch, ${tokens.accent} 40%, transparent)`,
+    borderRadius: 2,
+    display: "block",
+    width: 11,
   },
-  statCaption: {
-    color: tokens.faint,
-    fontSize: 11,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
+  weekBarToday: { backgroundColor: tokens.accent },
+  homeRow: {
+    alignItems: "center",
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
+    color: tokens.text,
+    columnGap: 12,
+    cursor: "pointer",
+    display: "grid",
+    fontSize: 13,
+    minHeight: 30,
+    marginInline: -8,
+    paddingBlock: 0,
+    paddingInline: 8,
+    textAlign: "left",
+  },
+  weekRow: { gridTemplateColumns: "minmax(0,1fr) 64px 24px" },
+  agentRow: { gridTemplateColumns: "108px minmax(0,1fr) 24px" },
+  agentName: {
+    alignItems: "center",
+    display: "inline-flex",
+    gap: 8,
+    minWidth: 0,
     whiteSpace: "nowrap",
   },
-  statCheck: {
-    position: "absolute",
-    right: 10,
-    top: 10,
-    "::before": {
-      content: '""',
-      inset: { default: 0, "@media (pointer: coarse)": -10 },
-      position: "absolute",
-    },
-    [MOBILE]: { right: 4, top: 4 },
+  agentMark: { color: tokens.muted, display: "inline-flex" },
+  agentSees: {
+    color: tokens.muted,
+    display: "flex",
+    flexWrap: "wrap",
+    fontSize: 12,
+    gap: "0 10px",
   },
-  laneCard: {
+
+  // Bars of uses: Home, Agents, Activity
+  barRow: {
+    alignItems: "center",
+    columnGap: 12,
+    display: "grid",
+    fontSize: 13,
+    gridTemplateColumns: "136px minmax(0,1fr) 32px",
+    minHeight: 27,
+  },
+  skillBarRow: {
+    gridTemplateColumns: {
+      default: "minmax(0,1fr) auto 56px 28px 40px",
+      [PANEL_BELOW_NARROW]: "minmax(0,1fr) auto 28px 40px",
+    },
+  },
+  barName: {
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    color: tokens.text,
+    display: "flex",
+    fontSize: 13,
+    minWidth: 0,
+    overflow: "hidden",
+    padding: 0,
+    textAlign: "left",
+    whiteSpace: "nowrap",
+    ":is(button)": { cursor: "pointer" },
+    ":is(button):hover": { textDecoration: "underline" },
+  },
+  barAgents: { color: tokens.faint, display: "inline-flex", gap: 5 },
+  barWhen: {
+    color: tokens.faint,
+    display: { default: "block", [PANEL_BELOW_NARROW]: "none" },
+    fontSize: 12,
+    textAlign: "right",
+    whiteSpace: "nowrap",
+  },
+  barTrack: {
+    backgroundColor: tokens.raised,
+    borderRadius: 2,
+    display: "block",
+    height: 4,
+    overflow: "hidden",
+  },
+  barTrackClear: { backgroundColor: "transparent" },
+  barFill: { backgroundColor: tokens.accent, borderRadius: 2, display: "block", height: "100%" },
+  barFillSoft: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 40%, transparent)` },
+  barLabel: { color: tokens.faint, fontSize: 12, margin: "0 0 4px" },
+
+  // Agents
+  picker: {
+    outline: { default: "none", ":focus-within": `2px solid ${tokens.accent}` },
+    position: "relative",
+  },
+  pickerSelect: {
+    borderWidth: 0,
+    cursor: "pointer",
+    fontSize: 16,
+    inset: 0,
+    opacity: 0,
+    position: "absolute",
+    width: "100%",
+  },
+  pageTabs: { alignItems: "stretch", gap: 20, height: 36 },
+  pageTab: {
+    backgroundColor: "transparent",
+    borderBottomColor: "transparent",
+    borderBottomStyle: "solid",
+    borderBottomWidth: 2,
+    borderWidth: 0,
+    color: { default: tokens.faint, ":hover": tokens.text },
+    cursor: "pointer",
+    fontSize: 13,
+    fontWeight: 500,
+    padding: 0,
+  },
+  pageTabOn: { borderBottomColor: tokens.text, color: tokens.text },
+  pageNote: {
+    color: tokens.faint,
+    fontSize: 12,
+    lineHeight: 1.5,
+    margin: 0,
+    textWrap: "pretty",
+  },
+  pageRoomy: { gap: 28, [MOBILE]: { gap: 24 } },
+  summaryCard: {
     backgroundColor: tokens.elevated,
+    borderColor: tokens.subtleBorder,
+    borderRadius: 8,
+    borderStyle: "solid",
+    borderWidth: 1,
+    padding: 14,
+  },
+  summaryLine: { color: tokens.muted, fontSize: 13, margin: 0 },
+  summaryNote: { color: tokens.muted, fontSize: 12, margin: "10px 0 0" },
+  fitBar: {
+    borderRadius: 4,
+    display: "flex",
+    gap: 1,
+    height: 8,
+    marginTop: 12,
+    overflow: "hidden",
+  },
+  fitFull: { backgroundColor: tokens.accent },
+  fitNameOnly: { backgroundColor: `color-mix(in oklch, ${tokens.warning} 45%, transparent)` },
+  fitLegend: {
+    color: tokens.muted,
+    display: "flex",
+    flexWrap: "wrap",
+    fontSize: 12,
+    gap: "4px 16px",
+    marginTop: 8,
+  },
+  fitLegendItem: { alignItems: "center", display: "inline-flex", gap: 6 },
+  fitDot: { borderRadius: "50%", display: "block", height: 8, width: 8 },
+  fitCount: { color: tokens.text, fontWeight: 400 },
+  settingRow: {
+    alignItems: "center",
+    borderTopColor: tokens.subtleBorder,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
+    columnGap: 12,
+    display: "grid",
+    gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) auto",
+    paddingBlock: 10,
+  },
+  settingCell: {
+    display: "flex",
+    flexDirection: "column",
+    fontSize: 12,
+    fontWeight: 500,
+    gap: 2,
+    minWidth: 0,
+  },
+  settingKey: {
+    color: tokens.faint,
+    fontFamily: monoStack,
+    fontSize: 11,
+    fontWeight: 400,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  settingSource: { fontFamily: "inherit" },
+  cutRow: {
+    alignItems: "center",
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderColor: tokens.subtleBorder,
+    borderStyle: "solid",
+    borderWidth: "0 0 1px",
+    color: tokens.text,
+    columnGap: 12,
+    cursor: "pointer",
+    display: "grid",
+    fontSize: 13,
+    gridTemplateColumns: "minmax(0,1fr) auto 64px",
+    height: 34,
+    padding: 0,
+    textAlign: "left",
+  },
+  box: {
     borderColor: tokens.subtleBorder,
     borderRadius: 6,
     borderStyle: "solid",
@@ -3332,53 +3903,124 @@ const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: 8,
-    padding: "14px 16px",
-    [MOBILE]: { padding: 10 },
+    padding: 14,
   },
-  laneRow: {
-    alignItems: "center",
+  boxTitle: { fontSize: 13, fontWeight: 500, margin: 0 },
+  budgetForm: { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 8 },
+  budgetLabel: { color: tokens.muted, fontSize: 12 },
+  budgetInput: { flex: "0 0 112px" },
+  // The line keeps its height before the first Compare, so the result moves nothing.
+  budgetResult: { color: tokens.muted, fontSize: 12, margin: 0, minHeight: 18 },
+  plainList: { listStyle: "none", margin: 0, padding: 0 },
+  findingRow: {
+    borderTopColor: tokens.subtleBorder,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
+    columnGap: 12,
     display: "grid",
-    gap: { default: 12, [PANEL_BELOW_MEDIUM]: 6 },
-    gridTemplateColumns: { default: "170px minmax(0,1fr)", [PANEL_BELOW_MEDIUM]: "1fr" },
+    fontSize: 13,
+    gridTemplateColumns: "minmax(0,1fr) auto",
+    paddingBlock: 8,
+    rowGap: 2,
   },
-  laneTitle: {
-    alignItems: "center",
+  findingFlags: {
     color: tokens.muted,
-    display: "flex",
     fontSize: 12,
-    gap: 6,
-    whiteSpace: "nowrap",
+    textAlign: "right",
+    [PANEL_BELOW_NARROW]: { gridColumn: "1 / -1", textAlign: "left" },
   },
-  laneTotal: { color: tokens.text, fontWeight: 500 },
-  laneSegments: { containerType: "inline-size", display: "flex", gap: 2, minWidth: 0 },
-  laneSegment: {
-    alignItems: "center",
-    backgroundColor: tokens.raised,
-    borderRadius: 4,
-    borderWidth: 0,
-    color: tokens.muted,
-    cursor: "pointer",
-    display: "flex",
-    flexBasis: 0,
-    fontSize: 12,
-    gap: 4,
-    height: 28,
-    justifyContent: "center",
-    minWidth: 0,
+  findingMeta: { color: tokens.faint, fontSize: 12, gridColumn: "1 / -1" },
+
+  // Activity
+  activityLayout: {
+    alignItems: "start",
+    display: "grid",
+    gap: 32,
+    gridTemplateColumns: {
+      default: "minmax(0,1fr) minmax(0,1fr)",
+      [PANEL_BELOW_MEDIUM]: "minmax(0,1fr)",
+    },
+  },
+  activityColumn: { display: "flex", flexDirection: "column", gap: 24, minWidth: 0 },
+  calendar: { display: "grid", gap: 3, gridTemplateColumns: "repeat(7, minmax(0,1fr))" },
+  calendarHead: { color: tokens.faint, fontSize: 11, paddingBottom: 2, paddingLeft: 4 },
+  calendarDay: {
+    borderRadius: 3,
+    fontSize: 11,
+    height: 26,
+    lineHeight: "26px",
     overflow: "hidden",
-    paddingInline: 8,
+    paddingLeft: 6,
     whiteSpace: "nowrap",
-    ":hover": { filter: "brightness(1.15)" },
+    [PANEL_BELOW_WIDE]: { fontSize: 10, paddingLeft: 3 },
   },
-  laneSoft: { backgroundColor: tokens.accentSoft, color: tokens.text },
-  laneSofter: { backgroundColor: tokens.accentSofter },
-  laneValue: { fontWeight: 500 },
-  laneLongLabel: {
-    display: { default: "none", [LANE_LONG_LABELS]: "inline" },
+  calendarToday: { fontWeight: 600 },
+  heat1: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 16%, ${tokens.raised})` },
+  heat2: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 30%, ${tokens.raised})` },
+  heat3: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 44%, ${tokens.raised})` },
+  heat4: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 58%, ${tokens.raised})` },
+  heatLegend: {
+    alignItems: "center",
+    color: tokens.faint,
+    display: "flex",
+    fontSize: 11,
+    gap: 4,
+    justifyContent: "flex-end",
+    marginTop: 6,
+  },
+  legendCell: { borderRadius: 2, display: "block", height: 9, width: 12 },
+
+  // A skill's page: its agents and its menu
+  skillAgentRow: {
+    alignItems: "center",
+    columnGap: 12,
+    display: "grid",
+    fontSize: 13,
+    gridTemplateColumns: "112px minmax(0,1fr) auto",
+    minHeight: 28,
+  },
+  skillAgentHead: { color: tokens.faint, fontSize: 11, minHeight: 20 },
+  skillAgentState: {
+    color: tokens.muted,
     overflow: "hidden",
     textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
-  laneShortLabel: { display: { default: "inline", [LANE_LONG_LABELS]: "none" } },
+  skillAgentNote: {
+    color: tokens.faint,
+    fontSize: 11,
+    [PANEL_BELOW_NARROW]: { display: "none" },
+  },
+  advice: { color: tokens.muted, fontSize: 13, lineHeight: 1.5, margin: "8px 0 0" },
+  adviceLabel: { color: tokens.text, fontWeight: 500 },
+  menuWrap: { display: "inline-flex", position: "relative" },
+  menu: {
+    backgroundColor: tokens.elevated,
+    borderColor: tokens.border,
+    borderRadius: 6,
+    borderStyle: "solid",
+    borderWidth: 1,
+    boxShadow: "0 8px 24px oklch(0 0 0 / .24)",
+    display: "flex",
+    flexDirection: "column",
+    padding: 4,
+    position: "absolute",
+    right: 0,
+    top: 32,
+    width: 160,
+    zIndex: 4,
+  },
+  menuItem: {
+    backgroundColor: { default: "transparent", ":hover": tokens.hover },
+    borderRadius: 4,
+    borderWidth: 0,
+    color: tokens.text,
+    cursor: "pointer",
+    fontSize: 13,
+    height: 28,
+    paddingInline: 8,
+    textAlign: "left",
+  },
 
   // Skill list
   groups: { display: "flex", flexDirection: "column" },
@@ -3417,13 +4059,6 @@ const styles = stylex.create({
   },
   groupChevronClosed: { transform: "rotate(-90deg)" },
   groupCount: { color: tokens.faint, fontVariantNumeric: "tabular-nums", fontWeight: 400 },
-  groupFoot: {
-    alignItems: "center",
-    display: "flex",
-    height: 36,
-    paddingInline: 12,
-    [MOBILE]: { paddingInline: 8 },
-  },
   groupAction: {
     backgroundColor: "transparent",
     borderWidth: 0,
@@ -3441,7 +4076,7 @@ const styles = stylex.create({
     columnGap: 12,
     display: "grid",
     gridTemplateColumns: {
-      default: "14px minmax(0,1fr) 120px 84px minmax(0,1.1fr) 72px",
+      default: "14px minmax(0,1fr) 112px 108px minmax(0,1.1fr) 64px",
       [PANEL_MEDIUM_ONLY]: "14px minmax(0,1fr) 84px minmax(0,1fr) 64px",
       [PANEL_BELOW_NARROW]: "14px minmax(0,1fr) 64px",
     },
@@ -3515,13 +4150,6 @@ const styles = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  tokenPair: {
-    display: "inline-flex",
-    flexShrink: 0,
-    fontSize: 12,
-    fontVariantNumeric: "tabular-nums",
-    gap: 6,
   },
   fixCell: { display: "flex", justifyContent: "flex-end", position: "relative", zIndex: 1 },
   fixButton: {
@@ -3628,206 +4256,6 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-
-  // Activity
-  activityLayout: {
-    alignItems: "start",
-    display: "grid",
-    gap: 24,
-    gridTemplateColumns: { default: "minmax(0,1fr) 260px", [PANEL_BELOW_WIDE]: "minmax(0,1fr)" },
-  },
-  activityMain: { display: "flex", flexDirection: "column", gap: 24, minWidth: 0 },
-  sectionTop: {
-    alignItems: "center",
-    display: "flex",
-    justifyContent: "space-between",
-    marginBottom: 10,
-  },
-  sectionMeta: { color: tokens.muted, fontSize: 12, fontVariantNumeric: "tabular-nums" },
-  heatFrame: {
-    color: tokens.faint,
-    columnGap: 8,
-    display: "grid",
-    fontSize: 10,
-    gridTemplateColumns: "24px minmax(0,1fr)",
-    rowGap: 4,
-  },
-  heatMonths: {
-    display: "grid",
-    gridTemplateColumns: "repeat(12, minmax(0,1fr))",
-    whiteSpace: "nowrap",
-  },
-  weekdays: { display: "grid", gridTemplateRows: "repeat(7, minmax(0,1fr))", rowGap: 3 },
-  heatmap: {
-    display: "grid",
-    gap: 3,
-    gridAutoFlow: "column",
-    gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0,1fr))`,
-    gridTemplateRows: "repeat(7, auto)",
-  },
-  heatCell: {
-    aspectRatio: "1",
-    backgroundColor: tokens.raised,
-    borderRadius: 2,
-    display: "block",
-  },
-  heatCellEmpty: { backgroundColor: tokens.raised },
-  heat1: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 30%, transparent)` },
-  heat2: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 50%, transparent)` },
-  heat3: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 72%, transparent)` },
-  heat4: { backgroundColor: `color-mix(in oklch, ${tokens.accent} 100%, transparent)` },
-  heatLegend: {
-    alignItems: "center",
-    color: tokens.faint,
-    display: "flex",
-    fontSize: 10,
-    gap: 4,
-    justifyContent: "flex-end",
-    marginTop: 8,
-  },
-  legendCell: { borderRadius: 2, display: "block", height: 9, width: 9 },
-  activityRow: {
-    alignItems: "center",
-    backgroundColor: { default: "transparent", ":hover": tokens.hover },
-    borderBottomColor: tokens.subtleBorder,
-    borderBottomStyle: "solid",
-    borderBottomWidth: 1,
-    borderWidth: 0,
-    color: tokens.text,
-    columnGap: 12,
-    cursor: "pointer",
-    display: "grid",
-    fontSize: 13,
-    gridTemplateColumns: "minmax(0,1fr) auto 40px",
-    height: 32,
-    paddingInline: 8,
-    textAlign: "left",
-    width: "100%",
-  },
-  showMore: {
-    backgroundColor: "transparent",
-    borderWidth: 0,
-    color: { default: tokens.faint, ":hover": tokens.text },
-    cursor: "pointer",
-    fontSize: 12,
-    padding: "10px 8px",
-  },
-  activitySide: {
-    backgroundColor: tokens.elevated,
-    borderColor: tokens.subtleBorder,
-    borderRadius: 6,
-    borderStyle: "solid",
-    borderWidth: 1,
-    display: { default: "flex", [PANEL_BELOW_WIDE]: "none" },
-    flexDirection: "column",
-    gap: 16,
-    padding: 16,
-  },
-  sideTitle: { display: "block", fontSize: 13, fontWeight: 600 },
-  sideMeta: { color: tokens.muted, fontSize: 12 },
-  sideLabel: { color: tokens.faint, fontSize: 11 },
-  barGroup: { display: "flex", flexDirection: "column", gap: 10 },
-  barRow: { display: "flex", flexDirection: "column", gap: 5 },
-  barName: { alignItems: "center", display: "flex", fontSize: 12, gap: 6 },
-  barValue: { color: tokens.muted, fontVariantNumeric: "tabular-nums", marginLeft: "auto" },
-  barTrack: {
-    backgroundColor: tokens.raised,
-    borderRadius: 2,
-    display: "block",
-    height: 3,
-    overflow: "hidden",
-  },
-  barFill: { backgroundColor: tokens.muted, display: "block", height: "100%" },
-  sideHint: { color: tokens.faint, fontSize: 12, margin: 0 },
-
-  // Model listing and Sessions
-  headerNote: {
-    color: tokens.faint,
-    fontSize: 12,
-    whiteSpace: "nowrap",
-    [PANEL_BELOW_MEDIUM]: { display: "none" },
-  },
-  listingSummary: { display: "flex", flexDirection: "column", gap: 4 },
-  listingLead: { fontSize: 13, lineHeight: 1.5, margin: 0, textWrap: "pretty" },
-  listingNote: { color: tokens.muted, fontSize: 12, lineHeight: 1.5, margin: 0 },
-  listingForm: { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 8 },
-  budgetInput: { flex: "0 0 112px" },
-  settingCard: {
-    borderColor: tokens.subtleBorder,
-    borderRadius: 6,
-    borderStyle: "solid",
-    borderWidth: 1,
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-    padding: 12,
-  },
-  settingText: {
-    color: tokens.muted,
-    fontSize: 12,
-    lineHeight: 1.5,
-    margin: 0,
-    textWrap: "pretty",
-  },
-  settingRow: { alignItems: "center", display: "flex", gap: 8 },
-  settingSnippet: {
-    backgroundColor: tokens.surface,
-    borderRadius: 4,
-    flex: 1,
-    fontFamily: monoStack,
-    fontSize: 12,
-    margin: 0,
-    minWidth: 0,
-    overflowX: "auto",
-    padding: "6px 8px",
-    scrollbarWidth: "thin",
-  },
-  code: { color: tokens.text, fontFamily: monoStack, fontSize: 12, overflowWrap: "anywhere" },
-  glossaryTerm: { color: tokens.text },
-  plainList: { listStyle: "none", margin: 0, padding: 0 },
-  listingGrid: {
-    alignItems: "center",
-    columnGap: 12,
-    display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0,1fr) 84px 104px 40px",
-      [PANEL_BELOW_NARROW]: "minmax(0,1fr) 72px 96px",
-    },
-    height: 32,
-    paddingInline: 8,
-  },
-  listingHead: {
-    borderBottomColor: tokens.subtleBorder,
-    borderBottomStyle: "solid",
-    borderBottomWidth: 1,
-    color: tokens.faint,
-    fontSize: 12,
-  },
-  listingRow: {
-    borderBottomColor: tokens.subtleBorder,
-    borderBottomStyle: "solid",
-    borderBottomWidth: 1,
-    fontSize: 13,
-  },
-  listingRowChanged: { backgroundColor: tokens.active },
-  listingUses: { textAlign: "right", [PANEL_BELOW_NARROW]: { display: "none" } },
-  listingMore: { color: tokens.faint, fontSize: 12, margin: 0, padding: "10px 8px 0" },
-  stateDescribed: { color: tokens.text, fontSize: 12 },
-  stateNameOnly: { color: tokens.muted, fontSize: 12 },
-  stateHidden: { color: tokens.faint, fontSize: 12 },
-  finding: { display: "flex", flexDirection: "column", gap: 6 },
-  findingTitle: { fontSize: 13, fontWeight: 500, margin: 0 },
-  findingRow: {
-    borderBottomColor: tokens.subtleBorder,
-    borderBottomStyle: "solid",
-    borderBottomWidth: { default: 1, ":last-child": 0 },
-    display: "flex",
-    flexDirection: "column",
-    fontSize: 13,
-    gap: 2,
-    paddingBlock: 7,
-  },
-  findingMeta: { color: tokens.faint, fontSize: 12, lineHeight: 1.45 },
 
   // Add skill sheet
   sheetBackdrop: {
@@ -4024,6 +4452,14 @@ const styles = stylex.create({
   diffRemoved: { backgroundColor: "oklch(0.645 0.208 25.331 / .14)", color: tokens.text },
   diffAdded: { backgroundColor: "oklch(0.696 0.149 162.48 / .14)", color: tokens.text },
 
+  fixed: { flexShrink: 0 },
+  rowUses: {
+    color: tokens.faint,
+    flexShrink: 0,
+    fontSize: 12,
+    fontVariantNumeric: "tabular-nums",
+  },
+
   // Detail
   detailLayout: {
     alignItems: "start",
@@ -4051,50 +4487,32 @@ const styles = stylex.create({
   },
   pillDanger: { backgroundColor: "oklch(0.645 0.208 25.331 / .12)", color: tokens.danger },
   pillWarning: { backgroundColor: "oklch(0.769 0.165 70.08 / .12)", color: tokens.warning },
-  card: {
-    borderColor: tokens.border,
-    borderRadius: 10,
-    borderStyle: "solid",
-    borderWidth: 1,
-    display: "flex",
-    flexDirection: "column",
-    gap: 6,
-    padding: 16,
-    [MOBILE]: { padding: 12 },
-  },
-  cardTop: { alignItems: "center", display: "flex", justifyContent: "space-between" },
-  cardTopEnd: { alignItems: "center", display: "flex", fontSize: 11, gap: 8 },
-  cardTitle: { fontSize: 13, fontWeight: 600, margin: "0 0 4px" },
+  locationGroup: { marginTop: { default: 10, ":nth-child(2)": 0 } },
   locationRow: {
     alignItems: "center",
     display: "grid",
     gap: 10,
-    gridTemplateColumns: "minmax(0,1fr) auto auto auto",
-    height: 34,
+    gridTemplateColumns: "minmax(0,1fr) auto auto",
+    height: 32,
   },
   locationMain: {
     alignItems: "center",
-    backgroundColor: "transparent",
-    borderWidth: 0,
     color: tokens.text,
-    cursor: "pointer",
     display: "flex",
     fontSize: 13,
     gap: 8,
     minWidth: 0,
-    padding: 0,
-    textAlign: "left",
+    whiteSpace: "nowrap",
   },
-  locationIndent: { cursor: "default", paddingLeft: 22 },
-  locationChevron: { color: tokens.faint, transition: "transform 150ms ease-out" },
-  locationChevronOpen: { transform: "rotate(90deg)" },
   locationPath: {
     color: tokens.faint,
-    display: "block",
+    display: { default: "block", [PANEL_BELOW_MEDIUM]: "none" },
     fontFamily: monoStack,
     fontSize: 11,
-    paddingBottom: 6,
-    paddingLeft: 45,
+    marginLeft: 4,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   switchTrack: {
     backgroundColor: tokens.strongBorder,
@@ -4136,10 +4554,6 @@ const styles = stylex.create({
   },
   invocationName: { alignItems: "center", display: "flex", fontSize: 13, gap: 8 },
   invocationNote: { color: tokens.faint, fontSize: 12, margin: 0 },
-  markdown: { display: "flex", flexDirection: "column", gap: 8, padding: "8px 16px 4px" },
-  markdownTitle: { fontSize: 17, fontWeight: 600, margin: 0 },
-  markdownHeading: { fontSize: 13, fontWeight: 600, margin: "6px 0 0" },
-  markdownParagraph: { color: tokens.muted, fontSize: 13, lineHeight: 1.55, margin: 0 },
   rail: {
     columnGap: 16,
     display: { default: "grid", [PANEL_BELOW_WIDE]: "none" },
@@ -4148,7 +4562,4 @@ const styles = stylex.create({
     margin: 0,
     rowGap: 14,
   },
-  railAgents: { alignItems: "center", display: "flex", gap: 6 },
-  railMono: { display: "block", fontFamily: monoStack, fontSize: 11 },
-  railSub: { color: tokens.faint, fontSize: 11 },
 });

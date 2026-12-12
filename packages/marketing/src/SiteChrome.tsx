@@ -100,9 +100,7 @@ interface SiteFooterProps {
 
 export function SiteFooter({ page }: SiteFooterProps) {
   return (
-    <footer
-      {...stylex.props(siteLayout.container, styles.footer, page === "home" && styles.footerHome)}
-    >
+    <footer {...stylex.props(siteLayout.container, styles.footer)}>
       <LogoLockup href={page === "home" ? "#top" : "/"} compact />
       <nav {...stylex.props(styles.footerLinks)} aria-label="Footer navigation">
         <a href={DOCS_URL} {...stylex.props(styles.footerLink)}>
@@ -168,7 +166,8 @@ const styles = stylex.create({
   headerSticky: { paddingBlock: 12, "@media (max-width: 700px)": { paddingBlock: 10 } },
   stickyBar: {
     backdropFilter: "blur(14px) saturate(1.4)",
-    backgroundColor: `color-mix(in oklch, ${siteTokens.background} 78%, transparent)`,
+    // In OKLCH the colorless light background mixes toward hue 0 and turns pink.
+    backgroundColor: `color-mix(in srgb, ${siteTokens.background} 78%, transparent)`,
     borderBottomColor: siteTokens.border,
     borderBottomStyle: "solid",
     borderBottomWidth: 1,
@@ -231,8 +230,6 @@ const styles = stylex.create({
     paddingBlock: 28,
     paddingBottom: "max(28px, env(safe-area-inset-bottom))",
   },
-  // On the homepage the footer sits in the closing section, which already separates it.
-  footerHome: { borderTopWidth: 0 },
   footerLinks: { alignItems: "center", display: "flex", gap: 22 },
   footerLink: {
     color: siteTokens.muted,

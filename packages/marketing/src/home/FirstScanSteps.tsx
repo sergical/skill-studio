@@ -51,23 +51,12 @@ const SCAN_ROWS = [
   { label: "hidden from the model", value: listingStates.hidden ?? 0, color: STATE_COLOR.hidden },
 ];
 
-function Step({
-  number,
-  title,
-  copy,
-  children,
-}: {
-  number: number;
-  title: string;
-  copy: string;
-  children: ReactNode;
-}) {
+function Step({ title, copy, children }: { title: string; copy: string; children: ReactNode }) {
   return (
     <li {...stylex.props(styles.step)}>
       <div {...stylex.props(styles.visual)} aria-hidden="true">
         {children}
       </div>
-      <span {...stylex.props(styles.stepNumber)}>Step {number}</span>
       <h3 {...stylex.props(styles.stepTitle)}>{title}</h3>
       <p {...stylex.props(styles.stepCopy)}>{copy}</p>
     </li>
@@ -149,98 +138,73 @@ function ScanRows() {
 
 export function FirstScanSteps() {
   return (
-    <div {...stylex.props(homeSectionStyles.columns)}>
-      <div {...stylex.props(styles.intro)}>
+    <>
+      <div {...stylex.props(styles.header)}>
         <div>
           <h2 {...stylex.props(homeSectionStyles.title)}>How it works.</h2>
           <p {...stylex.props(homeSectionStyles.intro)}>
-            Skill Studio looks only where agents keep skills. These examples show the agent and
-            folder choices on first launch.
+            Skill Studio looks only where agents keep skills.
           </p>
         </div>
-        <ul {...stylex.props(styles.promises)}>
-          <li>It does not search the rest of your disk.</li>
-          <li>Scanning reads agent settings and session files.</li>
-          <li>Park moves a skill away from every agent. Unpark puts it back.</li>
-          <li>It runs on your Mac. Free and open source.</li>
-        </ul>
-        <div {...stylex.props(styles.introLinks)}>
-          <a href={DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
-            First-run guide <span aria-hidden="true">→</span>
-          </a>
-        </div>
+        <a href={DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
+          First-run guide <span aria-hidden="true">→</span>
+        </a>
       </div>
       <ol {...stylex.props(styles.steps)}>
         <Step
-          number={1}
           title="Pick your agents."
-          copy="Skill Studio finds the agents on your Mac. Keep the ones it should manage."
+          copy="Skill Studio finds the agents on your Mac. Keep the ones you want it to manage."
         >
           <AgentRows />
         </Step>
         <Step
-          number={2}
-          title="It finds your folders."
-          copy="Global folders come from your agents. Project folders come from agent history. Add or remove any folder in Settings."
+          title="Find your folders."
+          copy="Global folders come from your agents. Project folders come from agent history."
         >
           <FolderRows />
         </Step>
         <Step
-          number={3}
-          title="Preview the model listing."
-          copy="This example shows Claude Code’s 1% listing budget in a 1M-token window. You can also check Codex."
+          title="Preview your listing."
+          copy="See which skills the model gets with a description, by name only, or not at all."
         >
           <ScanRows />
         </Step>
       </ol>
-    </div>
+    </>
   );
 }
 
+const STACKED = "@media (max-width: 999px)";
+
 const styles = stylex.create({
-  intro: { display: "flex", flexDirection: "column", gap: 20 },
-  promises: {
-    color: siteTokens.muted,
+  header: {
+    alignItems: "flex-end",
     display: "flex",
-    flexDirection: "column",
-    fontSize: siteType.label,
-    gap: 10,
-    lineHeight: 1.5,
-    listStyle: "none",
-    margin: 0,
-    padding: 0,
-  },
-  introLinks: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    "@media (max-width: 760px)": {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: "0 20px",
-      marginBottom: homeSpacing.contentGap,
-    },
+    flexWrap: "wrap",
+    gap: "8px 32px",
+    justifyContent: "space-between",
+    marginBottom: homeSpacing.contentGap,
   },
   steps: {
+    columnGap: 32,
     display: "grid",
-    gap: 16,
     gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     listStyle: "none",
     margin: 0,
     padding: 0,
     // Three cards side by side need 271px each for their rows to fit, which
-    // the page gives from 1280px. Below that they stack.
-    "@media (max-width: 1279px)": { gridTemplateColumns: "1fr", rowGap: 28 },
+    // the page gives from 1000px. Below that they stack.
+    [STACKED]: { gridTemplateColumns: "1fr", rowGap: 40 },
   },
   // Each step shares the list's rows, so the three cards end at the same height
   // and the labels under them start on the same line.
   step: {
     display: "grid",
-    gridRow: "span 4",
+    gridRow: { default: "span 3", [STACKED]: "auto" },
     // Without this the column grows to fit the widest row and a narrow card
     // spills past the page edge.
     gridTemplateColumns: "minmax(0, 1fr)",
-    gridTemplateRows: "subgrid",
+    gridTemplateRows: { default: "subgrid", [STACKED]: "auto" },
     minWidth: 0,
     rowGap: 0,
   },
@@ -252,29 +216,24 @@ const styles = stylex.create({
     borderWidth: 1,
     display: "flex",
     flexDirection: "column",
-    gap: 10,
-    marginBottom: 18,
-    minHeight: 236,
-    padding: 14,
-  },
-  stepNumber: {
-    color: siteTokens.accent,
-    fontSize: siteType.caption,
-    fontWeight: 620,
-    marginBottom: 6,
+    gap: 14,
+    marginBottom: 24,
+    minHeight: 256,
+    padding: 20,
   },
   stepTitle: {
-    fontSize: siteType.body,
+    fontSize: siteType.intro,
     fontWeight: 640,
-    letterSpacing: "-.01em",
+    letterSpacing: "-.02em",
     margin: "0 0 8px",
     textWrap: "balance",
   },
   stepCopy: {
     color: siteTokens.muted,
-    fontSize: siteType.label,
+    fontSize: siteType.body,
     lineHeight: 1.55,
     margin: 0,
+    maxWidth: "46ch",
     textWrap: "pretty",
   },
   rows: {
