@@ -8,11 +8,7 @@
 // ============================================================================
 
 import { useState } from "react";
-import {
-  deploymentLabelFromAgentId,
-  parseSkillSource,
-  toWireParsedSkillSource,
-} from "@skill-studio/lib";
+import { agentDisplayName, parseSkillSource, toWireParsedSkillSource } from "@skill-studio/lib";
 import type {
   Deployment,
   ForkRecord,
@@ -87,7 +83,7 @@ export function materializeRequestForLocationAction(
   return {
     target: action.target,
     harness: action.harness,
-    harnessLabel: deploymentLabelFromAgentId(action.harness),
+    harnessLabel: agentDisplayName(action.harness),
     root: action.root,
   };
 }

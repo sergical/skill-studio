@@ -24,7 +24,7 @@ import {
   updateSkillPluginsWithToasts,
 } from "../../lib/skill-lifecycle-target";
 import type { PluginInstallUpdater, SkillRemovalChoice } from "../../lib/skill-lifecycle-target";
-import { deploymentLabelFromAgentId, homeRelativePath } from "@skill-studio/lib";
+import { agentDisplayName, deploymentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import type {
   Deployment,
   InstalledSkill,
@@ -181,8 +181,8 @@ const UNCONFIRMED = "Skill Studio couldn't rescan to confirm which agents still 
  * is set, and for a shared copy each reader whose own setting hides it.
  */
 function agentsStillOff(deployment: Deployment): string[] {
-  const own = deployment.disabled_by === null ? [] : [deployment.agent];
-  const readers = (deployment.disabled_readers ?? []).map(deploymentLabelFromAgentId);
+  const own = deployment.disabled_by === null ? [] : [deploymentDisplayName(deployment.agent)];
+  const readers = (deployment.disabled_readers ?? []).map(agentDisplayName);
   return [...own, ...readers];
 }
 

@@ -8,51 +8,45 @@ const REDUCED = "@media (prefers-reduced-motion: reduce)";
 // A strong ease-out: the content is mostly open in the first third of the time.
 const DISCLOSURE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";
 
-// Set the content edge once. The grids subtract their own gutter to size the left column.
 export const homeSpacing = stylex.defineVars({
-  sectionGap: { default: "160px", "@media (max-width: 600px)": "104px" },
-  contentGap: { default: "44px", "@media (max-width: 760px)": "28px" },
+  sectionGap: { default: "clamp(160px, 15vw, 224px)", "@media (max-width: 1000px)": "128px" },
+  contentGap: { default: "48px", "@media (max-width: 760px)": "32px" },
   panelInset: { default: "32px", "@media (max-width: 600px)": "20px" },
   panelStackGap: "24px",
-  contentEdge: {
-    default: "448px",
-    "@media (max-width: 1200px)": "384px",
-    "@media (max-width: 1000px)": "292px",
-  },
-  textGutter: {
-    default: "96px",
-    "@media (max-width: 1200px)": "72px",
-    "@media (max-width: 1000px)": "32px",
-  },
-  panelGutter: {
-    default: "88px",
-    "@media (max-width: 1200px)": "48px",
-    "@media (max-width: 1000px)": "32px",
-  },
+  columnGap: "clamp(84px, 20vw - 120px, 144px)",
 });
 
+const INTRO_WIDTH = "max(316px, 29%)";
+const STACKED = "@media (max-width: 1000px)";
+
 export const homeSectionStyles = stylex.create({
+  visuallyHidden: {
+    position: "absolute",
+    clipPath: "inset(50%)",
+    height: 1,
+    width: 1,
+    overflow: "hidden",
+    whiteSpace: "nowrap",
+    margin: -1,
+    padding: 0,
+    border: 0,
+  },
   section: { paddingTop: homeSpacing.sectionGap },
   columns: {
     alignItems: "start",
     display: "grid",
-    columnGap: homeSpacing.textGutter,
-    gridTemplateColumns: `calc(${homeSpacing.contentEdge} - ${homeSpacing.textGutter}) minmax(0, 1fr)`,
-    "@media (max-width: 760px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+    columnGap: homeSpacing.columnGap,
+    rowGap: homeSpacing.contentGap,
+    gridTemplateColumns: `${INTRO_WIDTH} minmax(0, 1fr)`,
+    [STACKED]: { gridTemplateColumns: "minmax(0, 1fr)" },
   },
-  cardColumns: {
-    display: "grid",
-    gap: homeSpacing.panelGutter,
-    gridTemplateColumns: `calc(${homeSpacing.contentEdge} - ${homeSpacing.panelGutter}) minmax(0, 1fr)`,
-    "@media (max-width: 1000px)": { gridTemplateColumns: "minmax(0, 1fr)" },
-  },
-  // Keep an intro close to its title. The larger contentGap separates the next group.
   intro: {
     color: siteTokens.muted,
-    fontSize: siteType.intro,
+    fontSize: siteType.body,
     lineHeight: 1.6,
     margin: 0,
-    maxWidth: "58ch",
+    maxWidth: "68ch",
+    marginTop: 16,
     textWrap: "pretty",
   },
   // A <details> that opens and closes by height, with a fade and a 4px settle.
@@ -94,63 +88,28 @@ export const homeSectionStyles = stylex.create({
   },
   title: {
     fontSize: siteType.sectionTitle,
-    fontWeight: 640,
-    lineHeight: 1.08,
-    letterSpacing: "-.05em",
-    margin: "0 0 14px",
+    fontWeight: 680,
+    lineHeight: 1.12,
+    letterSpacing: "-.04em",
+    margin: 0,
     textWrap: "balance",
   },
-  // A rail is the list of choices on the left of an interactive section. Each choice has a
-  // 20px mark, the size of the calculator's slider thumb, then a title and a quieter line.
-  rail: { display: "flex", flexDirection: "column", gap: 8, position: "relative" },
-  railHighlight: {
-    backgroundColor: siteTokens.surface,
-    borderColor: siteTokens.border,
-    borderRadius: 12,
-    borderStyle: "solid",
-    borderWidth: 1,
-    left: 0,
-    pointerEvents: "none",
-    position: "absolute",
-    right: 0,
-    top: 0,
+  label: {
+    color: siteTokens.text,
+    fontSize: siteType.body,
+    fontWeight: 680,
+    lineHeight: 1.5,
+    margin: 0,
+    textWrap: "balance",
   },
-  railItem: {
-    alignItems: "flex-start",
-    backgroundColor: "transparent",
-    borderColor: "transparent",
-    borderRadius: 12,
-    borderStyle: "solid",
-    borderWidth: 1,
-    color: siteTokens.muted,
-    cursor: "pointer",
-    display: "flex",
-    fontFamily: "inherit",
-    gap: 14,
-    minHeight: 68,
-    padding: "14px 16px",
-    position: "relative",
-    textAlign: "left",
-    transition: "color 150ms ease, transform 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94)",
-    "@media (hover: hover) and (pointer: fine)": { ":hover": { color: siteTokens.text } },
-    ":active": { transform: "scale(.985)" },
-    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
-  },
-  railItemOn: { color: siteTokens.text },
-  railMark: {
-    display: "inline-grid",
-    flexShrink: 0,
-    height: 20,
-    placeItems: "center",
-    width: 20,
-  },
-  railCopy: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 },
-  railTitle: {
-    color: "inherit",
+  note: {
     fontSize: siteType.label,
-    fontWeight: 620,
-    letterSpacing: "-.01em",
-    lineHeight: "20px",
+    color: siteTokens.muted,
+    lineHeight: 1.55,
+    maxWidth: "68ch",
+    margin: 0,
+    marginTop: homeSpacing.panelStackGap,
+    textWrap: "pretty",
   },
   code: {
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -163,8 +122,12 @@ export const homeSectionStyles = stylex.create({
     fontWeight: 600,
     gap: 6,
     minHeight: 44,
-    textDecoration: "none",
+    textDecorationColor: siteTokens.border,
+    textDecorationLine: "underline",
+    textDecorationThickness: 1,
+    textUnderlineOffset: 4,
     transition: "color 150ms ease",
+
     "@media (hover: hover) and (pointer: fine)": {
       ":hover": { color: siteTokens.accent },
     },

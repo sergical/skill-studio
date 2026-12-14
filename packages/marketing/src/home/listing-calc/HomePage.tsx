@@ -1,15 +1,16 @@
-import { BaselineHero } from "./BaselineHero";
+import { DesktopDemo } from "./DesktopDemo";
 import { HeroSurfaceShowcase } from "./HeroSurfaceShowcase";
-import { KineticCalculator } from "./KineticCalculator";
 import { HomeShell, type HomePageProps } from "./HomeShell";
+import { PileHero } from "./pile/PileHero";
+import "./pile/hero.css";
 
 export function HomePage(props: HomePageProps) {
   return (
-    <HomeShell
-      {...props}
-      hero={<BaselineHero theme={props.theme} />}
-      product={<HeroSurfaceShowcase {...props} />}
-      calculator={<KineticCalculator />}
-    />
+    <HomeShell theme={props.theme}>
+      <div className="product-tour">
+        <PileHero theme={props.theme} />
+        <HeroSurfaceShowcase theme={props.theme} desktop={<DesktopDemo {...props} />} />
+      </div>
+    </HomeShell>
   );
 }

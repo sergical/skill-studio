@@ -198,28 +198,52 @@ Per cell (harness × model × method), from 3 runs: the median, the minimum and
 the maximum of each metric, the share of runs that got each question right,
 and answer agreement (the share of runs that gave the most common answer).
 
-Per method: the median of the cell medians.
+For a typical run, the report uses the median of the cell medians per method.
+
+The homepage compares the **sum of scored runs** for each method, across
+the whole matrix and on each task. Each cell supplies totals for time, tokens,
+cache reads, model cost and tool calls. The change is the difference between
+the two totals divided by the file-search total. Round only for display.
+Summed durations measure agent time even when trials overlapped.
+The [results by agent](results/results.json) include the median and range per cell.
+
+A run starts with one request. The totals include all steps reported by the
+agent. Token volume counts fresh input, cache writes, cache reads, output and
+any separately reported reasoning. Codex includes reasoning in output, so
+the adapter counts it once. Cached context is counted on each read and
+can have a different price. Compare tool calls across methods. Keep turns
+beside their agent because Codex reports a complete request as a turn and
+other agents can count multiple steps. We did not measure a person searching
+files or a sequence of follow-up prompts.
 
 Only scored runs (no error, fixture intact) go into the medians. If a run
 ends in an error and `--retry-errors` runs it again, the report keeps the
-last attempt only, and the total cost counts every attempt. `bench.py report`
-refuses to write the homepage file while a matrix run has no scored result,
-and `--partial` writes a separate research report.
+last attempt only. The report’s overall `total_cost_usd` tracks every attempt
+for the spending limit. The homepage compares scored attempts only.
+`bench.py report` requires a score, token usage and model cost for every run
+to publish the homepage file. Use `--partial` for a separate research report.
 
 Each cell also reports `scored`, the number of scored runs.
 
-The homepage shows bars. For each harness and model, it pairs the `raw` cell
-with the `mcp` cell. A pair counts only when both cells have at least 3 scored
-runs, so both sides cover the same agents and models. The `cli` cell is not
-in the bars.
+The homepage pairs file search (`raw`) and Skill Studio MCP (`mcp`) for the
+same agent and model. Both methods need at least three scored runs. Each
+question in each scored run counts as one answer.
 
-- Time and tool calls: the median over the pairs of each cell's median, for
-  each side. The ratio above the bars uses the rounded numbers that the bars
-  show. A ratio below 1.25× in either direction shows as "Same".
-- Wrong answers: for each side, every question of every scored run in the
-  pairs is one answer. The bar is the share of those answers that were wrong.
-- The "Every run" table below the bars shows every cell, also `cli` and the
-  cells the pairs leave out.
+### Why update checks used more tokens
+
+In the [December trials](results/runs-boxed-850f9b27.jsonl), each method
+ran 12 update checks. Skill Studio used 157,104 more tokens in total.
+
+| Update checks    | File search | Skill Studio |   Change |
+| ---------------- | ----------: | -----------: | -------: |
+| Cache reads      |   2,142,695 |    2,301,706 | +159,011 |
+| All other tokens |     419,050 |      417,143 |   −1,907 |
+| Total tokens     |   2,561,745 |    2,718,849 |    +6.1% |
+| Model cost       |     $1.6833 |      $1.6447 |    −2.3% |
+
+OpenCode had the largest increase in cache reads (+329,987). Codex read
+355,072 fewer cached tokens. The records count tokens per run. They do
+not identify which text each agent read again.
 
 ## Results (15 November 2026)
 
@@ -228,10 +252,8 @@ A "pair" is one agent and model: its `raw` cell and its best Skill Studio
 cell, CLI or MCP (see [Metrics](#metrics)). The ratios in this table are
 medians of the per-pair ratios.
 
-The homepage counts differently, so its numbers differ from this table. It
-uses the MCP cell, not the best cell, and puts the median over the pairs'
-`raw` cells next to the median over their MCP cells, instead of a median of
-per-pair ratios. On the usage task it shows 87 s against 19 s.
+The current homepage uses a later test and compares file search with MCP
+across all matched runs.
 
 | Task     | Pairs | Time        | Tool calls | Cost       | Correct by hand | Correct with Skill Studio | Slower pairs |
 | -------- | ----- | ----------- | ---------- | ---------- | --------------- | ------------------------- | ------------ |

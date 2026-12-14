@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Button, Input } from "@skill-studio/ui";
-import {
-  LISTING_STATE_LABEL,
-  deploymentLabelFromAgentId,
-  homeRelativePath,
-} from "@skill-studio/lib";
+import { LISTING_STATE_LABEL, agentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import type { HarnessListing } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
@@ -195,7 +191,7 @@ export function ClientConfiguration({
   row: HarnessListing;
   onSaved: () => void;
 }) {
-  const name = deploymentLabelFromAgentId(row.harness);
+  const name = agentDisplayName(row.harness);
   const entries = listedEntries(row);
   const project = row.scope.scope === "global" ? null : row.scope.project;
   const preview = row.evidence === "preview";

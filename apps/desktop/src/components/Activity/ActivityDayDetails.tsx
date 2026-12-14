@@ -10,7 +10,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import {
   basename,
   dayDetail,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   formatCount,
   formatDay,
   ranked,
@@ -97,7 +97,7 @@ export function ActivityDayDetails({
       skill,
       count,
       harnesses,
-      tooltip: [harnesses.map(deploymentLabelFromAgentId).join(" · ")],
+      tooltip: [harnesses.map(agentDisplayName).join(" · ")],
     };
   });
   // SAFETY: harness ids come off the wire as plain strings; every one this page can show is a
@@ -137,7 +137,7 @@ export function ActivityDayDetails({
                   key={id}
                   role="img"
                   className="inline-flex items-center gap-1.5"
-                  aria-label={`${deploymentLabelFromAgentId(id)} ${formatCount(n)}`}
+                  aria-label={`${agentDisplayName(id)} ${formatCount(n)}`}
                 >
                   <HarnessIcon harness={id} size={12} />
                   <Muted>{formatCount(n)}</Muted>

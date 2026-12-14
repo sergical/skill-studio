@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { deploymentLabelFromAgentId, homeRelativePath } from "@skill-studio/lib";
+import { agentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import type { HarnessListing, ListingEntry } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { SelectControl } from "../ui/SelectControl";
@@ -44,7 +44,7 @@ export function CompareClients({
   const other = others.find((r) => r.harness === choice) ?? others[0];
   if (!other) return null;
   const sides = [row, other].map((r) => ({
-    name: deploymentLabelFromAgentId(r.harness),
+    name: agentDisplayName(r.harness),
     entries: listedEntries(r),
     scanned: r.evidence !== "preview",
   }));
@@ -60,7 +60,7 @@ export function CompareClients({
           onValueChange={setChoice}
           items={others.map((r) => ({
             value: r.harness,
-            label: deploymentLabelFromAgentId(r.harness),
+            label: agentDisplayName(r.harness),
           }))}
         />
       </div>

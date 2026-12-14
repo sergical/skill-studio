@@ -2,7 +2,7 @@
 
 You'll see which skill descriptions fit in each agent's estimated model listing.
 
-A description budget limits how much text an agent includes in the list of skills shown to the model. Skill Studio knows budgets for Claude Code and Codex. For Cursor, OpenCode, pi and Grok Build, it has no budget estimate. Estimates depend on your installed skills, settings and any recent listing evidence the app can read.
+A description budget limits how much text an agent includes in the list of skills shown to the model. Skill Studio knows budgets for Claude Code and Codex. For OpenCode, pi and Grok Build, it has no budget estimate. Estimates depend on your installed skills, settings and any recent listing evidence the app can read.
 
 ## Desktop
 

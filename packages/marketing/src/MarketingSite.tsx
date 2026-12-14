@@ -1,9 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import * as stylex from "@stylexjs/stylex";
 
-import { getPaletteTheme } from "./PaletteThemes.stylex";
-import type { ThemeToggleOrigin } from "./ProductMock";
+import type { ThemeToggleOrigin } from "./site-theme";
 import {
   applySiteTheme,
   currentSiteTheme,
@@ -15,22 +13,24 @@ import {
 import type { SiteTheme } from "./SiteTheme.stylex";
 import { HomePage } from "./home/listing-calc/HomePage";
 
-interface MarketingSiteProps {
-  /** Set only by the prerender, which has no document to read the theme from. */
-  prerenderTheme?: SiteTheme;
-}
+export function MarketingSite() {
+  // Match the prerender on the first render. The head script has already
+  // put the visitor's palette on <html> before the browser paints.
+  const [theme, setTheme] = useState<SiteTheme>("dark");
+  const [isSystemTheme, setIsSystemTheme] = useState(true);
 
-export function MarketingSite({ prerenderTheme }: MarketingSiteProps) {
-  const [theme, setTheme] = useState<SiteTheme>(() => prerenderTheme ?? currentSiteTheme());
-  const [isSystemTheme, setIsSystemTheme] = useState(
-    () => prerenderTheme !== undefined || rememberedSiteTheme() === null,
-  );
+  useLayoutEffect(() => {
+    setTheme(currentSiteTheme());
+    delete document.getElementById("root")!.dataset.prerendered;
+  }, []);
 
   useEffect(() => {
-    applySiteTheme(theme);
-    if (!isSystemTheme) return;
-    return onSystemThemeChange(setTheme);
-  }, [isSystemTheme, theme]);
+    if (!isSystemTheme || rememberedSiteTheme() !== null) return;
+    return onSystemThemeChange((next) => {
+      applySiteTheme(next);
+      setTheme(next);
+    });
+  }, [isSystemTheme]);
 
   const toggleTheme = (origin: ThemeToggleOrigin) => {
     const nextTheme = theme === "dark" ? "light" : "dark";
@@ -44,9 +44,5 @@ export function MarketingSite({ prerenderTheme }: MarketingSiteProps) {
     );
   };
 
-  return (
-    <div {...stylex.props(getPaletteTheme("violet"))}>
-      <HomePage theme={theme} onToggleTheme={toggleTheme} />
-    </div>
-  );
+  return <HomePage theme={theme} onToggleTheme={toggleTheme} />;
 }

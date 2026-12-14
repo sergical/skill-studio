@@ -8,14 +8,17 @@ export function useCopyFlash() {
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copy = (text: string) => {
-    void navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopiedText(text);
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setCopiedText(null), 1500);
-      },
-      () => setCopiedText(null),
+  const copy = (text: string, onResult?: (success: boolean) => void) => {
+    const finish = (success: boolean) => {
+      window.clearTimeout(timer.current);
+      setCopiedText(success ? text : null);
+      if (success) timer.current = window.setTimeout(() => setCopiedText(null), 1500);
+      onResult?.(success);
+    };
+    if (!navigator.clipboard) return finish(false);
+    void navigator.clipboard.writeText(text).then(
+      () => finish(true),
+      () => finish(false),
     );
   };
   return { copied: copiedText !== null, copiedText, copy };

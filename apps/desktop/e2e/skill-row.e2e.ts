@@ -104,7 +104,7 @@ test("a skill only in the Universal folder shows the agents that read it, not Cl
   await openFilteredSkills(page, "Skills", "pdf-processing");
   const row = skillRow(page, "pdf-processing");
 
-  for (const agent of ["Codex", "OpenCode", "pi", "Cursor", "Grok Build"]) {
+  for (const agent of ["Codex", "OpenCode", "pi", "Grok Build Desktop", "Grok Build Terminal"]) {
     await expect(row.getByRole("img", { name: new RegExp(`^${agent} · `) })).toBeVisible();
   }
   await expect(row.getByRole("img", { name: /^Claude Code/ })).toHaveCount(0);

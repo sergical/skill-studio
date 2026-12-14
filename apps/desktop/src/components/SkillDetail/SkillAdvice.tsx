@@ -1,9 +1,9 @@
 import type { SkillCompare } from "@skill-studio/lib";
-import { deploymentLabelFromAgentId } from "@skill-studio/lib";
+import { agentDisplayName } from "@skill-studio/lib";
 
 /** What to do, in the imperative the advice means. */
 function adviceLabel({ advice, advice_agent }: SkillCompare): string {
-  const agent = advice_agent ? deploymentLabelFromAgentId(advice_agent) : "one agent";
+  const agent = advice_agent ? agentDisplayName(advice_agent) : "one agent";
   const labels = {
     make_visible: `Make visible in ${agent}`,
     turn_off: `Turn off for ${agent}`,

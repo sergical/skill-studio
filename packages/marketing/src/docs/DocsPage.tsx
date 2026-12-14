@@ -6,7 +6,6 @@
 import * as stylex from "@stylexjs/stylex";
 import { Check, ChevronDown, Copy, Search } from "lucide-react";
 
-import { getPaletteTheme } from "../PaletteThemes.stylex";
 import { SiteFooter, SiteHeader, siteLayout } from "../SiteChrome";
 import { DocsAgentTriggerContent } from "./DocsAgentTrigger";
 import { docsPageStyles as styles } from "./docs-page-styles";
@@ -28,7 +27,7 @@ export function DocsPage({ page }: DocsPageProps) {
   const { intro, body, outline } = renderDocsPage(page.markdown);
 
   return (
-    <div id="top" {...stylex.props(getPaletteTheme("violet"), siteLayout.page)}>
+    <div id="top" {...stylex.props(siteLayout.page)}>
       <noscript>
         <style>{NO_SCRIPT_CSS}</style>
       </noscript>

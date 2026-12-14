@@ -6,6 +6,7 @@
 
 export { cn } from "./lib/cn";
 
+export { AgentLogo } from "./components/agent-logo";
 export { Button, buttonVariants } from "./components/button";
 export { Badge, badgeVariants } from "./components/badge";
 export {

@@ -102,6 +102,8 @@ test("Add skill on a Grok Build-only machine offers Grok Build and never Claude 
 
   await sheet.getByText("Universal", { exact: true }).click();
 
-  await expect(sheet.getByRole("checkbox", { name: "Install for Grok Build" })).toBeVisible();
+  await expect(
+    sheet.getByRole("checkbox", { name: "Install for Grok Build Terminal" }),
+  ).toBeVisible();
   await expect(sheet.getByRole("checkbox", { name: "Install for Claude Code" })).toHaveCount(0);
 });

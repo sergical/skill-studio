@@ -7,7 +7,7 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { agentsWithHistory, HARNESS_CATALOG } from "@skill-studio/lib";
+import { agentDisplayName, agentsWithHistory, HARNESS_CATALOG } from "@skill-studio/lib";
 import type { SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
@@ -187,7 +187,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
           <HomeWeek
             days={hasHistory ? days : null}
             used={used}
-            agentLabels={setUp.map((row) => row.label)}
+            agentLabels={setUp.map((row) => agentDisplayName(row.id))}
             returnTo={returnTo("used")}
             openActivity={() => navigate({ kind: "activity" })}
             openSkill={openFrom("used")}

@@ -5,7 +5,7 @@
 // ============================================================================
 
 import type { ReactNode } from "react";
-import { deploymentLabelFromAgentId, folderOwnerReadBy, skillReadByAgent } from "@skill-studio/lib";
+import { agentDisplayName, folderOwnerReadBy, skillReadByAgent } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { useClientIds } from "../../hooks/useClientRows";
 import { RichTooltip } from "../ui/RichTooltip";
@@ -78,7 +78,7 @@ function readingHarnesses(
             reached: true,
             how: "own",
             disabled: false,
-            viaFolderOf: owner && deploymentLabelFromAgentId(owner),
+            viaFolderOf: owner && agentDisplayName(owner),
           },
         ];
       }

@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - Warp dither
 // The animated purple dither from the desktop app's welcome screen, drawn at
-// one canvas pixel per CSS pixel and 30 frames a second
+// one canvas pixel per dither cell and 30 frames a second
 // ============================================================================
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
@@ -10,6 +10,7 @@ import { Dithering } from "@paper-design/shaders-react";
 
 import { useReducedMotion } from "../use-reduced-motion";
 
+const CELL_SIZE = 3;
 const DITHER_SPEED = 0.35;
 // The dither moves less than one 3 px cell per 30 fps frame: a 60 fps render of the hero
 // shows 0.03% more cell states, each for one frame.
@@ -55,19 +56,17 @@ export function paceWhileVisible(target: Element, onStep: (ms: number) => void) 
 }
 
 interface WarpDitherProps {
+  eager?: boolean;
   colorBack: string;
   colorFront: string;
 }
 
-/**
- * Each dither cell is 3 CSS pixels, so a canvas at the screen's pixel ratio only repeats
- * every cell's colour, and a frame every vsync only repeats most cells. This draws a canvas
- * the size of its box in CSS pixels, 30 times a second, while the box is on screen.
- */
-export function WarpDither({ colorBack, colorFront }: WarpDitherProps) {
+// The shader assigns one colour to each 3×3 cell. Let the browser enlarge
+// that sample instead of running the same shader nine times per cell.
+export function WarpDither({ colorBack, colorFront, eager = false }: WarpDitherProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const shaderRef = useRef<ComponentRef<typeof Dithering>>(null);
-  const [cssPixels, setCssPixels] = useState(0);
+  const [cells, setCells] = useState(0);
   // Animation time survives a reduced-motion toggle, so the dither goes on where it stopped.
   const frame = useRef(0);
   const reducedMotion = useReducedMotion();
@@ -77,11 +76,28 @@ export function WarpDither({ colorBack, colorFront }: WarpDitherProps) {
     if (!box) return;
     const observer = new ResizeObserver(([entry]) => {
       const { inlineSize, blockSize } = entry.contentBoxSize[0];
-      setCssPixels(Math.round(inlineSize) * Math.round(blockSize));
+      setCells(Math.round(inlineSize / CELL_SIZE) * Math.round(blockSize / CELL_SIZE));
     });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
+    // Compiling the hero and preview shaders together blocks the first interaction.
+    // Start the others as they approach the viewport and keep their contexts on scroll.
+    if (eager) {
+      observer.observe(box);
+      return () => observer.disconnect();
+    }
+    const view = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        view.disconnect();
+        observer.observe(box);
+      },
+      { rootMargin: "240px" },
+    );
+    view.observe(box);
+    return () => {
+      view.disconnect();
+      observer.disconnect();
+    };
+  }, [eager]);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -94,7 +110,7 @@ export function WarpDither({ colorBack, colorFront }: WarpDitherProps) {
 
   return (
     <div ref={boxRef} {...stylex.props(styles.box)}>
-      {cssPixels > 0 && (
+      {cells > 0 && (
         <Dithering
           ref={shaderRef}
           width="100%"
@@ -104,11 +120,11 @@ export function WarpDither({ colorBack, colorFront }: WarpDitherProps) {
           // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- Paper Shaders' own prop name
           shape="warp"
           type="4x4"
-          size={3}
+          size={CELL_SIZE}
           scale={0.8}
           speed={0}
           minPixelRatio={1}
-          maxPixelCount={cssPixels}
+          maxPixelCount={cells}
         />
       )}
     </div>
@@ -116,6 +132,6 @@ export function WarpDither({ colorBack, colorFront }: WarpDitherProps) {
 }
 
 const styles = stylex.create({
-  // Scales the CSS-pixel canvas up to the screen without blurring the cell edges.
+  // Scales the cell grid up to the screen without blurring the cell edges.
   box: { height: "100%", imageRendering: "pixelated", width: "100%" },
 });

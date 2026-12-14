@@ -121,14 +121,17 @@ export const format = (value: number) => NUMBER.format(value);
 
 export function claudeSentence(result: ClaudeEstimate) {
   if (result.nameOnly === 0) return `All ${format(result.total)} skills keep their description.`;
-  if (result.described === 0) return `Every skill shows by name only.`;
-  return `${format(result.nameOnly)} ${result.nameOnly === 1 ? "skill shows" : "skills show"} by name only.`;
+  if (result.described === 0) return "Every skill appears by name only.";
+  return `${format(result.nameOnly)} ${result.nameOnly === 1 ? "skill appears" : "skills appear"} by name only.`;
 }
 
-export function claudeFollowUp(result: ClaudeEstimate) {
-  if (result.nameOnly === 0) return "The estimated list includes each description.";
-  if (result.described === 0) return "The model has to guess which to run from the name alone.";
-  return `The model has to guess when to run ${result.nameOnly === 1 ? "it" : "them"} from the name alone.`;
+export function claudeFollowUp(result: ClaudeEstimate, contextTokens: number) {
+  const fittingBudget = CLAUDE_FRACTIONS.find(
+    (fraction) => estimateClaude(contextTokens, result.total, fraction).nameOnly === 0,
+  );
+  return fittingBudget
+    ? `At ${formatPercent(fittingBudget)}, every description fits.`
+    : "Try fewer skills or more context.";
 }
 
 export function codexSentence(result: CodexEstimate) {
@@ -136,13 +139,6 @@ export function codexSentence(result: CodexEstimate) {
   if (result.shortened > 0)
     return `${format(result.shortened)} descriptions are shortened to about ${format(result.kept)} characters.`;
   return `${format(result.leftOut)} of ${format(result.total)} skills are left out of the list.`;
-}
-
-export function codexFollowUp(result: CodexEstimate) {
-  if (result.full === result.total) return "Codex lists each skill in full.";
-  if (result.shortened > 0)
-    return `Starting length in this example: ${format(DESCRIPTION)} characters.`;
-  return "Codex runs out of room for names and paths, so the rest are not listed at all.";
 }
 
 const PERCENT = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
@@ -158,4 +154,4 @@ export function codexBudgetLine(result: CodexEstimate, windowLabel: string) {
   return `${format(result.budget)} tokens at any context window. Codex caps this setting at ${format(CODEX_MAX_CONTEXT_TOKENS)}.`;
 }
 
-export const ESTIMATE_NOTE = `Example with ${format(NAME)}-character names and ${format(DESCRIPTION)}-character descriptions. Codex uses one short root alias for this example, including added project skills.`;
+export const ESTIMATE_NOTE = `Assumes ${format(NAME)}-character names and ${format(DESCRIPTION)}-character descriptions.`;

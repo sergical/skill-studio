@@ -9,6 +9,7 @@
 
 import { Folder } from "lucide-react";
 import {
+  agentDisplayName,
   installHarness,
   installHarnessLocked,
   toggleInstallHarness,
@@ -78,7 +79,7 @@ function ReadByLine({ harnesses }: { harnesses: readonly AgentId[] }) {
       {harnesses.map((id) => (
         <span key={id} className="inline-flex items-center gap-1 text-text-secondary">
           <HarnessIcon harness={id} size={12} />
-          {installHarness(id)?.label ?? id}
+          {agentDisplayName(id)}
         </span>
       ))}
     </p>
@@ -144,7 +145,7 @@ export function InstallHarnessSelector({
         {readers.length > 0 && <ReadByLine harnesses={readers} />}
         {ownRows.map((id) => {
           const harness = installHarness(id);
-          const label = harness?.label ?? id;
+          const label = agentDisplayName(id);
           return (
             <InstallRow
               key={id}

@@ -12,7 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Dithering } from "@paper-design/shaders-react";
-import { HARNESS_CATALOG } from "@skill-studio/lib";
+import { HARNESS_CATALOG, agentDisplayName } from "@skill-studio/lib";
 import { Button, Checkbox, Switch } from "@skill-studio/ui";
 import type {
   AgentId,
@@ -138,7 +138,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                         />
                         <AgentMark id={row.id} />
                         <span className="min-w-0 truncate text-sm font-medium">
-                          {row.display_name}
+                          {agentDisplayName(row.id)}
                         </span>
                       </label>
                       {secondary != null && (
@@ -158,7 +158,7 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                 {missing.map((row) => (
                   <span key={row.id} className="inline-flex items-center gap-1.5">
                     <AgentMark id={row.id} muted />
-                    {row.display_name}
+                    {agentDisplayName(row.id)}
                   </span>
                 ))}
               </p>

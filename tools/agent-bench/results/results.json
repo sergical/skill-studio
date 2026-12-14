@@ -528,6 +528,18 @@
     "min": 72416,
     "max": 75300
    },
+   "turns": {
+    "median": 4,
+    "min": 4,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 34.4,
+    "cost": 0.169788,
+    "tokens": 220150,
+    "cache_reads": 186315,
+    "calls": 10
+   },
    "tool_calls": {
     "median": 3,
     "min": 3,
@@ -577,6 +589,18 @@
     "median": 655897,
     "min": 496603,
     "max": 1027841
+   },
+   "turns": {
+    "median": 14,
+    "min": 12,
+    "max": 21
+   },
+   "totals": {
+    "seconds": 269.6,
+    "cost": 1.004683,
+    "tokens": 2180341,
+    "cache_reads": 2023314,
+    "calls": 44
    },
    "tool_calls": {
     "median": 13,
@@ -628,6 +652,18 @@
     "min": 94736,
     "max": 187873
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 108.8,
+    "cost": 0.211041,
+    "tokens": 385217,
+    "cache_reads": 305664,
+    "calls": 13
+   },
    "tool_calls": {
     "median": 4,
     "min": 4,
@@ -677,6 +713,18 @@
     "median": 289133,
     "min": 275787,
     "max": 431729
+   },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 357.7,
+    "cost": 0.487514,
+    "tokens": 996649,
+    "cache_reads": 848640,
+    "calls": 29
    },
    "tool_calls": {
     "median": 10,
@@ -728,6 +776,18 @@
     "min": 71285,
     "max": 172212
    },
+   "turns": {
+    "median": 4,
+    "min": 3,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 76.9,
+    "cost": 0.256033,
+    "tokens": 349117,
+    "cache_reads": 274095,
+    "calls": 14
+   },
    "tool_calls": {
     "median": 4,
     "min": 4,
@@ -777,6 +837,18 @@
     "median": 1210367,
     "min": 1206706,
     "max": 1221721
+   },
+   "turns": {
+    "median": 23,
+    "min": 21,
+    "max": 27
+   },
+   "totals": {
+    "seconds": 468.7,
+    "cost": 1.461741,
+    "tokens": 3638794,
+    "cache_reads": 3346324,
+    "calls": 73
    },
    "tool_calls": {
     "median": 24,
@@ -828,6 +900,18 @@
     "min": 72207,
     "max": 101641
    },
+   "turns": {
+    "median": 3,
+    "min": 3,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 48.9,
+    "cost": 0.175255,
+    "tokens": 246077,
+    "cache_reads": 190051,
+    "calls": 8
+   },
    "tool_calls": {
     "median": 2,
     "min": 2,
@@ -878,6 +962,18 @@
     "min": 913473,
     "max": 942878
    },
+   "turns": {
+    "median": 22,
+    "min": 20,
+    "max": 27
+   },
+   "totals": {
+    "seconds": 387.6,
+    "cost": 1.12192,
+    "tokens": 2777035,
+    "cache_reads": 2540616,
+    "calls": 69
+   },
    "tool_calls": {
     "median": 22,
     "min": 19,
@@ -925,6 +1021,18 @@
     "median": 267182,
     "min": 186105,
     "max": 272754
+   },
+   "turns": {
+    "median": 7,
+    "min": 7,
+    "max": 9
+   },
+   "totals": {
+    "seconds": 99.0,
+    "cost": 0.54162,
+    "tokens": 726041,
+    "cache_reads": 621822,
+    "calls": 20
    },
    "tool_calls": {
     "median": 6,
@@ -974,6 +1082,18 @@
     "min": 176170,
     "max": 244298
    },
+   "turns": {
+    "median": 6,
+    "min": 6,
+    "max": 6
+   },
+   "totals": {
+    "seconds": 91.7,
+    "cost": 0.501063,
+    "tokens": 642095,
+    "cache_reads": 547806,
+    "calls": 15
+   },
    "tool_calls": {
     "median": 5,
     "min": 5,
@@ -1021,6 +1141,18 @@
     "median": 107827,
     "min": 107575,
     "max": 107830
+   },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 107.8,
+    "cost": 0.19896,
+    "tokens": 323232,
+    "cache_reads": 248960,
+    "calls": 6
    },
    "tool_calls": {
     "median": 2,
@@ -1070,6 +1202,18 @@
     "min": 169537,
     "max": 282906
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 213.9,
+    "cost": 0.346803,
+    "tokens": 716676,
+    "cache_reads": 604032,
+    "calls": 20
+   },
    "tool_calls": {
     "median": 7,
     "min": 5,
@@ -1117,6 +1261,18 @@
     "median": 381834,
     "min": 315233,
     "max": 455475
+   },
+   "turns": {
+    "median": 7,
+    "min": 7,
+    "max": 9
+   },
+   "totals": {
+    "seconds": 185.5,
+    "cost": 0.557426,
+    "tokens": 1152542,
+    "cache_reads": 1011012,
+    "calls": 24
    },
    "tool_calls": {
     "median": 8,
@@ -1166,6 +1322,18 @@
     "min": 230665,
     "max": 300755
    },
+   "turns": {
+    "median": 9,
+    "min": 8,
+    "max": 10
+   },
+   "totals": {
+    "seconds": 164.6,
+    "cost": 0.497085,
+    "tokens": 802503,
+    "cache_reads": 681025,
+    "calls": 26
+   },
    "tool_calls": {
     "median": 9,
     "min": 8,
@@ -1213,6 +1381,18 @@
     "median": 156603,
     "min": 119616,
     "max": 240815
+   },
+   "turns": {
+    "median": 5,
+    "min": 4,
+    "max": 8
+   },
+   "totals": {
+    "seconds": 92.1,
+    "cost": 0.346716,
+    "tokens": 517034,
+    "cache_reads": 419912,
+    "calls": 18
    },
    "tool_calls": {
     "median": 6,
@@ -1262,6 +1442,18 @@
     "min": 107766,
     "max": 148205
    },
+   "turns": {
+    "median": 7,
+    "min": 6,
+    "max": 7
+   },
+   "totals": {
+    "seconds": 103.9,
+    "cost": 0.338363,
+    "tokens": 400471,
+    "cache_reads": 309832,
+    "calls": 17
+   },
    "tool_calls": {
     "median": 6,
     "min": 5,
@@ -1309,6 +1501,18 @@
     "median": 91380,
     "min": 91321,
     "max": 91421
+   },
+   "turns": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 46.7,
+    "cost": 0.152288,
+    "tokens": 274122,
+    "cache_reads": 247904,
+    "calls": 9
    },
    "tool_calls": {
     "median": 3,
@@ -1358,6 +1562,18 @@
     "min": 292443,
     "max": 426442
    },
+   "turns": {
+    "median": 10,
+    "min": 8,
+    "max": 10
+   },
+   "totals": {
+    "seconds": 127.6,
+    "cost": 0.621535,
+    "tokens": 1122700,
+    "cache_reads": 1010006,
+    "calls": 25
+   },
    "tool_calls": {
     "median": 9,
     "min": 7,
@@ -1405,6 +1621,18 @@
     "median": 77243,
     "min": 70830,
     "max": 103365
+   },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 77.9,
+    "cost": 0.165473,
+    "tokens": 251438,
+    "cache_reads": 186368,
+    "calls": 5
    },
    "tool_calls": {
     "median": 2,
@@ -1454,6 +1682,18 @@
     "min": 265918,
     "max": 280368
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 164.5,
+    "cost": 0.36394,
+    "tokens": 819210,
+    "cache_reads": 691840,
+    "calls": 23
+   },
    "tool_calls": {
     "median": 8,
     "min": 7,
@@ -1501,6 +1741,18 @@
     "median": 111116,
     "min": 102660,
     "max": 131819
+   },
+   "turns": {
+    "median": 4,
+    "min": 3,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 69.4,
+    "cost": 0.208687,
+    "tokens": 345595,
+    "cache_reads": 290729,
+    "calls": 10
    },
    "tool_calls": {
     "median": 3,
@@ -1550,6 +1802,18 @@
     "min": 202128,
     "max": 503306
    },
+   "turns": {
+    "median": 13,
+    "min": 8,
+    "max": 13
+   },
+   "totals": {
+    "seconds": 209.1,
+    "cost": 0.555861,
+    "tokens": 1153491,
+    "cache_reads": 1018870,
+    "calls": 33
+   },
    "tool_calls": {
     "median": 12,
     "min": 8,
@@ -1598,6 +1862,18 @@
     "min": 39937,
     "max": 86825
    },
+   "turns": {
+    "median": 2,
+    "min": 2,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 41.1,
+    "cost": 0.11175,
+    "tokens": 166723,
+    "cache_reads": 139363,
+    "calls": 6
+   },
    "tool_calls": {
     "median": 1,
     "min": 1,
@@ -1645,6 +1921,18 @@
     "median": 159941,
     "min": 91687,
     "max": 203851
+   },
+   "turns": {
+    "median": 11,
+    "min": 6,
+    "max": 13
+   },
+   "totals": {
+    "seconds": 159.0,
+    "cost": 0.309071,
+    "tokens": 455479,
+    "cache_reads": 381318,
+    "calls": 27
    },
    "tool_calls": {
     "median": 10,

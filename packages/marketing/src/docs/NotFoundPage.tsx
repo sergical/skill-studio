@@ -5,14 +5,13 @@
 
 import * as stylex from "@stylexjs/stylex";
 
-import { getPaletteTheme } from "../PaletteThemes.stylex";
 import { SiteFooter, SiteHeader, siteLayout } from "../SiteChrome";
 import { DOCS_URL } from "../site-links";
 import { notFoundStyles as styles } from "./docs-page-styles";
 
 export function NotFoundPage() {
   return (
-    <div id="top" {...stylex.props(getPaletteTheme("violet"), siteLayout.page)}>
+    <div id="top" {...stylex.props(siteLayout.page)}>
       <SiteHeader page="other" showThemeToggle />
       <main {...stylex.props(siteLayout.container, styles.main)}>
         <p {...stylex.props(styles.code)}>404</p>

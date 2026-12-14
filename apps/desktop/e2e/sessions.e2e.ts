@@ -50,10 +50,8 @@ test("the What it used tab groups skills by finding and lists the sessions behin
 
   // An agent that records no listing says so instead of showing empty sessions.
   await page.getByRole("combobox", { name: "Agent" }).click();
-  await page.getByRole("option", { name: "Cursor" }).click();
-  await expect(
-    page.getByText("Skill Studio does not yet read saved listings for Cursor."),
-  ).toBeVisible();
+  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
+  await expect(page.getByRole("note")).toContainText(/saved listings for Grok Build Desktop/i);
   await expect(page.getByRole("region", { name: "Recent sessions" })).toHaveCount(0);
 });
 
@@ -108,7 +106,7 @@ test("Uses in 30 days claims no uses only when the sessions read used none", asy
   await expect(uses).toContainText("No uses in 30 days");
 
   await agent.click();
-  await page.getByRole("option", { name: "Cursor" }).click();
+  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
   await expect(uses).toContainText("No readable history");
 });
 
@@ -145,7 +143,7 @@ test("Uses in 30 days says not counted yet for Cursor while the history is still
     counting(true, 1),
   );
   await page.getByRole("combobox", { name: "Agent" }).click();
-  await page.getByRole("option", { name: "Cursor" }).click();
+  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
   const uses = page.getByRole("region", { name: "Uses in 30 days" });
   await expect(uses).toContainText("Not counted yet");
 

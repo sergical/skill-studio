@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 
 import { AgentIcon } from "../../AgentIcon";
-import { siteType } from "../../SiteTheme.stylex";
+import { homeSectionStyles } from "../HomeSection.stylex";
 import {
   CLAUDE_DEFAULT_FRACTION_INDEX,
   CLAUDE_FRACTIONS,
@@ -151,8 +151,8 @@ export function ClaudeFractionControl({ calc }: { calc: Calculator }) {
       hint={
         <InfoHint label="About the listing budget">
           <span>
-            <code {...stylex.props(styles.hintCode)}>skillListingBudgetFraction</code> accepts up to
-            100%. This calculator stops at 10%.
+            <code {...stylex.props(homeSectionStyles.code)}>skillListingBudgetFraction</code>{" "}
+            accepts up to 100%. This calculator stops at 10%.
           </span>
           <span>{claudeBudgetLine(calc.claude, calc.contextWindow.label)}</span>
         </InfoHint>
@@ -170,10 +170,11 @@ export function CodexOverrideControl({ calc }: { calc: Calculator }) {
         hint={
           <InfoHint label="About Codex listing size">
             <span>
-              <code {...stylex.props(styles.hintCode)}>skills.max_context_tokens</code> replaces
-              Codex’s 2% default, up to 10,000 tokens.
+              <code {...stylex.props(homeSectionStyles.code)}>skills.max_context_tokens</code>{" "}
+              replaces Codex’s 2% default, up to 10,000 tokens.
             </span>
             <span>{codexBudgetLine(calc.codex, calc.contextWindow.label)}</span>
+            <span>The estimate assumes one short root alias.</span>
           </InfoHint>
         }
         checked={calc.withCodexOverride}
@@ -195,9 +196,5 @@ export function CodexOverrideControl({ calc }: { calc: Calculator }) {
 }
 
 const styles = stylex.create({
-  hintCode: {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: siteType.caption,
-  },
   project: { display: "flex", flexDirection: "column", gap: 8 },
 });

@@ -5,8 +5,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite --host ${HOST:-localhost} --port ${PORT:-5173}",
-    "build": "tsc --noEmit && vite build && vite build --ssr src/prerender/site-prerender.tsx --outDir dist-ssr && node scripts/prerender-docs.mjs",
+    "build:demo": "pnpm --filter skill-studio exec vite build --config ../../packages/marketing/demo/vite.config.mjs",
+    "dev": "pnpm run build:demo && vite --host ${HOST:-localhost} --port ${PORT:-5173}",
+    "build": "tsc --noEmit && pnpm run build:demo && vite build && vite build --ssr src/prerender/site-prerender.tsx --outDir dist-ssr && node scripts/prerender-docs.mjs",
     "test": "vitest run",
     "remotion:studio": "remotion studio src/remotion/index.ts",
     "typecheck": "bun check --no-script",
@@ -22,6 +23,7 @@
     "@skill-studio/ui": "workspace:*",
     "@stylexjs/stylex": "0.19.2",
     "lucide-react": "^1.89.0",
+    "planck": "1.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

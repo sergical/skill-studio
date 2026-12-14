@@ -7,7 +7,7 @@
 // ============================================================================
 
 import {
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   heatmapDateRangeLocal,
   joinNames,
   statsInRange,
@@ -77,7 +77,7 @@ export function SkillActivityView({
           {!usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
               {lens.agents.length > 0
-                ? `No readable skill history from ${joinNames(lens.agents.map(deploymentLabelFromAgentId))} in the last 30 days.`
+                ? `No readable skill history from ${joinNames(lens.agents.map(agentDisplayName))} in the last 30 days.`
                 : "No readable skill history in the last 30 days."}
             </p>
           )}

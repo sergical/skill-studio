@@ -1,10 +1,9 @@
 import { memo } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Check, Copy } from "lucide-react";
 
 import { AgentIcon } from "../../AgentIcon";
 import { homeSectionStyles, homeSpacing } from "../HomeSection.stylex";
-import { useCopyFlash } from "../useCopyFlash";
+import { CopyButton } from "../CopyButton";
 import { siteTokens, siteType } from "../../SiteTheme.stylex";
 import {
   CONTEXT_WINDOWS,
@@ -13,7 +12,6 @@ import {
   MAX_SKILLS,
   claudeFollowUp,
   claudeSentence,
-  codexFollowUp,
   codexSentence,
   format,
 } from "./budget";
@@ -44,7 +42,7 @@ function RollingNumber({ value }: { value: number }) {
   const chars = formatted.split("");
   return (
     <span {...stylex.props(styles.bigNumber)}>
-      <span {...stylex.props(styles.visuallyHidden)}>{formatted}</span>
+      <span {...stylex.props(homeSectionStyles.visuallyHidden)}>{formatted}</span>
       <span aria-hidden="true" {...stylex.props(styles.rollingRow)}>
         {chars.map((char, index) => {
           const place = chars.length - 1 - index;
@@ -100,7 +98,6 @@ function budgetTagFor(calc: Calculator) {
 
 export function KineticCalculator() {
   const calc = useCalculator();
-  const { copied, copy } = useCopyFlash();
   const isClaude = calc.agent === "claude";
   const kept = isClaude ? calc.claude.described : calc.total - calc.codex.leftOut;
 
@@ -115,9 +112,14 @@ export function KineticCalculator() {
   const windowLabel = CONTEXT_WINDOWS[calc.windowIndex].label;
 
   return (
-    <>
-      <h2 {...stylex.props(homeSectionStyles.title, styles.calcTitle)}>How many skills fit?</h2>
-      <div {...stylex.props(homeSectionStyles.cardColumns)}>
+    <div {...stylex.props(homeSectionStyles.columns, styles.calculator)}>
+      <div {...stylex.props(styles.column)}>
+        <div>
+          <h2 {...stylex.props(homeSectionStyles.title)}>How many skills fit?</h2>
+          <p {...stylex.props(homeSectionStyles.intro)}>
+            Descriptions help your agent pick the right skill.
+          </p>
+        </div>
         <div {...stylex.props(styles.panel)}>
           <Segmented
             label="Agent"
@@ -127,6 +129,7 @@ export function KineticCalculator() {
             sliding
             equalWidth
           />
+          <SkillsControl calc={calc} />
           <Slider
             label="Context window"
             value={calc.windowIndex}
@@ -138,27 +141,28 @@ export function KineticCalculator() {
             marks={CONTEXT_WINDOWS.map((option) => option.label)}
           />
           {isClaude ? <ClaudeFractionControl calc={calc} /> : <CodexOverrideControl calc={calc} />}
-          <SkillsControl calc={calc} />
           <ProjectSkillsControl calc={calc} />
         </div>
-        <div {...stylex.props(styles.stage)}>
-          <div {...stylex.props(styles.headline)}>
-            <RollingNumber value={kept} />
-            <span {...stylex.props(styles.bigLabel)}>
-              of {format(calc.total)}
-              <br />
-              {isClaude
-                ? "keep their description"
-                : calc.codex.full === calc.total
-                  ? "fit in full"
-                  : "stay in the list"}
-            </span>
-            <span {...stylex.props(styles.budgetTag)}>
-              <AgentIcon agent={calc.agent} size={14} />
-              {budgetTagFor(calc)}
-            </span>
-          </div>
-          <div aria-hidden="true" {...stylex.props(styles.field)}>
+      </div>
+      <div {...stylex.props(styles.column)}>
+        <div {...stylex.props(styles.headline)}>
+          <RollingNumber value={kept} />
+          <span {...stylex.props(styles.bigLabel)}>
+            of {format(calc.total)} skills
+            <br />
+            {isClaude
+              ? "keep their description"
+              : calc.codex.full === calc.total
+                ? "fit in full"
+                : "stay in the list"}
+          </span>
+          <span {...stylex.props(styles.budgetTag)}>
+            <AgentIcon agent={calc.agent} size={14} />
+            {budgetTagFor(calc)}
+          </span>
+        </div>
+        <div aria-hidden="true">
+          <div {...stylex.props(styles.field)}>
             {DOT_SLOTS.map((index) => (
               <Dot
                 key={index}
@@ -168,13 +172,7 @@ export function KineticCalculator() {
               />
             ))}
           </div>
-          <p role="status" {...stylex.props(styles.result)}>
-            {isClaude ? claudeSentence(calc.claude) : codexSentence(calc.codex)}{" "}
-            <span {...stylex.props(styles.resultFollow)}>
-              {isClaude ? claudeFollowUp(calc.claude) : codexFollowUp(calc.codex)}
-            </span>
-          </p>
-          <ul aria-hidden="true" {...stylex.props(styles.legend)}>
+          <ul {...stylex.props(styles.legend)}>
             <li {...stylex.props(styles.legendItem)}>
               <span {...stylex.props(styles.key, styles.described)} />
               {isClaude ? "Described" : "Full"}
@@ -198,71 +196,57 @@ export function KineticCalculator() {
               </li>
             )}
           </ul>
+        </div>
+        <div>
+          <p role="status" {...stylex.props(styles.result)}>
+            {isClaude ? claudeSentence(calc.claude) : codexSentence(calc.codex)}{" "}
+            {isClaude &&
+              calc.claude.nameOnly > 0 &&
+              claudeFollowUp(calc.claude, calc.contextWindow.tokens)}
+          </p>
           <p {...stylex.props(styles.note)}>{ESTIMATE_NOTE}</p>
-          <div {...stylex.props(styles.ctaBar)}>
-            <span {...stylex.props(styles.ctaLabel)}>Measure your real list</span>
-            <div {...stylex.props(styles.ctaActions)}>
-              <button
-                type="button"
-                onClick={() => copy(LISTING_COMMAND)}
-                aria-label={copied ? "Copied command" : `Copy ${LISTING_COMMAND}`}
-                {...stylex.props(styles.cmdButton, copied && styles.cmdButtonCopied)}
-              >
-                <code {...stylex.props(homeSectionStyles.code, styles.cmdText)}>
-                  {LISTING_COMMAND}
-                </code>
-                <span
-                  aria-hidden="true"
-                  {...stylex.props(styles.cmdIcon, copied && styles.cmdIconCopied)}
-                >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                </span>
-              </button>
-            </div>
-          </div>
+        </div>
+        <div {...stylex.props(styles.ctaBar)}>
+          <span>Measure your real list</span>
+          <CopyButton command={LISTING_COMMAND} />
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
+const STACKED = "@media (max-width: 1000px)";
+const PHONE = "@media (max-width: 600px)";
 const styles = stylex.create({
-  visuallyHidden: {
-    clip: "rect(0 0 0 0)",
-    clipPath: "inset(50%)",
-    height: 1,
-    overflow: "hidden",
-    position: "absolute",
-    whiteSpace: "nowrap",
-    width: 1,
+  calculator: {
+    fontSize: siteType.label,
+    lineHeight: 1.5,
+    fontVariantNumeric: "tabular-nums",
+    rowGap: { default: homeSpacing.panelStackGap, [PHONE]: 16 },
   },
-  calcTitle: { marginBottom: homeSpacing.contentGap },
+  column: {
+    display: { default: "grid", [STACKED]: "contents" },
+    gap: homeSpacing.panelStackGap,
+    gridTemplateColumns: "minmax(0, 1fr)",
+    minWidth: 0,
+  },
   panel: {
+    order: { default: 0, [STACKED]: 2 },
     alignSelf: "start",
     backgroundColor: siteTokens.surface,
     borderRadius: 16,
     border: `1px solid ${siteTokens.border}`,
     display: "flex",
     flexDirection: "column",
-    gap: homeSpacing.panelStackGap,
-    padding: homeSpacing.panelInset,
-  },
-  stage: {
-    borderRadius: 16,
-    border: `1px solid ${siteTokens.border}`,
-    display: "flex",
-    flexDirection: "column",
-    gap: homeSpacing.panelStackGap,
-    minWidth: 0,
+    gap: { default: homeSpacing.panelStackGap, [STACKED]: 16 },
     padding: homeSpacing.panelInset,
   },
   headline: { alignItems: "flex-end", display: "flex", flexWrap: "wrap", gap: "6px 14px" },
   bigNumber: {
     color: siteTokens.text,
     display: "inline-block",
-    fontSize: "clamp(56px, 6vw, 84px)",
-    fontVariantNumeric: "tabular-nums",
-    fontWeight: 720,
+    fontSize: "clamp(48px, 6vw, 84px)",
+    fontWeight: 680,
     letterSpacing: "-.045em",
     lineHeight: 1,
   },
@@ -283,7 +267,6 @@ const styles = stylex.create({
       default: "transform 240ms cubic-bezier(0.23, 1, 0.32, 1)",
       "@media (prefers-reduced-motion: reduce)": "none",
     },
-    willChange: "transform",
   },
   digitAt: (digit: number) => ({ transform: `translateY(${-digit * 10}%)` }),
   digitCell: {
@@ -298,36 +281,36 @@ const styles = stylex.create({
   },
   bigLabel: {
     color: siteTokens.muted,
-    fontSize: siteType.body,
-    fontWeight: 560,
-    lineHeight: 1.3,
-    paddingBottom: 6,
+    paddingBottom: { default: 6, [PHONE]: 0 },
   },
   budgetTag: {
     alignItems: "center",
-    alignSelf: "flex-start",
-    backgroundColor: siteTokens.surface,
-    borderRadius: 999,
-    boxShadow: `inset 0 0 0 1px ${siteTokens.border}`,
+    alignSelf: "center",
     color: siteTokens.muted,
     display: "inline-flex",
-    fontSize: siteType.caption,
-    fontVariantNumeric: "tabular-nums",
     gap: 6,
-    height: 28,
     marginLeft: "auto",
-    paddingInline: 10,
+    "@media (max-width: 490px)": {
+      order: -1,
+      flexBasis: "100%",
+    },
   },
   field: {
     display: "grid",
-    gap: 4,
-    gridTemplateColumns: "repeat(auto-fill, minmax(10px, 1fr))",
+    gap: { default: 4, [PHONE]: 2 },
+    gridTemplateColumns: {
+      default: "repeat(auto-fill, minmax(14px, 1fr))",
+      [PHONE]: "repeat(40, minmax(0, 1fr))",
+    },
   },
   dot: {
     aspectRatio: "1",
-    borderRadius: 3,
-    transitionDuration: { default: "200ms", "@media (prefers-reduced-motion: reduce)": "0ms" },
-    transitionProperty: "background-color, opacity, transform, box-shadow",
+    borderRadius: { default: 3, [PHONE]: 1.5 },
+    transitionDuration: "200ms",
+    transitionProperty: {
+      default: "background-color, opacity, transform, box-shadow",
+      "@media (prefers-reduced-motion: reduce)": "none",
+    },
     transitionTimingFunction: "ease-out",
   },
   described: { backgroundColor: siteTokens.success },
@@ -340,102 +323,38 @@ const styles = stylex.create({
     opacity: 0.2,
     transform: "scale(0.32)",
   },
-  dotProject: { boxShadow: `inset 0 0 0 2px ${siteTokens.background}` },
-  // Room for three lines, so a longer sentence does not push the legend down.
+  // Shrink the mark without covering the outline of a skill Codex left out.
+  dotProject: { transform: "scale(0.65)" },
   result: {
-    minHeight: "3.6em",
-    color: siteTokens.text,
-    fontSize: "clamp(22px, 2.2vw, 30px)",
-    fontWeight: 650,
-    letterSpacing: "-.025em",
-    lineHeight: 1.2,
+    fontSize: siteType.body,
+    lineHeight: 1.6,
     margin: 0,
-    maxWidth: "34ch",
+    maxWidth: "60ch",
     textWrap: "balance",
+    // On phones the sliders sit below the answer. Keep them still during a drag.
+    [PHONE]: { minHeight: "2lh", alignContent: "center" },
   },
-  resultFollow: { color: siteTokens.muted, fontWeight: 560 },
   legend: {
     color: siteTokens.muted,
     display: "flex",
     flexWrap: "wrap",
-    fontSize: siteType.caption,
     gap: "6px 16px",
     listStyle: "none",
-    margin: 0,
+    margin: "16px 0 0",
     padding: 0,
   },
   legendItem: { alignItems: "center", display: "inline-flex", gap: 6 },
   key: { borderRadius: 3, display: "inline-block", height: 10, width: 10 },
-  note: {
-    color: siteTokens.muted,
-    fontSize: siteType.note,
-    lineHeight: 1.5,
-    margin: 0,
-    maxWidth: "68ch",
-  },
+  note: { margin: "4px 0 0", color: siteTokens.muted, textWrap: "balance" },
   ctaBar: {
+    order: { default: 0, [STACKED]: 3 },
     alignItems: "center",
     borderTopColor: siteTokens.border,
     borderTopStyle: "solid",
     borderTopWidth: 1,
     display: "flex",
     flexWrap: "wrap",
-    gap: "10px 16px",
-    justifyContent: "space-between",
-    marginTop: "auto",
-    paddingTop: 14,
-  },
-  ctaLabel: {
-    color: siteTokens.text,
-    fontSize: siteType.label,
-    fontWeight: 600,
-    whiteSpace: "nowrap",
-  },
-  ctaActions: {
-    alignItems: "center",
-    display: "flex",
-    flexWrap: "wrap",
     gap: "8px 16px",
-    minWidth: 0,
-  },
-  cmdButton: {
-    alignItems: "center",
-    backgroundColor: siteTokens.surface,
-    borderColor: { default: siteTokens.border, ":hover": siteTokens.muted },
-    borderRadius: 9,
-    borderStyle: "solid",
-    borderWidth: 1,
-    color: siteTokens.text,
-    cursor: "pointer",
-    display: "inline-flex",
-    fontFamily: "inherit",
-    gap: 10,
-    maxWidth: "100%",
-    minHeight: 38,
-    minWidth: 0,
-    padding: "0 10px 0 12px",
-    position: "relative",
-    transition: "border-color 150ms ease-out, color 150ms ease-out, transform 150ms ease-out",
-    "::before": { content: '""', inset: "-3px 0", position: "absolute" },
-    ":active": { transform: "scale(.97)" },
-    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
-  },
-  cmdButtonCopied: {
-    borderColor: { default: siteTokens.success, ":hover": siteTokens.success },
-    color: siteTokens.success,
-  },
-  cmdText: {
-    fontSize: siteType.note,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
-  cmdIcon: {
-    color: siteTokens.muted,
-    display: "inline-flex",
-    flexShrink: 0,
-  },
-  cmdIconCopied: {
-    color: siteTokens.success,
+    paddingTop: 16,
   },
 });

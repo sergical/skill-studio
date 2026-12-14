@@ -6,35 +6,34 @@ Use the system sans-serif for page copy and monospace for commands. Light and da
 
 Choose small text by its job. The sizes below assume the default browser font size. They scale with the reader’s font settings.
 
-| Role                    | Size                           | Use                                                                    |
-| ----------------------- | ------------------------------ | ---------------------------------------------------------------------- |
-| `siteType.caption`      | 12 px                          | Status badges, chart legends                                           |
-| `siteType.note`         | 13 px                          | Hints, footnotes, supporting data and controls inside compact previews |
-| `siteType.label`        | 14 px                          | Control labels, links, short card descriptions                         |
-| `siteType.body`         | 16 px                          | Paragraphs, card copy, FAQ answers and the hero button                 |
-| `siteType.intro`        | 17 px, 16 px on narrow screens | The introduction to a section                                          |
-| `siteType.sectionTitle` | 34 px, 32 px on narrow screens | The five main section headings                                         |
+| Role                    | Size                           | Use                                                                        |
+| ----------------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `siteType.caption`      | 12 px                          | Compact scales, badges and paths in previews                               |
+| `siteType.label`        | 14 px                          | Controls, navigation, notes and chart values                               |
+| `siteType.body`         | 16 px                          | Introductions, step headings, copy, questions, answers and the main action |
+| `siteType.sectionTitle` | 36 px, 32 px on narrow screens | Main section headings                                                      |
 
-The hero headline and the large benchmark and calculator numbers have their own display sizes. The desktop app inside the product showcase uses the app’s typography so readers see the UI they will install. [The demo](src/ProductMock.tsx) copies the app’s pages, labels and order, so a change to one of those pages in the app changes the demo too. Its counts all come from one list of example skills.
+Use the [shared label](src/home/HomeSection.stylex.ts) for each step and task. A step heading uses the same 16 px size and 24 px line height as its description. Give the heading a heavier weight and 4 px of space below. When labels sit side by side, edit the words so they wrap to a similar number of lines. Let the text grow with the reader’s font settings.
 
-## Layout
+The hero headline and calculator result have their own display sizes. Keep the desktop preview on the app’s type scale.
 
-- Put each section in `siteLayout.container` to share the outer edges. Use `homeSectionStyles.title` and `homeSectionStyles.intro` for its heading and introduction. They sit 14 px apart. When the title leads into a control or a link, account for the space already inside its hit target.
-- Use `homeSpacing.contentGap` between an introduction and its main content. It gives the content 44 px of space, or 28 px on narrow screens. Use `homeSpacing.sectionGap`, 160 px or 104 px on narrow screens, between sections. The first section after the supported-agents strip sits closer to the strip.
-- Keep a wide gap between a section's left column and its panel: 88 px between a list and its panel and 96 px beside text on wide screens. The strip shows only the agent logos and names; it needs no label.
-- Use `homeSectionStyles.columns` for text beside content and `cardColumns` when a section includes an interactive panel. Both take their right-column position from `homeSpacing.contentEdge`. The panels stack at 1000 px to keep the controls usable. Text beside a plain list can stay side by side down to 761 px.
-- Use `homeSpacing.panelInset` inside full-size interactive panels. It gives controls 32 px of breathing room, or 20 px on phones. Use `homeSpacing.panelStackGap` between the parts inside one. Compact illustrations, table cells and buttons use their own internal padding.
+In the calculator, use 16 px regular text for the introduction and the answer. Use 14 px with 21 px line height for the controls, scale marks, legend, note and command. Give control labels semibold weight and keep values regular. Use tabular figures for changing numbers. Keep the estimate note 4 px below the answer and let the columns end independently.
 
-The layout rules live in [HomeSection.stylex.ts](src/home/HomeSection.stylex.ts). The outer container lives in [SiteChrome.tsx](src/SiteChrome.tsx).
+## Reading order
 
-### Hero
+A visitor scrolling from the headline to the download should see what changes, how Skill Studio finds skills and what the agent saves. Check that path before moving a slider, switching tabs or opening details. Keep a useful tool in view when its starting state already answers the question.
 
-Give the hero one button: copy the prompt for your agent. Everything else, such as Download and the docs, is a link further down or in the header. The header’s Download button appears once the hero’s button scrolls out of view. The skill pile lands on the top edge of the product window.
+- **Hero.** Match falling chips to the size of the final row. Vary the number with the space above and beside the product frame. Draw each name from the [skills.sh leaderboard](https://skills.sh/) at most once. The statuses belong to the example installation. After the pile settles, pause for 950 ms. Jump from beside the headline and resolve each chip as the ripple reaches it. On replay, leave the pile until the visitor presses the mascot again. Show the 12 kept skills and their fixes and updates without giving the pile an exact count. Keep every skill in view until cleanup. Pull skills up over the corners so readers can follow them into the mascot or the kept rows. Show the settled result for reduced motion and when JavaScript is off. Offer one action, [copy the assessment prompt](src/home/trial-prompt.ts). Show its full text on hover or keyboard focus and keep it selectable if copying fails. Explain the first run in Questions. Keep MCP setup in its own tab.
+- **Product.** Build the [interactive demo](demo/desktop.js) from the desktop app with its in-memory library whenever the site starts or builds. The [showcase](src/home/listing-calc/HeroSurfaceShowcase.tsx) owns its frame and tabs. Load the desktop app when its window enters view. Keep the desktop, CLI and MCP panels mounted across tab changes. Let command output grow on phones. Show one 32 px mark per brand in the strip below. Hover the name or icon to reveal its colors. Show color by default on touch screens. Loop the row on narrow screens, pausing on hover or press. With reduced motion, wrap the full list instead. Use specific destination names in the app when a brand has multiple settings folders.
+- **How does it work?** Give each of the [three steps](src/home/FirstScanSteps.tsx) a verb, a subject and one sentence or two short sentences. Below 1000 px show a small icon in place of the full illustration.
+- **How many skills fit?** Keep the [interactive calculator](src/home/listing-calc/KineticCalculator.tsx) visible. Show a populated result before visitors touch a control. A reader should see the effect of the limit immediately and be able to test a different library size in one gesture. On wide screens place the controls beside the result. On a phone show the live result first with the sliders directly below it.
+- **Trust me, bro bench**. The [homepage](src/home/BenchmarkSection.tsx) introduces the test on the left. The right column compares total tokens, cost and time once, with both values and the change. Put the link to [the full bench](src/bench/BenchPage.tsx) below the results. Use the shared hatched baseline and solid foreground bars on both pages. Green and amber indicate improvement and regression. A shared URL preserves the task, metric and cache setting. In the report, keep one scale across agents for the selected metric. Each segment represents one scored run. Show increases as clearly as savings and explain how cache reads affect the result.
+- **Still have questions?** Use the same [expandable row](src/home/Disclosure.tsx) as “How we tested” on the bench page. Keep answers about consent, coverage and recovery here. Leave room beside the list.
+- **Download.** Use a solid sticky header so scrolling content stays clear of navigation labels. The sticky action appears after the product tour and steps aside at the closing section. Group alternate builds and setup links below the download. Group navigation links first, then GitHub and the theme or back-to-top control. Keep the same order in the header and footer.
 
-### Lists that pick a panel
+## Spacing and alignment
 
-“Try five example skill problems” and the benchmark both have a list on the left that picks the panel on the right. Both use the shared `rail` styles, so they have the same width, row height, 20 px icons and highlight.
-
-### Benchmark
-
-Each row of the list holds a task and the question it asks. All three measures answer the selected question, so group them in one results panel. Put each method and value above its bar to keep the space between columns clear.
+- Use the [page container](src/SiteChrome.tsx) and [shared spacing](src/home/HomeSection.stylex.ts) for all sections. Keep 16 px between a section title and its introduction.
+- Leave 48 px between a stacked introduction and the content, or 32 px on narrow screens. Section gaps grow from 160 to 224 px on desktop and use 128 px at 1000 px and below. Leave 56–96 px on each side of the agent strip, above and below.
+- Align the calculator result, benchmark and Questions to the same right column. The left column is 29% wide with a 316 px minimum. The gutter grows from 84 to 144 px. At 1000 px and below the introduction goes above the content.
+- Use 32 px inside full-size panels, 20 px on phones and 24 px between groups. Put copy controls beside what they copy. Keep introductions free of actions. Put the next step below its evidence, aligned with the content column.

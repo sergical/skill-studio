@@ -239,7 +239,7 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   await expect(home.getByRole("button", { name: /^10 unused$/ })).toBeVisible();
 
   await page.goto("/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Cursor", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
   await page.getByRole("button", { name: "Continue" }).click();
   home = page.getByRole("region", { name: "Your skills at a glance" });
   await addCursorHistory(page);
@@ -267,7 +267,7 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
   page,
 }) => {
   await page.goto("/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Cursor", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
   await page.getByRole("button", { name: "Continue" }).click();
   const [byCursor, byClaude] = await page.evaluate(() => {
     const harness = window.__harness;

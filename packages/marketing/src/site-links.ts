@@ -8,6 +8,7 @@ export const DOWNLOAD_REDIRECTS = new Map<string, string>([
   [DOWNLOAD_URL, `${GITHUB_REPOSITORY_URL}/releases/latest/download/Skill-Studio-arm64.dmg`],
   [DOWNLOAD_INTEL_URL, `${GITHUB_REPOSITORY_URL}/releases/latest/download/Skill-Studio-intel.dmg`],
 ]);
+export const BENCH_URL = "/bench/";
 export const DOCS_URL = "/docs/";
 export const CLI_DOCS_URL = "/docs/cli/";
 export const MCP_DOCS_URL = "/docs/mcp/";

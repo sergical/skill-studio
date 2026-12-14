@@ -54,14 +54,16 @@ test("the Codex listing gives the tier and how far the budget is from the next o
   await expect(page.getByText(/tokens are left before Codex drops all descriptions/)).toBeVisible();
 });
 
-test("a Cursor-only setup can follow a scanned skill from Home and back", async ({ page }) => {
+test("a Grok Build Desktop-only setup can follow a scanned skill from Home and back", async ({
+  page,
+}) => {
   test.slow();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const cursor = page.getByRole("checkbox", { name: "Cursor", exact: true });
+  const cursor = page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true });
   await cursor.waitFor();
   await expect(cursor).toBeChecked();
-  const others = page.getByRole("checkbox", { name: /^(?!Cursor$).+/, checked: true });
+  const others = page.getByRole("checkbox", { name: /^(?!Grok Build Desktop$).+/, checked: true });
   for (let count = await others.count(); count > 0; count--) {
     await others.first().press("Space");
     await expect(others).toHaveCount(count - 1);
@@ -69,38 +71,37 @@ test("a Cursor-only setup can follow a scanned skill from Home and back", async 
   await page.getByRole("button", { name: "Continue" }).click();
   const agents = homeAgents(page);
   await expect(agents.getByRole("button")).toHaveCount(1);
-  await agents.getByRole("button", { name: /^Cursor/ }).click();
+  await agents.getByRole("button", { name: /^Grok Build Desktop/ }).click();
   const agent = page.getByRole("combobox", { name: "Agent", exact: true });
-  await expect(agent).toContainText("Cursor");
-  await page.getByText("How Cursor lists skills", { exact: true }).click();
-  await expect(page.getByRole("link", { name: "Cursor documentation" })).toHaveAttribute(
-    "href",
-    "https://cursor.com/docs/skills",
-  );
+  await expect(agent).toContainText("Grok Build Desktop");
+  await page.getByText("How Grok Build Desktop lists skills", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Grok Build Desktop documentation" }),
+  ).toHaveAttribute("href", "https://cursor.com/docs/skills");
   await page.getByRole("textbox", { name: "Find an entry" }).fill("code-review");
   await page
     .getByRole("list", { name: "Skill list", exact: true })
     .getByRole("button", { name: "code-review", exact: true })
     .click();
   const preview = page.getByRole("list", { name: "Agents" });
-  await expect(preview.getByRole("button", { name: /^Cursor/ })).toHaveAttribute(
+  await expect(preview.getByRole("button", { name: /^Grok Build Desktop/ })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await expect(preview).toContainText(".agents/skills/code-review");
   await expect(preview).not.toContainText("Full description");
   await page.getByRole("button", { name: "Agents", exact: true }).last().click();
-  await expect(agent).toContainText("Cursor");
+  await expect(agent).toContainText("Grok Build Desktop");
   await page.getByRole("tab", { name: "What it used" }).click();
-  await expect(agent).toContainText("Cursor");
-  await page.getByRole("button", { name: "See what Cursor sees" }).click();
+  await expect(agent).toContainText("Grok Build Desktop");
+  await page.getByRole("button", { name: "See what Grok Build Desktop sees" }).click();
   await expect(page.getByRole("textbox", { name: "Find an entry" })).toBeVisible();
 });
 
 test("an agent comparison shows the source of the skills behind a difference", async ({ page }) => {
   await openApp(page);
   await homeAgents(page)
-    .getByRole("button", { name: /^Cursor/ })
+    .getByRole("button", { name: /^Grok Build Desktop/ })
     .click();
   await page.getByText("Compare with another agent", { exact: true }).click();
   await page.getByRole("combobox", { name: "Compare with" }).click();
@@ -146,18 +147,18 @@ test("switching agent tabs from the keyboard keeps focus on the tabs and keeps t
   await page.getByRole("navigation").getByRole("button", { name: "Agents" }).click();
   const agent = page.getByRole("combobox", { name: "Agent" });
   await agent.click();
-  await page.getByRole("option", { name: "Cursor", exact: true }).click();
+  await page.getByRole("option", { name: "Grok Build Desktop", exact: true }).click();
   await page.getByRole("tab", { name: "What it sees" }).focus();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   const used = page.getByRole("tab", { name: "What it used" });
   await expect(used).toHaveAttribute("aria-selected", "true");
   await expect(used).toBeFocused();
-  await expect(agent).toContainText("Cursor");
+  await expect(agent).toContainText("Grok Build Desktop");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   const sees = page.getByRole("tab", { name: "What it sees" });
   await expect(sees).toHaveAttribute("aria-selected", "true");
   await expect(sees).toBeFocused();
-  await expect(agent).toContainText("Cursor");
+  await expect(agent).toContainText("Grok Build Desktop");
 });

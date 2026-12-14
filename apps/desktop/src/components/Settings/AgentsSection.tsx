@@ -15,6 +15,7 @@ import {
   HARNESS_CATALOG,
   MCP_SERVER_COMMAND_LINE,
   agentSetup,
+  agentDisplayName,
   type AgentId,
   type DiscoverySourceSetting,
   type HarnessDetection,
@@ -106,7 +107,7 @@ export function AgentsSection({ sources, onToggleSource }: AgentsSectionProps) {
                       {missing.map((row) => (
                         <span key={row.id} className="flex items-center gap-1.5">
                           <HarnessIcon harness={row.id} size={12} muted />
-                          {row.display_name}
+                          {agentDisplayName(row.id)}
                         </span>
                       ))}
                     </span>
@@ -140,7 +141,7 @@ interface AgentRowProps {
 const CELL = "h-10 border-t border-border-subtle px-3 align-middle";
 
 function AgentRow({ row, shown, showDisabled, searched, onToggleSource, mcp }: AgentRowProps) {
-  const name = row.display_name;
+  const name = agentDisplayName(row.id);
   const offPath = row.id !== OPENS_APP && row.executable_on_path === false;
   return (
     <tr>
@@ -191,11 +192,11 @@ function McpCell({
   mcp: McpConnections;
 }) {
   const { connected, pending, attempted, error, connect } = mcp;
-  const name = row.display_name;
+  const name = agentDisplayName(row.id);
   const added = connected?.has(row.id) ?? false;
   const opensApp = row.id === OPENS_APP;
   const command = agentSetup(row.id)?.command;
-  const waitingForCursor = opensApp && !added && attempted.has(row.id) && !error;
+  const waitingForApp = opensApp && !added && attempted.has(row.id) && !error;
 
   return (
     <span className="flex items-center gap-2">
@@ -205,19 +206,19 @@ function McpCell({
           Added
         </span>
       )}
-      {waitingForCursor && <span className="text-small text-text-tertiary">Confirm in Cursor</span>}
+      {waitingForApp && <span className="text-small text-text-tertiary">Confirm in app</span>}
       {offPath && command ? (
         <CopyTextButton text={command} label="Copy command" />
       ) : (
         <Button
           variant={added ? "ghost" : "outline"}
           size="sm"
-          aria-label={added ? `Reconnect ${name}` : opensApp ? "Add to Cursor" : `Connect ${name}`}
+          aria-label={added ? `Reconnect ${name}` : `Connect ${name}`}
           busy={pending === row.id}
           disabled={connected === null || pending !== null}
           onClick={() => void connect(row.id)}
         >
-          {added ? "Reconnect" : opensApp ? "Add to Cursor" : "Connect"}
+          {added ? "Reconnect" : "Connect"}
         </Button>
       )}
     </span>

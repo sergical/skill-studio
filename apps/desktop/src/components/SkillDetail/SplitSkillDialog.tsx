@@ -16,7 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@skill-studio/ui";
-import { deploymentLabelFromAgentId, homeRelativePath } from "@skill-studio/lib";
+import { agentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import type { AgentId, LifecycleTarget } from "@skill-studio/lib";
 import { useSkillSplit } from "../../hooks/useSkillSplit";
 import { useAppStore } from "../../store/appStore";
@@ -93,7 +93,7 @@ export function SplitSkillDialog({
                   onCheckedChange={(on) => toggle(harness, on === true)}
                   disabled={isSplitting}
                 />
-                {deploymentLabelFromAgentId(harness)}
+                {agentDisplayName(harness)}
               </label>
             </li>
           ))}

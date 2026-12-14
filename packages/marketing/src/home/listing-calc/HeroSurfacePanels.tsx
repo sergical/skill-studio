@@ -2,103 +2,137 @@
 // Skill Studio - Interactive CLI & MCP panels for the hero surface showcase
 // Recorded CLI output and selected MCP result fields from a disposable home.
 // ============================================================================
-import { useState } from "react";
+import { useId, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { AGENT_SETUP_PROMPT } from "@skill-studio/lib/agent-setup";
+import { Button } from "@skill-studio/ui";
 import { ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
 
 import examples from "../../data/homepage-examples.json";
 import { AgentIcon } from "../../AgentIcon";
 import { siteType } from "../../SiteTheme.stylex";
+import { CopyButton } from "../CopyButton";
+import { previewStyles } from "./hero.stylex";
 
-export type CliCommandId = keyof typeof examples.cli;
+type CliCommandId = keyof typeof examples.cli;
 
 // SAFETY: the imported JSON object has exactly the own string keys in CliCommandId.
-const commandIds = Object.keys(examples.cli) as CliCommandId[];
-export const CLI_COMMANDS = commandIds.map((id) => ({
-  id,
-  label: id,
-  cmd: `npx skill-studio@latest ${examples.cli[id].command}`,
-}));
+const COMMAND_IDS = Object.keys(examples.cli) as CliCommandId[];
 
-const CLI_BY_ID = new Map(CLI_COMMANDS.map((cmd) => [cmd.id, cmd]));
+function CliOutput({ lines }: { lines: readonly string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const outputId = useId();
+  const preview = lines.slice(0, 2);
+  const more = lines.slice(preview.length);
+  return (
+    <>
+      {more.length > 0 && (
+        <Button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={outputId}
+          onClick={() => setExpanded(!expanded)}
+          {...stylex.props(styles.textButton, previewStyles.toggle)}
+        >
+          {expanded ? (
+            <ChevronDown size={14} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={14} aria-hidden="true" />
+          )}
+          {expanded ? "Show less" : "Show full output"}
+        </Button>
+      )}
+      <pre id={outputId} aria-label="Recorded CLI output" {...stylex.props(styles.recordedOutput)}>
+        {preview.join("\n")}
+        {more.length > 0 && (
+          <span {...stylex.props(!expanded && previewStyles.moreLines)}>
+            {"\n" + more.join("\n")}
+          </span>
+        )}
+      </pre>
+    </>
+  );
+}
 
-export function HeroCliWindow({
-  activeId,
-  onSelectCommand,
-}: {
-  activeId: CliCommandId;
-  onSelectCommand: (next: CliCommandId) => void;
-}) {
+function WindowLights() {
+  return (
+    <span {...stylex.props(styles.lights)} aria-hidden="true">
+      <span {...stylex.props(styles.light)} />
+      <span {...stylex.props(styles.light)} />
+      <span {...stylex.props(styles.light)} />
+    </span>
+  );
+}
+
+export function HeroCliWindow() {
+  const commandId = useId();
+  const [activeId, setActiveId] = useState<CliCommandId>("diagnose");
   const [replayCount, setReplayCount] = useState(0);
-  const active = CLI_BY_ID.get(activeId) ?? CLI_COMMANDS[0];
+  const active = examples.cli[activeId];
+  const command = `npx skill-studio@latest ${active.command}`;
 
   const selectCmd = (next: CliCommandId) => {
-    onSelectCommand(next);
+    setActiveId(next);
     setReplayCount((c) => c + 1);
   };
 
   return (
-    <div {...stylex.props(styles.window, styles.cliWindow)}>
+    <div {...stylex.props(previewStyles.window, styles.window, styles.cliWindow)}>
       <div {...stylex.props(styles.titlebar)}>
-        <span {...stylex.props(styles.lights)} aria-hidden="true">
-          <span {...stylex.props(styles.light)} />
-          <span {...stylex.props(styles.light)} />
-          <span {...stylex.props(styles.light)} />
-        </span>
-        <span {...stylex.props(styles.titlebarText)}>Example home · recorded CLI output</span>
-        <button
-          type="button"
-          onClick={() => setReplayCount((c) => c + 1)}
-          {...stylex.props(styles.replayBtn)}
-        >
-          <RotateCcw size={13} aria-hidden="true" />
-          <span>Replay</span>
-        </button>
+        <WindowLights />
+        <span {...stylex.props(styles.titlebarText)}>Recorded CLI output</span>
+        <div {...stylex.props(styles.actions)}>
+          <Button
+            type="button"
+            onClick={() => setReplayCount((c) => c + 1)}
+            {...stylex.props(styles.textButton)}
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Replay</span>
+          </Button>
+          <CopyButton label="command" command={command} descriptionId={commandId} />
+        </div>
       </div>
 
       <div {...stylex.props(styles.subHeader)}>
         <div role="group" aria-label="CLI commands" {...stylex.props(styles.cmdStrip)}>
-          {CLI_COMMANDS.map((cmd) => {
-            const on = cmd.id === activeId;
+          {COMMAND_IDS.map((id) => {
+            const on = id === activeId;
             return (
-              <button
-                key={cmd.id}
+              <Button
+                key={id}
                 type="button"
                 aria-pressed={on}
-                onClick={() => selectCmd(cmd.id)}
+                onClick={() => selectCmd(id)}
                 {...stylex.props(styles.cmdTab, on && styles.cmdTabOn)}
               >
                 <span {...stylex.props(styles.cmdTabPrefix, on && styles.cmdTabPrefixOn)}>$</span>
-                <span>{cmd.label}</span>
-              </button>
+                <span>{id}</span>
+              </Button>
             );
           })}
         </div>
         <span {...stylex.props(styles.metaBadge)}>
           <span {...stylex.props(styles.greenDot)} aria-hidden="true" />
-          <span>exit {examples.cli[activeId].exit}</span>
+          <span>exit {active.exit}</span>
         </span>
       </div>
 
-      <div key={`${active.id}:${replayCount}`} {...stylex.props(styles.termBody)}>
-        {/* Command prompt header */}
+      <div key={`${activeId}:${replayCount}`} {...stylex.props(styles.termBody)}>
         <div {...stylex.props(styles.promptRow, styles.lineReveal)}>
           <span {...stylex.props(styles.promptPath)}>~</span>
           <span {...stylex.props(styles.promptCaret)}>❯</span>
-          <span {...stylex.props(styles.promptCmd)}>{active.cmd}</span>
+          <span id={commandId} {...stylex.props(styles.promptCmd)}>
+            {command}
+          </span>
         </div>
 
-        <pre tabIndex={0} aria-label="Recorded CLI output" {...stylex.props(styles.recordedOutput)}>
-          {examples.cli[activeId].lines.join("\n")}
-        </pre>
+        <CliOutput lines={active.lines} />
       </div>
     </div>
   );
 }
 
-// ============================================================================
-// Redesigned MCP Server Window (modern coding-agent timeline + colored JSON)
-// ============================================================================
 type McpCallId = keyof typeof examples.mcp;
 
 interface McpScenario {
@@ -137,27 +171,20 @@ export function HeroMcpWindow() {
     showNext && scenario.next ? [...scenario.calls, ...scenario.next.calls] : scenario.calls;
 
   return (
-    <div {...stylex.props(styles.window, styles.mcpWindow)}>
+    <div {...stylex.props(previewStyles.window, styles.window, styles.mcpWindow)}>
       <div {...stylex.props(styles.titlebar)}>
         <div {...stylex.props(styles.mcpTitleLeft)}>
-          <span {...stylex.props(styles.lights)} aria-hidden="true">
-            <span {...stylex.props(styles.light)} />
-            <span {...stylex.props(styles.light)} />
-            <span {...stylex.props(styles.light)} />
-          </span>
+          <WindowLights />
           <span {...stylex.props(styles.agentBadge)}>
             <AgentIcon agent="claude" size={15} />
-            <span>Claude Code</span>
+            <span {...stylex.props(styles.agentName)}>Claude Code</span>
             <span {...stylex.props(styles.agentSep)} aria-hidden="true">
               ·
             </span>
             <span {...stylex.props(styles.agentServer)}>skill-studio MCP</span>
           </span>
         </div>
-        <span {...stylex.props(styles.metaBadge)}>
-          <span {...stylex.props(styles.greenDot)} aria-hidden="true" />
-          <span>Recorded MCP calls</span>
-        </span>
+        <CopyButton label="MCP setup prompt" command={AGENT_SETUP_PROMPT} />
       </div>
 
       <div {...stylex.props(styles.subHeader)}>
@@ -165,7 +192,7 @@ export function HeroMcpWindow() {
           {MCP_SCENARIOS.map((item, index) => {
             const on = index === scenarioIndex;
             return (
-              <button
+              <Button
                 key={item.label}
                 type="button"
                 aria-pressed={on}
@@ -183,7 +210,7 @@ export function HeroMcpWindow() {
                   ›
                 </span>
                 <span>{item.label}</span>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -209,7 +236,7 @@ export function HeroMcpWindow() {
             return (
               <div key={id} {...stylex.props(styles.toolNode)}>
                 <div {...stylex.props(styles.toolCard)}>
-                  <button
+                  <Button
                     type="button"
                     aria-expanded={open}
                     onClick={() => setExpandedTool(open ? null : id)}
@@ -226,11 +253,10 @@ export function HeroMcpWindow() {
                         {JSON.stringify(tool.arguments)}
                       </span>
                     </span>
-                  </button>
+                  </Button>
 
                   {open ? (
                     <pre
-                      tabIndex={0}
                       aria-label={`Result of ${tool.tool}`}
                       {...stylex.props(styles.recordedOutput)}
                     >
@@ -244,7 +270,7 @@ export function HeroMcpWindow() {
         </div>
 
         {scenario.next && (
-          <button
+          <Button
             type="button"
             {...stylex.props(styles.actionBtn)}
             onClick={() => {
@@ -253,7 +279,7 @@ export function HeroMcpWindow() {
             }}
           >
             {showNext ? "Replay example" : scenario.next.label}
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -277,11 +303,9 @@ const styles = stylex.create({
   recordedOutput: {
     color: "oklch(0.86 0.02 290)",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     lineHeight: 1.6,
     margin: 0,
-    maxHeight: 360,
-    overflow: "auto",
     overflowWrap: "anywhere",
     padding: 12,
     whiteSpace: "pre-wrap",
@@ -332,7 +356,15 @@ const styles = stylex.create({
     height: 11,
     width: 11,
   },
+  actions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    [MOBILE]: { width: "100%", justifyContent: "space-between" },
+  },
+  agentName: { "@media (max-width: 390px)": { display: "none" } },
   titlebarText: {
+    [MOBILE]: { display: "none" },
     color: "oklch(0.76 0.015 290)",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: siteType.caption,
@@ -340,7 +372,7 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  replayBtn: {
+  textButton: {
     alignItems: "center",
     backgroundColor: "transparent",
     borderRadius: 7,
@@ -349,10 +381,10 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     fontWeight: 540,
     gap: 6,
-    minHeight: 32,
+    minHeight: 44,
     paddingInline: 10,
     touchAction: "manipulation",
     transition: `background-color 140ms ease, color 140ms ease, transform 140ms ${PRESS_EASE}`,
@@ -386,7 +418,7 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     fontWeight: 540,
     gap: 6,
     minHeight: 34,
@@ -439,7 +471,7 @@ const styles = stylex.create({
     display: "flex",
     flexWrap: "wrap",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     gap: 8,
     lineHeight: 1.5,
   },
@@ -452,7 +484,7 @@ const styles = stylex.create({
     alignItems: "center",
     color: "#fff",
     display: "inline-flex",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     fontWeight: 580,
     gap: 7,
     overflow: "hidden",
@@ -542,7 +574,7 @@ const styles = stylex.create({
     display: "inline-flex",
     flexWrap: "wrap",
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     fontWeight: 560,
     gap: 7,
   },
@@ -566,7 +598,7 @@ const styles = stylex.create({
     cursor: "pointer",
     display: "inline-flex",
     fontFamily: "inherit",
-    fontSize: siteType.note,
+    fontSize: siteType.label,
     fontWeight: 580,
     gap: 7,
     minHeight: 44,

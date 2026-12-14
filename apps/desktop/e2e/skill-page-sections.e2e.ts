@@ -28,15 +28,15 @@ test("a long description opens and closes with Show more, and a short one shows 
 test("the Agents section lists only the agents that have a copy of a skill, and opens one to where it found it", async ({
   page,
 }) => {
-  // Its one copy is in ~/.agents/skills, which Codex and Cursor read and Claude Code does not.
+  // Its one copy is in ~/.agents/skills, which Codex and Grok Build Desktop read and Claude Code does not.
   await openSkillPage(page, "incident-postmortem");
   const agents = page.getByRole("list", { name: "Agents" });
   // Agents that used the skill without listing this copy follow, marked as such.
   const listing = agents.getByRole("listitem").filter({ hasNotText: "Not in its list" });
   await expect(listing).toHaveCount(2);
   await expect(listing.first()).toContainText("Codex");
-  await expect(listing.last()).toContainText("Cursor");
-  const cursor = agents.getByRole("button", { name: /^Cursor/ });
+  await expect(listing.last()).toContainText("Grok Build Desktop");
+  const cursor = agents.getByRole("button", { name: /^Grok Build Desktop/ });
   await cursor.click();
   await expect(cursor).toHaveAttribute("aria-expanded", "true");
   await expect(agents).toContainText(".agents/skills/incident-postmortem");

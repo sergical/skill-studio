@@ -4,7 +4,7 @@
 // it offers, which start checked, and which folders the split will write.
 // ============================================================================
 
-import { INSTALL_HARNESSES, deploymentLabelFromAgentId } from "@skill-studio/lib";
+import { INSTALL_HARNESSES, agentDisplayName } from "@skill-studio/lib";
 import type { AgentId, SplitCopy } from "@skill-studio/lib";
 import type { ScopeGroup } from "./skill-location-status";
 
@@ -39,6 +39,6 @@ export function splitFolderRows(
   return SPLIT_HARNESSES.flatMap((harness) => {
     const path = pathByHarness.get(harness);
     if (!checked.has(harness) || path === undefined) return [];
-    return [{ harness, label: deploymentLabelFromAgentId(harness), path }];
+    return [{ harness, label: agentDisplayName(harness), path }];
   });
 }

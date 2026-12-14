@@ -4,15 +4,7 @@
 // and the theme toggle with delegated listeners.
 // ============================================================================
 
-import type { SiteTheme } from "../SiteTheme.stylex";
-import {
-  applySiteTheme,
-  currentSiteTheme,
-  onSystemThemeChange,
-  rememberSiteTheme,
-  rememberedSiteTheme,
-  transitionSiteTheme,
-} from "../site-theme";
+import { setupThemeToggle } from "../site-theme";
 import { bufferEarlyErrors, startSiteSentry } from "../site-sentry";
 import "../marketing-site.css";
 import "./docs-prose.css";
@@ -93,28 +85,10 @@ if (agentMenu?.dataset.docsAgentMenu) {
   });
 }
 
-let stopFollowingSystem: (() => void) | undefined =
-  rememberedSiteTheme() === null ? onSystemThemeChange(applySiteTheme) : undefined;
-
-function toggleTheme(button: HTMLElement) {
-  const nextTheme: SiteTheme = currentSiteTheme() === "dark" ? "light" : "dark";
-  const bounds = button.getBoundingClientRect();
-  stopFollowingSystem?.();
-  stopFollowingSystem = undefined;
-  rememberSiteTheme(nextTheme);
-  transitionSiteTheme(
-    { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
-    () => applySiteTheme(nextTheme),
-  );
-}
+setupThemeToggle();
 
 document.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
   const copyButton = event.target.closest<HTMLElement>("[data-copy]");
-  if (copyButton) {
-    void copyCode(copyButton);
-    return;
-  }
-  const themeButton = event.target.closest<HTMLElement>("[data-theme-toggle]");
-  if (themeButton) toggleTheme(themeButton);
+  if (copyButton) void copyCode(copyButton);
 });

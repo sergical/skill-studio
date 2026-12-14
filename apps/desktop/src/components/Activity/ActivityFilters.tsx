@@ -12,7 +12,7 @@ import {
   ALL_ACTIVITY,
   HARNESS_CATALOG,
   dayTotals,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   formatCount,
   heatmapDateRangeLocal,
   TRIGGERS,
@@ -129,7 +129,7 @@ export function ActivityFilters({
               // SAFETY: HarnessFilter is AgentId | "all"; the "all" branch is handled above.
               <HarnessIcon harness={harness as AgentId} size={14} />
             )}
-            {harness === "all" ? "All agents" : deploymentLabelFromAgentId(harness)}
+            {harness === "all" ? "All agents" : agentDisplayName(harness)}
             <ChevronDown size={12} className="text-icon-muted" aria-hidden="true" />
           </>
         }
@@ -152,7 +152,7 @@ export function ActivityFilters({
             return (
               <MenuRadioItem key={id} value={id} disabled={n === 0} closeOnClick className={ITEM}>
                 <HarnessIcon harness={id} size={14} muted={n === 0} />
-                {deploymentLabelFromAgentId(id)}
+                {agentDisplayName(id)}
                 <span className="ml-auto pl-4 text-small text-text-tertiary tabular-nums">
                   {n > 0 ? formatCount(n) : readable[id] ? "No uses" : "No readable history"}
                 </span>

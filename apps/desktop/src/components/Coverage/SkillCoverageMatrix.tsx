@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { Button } from "@skill-studio/ui";
-import { AGENT_MATRIX_LABELS, agentMatrix } from "@skill-studio/lib";
+import { AGENT_MATRIX_LABELS, deploymentDisplayName, agentMatrix } from "@skill-studio/lib";
 import type { AgentMatrixCell } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { HarnessIcon, harnessIdFromLabel } from "../ui/HarnessIcon";
@@ -109,12 +109,13 @@ export function SkillCoverageMatrix({
               </th>
               {AGENT_MATRIX_LABELS.map((label) => {
                 const harnessId = harnessIdFromLabel(label);
+                const name = deploymentDisplayName(label);
                 return (
                   <th key={label} className={HEADER_CELL_CLASS}>
-                    <TooltipControl content={label}>
+                    <TooltipControl content={name}>
                       <span
                         role="img"
-                        aria-label={label}
+                        aria-label={name}
                         className="inline-flex items-center justify-center"
                       >
                         {harnessId ? <HarnessIcon harness={harnessId} size={15} /> : label}
