@@ -9,9 +9,10 @@
 
 import {
   agentIdFromDeploymentLabel,
+  deploymentDisplayName,
   AGENTS_READING_SHARED_ROOT,
   describeSpecViolations,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   copiesThatDiffer,
   deploymentLinkKind,
   leftBehindPairs,
@@ -247,7 +248,7 @@ export function hasUpstreamOwner(deployment: Deployment): boolean {
 }
 
 const harnessLabelFromAgent = (agent: string): string =>
-  agent === "shared" ? "Universal folder" : agent;
+  agent === "shared" ? "Universal folder" : deploymentDisplayName(agent);
 
 function harnessId(agent: string): AgentId | null {
   const id = agentIdFromDeploymentLabel(agent);
@@ -678,7 +679,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
         rows.push({
           kind: "reader",
           harness: agent,
-          harnessLabel: deploymentLabelFromAgentId(agent),
+          harnessLabel: agentDisplayName(agent),
           path: shared.path,
           caption: hiddenCaption(conditions),
           conditions,
@@ -733,7 +734,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
           kind: "parked",
           // SAFETY: a parked origin names the Universal folder or a first-class agent id.
           harness: universal ? "shared" : (originKind as AgentId),
-          harnessLabel: universal ? "Universal folder" : deploymentLabelFromAgentId(originKind),
+          harnessLabel: universal ? "Universal folder" : agentDisplayName(originKind),
           path: d.path,
           caption: "Parked",
           conditions,

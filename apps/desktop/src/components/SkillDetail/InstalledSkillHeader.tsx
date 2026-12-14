@@ -9,6 +9,7 @@ import { AlertTriangle, ExternalLink } from "lucide-react";
 import { Button } from "@skill-studio/ui";
 import {
   basename,
+  deploymentDisplayName,
   describeFrontmatterErrorLine,
   describeSpecViolations,
   describeFrontmatterRepair,
@@ -73,7 +74,7 @@ function brokenLinkLine(deployment: Deployment): string {
   const who =
     deployment.agent === "shared"
       ? "Agents that read the Universal folder do"
-      : `${deployment.agent} does`;
+      : `${deploymentDisplayName(deployment.agent)} does`;
   return `${who} not load it${where}: its link is broken.`;
 }
 

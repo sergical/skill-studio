@@ -8,6 +8,7 @@
 // deployment.
 // ============================================================================
 
+import { agentDisplayName } from "./agent-setup";
 import { HARNESS_CATALOG } from "./skill-types.generated";
 import { ownDeployments } from "./skill-plugin-partition";
 import type { AgentId, Deployment, InstalledSkill } from "./skill-types";
@@ -32,9 +33,13 @@ export function agentIdFromDeploymentLabel(label: string): AgentId | "shared" | 
   return label === SHARED_AGENT_ID ? "shared" : (ID_BY_LABEL.get(label) ?? null);
 }
 
-/** The inverse of `agentIdFromDeploymentLabel`: a wire harness id (e.g. from
- * `DiscoverySourceSetting.harness`) to the label a deployment/agent chip
- * shows. Falls back to the id itself for one this function doesn't know. */
+/** Translate stored names for display without changing deployment keys or comparisons. */
+export function deploymentDisplayName(label: string): string {
+  const id = agentIdFromDeploymentLabel(label);
+  return id ? agentDisplayName(id) : label;
+}
+
+/** Inverse of agentIdFromDeploymentLabel. Use the wire label when constructing a deployment. */
 export function deploymentLabelFromAgentId(id: string): string {
   return LABEL_BY_ID.get(id) ?? id;
 }

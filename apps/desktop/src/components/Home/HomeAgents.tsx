@@ -5,7 +5,7 @@
 // ============================================================================
 
 import type { ReactNode } from "react";
-import { formatCount, joinNames } from "@skill-studio/lib";
+import { agentDisplayName, formatCount, joinNames } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon, harnessIdFromLabel } from "../ui/HarnessIcon";
@@ -61,7 +61,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
                           <HarnessIcon harness={icon} size={14} />
                         </span>
                       )}
-                      {agent.label}
+                      {agentDisplayName(agent.id)}
                     </span>{" "}
                     <span className="flex flex-wrap gap-x-3 text-small text-text-secondary tabular-nums">
                       <span className="whitespace-nowrap">
@@ -101,7 +101,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
       </HomeTipScope>
       {missing.length > 0 && (
         <p className="mt-2 text-caption text-pretty text-text-tertiary">
-          Not set up: {joinNames(missing.map((row) => row.label))}
+          Not set up: {joinNames(missing.map((row) => agentDisplayName(row.id)))}
         </p>
       )}
     </PageSection>

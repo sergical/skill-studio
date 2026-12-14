@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import {
   agentIdFromDeploymentLabel,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   historyByHarness,
   homeRelativePath,
   LISTING_STATE_LABEL,
@@ -125,7 +125,7 @@ function currentStateOf({ row, entry }: AgentRow, hasListing: boolean): AgentSta
 /** What an opened row adds to its one line: the cut text, why it is hidden, or where the agent
  * found it. Nothing for a full description: the page's header already shows it. */
 function AgentDetail({ row, entry }: { row: HarnessListing; entry: ListingEntry }) {
-  const name = deploymentLabelFromAgentId(row.harness);
+  const name = agentDisplayName(row.harness);
   if (row.evidence !== "preview")
     return (
       <div className="flex flex-col gap-1 text-small text-text-secondary">
@@ -337,7 +337,7 @@ export function SkillVisibility({
               </span>
               <HarnessIcon harness={agentId} size={16} />
               <span className="truncate text-body text-text-primary">
-                {deploymentLabelFromAgentId(agent.harness)}
+                {agentDisplayName(agent.harness)}
               </span>
               <span className="flex min-w-0 items-baseline gap-2">
                 <span

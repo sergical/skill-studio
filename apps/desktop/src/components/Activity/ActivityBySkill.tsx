@@ -6,7 +6,7 @@
 // ============================================================================
 
 import {
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   formatCount,
   formatRelativeTime,
   ranked,
@@ -24,7 +24,7 @@ import type { SkillUse } from "./skill-use";
 
 function rowTooltip(row: Pick<SkillRow, "byHarness" | "byTrigger">): string[] {
   const harnesses = ranked(row.byHarness)
-    .map(([id, n]) => `${deploymentLabelFromAgentId(id)} ${formatCount(n)}`)
+    .map(([id, n]) => `${agentDisplayName(id)} ${formatCount(n)}`)
     .join(" · ");
   const triggers = ranked(row.byTrigger)
     .map(([id, n]) => `${triggerLabel(id)} ${formatCount(n)}`)
@@ -82,7 +82,7 @@ export function SkillUseList({
             {showAgents && (
               <span
                 role="img"
-                aria-label={row.harnesses.map(deploymentLabelFromAgentId).join(", ")}
+                aria-label={row.harnesses.map(agentDisplayName).join(", ")}
                 className="flex items-center justify-end gap-1"
               >
                 {row.harnesses.map((id) => (

@@ -13,8 +13,9 @@ import {
   ATTENTION_ANY_LABEL,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   HARNESS_CATALOG,
+  deploymentDisplayName,
   harnessesPresent,
 } from "@skill-studio/lib";
 import { isProjectScope, type SkillListFilter } from "@skill-studio/lib";
@@ -355,7 +356,7 @@ export function SkillListFilterBar({
                   return (
                     <MenuRadioItem key={harness} value={harness} closeOnClick>
                       {harnessId && <HarnessIcon harness={harnessId} size={13} />}
-                      {harness}
+                      {deploymentDisplayName(harness)}
                     </MenuRadioItem>
                   );
                 })}
@@ -388,11 +389,7 @@ export function SkillListFilterBar({
               {USED_BY_FIELDS.map(([field, label]) => {
                 const picked = filter[field];
                 return (
-                  <MenuSub
-                    key={field}
-                    label={label}
-                    value={picked && deploymentLabelFromAgentId(picked)}
-                  >
+                  <MenuSub key={field} label={label} value={picked && agentDisplayName(picked)}>
                     <MenuRadioGroup
                       aria-label={label}
                       value={picked ?? ""}
@@ -407,7 +404,7 @@ export function SkillListFilterBar({
                       {usedAgents.map((agent) => (
                         <MenuRadioItem key={agent} value={agent} closeOnClick>
                           <HarnessIcon harness={agent} size={13} />
-                          {deploymentLabelFromAgentId(agent)}
+                          {agentDisplayName(agent)}
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>
@@ -501,7 +498,7 @@ export function SkillListActiveFilters({ filter, onChange, onReset }: SkillListA
       )}
       {filter.harness && (
         <ActiveChip
-          label={filter.harness}
+          label={deploymentDisplayName(filter.harness)}
           onClear={() => onChange({ ...filter, harness: undefined })}
         />
       )}
@@ -541,7 +538,7 @@ export function SkillListActiveFilters({ filter, onChange, onReset }: SkillListA
           agent && (
             <ActiveChip
               key={field}
-              label={`${label} ${deploymentLabelFromAgentId(agent)}`}
+              label={`${label} ${agentDisplayName(agent)}`}
               onClear={() => onChange({ ...filter, [field]: undefined })}
             />
           )

@@ -12,7 +12,7 @@ Use these words in every string a person reads. Code identifiers may keep
 
 | Say                                                        | Never say                             | Means                                                  |
 | ---------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------ |
-| agent                                                      | client, harness                       | Claude Code, Codex, OpenCode, pi, Cursor, Grok Build   |
+| agent                                                      | client, harness                       | Claude Code, Codex, OpenCode, pi, Grok Build           |
 | use, used                                                  | load, loaded, invocation (as a count) | the model ran a skill in a recorded session            |
 | skill list                                                 | listing, allocation                   | the names and descriptions an agent puts in the prompt |
 | What it sees                                               | visibility, configuration             | an agent's skill list for one scope                    |
@@ -63,8 +63,10 @@ Known gap: notes the core writes (`crates/skill-studio-core/src/skill_sessions.r
 notes next to a command named `listing`, so they change with the CLI's words,
 in their own change.
 
-Agent names come from `HARNESS_CATALOG` or `deploymentLabelFromAgentId`. Never
-type a list of agent names into copy: the next agent added would be missing.
+Use [agentDisplayName](../../packages/lib/src/agent-setup.ts) for an agent ID and
+[deploymentDisplayName](../../packages/lib/src/skill-coverage.ts) for a saved label.
+Grok Build Desktop and Grok Build Terminal have separate settings. Keep their
+existing IDs (`cursor` and `grok-build`) when reading and writing those settings.
 
 ## Headlines name the consequence
 

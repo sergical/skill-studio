@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import {
   ATTENTION_LABEL,
   HARNESS_CATALOG,
+  agentDisplayName,
   HEALTH_ISSUE_KIND_LABEL,
   HEALTH_ISSUE_KIND_ORDER,
   HEALTH_ISSUE_SEVERITY,
@@ -123,7 +124,7 @@ export function LearnView() {
               30 days of history from{" "}
               <span className="inline-flex flex-wrap items-center gap-x-2.5 align-middle">
                 {USAGE_READERS.map((row) => (
-                  <AgentName key={row.id} id={row.id} label={row.label} />
+                  <AgentName key={row.id} id={row.id} label={agentDisplayName(row.id)} />
                 ))}
               </span>
               .
@@ -210,7 +211,7 @@ export function LearnView() {
                   return (
                     <tr key={row.id} className="align-top">
                       <td className="border-b border-border-subtle py-1.5 pr-4">
-                        <AgentName id={row.id} label={row.label} />
+                        <AgentName id={row.id} label={agentDisplayName(row.id)} />
                       </td>
                       <td className="border-b border-border-subtle py-1.5 pr-4">
                         <Code>{invoke.call}</Code>

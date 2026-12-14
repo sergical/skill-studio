@@ -28,7 +28,7 @@ import {
 import { Button } from "@skill-studio/ui";
 import { ClippedTooltip } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
-import { deploymentLabelFromAgentId, formatRelativeTime } from "@skill-studio/lib";
+import { agentDisplayName, formatRelativeTime } from "@skill-studio/lib";
 import type { SkillEvent } from "@skill-studio/lib";
 import { useWindowEvent } from "../../hooks/useWindowEvent";
 import { useLoad } from "../../hooks/useLoad";
@@ -250,7 +250,7 @@ function EventRow({ event, onRestored }: { event: SkillEvent; onRestored: () => 
       : event.status === "interrupted"
         ? "text-warning"
         : "text-text-tertiary";
-  const harnessLabel = event.harness ? deploymentLabelFromAgentId(event.harness) : null;
+  const harnessLabel = event.harness ? agentDisplayName(event.harness) : null;
   const subject = event.skill || (harnessLabel ?? kindLabel(event.kind));
   // An agent-only event names the agent as its subject; a skill event for one agent names it here.
   const agent =

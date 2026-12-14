@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@skill-studio/ui";
-import { homeRelativePath } from "@skill-studio/lib";
+import { deploymentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import type { Deployment } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 
@@ -54,9 +54,10 @@ export function MakeIndependentCopyDialog({
         <DialogHeader>
           <DialogTitle>Make independent copy of {skillName}?</DialogTitle>
           <DialogDescription>
-            This replaces the {deployment.agent} link at {homeRelativePath(deployment.path)} with a
-            local copy in {scopeLabel}. Universal updates will no longer change this copy. The skill
-            stays on for {deployment.agent}.
+            This replaces the {deploymentDisplayName(deployment.agent)} link at{" "}
+            {homeRelativePath(deployment.path)} with a local copy in {scopeLabel}. Universal updates
+            will no longer change this copy. The skill stays on for{" "}
+            {deploymentDisplayName(deployment.agent)}.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

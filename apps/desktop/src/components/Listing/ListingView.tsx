@@ -3,7 +3,7 @@ import { Button, Input } from "@skill-studio/ui";
 import {
   HARNESS_CATALOG,
   LISTING_STATE_LABEL,
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   homeRelativePath,
 } from "@skill-studio/lib";
 import type {
@@ -114,11 +114,13 @@ function ClientReference({ harness }: { harness: string }) {
   if (!client?.verifiedVisibility.length) return null;
   return (
     <details className={DISCLOSURE}>
-      <summary className="cursor-pointer text-small">How {client.label} lists skills</summary>
+      <summary className="cursor-pointer text-small">
+        How {agentDisplayName(client.id)} lists skills
+      </summary>
       {client.verifiedVisibility.map((reference) => (
         <div key={reference.revision} className="mt-3 space-y-1 text-small">
           <p className="text-caption text-text-tertiary">
-            Verified in {client.label}{" "}
+            Verified in {agentDisplayName(client.id)}{" "}
             {/^[a-f0-9]{40}$/.test(reference.revision) ? (
               <TooltipControl content={[{ text: reference.revision, mono: true }]}>
                 <span>source revision {reference.revision.slice(0, 8)}</span>
@@ -145,7 +147,7 @@ function ClientReference({ harness }: { harness: string }) {
                 >
                   {url.hostname === "github.com"
                     ? `Source · ${url.pathname.split("/").pop()}`
-                    : `${client.label} documentation`}
+                    : `${agentDisplayName(client.id)} documentation`}
                 </a>
               );
             })}
@@ -367,7 +369,7 @@ function DontFit({
   if (!out.length || !hasBudgetEstimate(row)) return null;
   const shown = all ? out : out.slice(0, 8);
   const prompt = parkPrompt(
-    deploymentLabelFromAgentId(row.harness),
+    agentDisplayName(row.harness),
     out.map((entry) => entry.name),
   );
   return (
@@ -471,8 +473,8 @@ function BudgetComparison({
     <details className={DISCLOSURE}>
       <summary className="cursor-pointer text-small">Preview a different budget</summary>
       <p className="my-2 text-caption text-text-secondary">
-        An estimate only. To change the budget, edit it under{" "}
-        {deploymentLabelFromAgentId(row.harness)} settings.
+        An estimate only. To change the budget, edit it under {agentDisplayName(row.harness)}{" "}
+        settings.
       </p>
       <form
         className="flex flex-wrap items-center gap-2"
@@ -607,7 +609,7 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
     );
   const harnesses = clients.map((r) => ({
     value: r.harness,
-    label: deploymentLabelFromAgentId(r.harness),
+    label: agentDisplayName(r.harness),
   }));
   const scopes = [
     { value: GLOBAL, label: "Global" },

@@ -87,9 +87,9 @@ export const AGENT_SETUPS: readonly AgentSetup[] = [
   },
   {
     id: "cursor",
-    name: "Cursor",
+    name: "Grok Build Desktop",
     installLink: {
-      label: "Add to Cursor",
+      label: "Add to Grok Build",
       url: `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_SERVER_NAME}&config=${encodeURIComponent(base64(JSON.stringify(STDIO_SERVER)))}`,
     },
     configFile: { path: "~/.cursor/mcp.json", language: "json", snippet: MCP_SERVERS_JSON },
@@ -109,7 +109,7 @@ export const AGENT_SETUPS: readonly AgentSetup[] = [
   },
   {
     id: "grok-build",
-    name: "Grok Build",
+    name: "Grok Build Terminal",
     command: addCommand("grok mcp add"),
     remove: `grok mcp remove ${MCP_SERVER_NAME}`,
     check: "grok mcp list",
@@ -143,6 +143,11 @@ export const AGENT_SETUPS: readonly AgentSetup[] = [
 
 export function agentSetup(id: string): AgentSetup | undefined {
   return AGENT_SETUPS.find((setup) => setup.id === id);
+}
+
+/** Desktop still uses the cursor id and .cursor folder. Only the name on screen changed. */
+export function agentDisplayName(id: string): string {
+  return agentSetup(id)?.name ?? id;
 }
 
 /** The text a user pastes into any agent: it adds the server, runs a first check, and says what to try. */

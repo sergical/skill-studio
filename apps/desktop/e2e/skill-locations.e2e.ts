@@ -59,7 +59,13 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await turnOff();
   await page.getByRole("button", { name: "Global", exact: true }).click();
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
-  for (const agent of ["Codex copy", "OpenCode copy", "pi", "Cursor", "Grok Build"]) {
+  for (const agent of [
+    "Codex copy",
+    "OpenCode copy",
+    "pi",
+    "Grok Build Desktop",
+    "Grok Build Terminal",
+  ]) {
     await expect(page.getByRole("switch", { name: `Global · ${agent}` })).toBeChecked();
   }
   await claude.click();
@@ -88,7 +94,13 @@ test("Turn off for pi, which has no setting for it, gives every other agent its 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("switch", { name: /^Global · pi/ })).not.toBeChecked();
   // Codex and OpenCode had their own copies; the other readers now have one each.
-  for (const agent of ["Codex", "OpenCode", "Claude Code", "Cursor", "Grok Build"]) {
+  for (const agent of [
+    "Codex",
+    "OpenCode",
+    "Claude Code",
+    "Grok Build Desktop",
+    "Grok Build Terminal",
+  ]) {
     await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
   }
 });
@@ -100,8 +112,15 @@ test("Split from the Universal folder's menu gives each chosen agent its own cop
   await page.getByRole("menuitem", { name: "Split into agent folders…" }).click();
   const dialog = page.getByRole("dialog", { name: `Split ${SKILL} into agent folders?` });
   const keep = ["Claude Code", "pi"];
-  const drop = ["Cursor", "Grok Build"];
-  for (const agent of ["Claude Code", "Codex", "OpenCode", "pi", "Cursor", "Grok Build"]) {
+  const drop = ["Grok Build Desktop", "Grok Build Terminal"];
+  for (const agent of [
+    "Claude Code",
+    "Codex",
+    "OpenCode",
+    "pi",
+    "Grok Build Desktop",
+    "Grok Build Terminal",
+  ]) {
     await dialog
       .getByRole("checkbox", { name: agent, exact: true })
       .setChecked(keep.includes(agent));

@@ -27,7 +27,7 @@ import {
   CollapsibleTrigger,
 } from "@skill-studio/ui";
 import {
-  deploymentLabelFromAgentId,
+  agentDisplayName,
   homeRelativePath,
   type DiscoverySourceSetting,
   type ProjectFolder,
@@ -254,7 +254,7 @@ function FolderList({
   if (folders.length === 0 && !addFormOpen) {
     const enabledLabels: string[] = [];
     for (const source of sources) {
-      if (source.enabled) enabledLabels.push(deploymentLabelFromAgentId(source.harness));
+      if (source.enabled) enabledLabels.push(agentDisplayName(source.harness));
     }
     return (
       <p className="m-0 rounded-md border border-border-subtle px-3 py-2 text-small text-text-tertiary">

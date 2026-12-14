@@ -11,6 +11,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@skill-studio/ui";
 import {
   SESSION_LISTED_LABEL,
+  agentDisplayName,
   deploymentLabelFromAgentId,
   homeRelativePath,
 } from "@skill-studio/lib";
@@ -134,9 +135,11 @@ function Glossary({ findings }: { findings: Finding[] }) {
 }
 
 function AgentNote({ agent }: { agent: AgentSessions }) {
+  const name = agentDisplayName(agent.harness);
+  const note = agent.note.replace(deploymentLabelFromAgentId(agent.harness), name);
   return (
-    <p className="m-0 text-small text-text-secondary">
-      {agent.note}
+    <p role="note" className="m-0 text-small text-text-secondary">
+      {note}
       {agent.doc && (
         <>
           {" "}
@@ -146,7 +149,7 @@ function AgentNote({ agent }: { agent: AgentSessions }) {
             rel="noopener noreferrer"
             className="text-accent underline-offset-2 hover:underline"
           >
-            How {deploymentLabelFromAgentId(agent.harness)} finds skills
+            How {name} finds skills
           </a>
         </>
       )}
@@ -424,7 +427,7 @@ export function SessionsView({
     (b.at ?? "").localeCompare(a.at ?? ""),
   );
   const guidance = agent?.records === "saved_guidance";
-  const name = deploymentLabelFromAgentId(harness);
+  const name = agentDisplayName(harness);
   const shownSessions =
     onlyFindings && !guidance
       ? sessions.filter(
@@ -433,7 +436,7 @@ export function SessionsView({
       : sessions;
   const agents = clients.map(({ harness: id }) => ({
     value: id,
-    label: deploymentLabelFromAgentId(id),
+    label: agentDisplayName(id),
   }));
 
   return (

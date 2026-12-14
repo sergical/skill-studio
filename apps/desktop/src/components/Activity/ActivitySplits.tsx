@@ -8,13 +8,7 @@
 // ============================================================================
 
 import type { ComponentProps, ReactNode } from "react";
-import {
-  deploymentLabelFromAgentId,
-  formatCount,
-  joinNames,
-  ranked,
-  TRIGGERS,
-} from "@skill-studio/lib";
+import { agentDisplayName, formatCount, joinNames, ranked, TRIGGERS } from "@skill-studio/lib";
 import type {
   AgentId,
   Counts,
@@ -109,7 +103,7 @@ export function AgentSplit({
             <ShareRow
               key={id}
               icon={<HarnessIcon harness={id} size={14} />}
-              label={deploymentLabelFromAgentId(id)}
+              label={agentDisplayName(id)}
               value={n}
               total={total}
               pressed={harness === id}
@@ -122,7 +116,7 @@ export function AgentSplit({
         used.map(([id]) => (
           <span key={id} className="flex h-7 items-center gap-2 text-body text-text-secondary">
             <HarnessIcon harness={id} size={14} />
-            {deploymentLabelFromAgentId(id)}
+            {agentDisplayName(id)}
           </span>
         ))
       )}
@@ -133,7 +127,7 @@ export function AgentSplit({
               <HarnessIcon key={id} harness={id} size={12} muted />
             ))}
           </span>
-          No readable history from {joinNames(silent.map(deploymentLabelFromAgentId))}
+          No readable history from {joinNames(silent.map(agentDisplayName))}
         </p>
       )}
     </div>
