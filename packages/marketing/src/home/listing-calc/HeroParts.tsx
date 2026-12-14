@@ -116,7 +116,8 @@ export function CopyAgentPromptButton() {
     >
       <Button
         type="button"
-        aria-describedby="agent-prompt"
+        aria-description="Checks your skills and asks before making changes."
+        aria-details="agent-prompt"
         onClick={() =>
           copy(TRIAL_PROMPT, (success) => {
             setDismissed(success);
@@ -153,7 +154,11 @@ export function CopyAgentPromptButton() {
           </span>
         </span>
         <span aria-live="polite" {...stylex.props(homeSectionStyles.visuallyHidden)}>
-          {copied ? "Copied. Paste it into your agent" : ""}
+          {manual
+            ? "Copy manually from the prompt below."
+            : copied
+              ? "Copied. Paste it into your agent"
+              : ""}
         </span>
       </Button>
       <div role="tooltip" id="agent-prompt" className="prompt-tip">

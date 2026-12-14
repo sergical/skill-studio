@@ -8,9 +8,9 @@ import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Bot, Check, FolderOpen, History, ListChecks, type LucideIcon } from "lucide-react";
 
+import { agentDisplayName, HARNESS_CATALOG } from "@skill-studio/lib";
 import { AgentLogo } from "@skill-studio/ui";
 
-import { agentBrands } from "../AgentIcon";
 import examples from "../data/homepage-examples.json";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
@@ -64,7 +64,7 @@ function Step({ icon: Icon, title, copy, children }: StepProps) {
 function AgentRows() {
   return (
     <ul {...stylex.props(styles.rows)}>
-      {agentBrands.map(({ id, name }) => {
+      {HARNESS_CATALOG.map(({ id }) => {
         const found = id !== "pi";
         return (
           <li key={id} {...stylex.props(styles.row)}>
@@ -80,7 +80,9 @@ function AgentRows() {
             <span {...stylex.props(styles.rowIconSlot, !found && styles.rowOff)}>
               <AgentLogo agent={id} size={14} />
             </span>
-            <span {...stylex.props(styles.rowLabel, !found && styles.rowLabelOff)}>{name}</span>
+            <span {...stylex.props(styles.rowLabel, !found && styles.rowLabelOff)}>
+              {agentDisplayName(id)}
+            </span>
             {!found && <span {...stylex.props(styles.rowNote)}>Not found</span>}
           </li>
         );
