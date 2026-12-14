@@ -462,6 +462,15 @@ def cell_row(task: str, harness: str, model: str, method: str, runs: list[dict])
         "cost_usd": spread([r["cost_usd"] for r in valid]),
         "cost_source": runs[0]["cost_source"],
         "tokens": spread([sum(r["tokens"].values()) for r in valid]),
+        "turns": spread([r.get("turns") for r in valid]),
+        # Count the full job, including repeated context. Medians cannot be added to recover spend.
+        "totals": {
+            "seconds": round(sum(r["duration_s"] for r in valid), 4),
+            "cost": round(sum(r["cost_usd"] for r in valid), 6) if all(r["cost_usd"] is not None for r in valid) else None,
+            "tokens": sum(sum(r["tokens"].values()) for r in valid),
+            "cache_reads": sum(r["tokens"].get("cache_read", 0) for r in valid),
+            "calls": sum(r["tool_calls"] for r in valid),
+        },
         "tool_calls": spread([r["tool_calls"] for r in valid]),
         "agreement": agreement(task, [r["answer"] for r in valid]),
     }
@@ -530,6 +539,8 @@ def cmd_report(args) -> None:
     if publish:
         for record in records:
             require_build(record["build_id"], args.revision)
+            if record["cost_usd"] is None or not sum(record["tokens"].values()):
+                raise SystemExit(f"{record['id']} lacks cost or token data for the homepage. Use --partial for research.")
         loads = [row[key][0] for row in attempts for key in ("load_before", "load_after")
                  if row.get(key)]
         summary["load_1m"] = ({"min": min(loads), "max": max(loads)} if loads else None)
@@ -548,6 +559,17 @@ def cmd_report(args) -> None:
     summary_path.write_text(json.dumps(summary, indent=1) + "\n")
     if publish:
         public_tasks = {task: {k: v for k, v in t.items() if k != "truth"} for task, t in tasks.items()}
+        # The chart needs the individual runs in repeat order. Keep prompts,
+        # answers and fixture paths out of the browser bundle.
+        for cell in rows:
+            group = grouped[(cell["task"], cell["harness"], cell["model"], cell["method"])]
+            cell["trials"] = [
+                {"rep": r["rep"], "tokens": sum(r["tokens"].values()),
+                 "cache_reads": r["tokens"].get("cache_read", 0), "cost": r["cost_usd"],
+                 "seconds": r["duration_s"], "calls": r["tool_calls"],
+                 "correct": r["score"]["correct"]}
+                for r in sorted(group, key=lambda record: record["rep"])
+            ]
         public = {**summary, "tasks": public_tasks}
         MARKETING.write_text(json.dumps(public, indent=1) + "\n")
     print(f"{len(records)} runs, ${summary['total_cost_usd']} -> {summary_path}"

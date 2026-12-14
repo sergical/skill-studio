@@ -6,24 +6,14 @@
 // ============================================================================
 import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Check, FolderOpen, History } from "lucide-react";
+import { Bot, Check, FolderOpen, History, ListChecks, type LucideIcon } from "lucide-react";
 
-import { AgentIcon, type AgentId } from "../AgentIcon";
+import { AgentLogo } from "@skill-studio/ui";
+
+import { agentBrands } from "../AgentIcon";
 import examples from "../data/homepage-examples.json";
-import { DOCS_URL } from "../site-links";
 import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles, homeSpacing } from "./HomeSection.stylex";
-import { STATE_COLOR } from "./skill-pile-data";
-
-// Row states and wording match apps/desktop FirstRunScreen.
-const AGENT_ROWS = [
-  { id: "claude", name: "Claude Code", note: null, kept: true },
-  { id: "codex", name: "Codex", note: null, kept: true },
-  { id: "cursor", name: "Cursor", note: "No activity yet", kept: true },
-  { id: "opencode", name: "OpenCode", note: null, kept: true },
-  { id: "pi", name: "pi", note: "Not found", kept: false },
-  { id: "grok", name: "Grok Build", note: "Not found", kept: false },
-] satisfies ReadonlyArray<{ id: AgentId; name: string; note: string | null; kept: boolean }>;
 
 const FOLDER_ROWS = [
   { path: "~/.claude/skills", source: "Claude Code" },
@@ -39,25 +29,33 @@ const listingStates: Readonly<Record<string, number>> = examples.budget.samples[
 const SCAN_ROWS = [
   { label: "skills found", value: examples.budget.skills, color: siteTokens.text },
   {
-    label: "listed with a description",
+    label: "with descriptions",
     value: listingStates.described ?? 0,
-    color: STATE_COLOR.described,
+    color: siteTokens.success,
   },
   {
-    label: "listed by name only",
+    label: "by name only",
     value: listingStates.name_only ?? 0,
-    color: STATE_COLOR["name-only"],
+    color: siteTokens.warning,
   },
-  { label: "hidden from the model", value: listingStates.hidden ?? 0, color: STATE_COLOR.hidden },
+  { label: "hidden", value: listingStates.hidden ?? 0, color: siteTokens.muted },
 ];
 
-function Step({ title, copy, children }: { title: string; copy: string; children: ReactNode }) {
+interface StepProps {
+  icon: LucideIcon;
+  title: string;
+  copy: string;
+  children: ReactNode;
+}
+
+function Step({ icon: Icon, title, copy, children }: StepProps) {
   return (
     <li {...stylex.props(styles.step)}>
+      <Icon size={20} aria-hidden="true" {...stylex.props(styles.compactIcon)} />
       <div {...stylex.props(styles.visual)} aria-hidden="true">
         {children}
       </div>
-      <h3 {...stylex.props(styles.stepTitle)}>{title}</h3>
+      <h3 {...stylex.props(homeSectionStyles.label)}>{title}</h3>
       <p {...stylex.props(styles.stepCopy)}>{copy}</p>
     </li>
   );
@@ -66,26 +64,27 @@ function Step({ title, copy, children }: { title: string; copy: string; children
 function AgentRows() {
   return (
     <ul {...stylex.props(styles.rows)}>
-      {AGENT_ROWS.map((row) => (
-        <li key={row.id} {...stylex.props(styles.row)}>
-          <span
-            {...stylex.props(
-              styles.checkbox,
-              row.kept && styles.checkboxOn,
-              !row.kept && styles.rowOff,
-            )}
-          >
-            {row.kept && <Check size={10} strokeWidth={3} />}
-          </span>
-          <span {...stylex.props(styles.rowIconSlot, !row.kept && styles.rowOff)}>
-            <AgentIcon agent={row.id} size={14} />
-          </span>
-          <span {...stylex.props(styles.rowLabel, !row.kept && styles.rowLabelOff)}>
-            {row.name}
-          </span>
-          {row.note && <span {...stylex.props(styles.rowNote)}>{row.note}</span>}
-        </li>
-      ))}
+      {agentBrands.map(({ id, name }) => {
+        const found = id !== "pi";
+        return (
+          <li key={id} {...stylex.props(styles.row)}>
+            <span
+              {...stylex.props(
+                styles.checkbox,
+                found && styles.checkboxOn,
+                !found && styles.rowOff,
+              )}
+            >
+              {found && <Check size={10} strokeWidth={3} />}
+            </span>
+            <span {...stylex.props(styles.rowIconSlot, !found && styles.rowOff)}>
+              <AgentLogo agent={id} size={14} />
+            </span>
+            <span {...stylex.props(styles.rowLabel, !found && styles.rowLabelOff)}>{name}</span>
+            {!found && <span {...stylex.props(styles.rowNote)}>Not found</span>}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -118,54 +117,37 @@ function FolderRows() {
 
 function ScanRows() {
   return (
-    <>
-      <ul {...stylex.props(styles.rows)}>
-        {SCAN_ROWS.map((row) => (
-          <li key={row.label} {...stylex.props(styles.row)}>
-            <span {...stylex.props(styles.dot, styles.dotColor(row.color))} />
-            <span {...stylex.props(styles.scanValue)}>{row.value}</span>
-            <span {...stylex.props(styles.rowLabel)}>{row.label}</span>
-          </li>
-        ))}
-      </ul>
-      <div {...stylex.props(styles.parkRow)}>
-        <span>Park the skills you do not use</span>
-        <span {...stylex.props(styles.undo)}>Undo</span>
-      </div>
-    </>
+    <ul {...stylex.props(styles.rows)}>
+      {SCAN_ROWS.map((row) => (
+        <li key={row.label} {...stylex.props(styles.row)}>
+          <span {...stylex.props(styles.dot, styles.dotColor(row.color))} />
+          <span {...stylex.props(styles.scanValue)}>{row.value}</span>
+          <span {...stylex.props(styles.rowLabel)}>{row.label}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 export function FirstScanSteps() {
   return (
     <>
-      <div {...stylex.props(styles.header)}>
-        <div>
-          <h2 {...stylex.props(homeSectionStyles.title)}>How it works.</h2>
-          <p {...stylex.props(homeSectionStyles.intro)}>
-            Skill Studio looks only where agents keep skills.
-          </p>
-        </div>
-        <a href={DOCS_URL} {...stylex.props(homeSectionStyles.textLink)}>
-          First-run guide <span aria-hidden="true">→</span>
-        </a>
-      </div>
+      <h2 {...stylex.props(homeSectionStyles.title, styles.header)}>How does it work?</h2>
       <ol {...stylex.props(styles.steps)}>
-        <Step
-          title="Pick your agents."
-          copy="Skill Studio finds the agents on your Mac. Keep the ones you want it to manage."
-        >
+        <Step icon={Bot} title="Pick your agents" copy="Skill Studio finds agents on your Mac.">
           <AgentRows />
         </Step>
         <Step
-          title="Find your folders."
-          copy="Global folders come from your agents. Project folders come from agent history."
+          icon={FolderOpen}
+          title="Find your folders"
+          copy="Include shared skills and recent projects."
         >
           <FolderRows />
         </Step>
         <Step
-          title="Preview your listing."
-          copy="See which skills the model gets with a description, by name only, or not at all."
+          icon={ListChecks}
+          title="Preview your list"
+          copy="See which skills appear by name alone."
         >
           <ScanRows />
         </Step>
@@ -178,23 +160,20 @@ const STACKED = "@media (max-width: 999px)";
 
 const styles = stylex.create({
   header: {
-    alignItems: "flex-end",
-    display: "flex",
-    flexWrap: "wrap",
-    gap: "8px 32px",
-    justifyContent: "space-between",
+    textAlign: { default: "center", [STACKED]: "start" },
+    maxWidth: { default: "none", [STACKED]: 480 },
+    marginInline: "auto",
     marginBottom: homeSpacing.contentGap,
   },
   steps: {
-    columnGap: 32,
+    columnGap: "clamp(24px, 3vw, 48px)",
     display: "grid",
     gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     listStyle: "none",
     margin: 0,
     padding: 0,
-    // Three cards side by side need 271px each for their rows to fit, which
-    // the page gives from 1000px. Below that they stack.
-    [STACKED]: { gridTemplateColumns: "1fr", rowGap: 40 },
+    // Below 1000px the three previews would take more than a phone screen to scroll past.
+    [STACKED]: { gridTemplateColumns: "1fr", rowGap: 28, maxWidth: 480, marginInline: "auto" },
   },
   // Each step shares the list's rows, so the three cards end at the same height
   // and the labels under them start on the same line.
@@ -203,10 +182,17 @@ const styles = stylex.create({
     gridRow: { default: "span 3", [STACKED]: "auto" },
     // Without this the column grows to fit the widest row and a narrow card
     // spills past the page edge.
-    gridTemplateColumns: "minmax(0, 1fr)",
+    gridTemplateColumns: { default: "minmax(0, 1fr)", [STACKED]: "20px minmax(0, 1fr)" },
+    columnGap: 14,
     gridTemplateRows: { default: "subgrid", [STACKED]: "auto" },
     minWidth: 0,
     rowGap: 0,
+  },
+  compactIcon: {
+    color: siteTokens.accent,
+    display: { default: "none", [STACKED]: "block" },
+    gridRow: "span 2",
+    marginTop: 2,
   },
   visual: {
     backgroundColor: siteTokens.surface,
@@ -214,29 +200,26 @@ const styles = stylex.create({
     borderRadius: 16,
     borderStyle: "solid",
     borderWidth: 1,
-    display: "flex",
+    display: { default: "flex", [STACKED]: "none" },
     flexDirection: "column",
     gap: 14,
     marginBottom: 24,
-    minHeight: 256,
-    padding: 20,
-  },
-  stepTitle: {
-    fontSize: siteType.intro,
-    fontWeight: 640,
-    letterSpacing: "-.02em",
-    margin: "0 0 8px",
-    textWrap: "balance",
+    minHeight: 278,
+    padding: "clamp(20px, 2vw, 28px)",
   },
   stepCopy: {
     color: siteTokens.muted,
     fontSize: siteType.body,
-    lineHeight: 1.55,
+    lineHeight: 1.5,
     margin: 0,
-    maxWidth: "46ch",
-    textWrap: "pretty",
+    marginTop: 4,
+    maxWidth: "39ch",
+    textWrap: "balance",
   },
   rows: {
+    display: "grid",
+    flex: 1,
+    gridAutoRows: "1fr",
     borderColor: siteTokens.border,
     borderRadius: 8,
     borderStyle: "solid",
@@ -252,9 +235,9 @@ const styles = stylex.create({
     borderBottomStyle: { default: "solid", ":last-child": "none" },
     borderBottomWidth: 1,
     display: "flex",
-    fontSize: siteType.caption,
+    fontSize: siteType.label,
     gap: 8,
-    height: 30,
+    minHeight: 30,
     paddingInline: 10,
   },
   rowOff: { opacity: 0.5 },
@@ -273,7 +256,7 @@ const styles = stylex.create({
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: siteType.caption,
   },
-  rowNote: { color: siteTokens.muted, flexShrink: 0, fontSize: siteType.caption },
+  rowNote: { color: siteTokens.muted, flexShrink: 0, fontSize: siteType.label },
   checkbox: {
     alignItems: "center",
     borderColor: siteTokens.border,
@@ -292,7 +275,7 @@ const styles = stylex.create({
     alignItems: "center",
     color: siteTokens.text,
     display: "flex",
-    fontSize: siteType.caption,
+    fontSize: siteType.label,
     justifyContent: "space-between",
     paddingInline: 4,
   },
@@ -310,22 +293,8 @@ const styles = stylex.create({
   dotColor: (color: string) => ({ backgroundColor: color }),
   scanValue: {
     fontVariantNumeric: "tabular-nums",
-    fontWeight: 640,
+    fontWeight: 600,
     minWidth: 22,
     textAlign: "right",
   },
-  parkRow: {
-    alignItems: "center",
-    backgroundColor: siteTokens.accentSoft,
-    borderRadius: 8,
-    color: siteTokens.text,
-    display: "flex",
-    fontSize: siteType.caption,
-    fontWeight: 560,
-    height: 34,
-    justifyContent: "space-between",
-    marginTop: "auto",
-    paddingInline: 12,
-  },
-  undo: { color: siteTokens.muted, fontWeight: 500 },
 });

@@ -1,0 +1,87 @@
+/* A swipe at the end of a desktop list should continue down the landing page. */
+html[data-embedded],
+html[data-embedded] body,
+html[data-embedded] #root {
+  overscroll-behavior: auto;
+}
+
+/* The Mac app has a 240px sidebar. Keep its controls and accessible names
+   while making room for the actual page in the phone tour. */
+@media (max-width: 740px) {
+  #root nav {
+    width: 44px;
+    overflow-y: auto;
+  }
+  #root nav > div,
+  #root nav > div > div {
+    padding-inline: 0;
+    flex-direction: column;
+    gap: 0;
+    height: auto;
+    flex-shrink: 0;
+  }
+  #root nav > div[data-tauri-drag-region] > div > div {
+    flex-direction: column;
+  }
+  #root nav > div[data-tauri-drag-region] > div > span {
+    display: none;
+  }
+  #root nav button {
+    display: flex;
+    padding: 0;
+    width: 44px;
+    min-height: 40px;
+    justify-content: center;
+    font-size: 0;
+    gap: 0;
+  }
+  #root nav button span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  #root nav svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* Let the desktop's single filter row wrap below its minimum window width. */
+@media (max-width: 900px) {
+  #root header + div > div:has(input[aria-label="Filter skills"]) {
+    height: auto;
+    padding-bottom: 10px;
+  }
+  #root div:has(> [aria-label="Scope"]),
+  #root div:has(> div > [aria-label="Scope"]) {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 520px) {
+  /* The usage count still appears in the detail view. Give its space to the name. */
+  #root [role="grid"][aria-label="Skills"] [role="row"][aria-selected] {
+    grid-template-columns: 14px minmax(0, 1fr) 72px;
+    column-gap: 6px;
+    padding-inline: 5px;
+  }
+  #root
+    [role="grid"][aria-label="Skills"]
+    [role="row"][aria-selected]
+    > [role="gridcell"]:nth-child(5) {
+    display: none;
+  }
+  #root main .px-6 {
+    padding-inline: 12px;
+  }
+  #root div:has(> [aria-label="Scope"]) > div:has(input) {
+    width: 100%;
+  }
+  #root div:has(> [aria-label="Scope"]) > [aria-label="Scope"] {
+    max-width: 100%;
+  }
+  #root div:has(> [aria-label="Scope"]) > [aria-label="Scope"] button {
+    padding-inline: 8px;
+  }
+}

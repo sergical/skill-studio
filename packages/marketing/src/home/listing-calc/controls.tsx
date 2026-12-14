@@ -12,8 +12,10 @@ import {
   type ReactNode,
 } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { Button } from "@skill-studio/ui";
 import { Info } from "lucide-react";
 
+import { homeSectionStyles } from "../HomeSection.stylex";
 import { siteTokens, siteType } from "../../SiteTheme.stylex";
 
 const HOVER = "@media (hover: hover) and (pointer: fine)";
@@ -136,7 +138,7 @@ export function InfoHint({
       onPointerUp={onPointerUp}
       {...stylex.props(styles.hintWrap)}
     >
-      <button
+      <Button
         type="button"
         aria-label={label}
         aria-expanded={open}
@@ -145,7 +147,7 @@ export function InfoHint({
         {...stylex.props(styles.hintButton)}
       >
         <Info aria-hidden="true" size={14} strokeWidth={2.25} />
-      </button>
+      </Button>
       {open && (
         <span
           role="tooltip"
@@ -181,7 +183,6 @@ export function Segmented<T extends string | number>({
   value,
   onChange,
   sliding = false,
-  size = "regular",
   equalWidth = false,
 }: {
   label: string;
@@ -189,7 +190,6 @@ export function Segmented<T extends string | number>({
   value: T;
   onChange: (value: T, viaKeyboard: boolean) => void;
   sliding?: boolean;
-  size?: "regular" | "compact";
   /** Give every option the same width (Claude Code / Codex agent switch). */
   equalWidth?: boolean;
 }) {
@@ -234,15 +234,11 @@ export function Segmented<T extends string | number>({
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
-      {...stylex.props(
-        styles.group,
-        size === "compact" && styles.groupCompact,
-        equalWidth && styles.groupEqual,
-      )}
+      {...stylex.props(styles.group, equalWidth && styles.groupEqual)}
     >
       {sliding && <span ref={highlight} aria-hidden="true" {...stylex.props(styles.highlight)} />}
       {options.map((option, i) => (
-        <button
+        <Button
           key={String(option.value)}
           ref={(el) => {
             refs.current[i] = el;
@@ -257,13 +253,12 @@ export function Segmented<T extends string | number>({
           }}
           {...stylex.props(
             styles.option,
-            size === "compact" && styles.optionCompact,
             equalWidth && styles.optionEqual,
             i === index && (sliding ? styles.optionOnText : styles.optionOn),
           )}
         >
           {option.label}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -377,7 +372,7 @@ export function Slider({
 
   return (
     <div>
-      <div {...stylex.props(styles.sliderHeading, hideHeading && styles.visuallyHidden)}>
+      <div {...stylex.props(styles.sliderHeading, hideHeading && homeSectionStyles.visuallyHidden)}>
         <span {...stylex.props(styles.sliderLabel)}>
           <span id={labelId}>{label}</span>
           {hint}
@@ -479,7 +474,7 @@ export function Switch({
         </label>
         {hint}
       </span>
-      <button
+      <Button
         id={id}
         type="button"
         role="switch"
@@ -493,21 +488,12 @@ export function Switch({
         >
           <span {...stylex.props(styles.switchKnob, checked && styles.switchKnobOn)} />
         </span>
-      </button>
+      </Button>
     </div>
   );
 }
 
 const styles = stylex.create({
-  visuallyHidden: {
-    clip: "rect(0 0 0 0)",
-    clipPath: "inset(50%)",
-    height: 1,
-    overflow: "hidden",
-    position: "absolute",
-    whiteSpace: "nowrap",
-    width: 1,
-  },
   hintWrap: { display: "inline-flex", position: "relative", verticalAlign: "middle" },
   hintButton: {
     alignItems: "center",
@@ -526,8 +512,8 @@ const styles = stylex.create({
     touchAction: "manipulation",
     transition: "color 150ms ease-out",
     width: 24,
-    // 24px box meets WCAG 2.5.8 on its own; the hit area extends to 40px (emil-ui-polish).
-    "::before": { content: '""', inset: -8, position: "absolute" },
+    // Extend upward to keep the slider directly below fully draggable.
+    "::before": { content: '""', inset: "-20px -10px 0", position: "absolute" },
     ":hover": { color: siteTokens.text },
     ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 2 },
   },
@@ -542,11 +528,11 @@ const styles = stylex.create({
     color: siteTokens.muted,
     display: "flex",
     flexDirection: "column",
-    fontSize: siteType.note,
-    fontWeight: 500,
+    fontSize: siteType.label,
+    fontWeight: 400,
     gap: 6,
-    lineHeight: 1.45,
     maxWidth: 248,
+    overflowWrap: "anywhere",
     padding: "10px 12px",
     position: "absolute",
     whiteSpace: "normal",
@@ -582,7 +568,6 @@ const styles = stylex.create({
     gridTemplateColumns: "1fr 1fr",
     width: "100%",
   },
-  groupCompact: { borderRadius: 9 },
   highlight: {
     backgroundColor: siteTokens.text,
     borderRadius: 7,
@@ -590,7 +575,7 @@ const styles = stylex.create({
     position: "absolute",
     top: 0,
     transition: {
-      default: `transform 260ms ${SETTLE}, width 260ms ${SETTLE}, height 260ms ${SETTLE}`,
+      default: `transform 260ms ${SETTLE}`,
       "@media (prefers-reduced-motion: reduce)": "none",
     },
   },
@@ -610,7 +595,7 @@ const styles = stylex.create({
     fontWeight: 600,
     gap: 8,
     justifyContent: "center",
-    minHeight: { default: 38, "@media (pointer: coarse)": 44 },
+    minHeight: { default: 40, "@media (pointer: coarse)": 44 },
     // Three options fit one row on a 360px phone with the tighter padding.
     paddingInline: { default: 14, "@media (max-width: 420px)": 9 },
     position: "relative",
@@ -620,12 +605,7 @@ const styles = stylex.create({
     ":hover": { color: siteTokens.text },
     ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: 1 },
   },
-  optionCompact: {
-    fontSize: siteType.label,
-    minHeight: { default: 34, "@media (pointer: coarse)": 44 },
-    paddingInline: 11,
-  },
-  optionEqual: { minWidth: 0, width: "100%", paddingInline: 8 },
+  optionEqual: { minWidth: 0, width: "100%", paddingInline: 4, gap: 6 },
   optionOn: {
     backgroundColor: siteTokens.text,
     color: siteTokens.background,
@@ -643,6 +623,7 @@ const styles = stylex.create({
   },
   sliderValue: {
     color: siteTokens.muted,
+    fontWeight: 400,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
@@ -729,15 +710,12 @@ const styles = stylex.create({
   },
   marks: {
     color: siteTokens.muted,
-    fontSize: siteType.caption,
-    fontVariantNumeric: "tabular-nums",
-    height: 18,
+    height: "1.5em",
     marginInline: 11,
     marginTop: -6,
     position: "relative",
   },
   mark: {
-    fontWeight: 500,
     position: "absolute",
     top: 0,
     transition: "color 150ms ease-out",

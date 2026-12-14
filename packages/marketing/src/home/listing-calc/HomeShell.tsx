@@ -1,94 +1,71 @@
 import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 
-import { AgentIcon, type AgentId } from "../../AgentIcon";
+import { AgentLogo } from "@skill-studio/ui";
+
+import { agentBrands } from "../../AgentIcon";
 import { BenchmarkSection } from "../BenchmarkSection";
 import { ClosingFinale } from "../ClosingFinale";
 import { finaleCtaMarker } from "../ClosingFinale.stylex";
 import { FaqSection } from "../FaqSection";
 import { FirstScanSteps } from "../FirstScanSteps";
-import { homeSectionStyles } from "../HomeSection.stylex";
-import { JobsSection } from "../JobsSection";
-import type { ThemeToggleOrigin } from "../../ProductMock";
+import { homeSectionStyles, homeSpacing } from "../HomeSection.stylex";
+import type { ThemeToggleOrigin } from "../../site-theme";
 import { SiteFooter, SiteHeader, siteLayout } from "../../SiteChrome";
+import { TRUST_LINE } from "../../site-links";
 import { lightSiteTheme, siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
+import { KineticCalculator } from "./KineticCalculator";
 import { HERO_TITLE } from "./hero-copy";
-import { DownloadButton, HeaderDownload, TrustLine } from "./HeroParts";
+import { DownloadButton, HeaderDownload, SetupLinks } from "./HeroParts";
 
 export interface HomePageProps {
   theme: SiteTheme;
   onToggleTheme: (origin: ThemeToggleOrigin) => void;
 }
 
-const AGENTS = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "opencode", name: "OpenCode" },
-  { id: "pi", name: "pi" },
-  { id: "cursor", name: "Cursor" },
-  { id: "grok", name: "Grok Build" },
-] satisfies ReadonlyArray<{ id: AgentId; name: string }>;
-
+const MARQUEE = "@media (max-width: 820px) and (prefers-reduced-motion: no-preference)";
 const marqueeMove = stylex.keyframes({ to: { transform: "translateX(-50%)" } });
 
 function AgentStrip() {
   return (
     <section {...stylex.props(styles.agentProof)} aria-label="Supported agents">
-      <div {...stylex.props(styles.agentProofRow)}>
-        <div {...stylex.props(styles.desktopAgentList)}>
-          {AGENTS.map((agent) => (
-            <span key={agent.id} {...stylex.props(styles.agentMark)}>
-              <AgentIcon agent={agent.id} size={24} />
-              {agent.name}
-            </span>
-          ))}
-        </div>
-        <div {...stylex.props(styles.marqueeViewport)}>
-          <div {...stylex.props(styles.marqueeTrack)} aria-hidden="true">
-            {[0, 1].map((copy) => (
-              <div key={copy} {...stylex.props(styles.marqueeSet)}>
-                {AGENTS.map((agent) => (
-                  <span key={`${copy}-${agent.id}`} {...stylex.props(styles.agentMark)}>
-                    <AgentIcon agent={agent.id} size={24} />
-                    {agent.name}
-                  </span>
-                ))}
-              </div>
+      <div {...stylex.props(styles.agentTrack)}>
+        {[false, true].map((copy) => (
+          <ul
+            key={String(copy)}
+            aria-hidden={copy}
+            {...stylex.props(styles.agentList, copy && styles.agentCopy)}
+          >
+            {agentBrands.map(({ id, name }) => (
+              <li key={id} {...stylex.props(stylex.defaultMarker(), styles.agentMark)}>
+                <span aria-hidden="true" {...stylex.props(styles.agentIcon)}>
+                  <AgentLogo agent={id} size={32} color />
+                </span>
+                {name}
+              </li>
             ))}
-          </div>
-          <span {...stylex.props(styles.visuallyHidden)}>
-            {AGENTS.map((agent) => agent.name).join(", ")}
-          </span>
-        </div>
+          </ul>
+        ))}
       </div>
     </section>
   );
 }
 
-export function HomeShell({
-  theme,
-  hero,
-  calculator,
-  product,
-}: HomePageProps & {
-  hero: ReactNode;
-  calculator: ReactNode;
-  product: ReactNode;
-}) {
+interface HomeShellProps {
+  theme: SiteTheme;
+  children: ReactNode;
+}
+
+export function HomeShell({ theme, children }: HomeShellProps) {
   return (
     <div id="top" {...stylex.props(siteLayout.page, theme === "light" && lightSiteTheme)}>
       <SiteHeader page="home" sticky cta={<HeaderDownload />} />
       <main id="main">
-        {hero}
-
-        {product}
+        <div id="tour">{children}</div>
 
         <AgentStrip />
 
-        <section
-          id="how-it-works"
-          {...stylex.props(siteLayout.container, styles.afterStrip, styles.anchor)}
-        >
+        <section id="how-it-works" {...stylex.props(siteLayout.container, styles.anchor)}>
           <FirstScanSteps />
         </section>
 
@@ -96,14 +73,7 @@ export function HomeShell({
           id="listing"
           {...stylex.props(siteLayout.container, homeSectionStyles.section, styles.anchor)}
         >
-          {calculator}
-        </section>
-
-        <section
-          id="jobs"
-          {...stylex.props(siteLayout.container, homeSectionStyles.section, styles.anchor)}
-        >
-          <JobsSection />
+          <KineticCalculator />
         </section>
 
         <section
@@ -137,12 +107,9 @@ export function HomeShell({
           <h2 id="download-title" {...stylex.props(styles.closingTitle)}>
             {HERO_TITLE}
           </h2>
-          <p {...stylex.props(styles.closingCopy)}>
-            See recorded skill use and available session listings. Park an idle skill and unpark it
-            when you need it.
-          </p>
+          <p {...stylex.props(styles.closingCopy)}>{TRUST_LINE}</p>
           <DownloadButton />
-          <TrustLine />
+          <SetupLinks />
         </section>
         <SiteFooter page="home" />
       </ClosingFinale>
@@ -151,93 +118,85 @@ export function HomeShell({
 }
 
 const styles = stylex.create({
-  anchor: { scrollMarginTop: 72 },
-  // The first section under the supported-agents strip sits closer to it than the
-  // sections below sit to each other.
-  afterStrip: {
-    paddingTop: 112,
-    "@media (max-width: 600px)": { paddingTop: 72 },
-  },
+  anchor: { scrollMarginTop: 108 },
   agentProof: {
-    alignItems: "center",
-    borderBottomColor: siteTokens.border,
-    borderBottomStyle: "solid",
-    borderBottomWidth: 1,
-    borderTopColor: siteTokens.border,
-    borderTopStyle: "solid",
-    borderTopWidth: 1,
-    color: siteTokens.muted,
+    borderBlockColor: siteTokens.border,
+    borderBlockStyle: "solid",
+    borderBlockWidth: 1,
+    marginBlock: "clamp(56px, 7vw, 96px)",
+    paddingBlock: 28,
+    [MARQUEE]: {
+      overflow: "hidden",
+      maskImage: "linear-gradient(90deg, transparent, black 6%, black 94%, transparent)",
+    },
+  },
+  agentTrack: {
+    [MARQUEE]: {
+      display: "flex",
+      width: "max-content",
+      animationName: marqueeMove,
+      animationDuration: "20s",
+      animationIterationCount: "infinite",
+      animationTimingFunction: "linear",
+      ":active": { animationPlayState: "paused" },
+      "@media (hover: hover)": { ":hover": { animationPlayState: "paused" } },
+    },
+  },
+  agentCopy: { display: { default: "none", [MARQUEE]: "flex" } },
+  agentList: {
     display: "flex",
-    flexDirection: "column",
-    fontSize: siteType.caption,
+    flexWrap: "wrap",
     justifyContent: "center",
-    overflow: "hidden",
-    padding: "28px 28px",
-    "@media (max-width: 600px)": { paddingInline: 20 },
+    columnGap: {
+      default: "clamp(24px, 5vw, 80px)",
+      "@media (max-width: 360px) and (prefers-reduced-motion: reduce)": 12,
+    },
+    rowGap: 4,
+    margin: "0 auto",
+    padding: "0 12px",
+    maxWidth: {
+      default: "none",
+      "@media (max-width: 820px) and (prefers-reduced-motion: reduce)": 460,
+      "@media (max-width: 450px) and (prefers-reduced-motion: reduce)": 360,
+    },
+    listStyle: "none",
+    [MARQUEE]: {
+      flexWrap: "nowrap",
+      flexShrink: 0,
+      width: "max-content",
+      minWidth: "100vw",
+      justifyContent: "space-around",
+      columnGap: 40,
+      paddingInline: 20,
+    },
   },
-  agentProofRow: {
-    alignItems: "center",
-    display: "flex",
-    gap: 28,
-    justifyContent: "center",
-    maxWidth: "100%",
-    minWidth: 0,
-    width: { default: "auto", "@media (max-width: 860px)": "100%" },
-    "@media (max-width: 600px)": { gap: 18 },
-  },
-  desktopAgentList: {
-    alignItems: "center",
-    display: "flex",
-    gap: { default: 48, "@media (max-width: 1100px)": 32 },
-    justifyContent: "center",
-    "@media (max-width: 860px)": { display: "none" },
-  },
-  marqueeViewport: {
-    display: "none",
-    maskImage: "linear-gradient(90deg, transparent, black 5%, black 95%, transparent)",
-    minWidth: 0,
-    overflow: "hidden",
-    position: "relative",
-    width: "100%",
-    "@media (max-width: 860px)": { display: "block" },
-  },
-  marqueeTrack: {
-    alignItems: "center",
-    animationDuration: "20s",
-    animationIterationCount: "infinite",
-    animationName: marqueeMove,
-    animationTimingFunction: "linear",
-    display: "flex",
-    width: "max-content",
-    ":hover": { animationPlayState: "paused" },
-    "@media (prefers-reduced-motion: reduce)": { animationName: "none" },
-  },
-  marqueeSet: { alignItems: "center", display: "flex", gap: 40, paddingRight: 40 },
   agentMark: {
+    paddingBlock: 8,
     alignItems: "center",
-    color: siteTokens.text,
     display: "flex",
-    fontSize: siteType.intro,
-    fontWeight: 560,
     gap: 10,
+    fontSize: siteType.body,
+    fontWeight: 600,
     whiteSpace: "nowrap",
+    "@media (max-width: 540px)": { fontSize: siteType.label, gap: 6 },
   },
-  visuallyHidden: {
-    clip: "rect(0 0 0 0)",
-    clipPath: "inset(50%)",
-    height: 1,
-    overflow: "hidden",
-    position: "absolute",
-    whiteSpace: "nowrap",
-    width: 1,
+  agentIcon: {
+    display: "inline-flex",
+    color: siteTokens.text,
+    transition: "filter 180ms ease-out, transform 200ms cubic-bezier(.2, .8, .2, 1)",
+    "@media (hover: hover) and (pointer: fine)": {
+      filter: { default: "grayscale(1) brightness(.9)", [stylex.when.ancestor(":hover")]: "none" },
+    },
+    "@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)": {
+      [stylex.when.ancestor(":hover")]: { transform: "translateY(-3px) rotate(-7deg) scale(1.07)" },
+    },
   },
   closingSection: {
     alignItems: "center",
     display: "flex",
     flexDirection: "column",
-    paddingBlock: 168,
+    paddingBlock: homeSpacing.sectionGap,
     textAlign: "center",
-    "@media (max-width: 600px)": { paddingBlock: 104 },
   },
   closingMascot: {
     filter: "drop-shadow(0 18px 32px oklch(0.45 0.2 293 / .4))",
@@ -266,7 +225,7 @@ const styles = stylex.create({
   },
   closingCopy: {
     color: siteTokens.muted,
-    fontSize: siteType.intro,
+    fontSize: siteType.body,
     lineHeight: 1.6,
     margin: "24px 0 30px",
     maxWidth: "48ch",

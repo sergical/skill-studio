@@ -63,23 +63,34 @@ class PublishTest(unittest.TestCase):
                 for rep in range(1, 4):
                     records.append({**cell, "id": bench.run_id_for(cell, rep, args.size, args.seed),
                                     "size": args.size, "seed": args.seed, "started": "2026-01-01T00:00:00Z",
-                                    "label": "model", "binary_sha256": "b" * 64, "build_id": revision + ":release",
+                                    "rep": rep, "label": "model", "binary_sha256": "b" * 64, "build_id": revision + ":release",
                                     "sandboxed": True, "fixture_intact": True, "error": None, "answer": {},
                                     "score": {**dict.fromkeys(bench.QUESTIONS["usage"], False), "correct": 0},
                                     "truth": {"fixture_version": fixture.FIXTURE_VERSION}, "duration_s": rep,
-                                    "cost_usd": 0.1, "cost_source": "estimate", "tokens": {}, "tool_calls": 1})
+                                    "cost_usd": 0.1, "cost_source": "estimate", "tool_calls": 1, "turns": rep,
+                                    "tokens": {"input": rep, "cache_read": 100, "output": 20, "reasoning": 5}})
             def save(rows):
                 raw.write_text("".join(json.dumps(r) + "\n" for r in rows))
             with patch.multiple(bench, BOXED_MATRIX=matrix, MARKETING=public, SUMMARY=root / "all.json", REPO=root):
-                save(records)
+                # A failed first attempt is replaced by the successful retry with the same id.
+                save([{**records[0], "error": "timeout", "tokens": {"input": 9000}}, *records])
                 bench.cmd_report(args)
-                self.assertEqual(json.loads(public.read_text())["total_runs"], 6)
+                report = json.loads(public.read_text())
+                self.assertEqual(report["total_runs"], 6)
+                for cell in report["cells"]:
+                    self.assertEqual([trial["tokens"] for trial in cell["trials"]], [126, 127, 128])
+                    self.assertEqual(cell["totals"], {"seconds": 6, "cost": 0.3, "tokens": 381,
+                                                      "cache_reads": 300, "calls": 3})
                 public.unlink()
                 args.revision = "c" * 40
                 with self.assertRaises(SystemExit):
                     bench.cmd_report(args)
                 self.assertFalse(public.exists())
                 args.revision = revision
+                save([{**records[0], "cost_usd": None}, *records[1:]])
+                with self.assertRaises(SystemExit):
+                    bench.cmd_report(args)
+                self.assertFalse(public.exists())
                 save(records[:-1])
                 with self.assertRaises(SystemExit):
                     bench.cmd_report(args)

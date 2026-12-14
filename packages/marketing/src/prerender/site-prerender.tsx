@@ -6,8 +6,11 @@
 // ============================================================================
 
 import type { ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 
+import { BenchPage } from "../bench/BenchPage";
+import { BENCH_TITLE } from "../home/benchmark-data";
+import { BENCH_URL } from "../site-links";
 import { DocsPage } from "../docs/DocsPage";
 import { DOCS_PAGES, type DocsPageEntry } from "../docs/docs-pages";
 import { NotFoundPage } from "../docs/NotFoundPage";
@@ -15,7 +18,7 @@ import { MarketingSite } from "../MarketingSite";
 import { SHARE_CARD_ALT } from "../share-card";
 import { themeBootScript } from "../site-theme";
 
-import { DOCS_TEMPLATE } from "./site-templates";
+import { BENCH_TEMPLATE, DOCS_TEMPLATE } from "./site-templates";
 
 const SITE_ORIGIN = "https://useskillstudio.com";
 // X documents twitter:image:alt as the alt text for its card image.
@@ -33,10 +36,15 @@ interface SiteRoute {
   markdown?: string;
 }
 
-type RouteKind = { kind: "home" } | { kind: "docs"; page: DocsPageEntry } | { kind: "not-found" };
+type RouteKind =
+  | { kind: "home" }
+  | { kind: "bench" }
+  | { kind: "docs"; page: DocsPageEntry }
+  | { kind: "not-found" };
 
 function routeKind(file: string): RouteKind | undefined {
   if (file === "index.html") return { kind: "home" };
+  if (file === BENCH_TEMPLATE) return { kind: "bench" };
   if (file === "404.html") return { kind: "not-found" };
   const page = DOCS_PAGES.find((entry) => `${entry.path.slice(1)}index.html` === file);
   return page ? { kind: "docs", page } : undefined;
@@ -44,6 +52,7 @@ function routeKind(file: string): RouteKind | undefined {
 
 export const SITE_ROUTES: SiteRoute[] = [
   { file: "index.html", template: "index.html" },
+  { file: BENCH_TEMPLATE, template: BENCH_TEMPLATE },
   ...DOCS_PAGES.map((page) => ({
     file: `${page.path.slice(1)}index.html`,
     template: DOCS_TEMPLATE,
@@ -97,8 +106,14 @@ function renderHead({ title, description, path, markdownPath }: PageHead): strin
   return tags.join("\n    ");
 }
 
-function fillTemplate(template: string, head: string, body: ReactElement, rootAttributes = "") {
-  const markup = renderToStaticMarkup(body);
+function fillTemplate(
+  template: string,
+  head: string,
+  body: ReactElement,
+  mode: "static" | "hydrate" = "static",
+) {
+  const markup = mode === "hydrate" ? renderToString(body) : renderToStaticMarkup(body);
+  const rootAttributes = mode === "hydrate" ? ' data-prerendered="dark"' : "";
   return template
     .replace("<!--site-theme-->", `<script>${themeBootScript()}</script>`)
     .replace("<!--site-head-->", head)
@@ -113,12 +128,18 @@ export function renderSitePage(file: string, template: string): string {
   switch (route.kind) {
     case "home":
       // The prerender cannot know the visitor's theme, so it draws the dark one and
-      // marketing-site.css hides it from light visitors until the client render lands.
+      // marketing-site.css hides it from light visitors until hydration applies their theme.
+      return fillTemplate(template, SHARE_IMAGE_ALT_TAGS, <MarketingSite />, "hydrate");
+    case "bench":
       return fillTemplate(
         template,
-        SHARE_IMAGE_ALT_TAGS,
-        <MarketingSite prerenderTheme="dark" />,
-        ' data-prerendered="dark"',
+        renderHead({
+          title: `${BENCH_TITLE} | Skill Studio`,
+          description:
+            "Explore how agents compare on time, tokens, model cost and accuracy with file search and Skill Studio MCP.",
+          path: BENCH_URL,
+        }),
+        <BenchPage />,
       );
     case "docs":
       return fillTemplate(
@@ -166,7 +187,7 @@ export function renderLlmsText(): string {
 }
 
 export function renderSitemap(): string {
-  const paths = ["/", ...DOCS_PAGES.map((page) => page.path)];
+  const paths = ["/", BENCH_URL, ...DOCS_PAGES.map((page) => page.path)];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',

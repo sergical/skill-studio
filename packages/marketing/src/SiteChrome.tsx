@@ -1,12 +1,13 @@
 // ============================================================================
 // Skill Studio - Site chrome
-// Header and footer shared by the homepage, the docs and the 404 page
+// Header and footer shared by all marketing pages
 // ============================================================================
 
 import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { Moon, Sun } from "lucide-react";
+import { ArrowUp, Moon, Sun } from "lucide-react";
 
+import { Button } from "@skill-studio/ui";
 import { LogoLockup } from "./MarketingBrand";
 import { DOCS_URL, GITHUB_REPOSITORY_URL } from "./site-links";
 import { siteTokens, siteType } from "./SiteTheme.stylex";
@@ -22,6 +23,49 @@ interface SiteHeaderProps {
   cta?: ReactNode;
 }
 
+function SiteNavigation({
+  page,
+  label,
+  action,
+  children,
+}: {
+  page: SitePage;
+  label: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <nav {...stylex.props(styles.nav)} aria-label={label}>
+      <a
+        href={page === "home" ? "#how-it-works" : "/#how-it-works"}
+        {...stylex.props(styles.navLink, styles.wideLink)}
+      >
+        How it works
+      </a>
+      <a
+        href={DOCS_URL}
+        aria-current={page === "docs" ? "page" : undefined}
+        {...stylex.props(styles.navLink, page === "docs" && styles.navLinkCurrent)}
+      >
+        Docs
+      </a>
+      {action}
+      <div {...stylex.props(styles.utilities)}>
+        <a
+          href={GITHUB_REPOSITORY_URL}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Skill Studio on GitHub"
+          {...stylex.props(styles.iconLink)}
+        >
+          <GitHubMark />
+        </a>
+        {children}
+      </div>
+    </nav>
+  );
+}
+
 export function SiteHeader({
   page,
   showThemeToggle = false,
@@ -34,36 +78,19 @@ export function SiteHeader({
         Skip to content
       </a>
       <LogoLockup href={page === "home" ? "#top" : "/"} compact />
-      <div {...stylex.props(styles.headerEnd)}>
-        <nav {...stylex.props(styles.nav)} aria-label="Main navigation">
-          <a href="/#how-it-works" {...stylex.props(styles.navLink)}>
-            How it works
-          </a>
-          <a
-            href={DOCS_URL}
-            aria-current={page === "docs" ? "page" : undefined}
-            {...stylex.props(styles.navLink, page === "docs" && styles.navLinkCurrent)}
-          >
-            Docs
-          </a>
-          {!cta && (
-            <a href="/#download" {...stylex.props(styles.navLink)}>
+      <SiteNavigation
+        page={page}
+        label="Main navigation"
+        action={
+          cta ?? (
+            <a href="/#download" {...stylex.props(styles.navLink, styles.wideLink)}>
               Download
             </a>
-          )}
-        </nav>
-        <a
-          href={GITHUB_REPOSITORY_URL}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Skill Studio on GitHub"
-          {...stylex.props(styles.iconLink)}
-        >
-          <GitHubMark />
-        </a>
+          )
+        }
+      >
         {showThemeToggle && <ThemeToggle />}
-        {cta}
-      </div>
+      </SiteNavigation>
     </header>
   );
   return sticky ? <div {...stylex.props(styles.stickyBar)}>{header}</div> : header;
@@ -82,15 +109,15 @@ function GitHubMark() {
 // marketing-site.css shows the one that matches <html data-site-theme>.
 function ThemeToggle() {
   return (
-    <button
+    <Button
       type="button"
       data-theme-toggle=""
       aria-label="Switch between light and dark theme"
-      {...stylex.props(styles.themeToggle)}
+      {...stylex.props(styles.iconLink)}
     >
       <Moon aria-hidden="true" size={16} data-theme-icon="dark" />
       <Sun aria-hidden="true" size={16} data-theme-icon="light" />
-    </button>
+    </Button>
   );
 }
 
@@ -102,22 +129,11 @@ export function SiteFooter({ page }: SiteFooterProps) {
   return (
     <footer {...stylex.props(siteLayout.container, styles.footer)}>
       <LogoLockup href={page === "home" ? "#top" : "/"} compact />
-      <nav {...stylex.props(styles.footerLinks)} aria-label="Footer navigation">
-        <a href={DOCS_URL} {...stylex.props(styles.footerLink)}>
-          Docs
+      <SiteNavigation page={page} label="Footer navigation">
+        <a href="#top" aria-label="Back to top" {...stylex.props(styles.iconLink)}>
+          <ArrowUp size={18} aria-hidden="true" />
         </a>
-        <a
-          href={GITHUB_REPOSITORY_URL}
-          target="_blank"
-          rel="noreferrer"
-          {...stylex.props(styles.footerLink)}
-        >
-          Source
-        </a>
-        <a href="#top" {...stylex.props(styles.footerLink)}>
-          Back to top
-        </a>
-      </nav>
+      </SiteNavigation>
     </footer>
   );
 }
@@ -163,11 +179,13 @@ const styles = stylex.create({
     paddingBlock: 22,
     "@media (max-width: 700px)": { paddingBlock: 16 },
   },
-  headerSticky: { paddingBlock: 12, "@media (max-width: 700px)": { paddingBlock: 10 } },
+  headerSticky: {
+    paddingBlock: 12,
+    "@media (max-width: 700px)": { paddingBlock: 10 },
+    "@media (max-width: 359px)": { paddingInline: 12 },
+  },
   stickyBar: {
-    backdropFilter: "blur(14px) saturate(1.4)",
-    // In OKLCH the colorless light background mixes toward hue 0 and turns pink.
-    backgroundColor: `color-mix(in srgb, ${siteTokens.background} 78%, transparent)`,
+    backgroundColor: siteTokens.background,
     borderBottomColor: siteTokens.border,
     borderBottomStyle: "solid",
     borderBottomWidth: 1,
@@ -175,15 +193,23 @@ const styles = stylex.create({
     top: 0,
     zIndex: 40,
   },
-  headerEnd: { alignItems: "center", display: "flex", gap: 26 },
-  nav: { display: "flex", gap: 26, "@media (max-width: 700px)": { display: "none" } },
+  nav: {
+    "--nav-gap": { default: "26px", "@media (max-width: 700px)": "20px" },
+    display: "flex",
+    alignItems: "center",
+    gap: "var(--nav-gap)",
+  },
+  utilities: { display: "flex", marginInline: -10 },
+  wideLink: { "@media (max-width: 700px)": { display: "none" } },
   navLink: {
     alignItems: "center",
     color: siteTokens.muted,
     display: "inline-flex",
     fontSize: siteType.label,
-    margin: "-12px -8px",
+    marginInline: -8,
     minHeight: 44,
+    minWidth: 44,
+    justifyContent: "center",
     padding: "0 8px",
     textDecoration: "none",
     transition: "color 150ms ease",
@@ -192,33 +218,24 @@ const styles = stylex.create({
   navLinkCurrent: { color: siteTokens.text },
   iconLink: {
     alignItems: "center",
-    borderRadius: 10,
-    color: siteTokens.muted,
-    display: "inline-flex",
-    height: 44,
-    justifyContent: "center",
-    marginInline: -13,
-    transition: "color 150ms ease",
-    width: 44,
-    [HOVER]: { ":hover": { color: siteTokens.text } },
-  },
-  themeToggle: {
-    alignItems: "center",
     backgroundColor: "transparent",
-    borderColor: siteTokens.border,
     borderRadius: 10,
-    borderStyle: "solid",
-    borderWidth: 1,
+    borderWidth: 0,
     color: siteTokens.muted,
+    cursor: "pointer",
     display: "inline-flex",
+    flexShrink: 0,
     height: 44,
     justifyContent: "center",
     padding: 0,
-    transition:
-      "color 150ms ease, border-color 150ms ease, transform 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94)",
     width: 44,
-    [HOVER]: { ":hover": { borderColor: siteTokens.muted, color: siteTokens.text } },
-    ":active": { transform: "scale(.97)" },
+    transition:
+      "color 150ms ease, background-color 150ms ease, transform 120ms cubic-bezier(0.23,1,0.32,1)",
+    [HOVER]: { ":hover": { color: siteTokens.text, backgroundColor: siteTokens.surface } },
+    ":focus-visible": { outline: `2px solid ${siteTokens.muted}`, outlineOffset: -2 },
+    "@media (prefers-reduced-motion: no-preference)": {
+      ":active:not(:focus-visible)": { transform: "scale(.97)" },
+    },
   },
   footer: {
     alignItems: "center",
@@ -229,16 +246,5 @@ const styles = stylex.create({
     justifyContent: "space-between",
     paddingBlock: 28,
     paddingBottom: "max(28px, env(safe-area-inset-bottom))",
-  },
-  footerLinks: { alignItems: "center", display: "flex", gap: 22 },
-  footerLink: {
-    color: siteTokens.muted,
-    fontSize: siteType.note,
-    minHeight: 44,
-    alignItems: "center",
-    display: "inline-flex",
-    textDecoration: "none",
-    transition: "color 150ms ease",
-    [HOVER]: { ":hover": { color: siteTokens.text } },
   },
 });

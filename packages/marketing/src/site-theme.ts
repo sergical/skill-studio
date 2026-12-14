@@ -7,18 +7,21 @@ import * as stylex from "@stylexjs/stylex";
 
 import { lightChartTheme } from "./home/BenchmarkChart.stylex";
 import { getPaletteTheme } from "./PaletteThemes.stylex";
-import type { ThemeToggleOrigin } from "./ProductMock";
 import { lightSiteTheme, type SiteTheme } from "./SiteTheme.stylex";
+
+export interface ThemeToggleOrigin {
+  x: number;
+  y: number;
+}
 
 const STORAGE_KEY = "skill-studio-site-theme";
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 
-// The site tokens default to the dark values on :root. The light theme points them at the
-// violet palette's light values, and custom properties resolve where they are declared, so
-// the palette has to sit on <html> together with the light theme.
-const LIGHT_THEME_CLASSES = (
-  stylex.props(getPaletteTheme("violet"), lightSiteTheme, lightChartTheme).className ?? ""
-)
+// Site tokens resolve on :root. A palette on a child cannot change the values they inherit.
+const PALETTE_CLASSES = (stylex.props(getPaletteTheme("violet")).className ?? "")
+  .split(" ")
+  .filter(Boolean);
+const LIGHT_THEME_CLASSES = (stylex.props(lightSiteTheme, lightChartTheme).className ?? "")
   .split(" ")
   .filter(Boolean);
 
@@ -27,7 +30,7 @@ const LIGHT_THEME_CLASSES = (
  * theme in their markup, so without it a light-mode visitor sees the dark page first.
  */
 export function themeBootScript(): string {
-  return `(()=>{let t;try{t=localStorage.getItem(${JSON.stringify(STORAGE_KEY)})}catch{}if(t!=="light"&&t!=="dark")t=matchMedia(${JSON.stringify(LIGHT_QUERY)}).matches?"light":"dark";const r=document.documentElement;r.dataset.siteTheme=t;if(t==="light")r.classList.add(...${JSON.stringify(LIGHT_THEME_CLASSES)})})()`;
+  return `(()=>{let t;try{t=localStorage.getItem(${JSON.stringify(STORAGE_KEY)})}catch{}if(t!=="light"&&t!=="dark")t=matchMedia(${JSON.stringify(LIGHT_QUERY)}).matches?"light":"dark";const r=document.documentElement;r.dataset.siteTheme=t;r.classList.add(...${JSON.stringify(PALETTE_CLASSES)});if(t==="light")r.classList.add(...${JSON.stringify(LIGHT_THEME_CLASSES)})})()`;
 }
 
 function parseTheme(value: string | null | undefined): SiteTheme | null {
@@ -61,6 +64,7 @@ export function rememberSiteTheme(theme: SiteTheme) {
 export function applySiteTheme(theme: SiteTheme) {
   const root = document.documentElement;
   root.dataset.siteTheme = theme;
+  root.classList.add(...PALETTE_CLASSES);
   for (const className of LIGHT_THEME_CLASSES) {
     root.classList.toggle(className, theme === "light");
   }
@@ -105,6 +109,24 @@ export function transitionSiteTheme(origin: ThemeToggleOrigin, commit: () => voi
         easing: "cubic-bezier(0.4, 0, 0.2, 1)",
         pseudoElement: "::view-transition-new(root)",
       },
+    );
+  });
+}
+
+/** Shared header toggle on pages without the interactive desktop demo. */
+export function setupThemeToggle() {
+  let stopFollowingSystem =
+    rememberedSiteTheme() === null ? onSystemThemeChange(applySiteTheme) : undefined;
+  const toggle = document.querySelector<HTMLElement>("[data-theme-toggle]");
+  toggle?.addEventListener("click", () => {
+    const next = currentSiteTheme() === "dark" ? "light" : "dark";
+    const bounds = toggle.getBoundingClientRect();
+    stopFollowingSystem?.();
+    stopFollowingSystem = undefined;
+    rememberSiteTheme(next);
+    transitionSiteTheme(
+      { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
+      () => applySiteTheme(next),
     );
   });
 }

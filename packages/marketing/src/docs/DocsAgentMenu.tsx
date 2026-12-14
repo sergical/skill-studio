@@ -11,7 +11,7 @@ import {
 } from "@skill-studio/ui";
 
 import { SITE_ORIGIN } from "@skill-studio/lib/agent-setup";
-import { AgentIcon } from "../AgentIcon";
+import { AgentIcon, agentLabels } from "../AgentIcon";
 import { DocsAgentTriggerContent } from "./DocsAgentTrigger";
 import { docsPageStyles } from "./docs-page-styles";
 
@@ -74,7 +74,7 @@ function DocsAgentMenu({ markdownPath }: DocsAgentMenuProps) {
     },
     { name: "Claude", icon: <ClaudeMark />, href: `https://claude.ai/new?q=${encodedPrompt}` },
     {
-      name: "Cursor",
+      name: agentLabels.cursor,
       icon: <AgentIcon agent="cursor" size={16} />,
       href: `https://cursor.com/link/prompt?text=${encodedPrompt}`,
     },

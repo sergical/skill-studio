@@ -220,12 +220,53 @@
     "min": 72416,
     "max": 75300
    },
+   "turns": {
+    "median": 4,
+    "min": 4,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 34.4,
+    "cost": 0.169788,
+    "tokens": 220150,
+    "cache_reads": 186315,
+    "calls": 10
+   },
    "tool_calls": {
     "median": 3,
     "min": 3,
     "max": 4
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 75300,
+     "cache_reads": 62105,
+     "cost": 0.0643365,
+     "seconds": 10.3,
+     "calls": 3,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 72416,
+     "cache_reads": 62105,
+     "cost": 0.052722500000000005,
+     "seconds": 13.6,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 72434,
+     "cache_reads": 62105,
+     "cost": 0.0527285,
+     "seconds": 10.5,
+     "calls": 3,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -270,12 +311,53 @@
     "min": 496603,
     "max": 1027841
    },
+   "turns": {
+    "median": 14,
+    "min": 12,
+    "max": 21
+   },
+   "totals": {
+    "seconds": 269.6,
+    "cost": 1.004683,
+    "tokens": 2180341,
+    "cache_reads": 2023314,
+    "calls": 44
+   },
    "tool_calls": {
     "median": 13,
     "min": 11,
     "max": 20
    },
-   "agreement": 0.33
+   "agreement": 0.33,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 655897,
+     "cache_reads": 602956,
+     "cost": 0.32933959999999995,
+     "seconds": 79.7,
+     "calls": 13,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 1027841,
+     "cache_reads": 968238,
+     "cost": 0.40730180000000005,
+     "seconds": 123.8,
+     "calls": 20,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 496603,
+     "cache_reads": 452120,
+     "cost": 0.268042,
+     "seconds": 66.1,
+     "calls": 11,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "usage",
@@ -320,12 +402,53 @@
     "min": 94736,
     "max": 187873
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 108.8,
+    "cost": 0.211041,
+    "tokens": 385217,
+    "cache_reads": 305664,
+    "calls": 13
+   },
    "tool_calls": {
     "median": 4,
     "min": 4,
     "max": 5
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 94736,
+     "cache_reads": 76288,
+     "cost": 0.050709,
+     "seconds": 33.9,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 102608,
+     "cache_reads": 80256,
+     "cost": 0.058698,
+     "seconds": 32.5,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 187873,
+     "cache_reads": 149120,
+     "cost": 0.101634,
+     "seconds": 42.4,
+     "calls": 5,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -370,12 +493,53 @@
     "min": 275787,
     "max": 431729
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 357.7,
+    "cost": 0.487514,
+    "tokens": 996649,
+    "cache_reads": 848640,
+    "calls": 29
+   },
    "tool_calls": {
     "median": 10,
     "min": 7,
     "max": 12
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 431729,
+     "cache_reads": 363008,
+     "cost": 0.215807,
+     "seconds": 134.8,
+     "calls": 12,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 289133,
+     "cache_reads": 252672,
+     "cost": 0.135229,
+     "seconds": 124.4,
+     "calls": 10,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 275787,
+     "cache_reads": 232960,
+     "cost": 0.136478,
+     "seconds": 98.5,
+     "calls": 7,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -420,12 +584,53 @@
     "min": 71285,
     "max": 172212
    },
+   "turns": {
+    "median": 4,
+    "min": 3,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 76.9,
+    "cost": 0.256033,
+    "tokens": 349117,
+    "cache_reads": 274095,
+    "calls": 14
+   },
    "tool_calls": {
     "median": 4,
     "min": 4,
     "max": 6
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 71285,
+     "cache_reads": 44999,
+     "cost": 0.081978,
+     "seconds": 16.2,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 105620,
+     "cache_reads": 79644,
+     "cost": 0.087906,
+     "seconds": 27.5,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 172212,
+     "cache_reads": 149452,
+     "cost": 0.086149,
+     "seconds": 33.2,
+     "calls": 6,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -470,12 +675,53 @@
     "min": 1206706,
     "max": 1221721
    },
+   "turns": {
+    "median": 23,
+    "min": 21,
+    "max": 27
+   },
+   "totals": {
+    "seconds": 468.7,
+    "cost": 1.461741,
+    "tokens": 3638794,
+    "cache_reads": 3346324,
+    "calls": 73
+   },
    "tool_calls": {
     "median": 24,
     "min": 21,
     "max": 28
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 1210367,
+     "cache_reads": 1112946,
+     "cost": 0.501572,
+     "seconds": 165.7,
+     "calls": 28,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 1221721,
+     "cache_reads": 1119665,
+     "cost": 0.486462,
+     "seconds": 143.7,
+     "calls": 21,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 1206706,
+     "cache_reads": 1113713,
+     "cost": 0.473707,
+     "seconds": 159.3,
+     "calls": 24,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -520,12 +766,53 @@
     "min": 72207,
     "max": 101641
    },
+   "turns": {
+    "median": 3,
+    "min": 3,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 48.9,
+    "cost": 0.175255,
+    "tokens": 246077,
+    "cache_reads": 190051,
+    "calls": 8
+   },
    "tool_calls": {
     "median": 2,
     "min": 2,
     "max": 4
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 72207,
+     "cache_reads": 43993,
+     "cost": 0.0785978,
+     "seconds": 9.2,
+     "calls": 2,
+     "correct": 4
+    },
+    {
+     "rep": 2,
+     "tokens": 101641,
+     "cache_reads": 87061,
+     "cost": 0.05389359999999999,
+     "seconds": 12.5,
+     "calls": 4,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 72229,
+     "cache_reads": 58997,
+     "cost": 0.0427632,
+     "seconds": 27.2,
+     "calls": 2,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "usage",
@@ -570,12 +857,53 @@
     "min": 913473,
     "max": 942878
    },
+   "turns": {
+    "median": 22,
+    "min": 20,
+    "max": 27
+   },
+   "totals": {
+    "seconds": 387.6,
+    "cost": 1.12192,
+    "tokens": 2777035,
+    "cache_reads": 2540616,
+    "calls": 69
+   },
    "tool_calls": {
     "median": 22,
     "min": 19,
     "max": 28
    },
-   "agreement": 0.67
+   "agreement": 0.67,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 913473,
+     "cache_reads": 842162,
+     "cost": 0.35904569999999997,
+     "seconds": 143.6,
+     "calls": 28,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 920684,
+     "cache_reads": 831239,
+     "cost": 0.3927704,
+     "seconds": 112.5,
+     "calls": 19,
+     "correct": 4
+    },
+    {
+     "rep": 3,
+     "tokens": 942878,
+     "cache_reads": 867215,
+     "cost": 0.3701034999999999,
+     "seconds": 131.5,
+     "calls": 22,
+     "correct": 4
+    }
+   ]
   },
   {
    "task": "update",
@@ -618,12 +946,53 @@
     "min": 186105,
     "max": 272754
    },
+   "turns": {
+    "median": 7,
+    "min": 7,
+    "max": 9
+   },
+   "totals": {
+    "seconds": 99.0,
+    "cost": 0.54162,
+    "tokens": 726041,
+    "cache_reads": 621822,
+    "calls": 20
+   },
    "tool_calls": {
     "median": 6,
     "min": 6,
     "max": 8
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 267182,
+     "cache_reads": 237864,
+     "cost": 0.16907640000000002,
+     "seconds": 43.7,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 272754,
+     "cache_reads": 226243,
+     "cost": 0.2260103,
+     "seconds": 28.5,
+     "calls": 6,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 186105,
+     "cache_reads": 157715,
+     "cost": 0.1465335,
+     "seconds": 26.8,
+     "calls": 6,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -666,12 +1035,53 @@
     "min": 176170,
     "max": 244298
    },
+   "turns": {
+    "median": 6,
+    "min": 6,
+    "max": 6
+   },
+   "totals": {
+    "seconds": 91.7,
+    "cost": 0.501063,
+    "tokens": 642095,
+    "cache_reads": 547806,
+    "calls": 15
+   },
    "tool_calls": {
     "median": 5,
     "min": 5,
     "max": 5
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 244298,
+     "cache_reads": 205652,
+     "cost": 0.19810519999999998,
+     "seconds": 31.6,
+     "calls": 5,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 176170,
+     "cache_reads": 154556,
+     "cost": 0.1250776,
+     "seconds": 30.1,
+     "calls": 5,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 221627,
+     "cache_reads": 187598,
+     "cost": 0.17787979999999998,
+     "seconds": 30.0,
+     "calls": 5,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -714,12 +1124,53 @@
     "min": 107575,
     "max": 107830
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 107.8,
+    "cost": 0.19896,
+    "tokens": 323232,
+    "cache_reads": 248960,
+    "calls": 6
+   },
    "tool_calls": {
     "median": 2,
     "min": 2,
     "max": 2
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 107827,
+     "cache_reads": 83712,
+     "cost": 0.065649,
+     "seconds": 40.1,
+     "calls": 2,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 107830,
+     "cache_reads": 81536,
+     "cost": 0.069846,
+     "seconds": 35.1,
+     "calls": 2,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 107575,
+     "cache_reads": 83712,
+     "cost": 0.063465,
+     "seconds": 32.6,
+     "calls": 2,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -762,12 +1213,53 @@
     "min": 169537,
     "max": 282906
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 213.9,
+    "cost": 0.346803,
+    "tokens": 716676,
+    "cache_reads": 604032,
+    "calls": 20
+   },
    "tool_calls": {
     "median": 7,
     "min": 5,
     "max": 8
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 169537,
+     "cache_reads": 134656,
+     "cost": 0.100188,
+     "seconds": 59.2,
+     "calls": 5,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 282906,
+     "cache_reads": 243584,
+     "cost": 0.12381,
+     "seconds": 74.2,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 264233,
+     "cache_reads": 225792,
+     "cost": 0.122805,
+     "seconds": 80.5,
+     "calls": 7,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -810,12 +1302,53 @@
     "min": 315233,
     "max": 455475
    },
+   "turns": {
+    "median": 7,
+    "min": 7,
+    "max": 9
+   },
+   "totals": {
+    "seconds": 185.5,
+    "cost": 0.557426,
+    "tokens": 1152542,
+    "cache_reads": 1011012,
+    "calls": 24
+   },
    "tool_calls": {
     "median": 8,
     "min": 7,
     "max": 9
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 381834,
+     "cache_reads": 330661,
+     "cost": 0.193788,
+     "seconds": 65.0,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 315233,
+     "cache_reads": 276760,
+     "cost": 0.156761,
+     "seconds": 63.4,
+     "calls": 7,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 455475,
+     "cache_reads": 403591,
+     "cost": 0.206877,
+     "seconds": 57.1,
+     "calls": 9,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -858,12 +1391,53 @@
     "min": 230665,
     "max": 300755
    },
+   "turns": {
+    "median": 9,
+    "min": 8,
+    "max": 10
+   },
+   "totals": {
+    "seconds": 164.6,
+    "cost": 0.497085,
+    "tokens": 802503,
+    "cache_reads": 681025,
+    "calls": 26
+   },
    "tool_calls": {
     "median": 9,
     "min": 8,
     "max": 9
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 230665,
+     "cache_reads": 195186,
+     "cost": 0.148091,
+     "seconds": 43.8,
+     "calls": 9,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 300755,
+     "cache_reads": 260728,
+     "cost": 0.171362,
+     "seconds": 65.4,
+     "calls": 9,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 271083,
+     "cache_reads": 225111,
+     "cost": 0.177632,
+     "seconds": 55.4,
+     "calls": 8,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -906,12 +1480,53 @@
     "min": 119616,
     "max": 240815
    },
+   "turns": {
+    "median": 5,
+    "min": 4,
+    "max": 8
+   },
+   "totals": {
+    "seconds": 92.1,
+    "cost": 0.346716,
+    "tokens": 517034,
+    "cache_reads": 419912,
+    "calls": 18
+   },
    "tool_calls": {
     "median": 6,
     "min": 4,
     "max": 8
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 119616,
+     "cache_reads": 75993,
+     "cost": 0.1329593,
+     "seconds": 24.3,
+     "calls": 4,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 240815,
+     "cache_reads": 214254,
+     "cost": 0.11424390000000001,
+     "seconds": 33.9,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 156603,
+     "cache_reads": 129665,
+     "cost": 0.099513,
+     "seconds": 33.9,
+     "calls": 6,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "update",
@@ -954,12 +1569,53 @@
     "min": 107766,
     "max": 148205
    },
+   "turns": {
+    "median": 7,
+    "min": 6,
+    "max": 7
+   },
+   "totals": {
+    "seconds": 103.9,
+    "cost": 0.338363,
+    "tokens": 400471,
+    "cache_reads": 309832,
+    "calls": 17
+   },
    "tool_calls": {
     "median": 6,
     "min": 5,
     "max": 6
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 107766,
+     "cache_reads": 84082,
+     "cost": 0.0957527,
+     "seconds": 36.6,
+     "calls": 6,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 148205,
+     "cache_reads": 110922,
+     "cost": 0.1294727,
+     "seconds": 29.0,
+     "calls": 5,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 144500,
+     "cache_reads": 114828,
+     "cost": 0.1131373,
+     "seconds": 38.3,
+     "calls": 6,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1002,12 +1658,53 @@
     "min": 91321,
     "max": 91421
    },
+   "turns": {
+    "median": 4,
+    "min": 4,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 46.7,
+    "cost": 0.152288,
+    "tokens": 274122,
+    "cache_reads": 247904,
+    "calls": 9
+   },
    "tool_calls": {
     "median": 3,
     "min": 3,
     "max": 3
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 91421,
+     "cache_reads": 82633,
+     "cost": 0.05117530000000001,
+     "seconds": 17.7,
+     "calls": 3,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 91380,
+     "cache_reads": 82636,
+     "cost": 0.05086160000000001,
+     "seconds": 13.2,
+     "calls": 3,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 91321,
+     "cache_reads": 82635,
+     "cost": 0.050251500000000004,
+     "seconds": 15.8,
+     "calls": 3,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1050,12 +1747,53 @@
     "min": 292443,
     "max": 426442
    },
+   "turns": {
+    "median": 10,
+    "min": 8,
+    "max": 10
+   },
+   "totals": {
+    "seconds": 127.6,
+    "cost": 0.621535,
+    "tokens": 1122700,
+    "cache_reads": 1010006,
+    "calls": 25
+   },
    "tool_calls": {
     "median": 9,
     "min": 7,
     "max": 9
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 426442,
+     "cache_reads": 387661,
+     "cost": 0.21807810000000002,
+     "seconds": 40.5,
+     "calls": 9,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 292443,
+     "cache_reads": 262920,
+     "cost": 0.16414599999999996,
+     "seconds": 34.7,
+     "calls": 7,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 403815,
+     "cache_reads": 359425,
+     "cost": 0.23931049999999998,
+     "seconds": 52.4,
+     "calls": 9,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1098,12 +1836,53 @@
     "min": 70830,
     "max": 103365
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 77.9,
+    "cost": 0.165473,
+    "tokens": 251438,
+    "cache_reads": 186368,
+    "calls": 5
+   },
    "tool_calls": {
     "median": 2,
     "min": 1,
     "max": 2
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 103365,
+     "cache_reads": 82048,
+     "cost": 0.056551,
+     "seconds": 27.4,
+     "calls": 2,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 70830,
+     "cache_reads": 50560,
+     "cost": 0.050772,
+     "seconds": 26.8,
+     "calls": 1,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 77243,
+     "cache_reads": 53760,
+     "cost": 0.05815,
+     "seconds": 23.7,
+     "calls": 2,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1146,12 +1925,53 @@
     "min": 265918,
     "max": 280368
    },
+   "turns": {
+    "median": 1,
+    "min": 1,
+    "max": 1
+   },
+   "totals": {
+    "seconds": 164.5,
+    "cost": 0.36394,
+    "tokens": 819210,
+    "cache_reads": 691840,
+    "calls": 23
+   },
    "tool_calls": {
     "median": 8,
     "min": 7,
     "max": 8
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 272924,
+     "cache_reads": 226560,
+     "cost": 0.128968,
+     "seconds": 57.9,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 280368,
+     "cache_reads": 233472,
+     "cost": 0.130691,
+     "seconds": 55.4,
+     "calls": 8,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 265918,
+     "cache_reads": 231808,
+     "cost": 0.104281,
+     "seconds": 51.2,
+     "calls": 7,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1194,12 +2014,53 @@
     "min": 102660,
     "max": 131819
    },
+   "turns": {
+    "median": 4,
+    "min": 3,
+    "max": 5
+   },
+   "totals": {
+    "seconds": 69.4,
+    "cost": 0.208687,
+    "tokens": 345595,
+    "cache_reads": 290729,
+    "calls": 10
+   },
    "tool_calls": {
     "median": 3,
     "min": 3,
     "max": 4
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 111116,
+     "cache_reads": 82518,
+     "cost": 0.09298,
+     "seconds": 15.4,
+     "calls": 3,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 102660,
+     "cache_reads": 89878,
+     "cost": 0.05425,
+     "seconds": 24.5,
+     "calls": 3,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 131819,
+     "cache_reads": 118333,
+     "cost": 0.061457,
+     "seconds": 29.5,
+     "calls": 4,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1242,12 +2103,53 @@
     "min": 202128,
     "max": 503306
    },
+   "turns": {
+    "median": 13,
+    "min": 8,
+    "max": 13
+   },
+   "totals": {
+    "seconds": 209.1,
+    "cost": 0.555861,
+    "tokens": 1153491,
+    "cache_reads": 1018870,
+    "calls": 33
+   },
    "tool_calls": {
     "median": 12,
     "min": 8,
     "max": 13
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 503306,
+     "cache_reads": 451747,
+     "cost": 0.219036,
+     "seconds": 80.3,
+     "calls": 13,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 448057,
+     "cache_reads": 397556,
+     "cost": 0.206352,
+     "seconds": 82.2,
+     "calls": 12,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 202128,
+     "cache_reads": 169567,
+     "cost": 0.130473,
+     "seconds": 46.6,
+     "calls": 8,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1290,12 +2192,53 @@
     "min": 39937,
     "max": 86825
    },
+   "turns": {
+    "median": 2,
+    "min": 2,
+    "max": 4
+   },
+   "totals": {
+    "seconds": 41.1,
+    "cost": 0.11175,
+    "tokens": 166723,
+    "cache_reads": 139363,
+    "calls": 6
+   },
    "tool_calls": {
     "median": 1,
     "min": 1,
     "max": 4
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 39961,
+     "cache_reads": 31496,
+     "cost": 0.0336966,
+     "seconds": 13.1,
+     "calls": 1,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 86825,
+     "cache_reads": 76371,
+     "cost": 0.0444671,
+     "seconds": 15.7,
+     "calls": 4,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 39937,
+     "cache_reads": 31496,
+     "cost": 0.0335866,
+     "seconds": 12.3,
+     "calls": 1,
+     "correct": 2
+    }
+   ]
   },
   {
    "task": "share",
@@ -1338,12 +2281,53 @@
     "min": 91687,
     "max": 203851
    },
+   "turns": {
+    "median": 11,
+    "min": 6,
+    "max": 13
+   },
+   "totals": {
+    "seconds": 159.0,
+    "cost": 0.309071,
+    "tokens": 455479,
+    "cache_reads": 381318,
+    "calls": 27
+   },
    "tool_calls": {
     "median": 10,
     "min": 5,
     "max": 12
    },
-   "agreement": 1.0
+   "agreement": 1.0,
+   "trials": [
+    {
+     "rep": 1,
+     "tokens": 91687,
+     "cache_reads": 70565,
+     "cost": 0.082162,
+     "seconds": 30.3,
+     "calls": 5,
+     "correct": 2
+    },
+    {
+     "rep": 2,
+     "tokens": 159941,
+     "cache_reads": 133138,
+     "cost": 0.11086430000000001,
+     "seconds": 58.4,
+     "calls": 10,
+     "correct": 2
+    },
+    {
+     "rep": 3,
+     "tokens": 203851,
+     "cache_reads": 177615,
+     "cost": 0.116045,
+     "seconds": 70.3,
+     "calls": 12,
+     "correct": 2
+    }
+   ]
   }
  ],
  "load_1m": {

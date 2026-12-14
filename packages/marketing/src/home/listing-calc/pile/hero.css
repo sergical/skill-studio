@@ -1,0 +1,424 @@
+.product-tour {
+  position: relative;
+  isolation: isolate;
+  --chrome: #f6f6f7;
+  --line: #2f215a1f;
+  --ink: #392f55;
+  --pill: #fff;
+  --success: #00896a;
+  --example-bottom: 36px;
+  --columns: 6;
+  --chip-height: 34px;
+  --chip-gap: 9px;
+  /* Keep the mascot and the copy clear of the same grid the canvas lands on. */
+  --example-height: calc(12 / var(--columns) * (var(--chip-height) + var(--chip-gap)) + 28px);
+}
+html[data-site-theme="dark"] .product-tour {
+  --chrome: #121214;
+  --line: #ffffff24;
+  --ink: #ebe7ff;
+  --pill: #201a32;
+  --success: #35d9a2;
+}
+.pile-scene {
+  display: flex;
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.pile-scene canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  /* The app sits in front of the canvas. The gutters stay open to the bottom of the viewport. */
+  height: max(100%, 100svh);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+.pile-scene:not([data-phase="sorting"]) canvas:active {
+  cursor: grabbing;
+}
+.pile-copy {
+  margin: auto;
+  padding-bottom: calc(var(--example-bottom) + var(--example-height) + 158px);
+  z-index: 1;
+  isolation: isolate;
+  pointer-events: none;
+  text-align: center;
+  position: relative;
+  max-width: 100%;
+}
+/* A static surface behind the type keeps it readable without blurring
+   or masking the canvas every frame. */
+.pile-copy :is(h1, p) {
+  position: relative;
+}
+.pile-copy :is(h1, p)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3px -10px;
+  background: var(--copy-surface);
+  opacity: 0.93;
+  border-radius: 14px;
+  filter: blur(8px);
+  box-shadow: 0 0 14px 8px var(--copy-surface);
+  pointer-events: none;
+}
+.pile-copy h1 {
+  font-size: clamp(54px, 6.4vw, 92px);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.02;
+  text-wrap: balance;
+  margin: 0 auto;
+  width: fit-content;
+}
+.pile-copy p {
+  line-height: 1.45;
+  text-wrap: balance;
+  margin: 18px auto 24px;
+  max-width: 42ch;
+}
+.pile-copy .agent-action {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: 11px;
+}
+@media (min-width: 980px) {
+  .pile-copy .prompt-tip {
+    /* A longer prompt can grow down without covering the sentence above it. */
+    --tip-anchor: 39px;
+    top: calc(50% - var(--tip-anchor));
+    left: calc(100% + 14px);
+    translate: 0;
+    transform-origin: left var(--tip-anchor);
+  }
+  .pile-copy .prompt-tip::before {
+    left: -16px;
+    width: 16px;
+    bottom: 0;
+    height: 100%;
+  }
+  .pile-copy .prompt-tip::after {
+    top: calc(var(--tip-anchor) - 6px);
+    left: -5px;
+  }
+}
+.pile-dock {
+  transform: translateX(-50%);
+  position: absolute;
+  bottom: calc(var(--example-bottom) + var(--example-height) + 14px);
+  left: 50%;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  width: 114px;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  justify-items: center;
+  padding: 0;
+  pointer-events: auto;
+  font-family: inherit;
+  color: inherit;
+}
+.pile-scene[data-phase="pile"] .pile-dock {
+  width: auto;
+  z-index: 2;
+}
+.pile-scene[data-phase="pile"] .pile-dock > span {
+  visibility: hidden;
+}
+.pile-scene[data-phase="sorting"] .pile-dock {
+  z-index: 2;
+  pointer-events: none;
+}
+.pile-dock:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.pile-dock img {
+  width: 82px;
+  height: 82px;
+  position: relative;
+  filter: drop-shadow(0 6px 7px #4820b734);
+  transition: transform 0.15s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  transform-origin: 50% 90%;
+}
+.pile-dock > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  width: max-content;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 20px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pile-dock[aria-disabled="false"]:hover img {
+    transform: translateY(-4px) rotate(-7deg);
+  }
+}
+.pile-dock img:active {
+  transform: scale(0.97);
+}
+@media (min-width: 761px) and (max-height: 820px) {
+  .pile-copy h1 {
+    font-size: clamp(54px, 6.4vw, 80px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pile-scene[data-phase] .pile-dock:is(:hover, :active) img,
+  .pile-scene[data-phase] .pile-dock img {
+    transition: none;
+    animation: none;
+    transform: none;
+  }
+}
+
+.product-tour .pile-scene {
+  min-height: clamp(600px, 100svh - 220px, 816px);
+}
+.skill-count {
+  position: relative;
+}
+.skill-count svg {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: calc(50% - 6px);
+  opacity: 0;
+}
+.pile-dock:is(:hover, :focus-visible) .skill-count svg {
+  opacity: 0.75;
+}
+.product-tour .pile-scene:not([data-phase="clean"]) .skill-count {
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: var(--pill);
+  box-shadow: 0 1px 3px #2410431a;
+}
+.product-tour .pile-scene[data-phase="clean"] canvas {
+  pointer-events: none;
+}
+.product-tour .pile-copy > :is(h1, p, .agent-action) {
+  pointer-events: auto;
+}
+.skill-result {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: var(--example-bottom);
+  width: min(94%, 1136px);
+  height: var(--example-height);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  pointer-events: none;
+}
+.skill-result[aria-hidden="true"] {
+  visibility: hidden;
+}
+.skill-result ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  align-items: center;
+  justify-content: center;
+}
+.skill-result li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.active-skills {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), max-content);
+  gap: var(--chip-gap);
+}
+.active-skills li {
+  gap: 7px;
+  padding: 0 13px 0 9px;
+  height: var(--chip-height);
+  background: var(--pill);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow:
+    0 2px 3px #24104308,
+    0 5px 12px #24104308;
+  font:
+    500 13px/1 ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: -0.025em;
+}
+.active-skills svg {
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+  color: var(--pill);
+  background: var(--success);
+}
+.skill-status {
+  display: flex;
+  gap: 23px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 470;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.skill-status li {
+  gap: 6px;
+}
+/* Keep the settled fallback for visitors who skip animation or JavaScript. */
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  [data-prerendered] .pile-dock,
+  .pile-scene[data-phase="pile"] .pile-dock:not([data-ready]),
+  [data-prerendered] .skill-result,
+  [data-prerendered] .skill-count {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skill-count svg {
+    transition: opacity 150ms ease;
+  }
+  .skill-result[aria-hidden="false"] li {
+    animation: skill-arrive 165ms ease-out both;
+  }
+  .skill-result[aria-hidden="false"] .skill-status li {
+    animation: skill-arrive 200ms 240ms ease-out both;
+  }
+}
+@keyframes skill-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 1120px) {
+  .product-tour .pile-scene {
+    min-height: clamp(550px, 100svh - 230px, 755px);
+  }
+  .product-tour {
+    --columns: 4;
+    --example-bottom: 22px;
+  }
+  .product-tour .pile-copy {
+    padding-top: 28px;
+  }
+  .active-skills li {
+    font-size: 12px;
+    padding-inline: 8px 10px;
+  }
+}
+@media (max-width: 800px) {
+  .product-tour .pile-dock img {
+    width: 68px;
+    height: 68px;
+  }
+  .product-tour .pile-dock {
+    left: 50%;
+    bottom: calc(var(--example-bottom) + var(--example-height) + 7px);
+  }
+  .product-tour {
+    --columns: 3;
+    --chip-gap: 8px;
+    --chip-height: 32px;
+    --example-bottom: 26px;
+  }
+  .product-tour .pile-copy {
+    width: 100%;
+    max-width: 440px;
+    margin: auto;
+    padding: 38px 0 calc(var(--example-bottom) + var(--example-height) + 135px);
+  }
+  .product-tour .pile-copy h1 {
+    font-size: clamp(46px, 12.7vw, 63px);
+  }
+  .product-tour .pile-copy p {
+    margin-block: 16px 22px;
+    max-width: 39ch;
+  }
+  .product-tour .skill-result {
+    left: 50%;
+    width: 96%;
+  }
+  .skill-status {
+    font-size: 13px;
+    gap: 16px;
+  }
+}
+@media (max-width: 510px) {
+  .product-tour {
+    --columns: 2;
+  }
+}
+@media (max-width: 510px) and (max-height: 773px) {
+  .product-tour {
+    --chip-height: 28px;
+    --chip-gap: 5px;
+    --example-bottom: 16px;
+  }
+  .product-tour .pile-copy {
+    padding: clamp(12px, 100svh - 628px, 38px) 0
+      calc(var(--example-bottom) + var(--example-height) + 112px);
+  }
+  .product-tour .pile-copy h1 {
+    font-size: clamp(36px, 11vw, 48px);
+  }
+  .product-tour .pile-copy p {
+    margin-block: 10px 16px;
+  }
+  .product-tour .pile-dock img {
+    width: 56px;
+    height: 56px;
+  }
+}
+@media (max-width: 365px) {
+  .active-skills li {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .skill-status {
+    gap: 12px;
+    font-size: 12px;
+  }
+  .skill-status li {
+    gap: 4px;
+  }
+}
+@media (max-width: 800px) {
+  .product-tour #product {
+    padding-inline: 10px;
+  }
+}
+.desktop-demo {
+  height: 100%;
+  overflow: auto;
+  background: var(--chrome);
+}
+.desktop-demo iframe:not([data-ready]) {
+  visibility: hidden;
+}
+.desktop-demo iframe {
+  border: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}

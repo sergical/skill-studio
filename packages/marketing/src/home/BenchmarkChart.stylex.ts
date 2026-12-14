@@ -1,16 +1,24 @@
 import * as stylex from "@stylexjs/stylex";
+import { siteTokens } from "../SiteTheme.stylex";
 
-// Checked with the dataviz palette validator against each theme's surface (light #ffffff, dark #111111).
 export const chartTokens = stylex.defineVars({
-  byHand: "#8f8f8f",
-  cli: "#3987e5",
-  mcp: "#d95926",
-  grid: "oklch(1 0 0 / .08)",
+  byHand: "#828287",
+  saving: "#43dca5",
+  grid: "oklch(1 0 0 / .065)",
 });
 
 export const lightChartTheme = stylex.createTheme(chartTokens, {
-  byHand: "#8a8a8a",
-  cli: "#2a78d6",
-  mcp: "#eb6834",
-  grid: "oklch(0 0 0 / .08)",
+  byHand: "#86868b",
+  saving: "#007351",
+  grid: "oklch(0 0 0 / .075)",
+});
+
+// The pattern identifies the baseline even in a monochrome screenshot.
+export const chartBars = stylex.create({
+  raw: {
+    backgroundColor: chartTokens.byHand,
+    backgroundImage:
+      "repeating-linear-gradient(120deg, transparent 0 4px, oklch(0 0 0 / .16) 4px 5px)",
+  },
+  mcp: { backgroundColor: siteTokens.text },
 });

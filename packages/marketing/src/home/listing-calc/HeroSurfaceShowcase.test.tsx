@@ -28,14 +28,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows Copied only on the bar whose text was copied, not on the next tab's bar", async () => {
+it("copies the selected CLI command and keeps its selection separate from MCP setup", async () => {
   const user = userEvent.setup();
-  render(<HeroSurfaceShowcase theme="dark" onToggleTheme={() => {}} />);
+  render(<HeroSurfaceShowcase theme="dark" desktop={null} />);
 
   await user.click(screen.getByRole("tab", { name: /CLI/ }));
-  await user.click(screen.getByRole("button", { name: /^Copy command/ }));
+  await user.click(screen.getByRole("button", { name: /usage/i }));
+  const copy = screen.getByRole("button", { name: /^Copy command/, description: /\busage\b/ });
+  await user.click(copy);
+  expect(await navigator.clipboard.readText()).toMatch(/\busage\b/);
   expect(screen.getByRole("button", { name: "Copied command" })).toBeTruthy();
 
   await user.click(screen.getByRole("tab", { name: /MCP/ }));
   expect(screen.getByRole("button", { name: "Copy MCP setup prompt" })).toBeTruthy();
+
+  await user.click(screen.getByRole("tab", { name: /CLI/ }));
+  expect(screen.getByRole("button", { name: /usage/i, pressed: true })).toBeTruthy();
 });
