@@ -1,18 +1,19 @@
-// Selected from the skills.sh all-time leaderboard (December 2026).
+// Five featured skills plus the top seven at https://skills.sh/trending on 2026-12-14.
+// Pair long and short names so the two-column phone layout fits.
 // These are example local links, versions and usage, not ratings of the published skills.
 export const KEPT = [
-  { name: "find-skills", result: "fixed" },
-  { name: "agent-browser", result: "fixed" },
-  { name: "code-review", result: "updated" },
-  { name: "grill-me", result: "fixed" },
-  { name: "frontend-design", result: "updated" },
-  { name: "handoff", result: "fixed" },
-  { name: "ui-ux-pro-max", result: "fixed" },
-  { name: "skill-creator", result: "updated" },
-  { name: "copywriting", result: "fixed" },
-  { name: "webapp-testing", result: "updated" },
-  { name: "prototype", result: "fixed" },
-  { name: "figma", result: "updated" },
+  { name: "emil-design-eng", result: "fixed" },
+  { name: "setup-pstack", result: "fixed" },
+  { name: "ai-video-generation", result: "updated" },
+  { name: "grilling", result: "fixed" },
+  { name: "design-mobile-apps", result: "updated" },
+  { name: "effect-ts", result: "fixed" },
+  { name: "ai-avatar-video", result: "fixed" },
+  { name: "find-skills", result: "updated" },
+  { name: "ai-image-generation", result: "fixed" },
+  { name: "ui-sdk", result: "updated" },
+  { name: "twitter-automation", result: "fixed" },
+  { name: "agent-browser", result: "updated" },
 ] as const;
 
 export const CHANGES = (["fixed", "updated"] as const).map((result) => ({
@@ -29,15 +30,16 @@ export function landingDelay(index: number) {
 export type SkillKind = "broken" | "outdated" | "idle";
 
 export const unused = `
-  design-mobile-apps hyperframes media-use grill-with-docs tdd triage ui-taste
-  ai-video-generation ai-image-generation ai-avatar-video domain-modeling codebase-design
+  frontend-design hyperframes media-use grill-with-docs tdd triage ui-taste
+  code-review ui-ux-pro-max skill-creator handoff domain-modeling codebase-design
   teach diagnosing-bugs lark-doc lark-sheets lark-wiki lark-calendar web-design-guidelines
   implement ask-matt to-spec ai-music video-edit image-to-video to-tickets wayfinder
   research azure-diagnostics azure-ai azure-deploy azure-storage azure-messaging
   azure-compute azure-upgrade wizard caveman writing-for-agents slideshow wait-what
   setup-pre-commit writing-beats writing-shape writing-fragments scaffold-exercises
   remotion-render remotion-create remotion-captions loop-me remotion-docs remotion-maps
-  emil-design-eng motion-graphics impeccable prisma-client-api prisma-cli prisma-postgres
+  prototype copywriting webapp-testing figma motion-graphics impeccable
+  prisma-client-api prisma-cli prisma-postgres
   brainstorming caveman-commit retro nano-banana-2 implement-spec image-edit flux-kontext
   gpt-image-edit embedded-captions pr-to-video style-sampling minimalist-ui ios-design
   codex-pet website-builder gpt-taste video-inpainting image-inpainting lipsync video-extend
