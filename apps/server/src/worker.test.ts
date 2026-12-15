@@ -182,8 +182,8 @@ describe("Worker tracing", () => {
 
   it("reports an invalid rate limiter and stops before calling skills.sh", async () => {
     const { response, payload } = await callWorker({
-      // Simulate quota settings supplied in place of the Worker binding.
-      env: { RATE_LIMITER: { limit: 60 } as unknown as Env["RATE_LIMITER"] },
+      // @ts-expect-error Reproduce settings supplied in place of the Worker binding.
+      env: { RATE_LIMITER: { limit: 60 } },
     });
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Skill browsing is temporarily unavailable" });

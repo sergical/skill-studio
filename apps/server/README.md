@@ -119,9 +119,9 @@ with `contents=false`. The local Node server runs without these limits.
 | Limiter refuses the request (429)                               | The same two headers, plus `X-RateLimit-Remaining: 0` and `Retry-After: 60` |
 | Cache hit, health check, or request returned before the limiter | None                                                                        |
 
-On a cache miss, a missing or invalid rate limiter returns HTTP 503 with
+If a cache miss reaches an unavailable rate limiter, the Worker returns HTTP 503 with
 `{ "error": "Skill browsing is temporarily unavailable" }`. The Worker reports
-the configuration error to Sentry and skips the upstream request. Check
+the limiter error to Sentry and skips the upstream request. Check
 `RATE_LIMITER` for list and search requests and `DETAIL_RATE_LIMITER` for
 detail requests. Each binding must provide a callable `limit` method.
 
