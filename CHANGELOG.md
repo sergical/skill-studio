@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.1
+
+### Fixed
+
+- When macOS drops file notifications, Skill Studio now groups rescan requests together. This keeps the skill list up to date without repeatedly scanning the whole library during a burst of changes.
+
+### Changed
+
+- The Mac app now shows Grok Build Desktop and Grok Build Terminal as separate choices. Desktop still uses your existing Cursor settings and skills.
+
 ## v0.5.0
 
 ### Added
