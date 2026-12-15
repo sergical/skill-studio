@@ -588,6 +588,14 @@ export function createSkillsProxyApp({
     if (!rateLimits) return next();
     const rule =
       proxyRouteFor(c.req.path) === "detail" ? rateLimits.detail : rateLimits.listAndSearch;
+    if (typeof rule.limiter?.limit !== "function") {
+      reportServerError?.(new Error("Rate limiter binding is missing or has no limit function"), {
+        kind: "unhandled",
+      });
+      return c.json({ error: "Skill browsing is temporarily unavailable" }, 503, {
+        "Cache-Control": "no-store",
+      });
+    }
     const key = c.req.header("CF-Connecting-IP") ?? "unknown";
     const { success } = await rule.limiter.limit({ key });
     // The binding says only pass or fail, so `Reset` is the latest the

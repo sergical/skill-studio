@@ -180,6 +180,19 @@ describe("Worker tracing", () => {
     expect(payload).not.toContain('"type":"event"');
   });
 
+  it("reports an invalid rate limiter and stops before calling skills.sh", async () => {
+    const { response, payload } = await callWorker({
+      // Simulate quota settings supplied in place of the Worker binding.
+      env: { RATE_LIMITER: { limit: 60 } as unknown as Env["RATE_LIMITER"] },
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Skill browsing is temporarily unavailable" });
+    expect(upstreamCalls).toHaveLength(0);
+    expect(payload).toContain('"type":"event"');
+    expect(payload).toContain('"error_kind":"unhandled"');
+    expect(payload).not.toContain(API_KEY);
+  });
+
   it("keeps the caller's details and the skills.sh key out of the error a 5xx upstream reports", async () => {
     upstreamStatus = 503;
     const { payload, response, envelopes } = await callWorker();
