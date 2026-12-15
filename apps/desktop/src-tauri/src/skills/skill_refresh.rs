@@ -1618,7 +1618,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     "watch_skill_folders",
                     CoreError::new(ErrorCode::Io, err.to_string()),
                 );
-                state.full_check_requested.store(true, Ordering::SeqCst);
+                watched_rebuild.queue();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1976,9 +1976,21 @@ fn run_startup_doctor_pass_with(
     on_result(result, start.elapsed());
 }
 
-/// The debouncer keeps only paths. Forward a dropped-events flag before its
-/// paths are coalesced, including when the OS supplies no paths at all.
 struct SkillWatcher(RecommendedWatcher);
+
+// The debouncer keeps only paths and forwards errors immediately. A rescan
+// can arrive without any path. Give it one shared key so a burst coalesces
+// before reaching the rebuild gate. Every real watch path is absolute.
+const RESCAN_KEY: &str = "<rescan>";
+
+fn for_debouncer(mut event: notify::Result<notify::Event>) -> notify::Result<notify::Event> {
+    if let Ok(change) = &mut event {
+        if change.need_rescan() {
+            change.paths = vec![PathBuf::from(RESCAN_KEY)];
+        }
+    }
+    event
+}
 
 impl Watcher for SkillWatcher {
     fn new<F: notify::EventHandler>(
@@ -1986,13 +1998,7 @@ impl Watcher for SkillWatcher {
         config: notify::Config,
     ) -> notify::Result<Self> {
         RecommendedWatcher::new(
-            move |event: notify::Result<notify::Event>| {
-                if event.as_ref().is_ok_and(notify::Event::need_rescan) {
-                    handler.handle_event(Err(notify::Error::generic("File events were dropped")));
-                } else {
-                    handler.handle_event(event);
-                }
-            },
+            move |event| handler.handle_event(for_debouncer(event)),
             config,
         )
         .map(Self)
@@ -3117,7 +3123,7 @@ impl KnownSkills {
 /// What one debounced batch of watch events asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct WatchBatchPlan {
-    /// The first change outside a known root that needs a full rebuild.
+    /// A rescan request or the first change outside a known root.
     full_rebuild_by: Option<PathBuf>,
     /// Paths within cached roots, including newly created or deleted skills.
     changed_paths: BTreeSet<PathBuf>,
@@ -3133,6 +3139,10 @@ fn plan_watch_batch<'a>(
 ) -> WatchBatchPlan {
     let mut plan = WatchBatchPlan::default();
     for path in paths {
+        if path == Path::new(RESCAN_KEY) {
+            plan.full_rebuild_by = Some(path.to_owned());
+            continue;
+        }
         if known.is_some()
             && path.ends_with("plugins/installed_plugins.json")
             && path == skill_studio_host::agent_path(home, ".claude/plugins/installed_plugins.json")
@@ -3639,6 +3649,21 @@ mod tests {
                 Some(&self.known),
             )
         }
+    }
+
+    #[test]
+    fn lost_notifications_queue_a_full_rebuild_even_without_paths() {
+        let fixture = WatchFixture::new();
+        let event =
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let mut paths = for_debouncer(Ok(event))
+            .expect("a rescan must go through the debouncer, not the immediate error channel")
+            .paths;
+        paths.push(fixture.root().join("docx/SKILL.md"));
+        assert!(
+            fixture.plan(&paths).full_rebuild_by.is_some(),
+            "one known edit cannot account for the missing notifications"
+        );
     }
 
     #[test]
