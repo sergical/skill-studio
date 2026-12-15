@@ -206,6 +206,9 @@ fn count_post(
     hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
     rate_limit: Option<RateLimitReply>,
 ) {
+    // macOS inherits the listener's nonblocking mode. Without a blocking read
+    // the receiver can reply before the client sends its first byte.
+    stream.set_nonblocking(false).expect("blocking reads");
     // Read the body by Content-Length so a held response is acknowledged as
     // in flight before the client's two-second timeout starts another POST.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
