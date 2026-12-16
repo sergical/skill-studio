@@ -2,7 +2,7 @@ name: Cost
 
 # What the CLI, MCP and desktop flows cost: process calls, journal events and
 # answer bytes (fail a PR when they rise above docs/perf/flows-baseline.json),
-# and timings (compared with main and reported, never a failure yet). See
+# and timings (fail a PR far slower than main, past docs/perf/timing-thresholds.json). See
 # docs/perf/README.md and https://github.com/sergical/skill-studio/issues/826.
 on:
   # Every pull request, with no path filter: `flows` is a required check.
