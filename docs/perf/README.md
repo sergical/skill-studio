@@ -335,20 +335,19 @@ main run with the new fixture establishes the CLI and MCP timing baseline.
   and +869 ms on Remove, which runs `npx`; the worst desktop run was 1.81×
   and +235 ms.
 
-  On 2026-12-16 the limits were checked against two weeks of main: the 153
-  successful Cost runs on main since 2026-12-02, each judged as the gate
-  judges a pull request, against the median of the up to 5 main runs before
-  it. The goal was a false failure in under 1 run in 20. A step's median
-  moves a lot from one run to the next: per step, the 90th percentile of the
-  change between consecutive runs is 33% to 117%, median 46%. The limits
-  failed 1 of 109 CLI and MCP runs and 0 of 152 desktop runs (fewer CLI and
-  MCP runs count because only runs on the current fixture compare). With
-  95% confidence, that is a false failure rate of at most 4.3% and 2.0%. The
-  one failure was noise: two of Remove's three `npx` samples took 1.7 s, and
-  the next runs were back to 0.6 to 0.9 s. In the same two weeks, no pull
-  request failed the timing gate (0 of 265 finished runs). Tighter CLI and
-  MCP limits fail more often: 2× and +200 ms failed 2 of 109 runs, and 2×
-  and +150 ms failed 4. So the limits stayed as they were.
+  On 2026-12-16 the limits were checked against two weeks of main: each of
+  the 153 successful Cost runs on main since 2026-12-02 was judged as the
+  gate judges a pull request, against the median of the up to 5 pushes to
+  main before it. The goal was a false failure in under 1 run in 20. A
+  step's median moves a lot from one run to the next: per step, the 90th
+  percentile of the change between consecutive runs is 33% to 117%, median
+  46%. The limits failed 1 of 109 CLI and MCP runs and 0 of 152 desktop runs
+  (fewer CLI and MCP runs count because only runs on the current fixture
+  compare). The one failure looks like noise: two of Remove's three samples
+  took 1.74 s and 1.78 s, against about 0.7 s before, and the next runs were
+  back to 0.6 to 0.9 s. Tighter CLI and MCP limits fail more often: 2× and
+  +200 ms failed 2 of 109 runs, and 2× and +150 ms failed 4. So the limits
+  stayed as they were.
 
   `compare` also fails when this run measured nothing for a group (a
   measuring job failed), and lists steps that are new or renamed and so not
