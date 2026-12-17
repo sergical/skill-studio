@@ -339,8 +339,6 @@ fn read_js_template(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) 
     None
 }
 
-/// Decodes the character after a `\`: `n` is a newline, `t` a tab, and any
-/// other character stands for itself.
 fn push_js_escape(text: &mut String, escaped: char) {
     text.push(match escaped {
         'n' => '\n',
@@ -537,7 +535,7 @@ mod tests {
         let input = r"store('s', `async (cmd) => (await tools.exec_command({cmd})).output`);
 const s = eval(load('s'));
 text(await s(`git log -10; cat ~/.agents/skills/show-me/SKILL.md | head -38; cat ${root}/skills/pr-body/SKILL.md`));
-text(await eval(load('sj'))(`cd ${root} && sed -n '1,40p' ~/.agents/skills/show-me/SKILL.md`));";
+text(await eval(load('sj'))(`cd ${root} && sed -n '1,40p' ~/.agents/skills/testing/SKILL.md`));";
         let line = serde_json::json!({
             "type": "response_item",
             "timestamp": "2026-12-16T12:00:00Z",
@@ -547,7 +545,13 @@ text(await eval(load('sj'))(`cd ${root} && sed -n '1,40p' ~/.agents/skills/show-
         let mut context = TranscriptContext::default();
         let uses = parse_codex_uses(&line, &mut context);
         let skills: Vec<_> = uses.iter().map(|u| (u.skill.as_str(), u.trigger)).collect();
-        assert_eq!(skills, [("show-me", SkillTrigger::FileRead)]);
+        assert_eq!(
+            skills,
+            [
+                ("show-me", SkillTrigger::FileRead),
+                ("testing", SkillTrigger::FileRead),
+            ]
+        );
     }
 
     #[test]
