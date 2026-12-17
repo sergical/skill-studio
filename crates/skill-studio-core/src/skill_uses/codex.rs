@@ -58,9 +58,9 @@ fn command_from_function_call_args(args: &serde_json::Value) -> Option<String> {
 }
 
 /// Parses one Codex rollout's text (newline-delimited JSON): a `User` use
-/// per user `<skill>` block, a `FileRead` use per shell command (`exec`
-/// custom tool call, or an older `exec_command`/`shell` function call) that
-/// reads a skill's `SKILL.md`, and an `Agent` use per `skills`/`read`
+/// per user `<skill>` block, a `FileRead` use per skill whose `SKILL.md` a
+/// shell command reads (any string or template literal in an `exec` custom
+/// tool call, or an older `exec_command`/`shell` function call), and an `Agent` use per `skills`/`read`
 /// function call without a `resource`. `context` carries the session id and
 /// project path across calls (see the module doc); a `session_meta` line
 /// only sets it the first time it's seen (a forked file repeats it). Never
@@ -154,7 +154,7 @@ pub fn parse_codex_uses_checked(
                     &mut out,
                     context,
                     AgentId::CODEX,
-                    exec_command_literals(input),
+                    exec_input_literals(input),
                     at,
                 );
             }
@@ -247,116 +247,127 @@ pub fn codex_skill_name_from_package(package: &str) -> Option<&str> {
     }
 }
 
-/// The number of leading whitespace bytes (space/tab) in `s`.
-fn leading_ws_len(s: &str) -> usize {
-    s.find(|c: char| c != ' ' && c != '\t').unwrap_or(s.len())
-}
+/// Stands in for a template literal's `${…}` while its text is read. The
+/// shell word that holds one is then dropped: a path built from `${…}` names
+/// no skill.
+const TEMPLATE_HOLE: char = '\u{0}';
 
-/// Decodes `\n` -> newline, `\t` -> tab, `\X` -> `X`, for a literal whose
-/// quote style (`'`/`` ` ``) `serde_json` can't decode.
-fn simple_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some(escaped) => out.push(escaped),
-                None => {}
-            }
-        } else {
-            out.push(c);
-        }
-    }
+/// How deep `${…}` holes may nest before the rest of the input is ignored.
+const MAX_TEMPLATE_NESTING: usize = 32;
+
+type JsChars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// Every string and template literal in a Codex `exec` custom tool call's JS
+/// `input`, decoded. Code mode passes each shell command as one: to
+/// `tools.exec_command({cmd: "…"})`, or to a shell helper it stored first
+/// under any name (`await eval(load('s'))(`cat …`)`), so every literal is a
+/// candidate command and [`push_shell_reads`] decides which ones read a
+/// `SKILL.md`. Literals inside a template's `${…}` count too; in the
+/// template's own text the shell word that holds a `${…}` is dropped. `//`
+/// and `/* */` comments are skipped. A quoted literal ends at a raw newline
+/// (invalid JS, so a quote was misread) and is dropped; an unterminated
+/// template ends the scan.
+fn exec_input_literals(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    read_js_code(&mut input.chars().peekable(), &mut out, 0);
     out
 }
 
-/// Every `cmd`/`"cmd"`/`'cmd'`/`` `cmd` `` -> literal value pulled out of a
-/// Codex `exec` custom tool call's JS `input` string (see the module doc):
-/// finds each `cmd` key not glued to a surrounding identifier, then an
-/// optional `:` (with optional whitespace around it) and a `"`/`'`/`` ` ``
-/// literal, read up to its matching unescaped closing quote. A backtick
-/// literal that contains `${` (a template) is skipped, not decoded. An
-/// unterminated literal ends the scan (nothing after it can be a complete
-/// call).
-fn exec_command_literals(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(rel) = input[i..].find("cmd") {
-        let start = i + rel;
-        let mut after = start + "cmd".len();
-
-        let prev = input[..start].chars().next_back();
-        let before_ok = prev.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
-        if !before_ok {
-            i = start + 1;
-            continue;
-        }
-
-        let quote_before = prev.filter(|c| matches!(c, '"' | '\'' | '`'));
-        if let (Some(q), Some(next)) = (quote_before, input[after..].chars().next()) {
-            if next == q {
-                after += q.len_utf8();
+/// Reads JS code, pushing each literal it passes, to the end of the input or,
+/// when `nesting > 0`, to the `}` that closes the current `${`. False when
+/// the input ended first.
+fn read_js_code(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) -> bool {
+    let mut braces = 0usize;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => out.extend(read_js_quoted(chars, c)),
+            '`' => match read_js_template(chars, out, nesting) {
+                Some(text) => out.push(text),
+                None => return false,
+            },
+            '/' if chars.peek() == Some(&'/') => {
+                chars.find(|&c| c == '\n');
             }
-        }
-        let after_ok = input[after..]
-            .chars()
-            .next()
-            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
-        if !after_ok {
-            i = start + 1;
-            continue;
-        }
-
-        let mut j = after + leading_ws_len(&input[after..]);
-        if !input[j..].starts_with(':') {
-            i = start + 1;
-            continue;
-        }
-        j += 1;
-        j += leading_ws_len(&input[j..]);
-
-        let Some(quote) = input[j..]
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '"' | '\'' | '`'))
-        else {
-            i = start + 1;
-            continue;
-        };
-        let content_start = j + quote.len_utf8();
-
-        let mut escaped = false;
-        let mut end = None;
-        for (offset, c) in input[content_start..].char_indices() {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == quote {
-                end = Some(content_start + offset);
-                break;
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = ' ';
+                chars.find(|&c| std::mem::replace(&mut prev, c) == '*' && c == '/');
             }
+            '{' => braces += 1,
+            '}' if nesting > 0 && braces == 0 => return true,
+            '}' => braces = braces.saturating_sub(1),
+            _ => {}
         }
-        let Some(end) = end else {
-            // Unterminated: no complete call can follow.
-            break;
-        };
+    }
+    nesting == 0
+}
 
-        let literal = &input[content_start..end];
-        if quote == '`' && literal.contains("${") {
-            i = end + 1;
-            continue;
+/// The decoded text of a `"…"`/`'…'` literal whose opening `quote` was just
+/// read, or `None` when a raw newline or the end of input comes first.
+fn read_js_quoted(chars: &mut JsChars, quote: char) -> Option<String> {
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => push_js_escape(&mut text, chars.next()?),
+            '\n' => return None,
+            c if c == quote => return Some(text),
+            c => text.push(c),
         }
-        let decoded = if quote == '"' {
-            serde_json::from_str::<String>(&format!("\"{literal}\""))
-                .unwrap_or_else(|_| simple_decode(literal))
+    }
+    None
+}
+
+/// The decoded text of a template literal whose opening backtick was just
+/// read, without the shell words that hold a `${…}`; literals inside each
+/// `${…}` go to `out`. `None` when the input ends first.
+fn read_js_template(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) -> Option<String> {
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => push_js_escape(&mut text, chars.next()?),
+            '`' => return Some(drop_template_hole_words(&text)),
+            '$' if chars.peek() == Some(&'{') => {
+                chars.next();
+                text.push(TEMPLATE_HOLE);
+                if nesting >= MAX_TEMPLATE_NESTING || !read_js_code(chars, out, nesting + 1) {
+                    return None;
+                }
+            }
+            c => text.push(c),
+        }
+    }
+    None
+}
+
+/// Decodes the character after a `\`: `n` is a newline, `t` a tab, and any
+/// other character stands for itself.
+fn push_js_escape(text: &mut String, escaped: char) {
+    text.push(match escaped {
+        'n' => '\n',
+        't' => '\t',
+        other => other,
+    });
+}
+
+/// `text` without each shell word (split on whitespace and `;`/`&`/`|`, as
+/// [`crate::skill_uses::skill_names_read_by_shell`] splits) that holds a
+/// [`TEMPLATE_HOLE`].
+fn drop_template_hole_words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_whitespace() || matches!(c, ';' | '&' | '|') {
+            if !word.contains(TEMPLATE_HOLE) {
+                out.push_str(&word);
+            }
+            word.clear();
+            out.push(c);
         } else {
-            simple_decode(literal)
-        };
-        out.push(decoded);
-        i = end + 1;
+            word.push(c);
+        }
+    }
+    if !word.contains(TEMPLATE_HOLE) {
+        out.push_str(&word);
     }
     out
 }
@@ -423,40 +434,32 @@ mod tests {
         assert_eq!(codex_skill_name_from_package(""), None);
     }
 
-    #[test]
-    fn exec_command_literals_rules() {
-        assert_eq!(
-            exec_command_literals(r#""cmd": "cat /x""#),
-            vec!["cat /x".to_string()]
-        );
-        assert_eq!(
-            exec_command_literals(r#"cmd: "cat /x""#),
-            vec!["cat /x".to_string()]
-        );
-        assert_eq!(
-            exec_command_literals("cmd: 'cat /x'"),
-            vec!["cat /x".to_string()]
-        );
-        assert_eq!(
-            exec_command_literals("cmd: `cat /x`"),
-            vec!["cat /x".to_string()]
-        );
-        assert_eq!(
-            exec_command_literals(r"cmd: 'ls /x\nsed -n 1p /x'"),
-            vec!["ls /x\nsed -n 1p /x".to_string()]
-        );
-        assert!(exec_command_literals("cmd: `cat ${path}`").is_empty());
-        assert!(exec_command_literals(r#"cmdline: "cat /x""#).is_empty());
-        assert_eq!(
-            exec_command_literals(r#"cmd: "cat \"/x/skills/foo/SKILL.md\"""#),
-            vec![r#"cat "/x/skills/foo/SKILL.md""#.to_string()]
-        );
-        assert_eq!(
-            exec_command_literals(
-                r#"tools.exec_command({"cmd": "cat /a"}); tools.exec_command({"cmd": "cat /b"})"#
-            ),
-            vec!["cat /a".to_string(), "cat /b".to_string()]
-        );
+    proptest::proptest! {
+        /// Whichever way code mode quotes a command, and after a template
+        /// whose `${…}` holds braces and quotes, the command comes back whole.
+        #[test]
+        fn exec_input_literals_gives_back_each_quoted_command(
+            command in "[ -~\n\t]{0,40}",
+        ) {
+            let template = command
+                .replace('\\', "\\\\")
+                .replace('`', "\\`")
+                .replace("${", "\\${");
+            let single = command
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+                .replace('\n', "\\n");
+            let double = serde_json::to_string(&command).unwrap();
+            let before = "const sh = eval(load('sh')); await sh(`cd ${opts.dirs.map(d => `'${d}'`)[0]}`);\n";
+            for call in [
+                format!("tools.exec_command({{\"cmd\": {double}}})"),
+                format!("tools.exec_command({{cmd: '{single}'}})"),
+                format!("await eval(load('s'))(`{template}`)"),
+            ] {
+                let literals = exec_input_literals(&format!("{before}{call}"));
+                proptest::prop_assert!(literals.contains(&command), "{call}: {literals:?}");
+            }
+        }
     }
 
     #[test]
@@ -527,6 +530,24 @@ mod tests {
         assert_eq!(uses.len(), 1);
         assert_eq!(uses[0].skill, "foo");
         assert_eq!(uses[0].trigger, SkillTrigger::FileRead);
+    }
+
+    #[test]
+    fn exec_through_a_stored_shell_helper_gives_one_file_read_per_literal_path() {
+        let input = r"store('s', `async (cmd) => (await tools.exec_command({cmd})).output`);
+const s = eval(load('s'));
+text(await s(`git log -10; cat ~/.agents/skills/show-me/SKILL.md | head -38; cat ${root}/skills/pr-body/SKILL.md`));
+text(await eval(load('sj'))(`cd ${root} && sed -n '1,40p' ~/.agents/skills/show-me/SKILL.md`));";
+        let line = serde_json::json!({
+            "type": "response_item",
+            "timestamp": "2026-12-16T12:00:00Z",
+            "payload": {"type": "custom_tool_call", "name": "exec", "input": input},
+        })
+        .to_string();
+        let mut context = TranscriptContext::default();
+        let uses = parse_codex_uses(&line, &mut context);
+        let skills: Vec<_> = uses.iter().map(|u| (u.skill.as_str(), u.trigger)).collect();
+        assert_eq!(skills, [("show-me", SkillTrigger::FileRead)]);
     }
 
     #[test]

@@ -72,7 +72,7 @@ const MAX_RUN_BYTES: u64 = 128 * 1024 * 1024;
 /// loaded, so a runaway cache can't blow up memory on startup.
 const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
-const USAGE_READER_VERSION: u32 = 8;
+const USAGE_READER_VERSION: u32 = 9;
 
 /// Claude Code keeps one directory per project here, and (for subagent
 /// sessions) one `<session>/subagents/*.jsonl` per parent session inside it.
