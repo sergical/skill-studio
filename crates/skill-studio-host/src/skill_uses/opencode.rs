@@ -1,4 +1,4 @@
-//! Reads `OpenCode`'s `session_message` (v2) and `part` (v1) tables into an
+//! Reads `OpenCode`'s `session_message` / `session_part` (v2) and `part` (v1) into an
 //! [`IndexedDatabase`], re-querying only the rows whose `time_updated`
 //! advanced past the cached watermark. See `discovery.rs`'s module doc for
 //! why the database is opened the way it is.
@@ -115,10 +115,14 @@ fn read_session_message_table(
     conn: &Connection,
     entry: &mut IndexedDatabase,
 ) -> rusqlite::Result<()> {
-    let new_mark: Option<i64> =
-        conn.query_row("SELECT MAX(time_updated) FROM session_message", [], |row| {
-            row.get(0)
-        })?;
+    let split = table_exists(conn, "session_part")?;
+    let mark_sql = if split {
+        "SELECT MAX(t) FROM (SELECT MAX(time_updated) AS t FROM session_message
+                            UNION ALL SELECT MAX(time_updated) FROM session_part)"
+    } else {
+        "SELECT MAX(time_updated) FROM session_message"
+    };
+    let new_mark: Option<i64> = conn.query_row(mark_sql, [], |row| row.get(0))?;
     let Some(new_mark) = new_mark else {
         return Ok(());
     };
@@ -132,8 +136,23 @@ fn read_session_message_table(
         (false, true) => "s.directory",
         (false, false) => "NULL",
     };
+    // Newer v2 builds move the tool items out of the assistant's content array.
+    // Reassemble the whole message when any of its tools changes. Keeping the
+    // message ID as the cache key also counts a migrated message only once.
+    let data = if split {
+        r#"COALESCE((
+            SELECT json_object('content', json_group_array(json(p.data)))
+            FROM session_part p
+            WHERE p.message_id = m.id AND p.type = 'tool'
+              AND (instr(p.data, '"skill"') OR instr(p.data, 'SKILL.md'))
+              AND json_valid(p.data)
+            HAVING COUNT(*) > 0
+        ), m.data)"#
+    } else {
+        "m.data"
+    };
     let mut sql = format!(
-        "SELECT m.id, m.session_id, m.type, m.time_created, m.data, {directory_expr} \
+        "SELECT m.id, m.session_id, m.type, m.time_created, {data}, {directory_expr} \
          FROM session_message m"
     );
     if has_v2 {
@@ -146,6 +165,15 @@ fn read_session_message_table(
         " WHERE m.time_updated >= ?1 AND (m.type = 'skill' OR (m.type = 'assistant' AND \
          (m.data LIKE '%\"name\":\"skill\"%' OR m.data LIKE '%SKILL.md%')))",
     );
+    if split {
+        sql.push_str(
+            r#" OR (m.type = 'assistant' AND m.id IN (
+                SELECT message_id FROM session_part
+                WHERE time_updated >= ?1 AND type = 'tool'
+                  AND (instr(data, '"skill"') OR instr(data, 'SKILL.md'))
+            ))"#,
+        );
+    }
 
     let mut statement = conn.prepare(&sql)?;
     let mut returned_ids: BTreeSet<String> = BTreeSet::new();

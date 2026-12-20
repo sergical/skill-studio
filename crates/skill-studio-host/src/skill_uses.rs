@@ -74,6 +74,9 @@ const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
 const USAGE_READER_VERSION: u32 = 9;
 
+// Changes to the database reader need not replay unrelated transcripts.
+const DATABASE_READER_VERSION: u8 = 1;
+
 /// Claude Code keeps one directory per project here, and (for subagent
 /// sessions) one `<session>/subagents/*.jsonl` per parent session inside it.
 #[cfg(test)]
@@ -244,6 +247,8 @@ fn database_stamp(path: &Path) -> DatabaseStamp {
 /// can tell whether it needs to be re-queried.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct IndexedDatabase {
+    #[serde(default)]
+    reader_version: u8,
     stamp: DatabaseStamp,
     /// Highest `time_updated` seen per table (`session_message`, `part`), so
     /// a refresh only re-queries rows that changed since the last pass.
@@ -1824,16 +1829,17 @@ impl SkillInvocationIndex {
         for path in list(home) {
             seen.insert(path.clone());
             let stamp = database_stamp(&path);
-            if self
+            let cached = self
                 .databases
                 .get(&path)
-                .is_some_and(|existing| existing.stamp == stamp)
-            {
+                .filter(|db| db.reader_version == DATABASE_READER_VERSION);
+            if cached.is_some_and(|existing| existing.stamp == stamp) {
                 continue;
             }
 
-            let mut entry = self.databases.get(&path).cloned().unwrap_or_default();
+            let mut entry = cached.cloned().unwrap_or_default();
             if read(&path, &mut entry) {
+                entry.reader_version = DATABASE_READER_VERSION;
                 entry.stamp = stamp;
                 self.databases.insert(path, entry);
                 report.databases_read += 1;
@@ -4282,6 +4288,76 @@ mod tests {
             let stats = stats(&index, &known_skills, &sources);
             assert_eq!(stats.len(), 1);
             assert_eq!(stats[0].by_project_30_days.get("/legacy-proj"), Some(&1));
+        }
+
+        #[test]
+        fn opencode_split_tools_count_sibling_uses_and_recheck_changed_parts() {
+            let (tmp, db_path) = temp_opencode_db_home();
+            let conn = Connection::open(&db_path).unwrap();
+            create_message_table(&conn);
+            create_session_v2_table(&conn);
+            insert_session_v2(&conn, "s1", "/proj");
+            let at = recent_ms(0);
+            insert_message(&conn, "m1", "s1", "assistant", at, at, r#"{"content":[]}"#);
+            // Advance the watermark past the tools, so the next refresh has
+            // to notice the changed part even when the message is unchanged.
+            insert_message(&conn, "m2", "s1", "user", at + 90_000, at + 90_000, "{}");
+            conn.execute_batch(
+                "CREATE TABLE session_part (
+                    message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT,
+                    time_created INTEGER, time_updated INTEGER, data TEXT,
+                    PRIMARY KEY (message_id, ordinal)
+                )",
+            )
+            .unwrap();
+            for (ordinal, tool) in [
+                (
+                    1,
+                    r#"{"type":"tool","name":"skill","state":{"status":"running","input":{"id":"deploy"}}}"#,
+                ),
+                (
+                    2,
+                    r#"{"type":"tool","name":"read","state":{"status":"completed","input":{"path":"/proj/.agents/skills/lint/SKILL.md"}}}"#,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO session_part VALUES ('m1', 's1', ?1, 'tool', ?2, ?2, ?3)",
+                    params![ordinal, at, tool],
+                )
+                .unwrap();
+            }
+
+            // Previous releases cached the database as read with no uses.
+            let old = serde_json::json!({
+                "reader_version": USAGE_READER_VERSION, "files": {},
+                "databases": {(db_path.to_str().unwrap()): {
+                    "stamp": database_stamp(&db_path),
+                    "watermarks": {"session_message": at + 90_000}, "rows": {}
+                }}
+            });
+            let mut index: SkillInvocationIndex = serde_json::from_value(old).unwrap();
+            let sources = DiscoverySources::default();
+            let skills = known(&["deploy", "lint"]);
+            index.refresh(tmp.path(), &sources);
+            let first = stats(&index, &skills, &sources);
+            assert_eq!(first.len(), 2);
+            let deploy = first.iter().find(|s| s.skill == "deploy").unwrap();
+            let lint = first.iter().find(|s| s.skill == "lint").unwrap();
+            assert_eq!(deploy.by_trigger_30_days.agent, 1);
+            assert_eq!(lint.by_trigger_30_days.file_read, 1);
+
+            conn.execute(
+                "UPDATE session_part SET data = replace(data, 'running', 'error'),
+                 time_updated = ?1 WHERE ordinal = 1",
+                [at + 120_000],
+            )
+            .unwrap();
+            index.clear_database_stamp(&db_path);
+            index.refresh(tmp.path(), &sources);
+            let next = stats(&index, &skills, &sources);
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].skill, "lint");
+            assert_eq!(next[0].by_project_30_days.get("/proj"), Some(&1));
         }
 
         #[test]
