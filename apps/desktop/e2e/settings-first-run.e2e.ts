@@ -4,6 +4,8 @@ import { openSidebarPage } from "./app-harness";
 test("an agent left out at first run is off in Settings and gets no Find projects switch", async ({
   page,
 }) => {
+  // Keep the welcome shader still while we change the agent selection on a busy CI runner.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   const cursor = page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true });
   await expect(cursor).toBeChecked();
