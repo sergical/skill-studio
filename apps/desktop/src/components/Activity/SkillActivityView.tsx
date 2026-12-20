@@ -6,12 +6,7 @@
 // the skills or the day right under the calendar.
 // ============================================================================
 
-import {
-  agentDisplayName,
-  heatmapDateRangeLocal,
-  joinNames,
-  statsInRange,
-} from "@skill-studio/lib";
+import { agentDisplayName, heatmapDateRangeLocal, statsInRange } from "@skill-studio/lib";
 import type { SkillInvocationStats, SkillSnapshot } from "@skill-studio/lib";
 import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScanState";
 import { ActivityBySkill } from "./ActivityBySkill";
@@ -58,7 +53,7 @@ export function SkillActivityView({
   // Every section reads the calendar's 30 days only: not the start of the day before them, and
   // not a use dated after the scan.
   const stats = statsInRange(snapshot?.invocations ?? NO_STATS, heatmapDateRangeLocal(now));
-  const lens = useActivityLens(stats, now);
+  const lens = useActivityLens(stats, now, snapshot);
   const hasAnyInvocations = stats.some((s) => s.by_hour.length > 0);
 
   if (!snapshot) {
@@ -76,9 +71,15 @@ export function SkillActivityView({
           <ActivityScope />
           {!usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
-              {lens.agents.length > 0
-                ? `No readable skill history from ${joinNames(lens.agents.map(agentDisplayName))} in the last 30 days.`
-                : "No readable skill history in the last 30 days."}
+              No skill uses recorded for installed skills in the last 30 days.
+              {lens.agents.map(
+                (id) =>
+                  lens.notes.get(id) && (
+                    <span key={id} className="block">
+                      {agentDisplayName(id)} · {lens.notes.get(id)}
+                    </span>
+                  ),
+              )}
             </p>
           )}
           <SkillHistorySection />
@@ -100,6 +101,7 @@ export function SkillActivityView({
           setTrigger={lens.setTrigger}
           clearFilter={lens.clearFilter}
           agents={lens.agents}
+          notes={lens.notes}
         />
       }
     >

@@ -206,13 +206,15 @@ Go to list shows the same places as the sidebar.
 
 ## Missing data
 
-An agent that is turned on but has no records Skill Studio could read says
-"No readable history", never "0 uses", "No uses" or "unused". "No uses" is
-only for an agent whose history was read and holds no use of that skill. An
-agent with no budget estimate says "No estimate", never "no limit".
+Name the reason when history is missing. Distinguish missing local files,
+indexing in progress, disabled history, skipped records and a read failure.
+A successful read without recorded skill activity says so. “No uses” needs
+evidence that the agent's history covers the skill. Keep positive counts
+visible even if part of the history is missing. An agent with no budget
+estimate says "No estimate", never "no limit".
 
 In a row of a list there is no room to say this once per agent: two rows of
-four reading "No estimate / No readable history" bury the rows that have
+four reading "No estimate / No local history found" bury the rows that have
 numbers. The row shows what was counted ("32 in its folders" where there is no
 skill list to count) and a dash in the column it could not fill. The words go
 in the row's tooltip and in its text for screen readers. A page's own section

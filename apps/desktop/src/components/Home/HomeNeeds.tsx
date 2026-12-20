@@ -104,8 +104,8 @@ interface HomeNeedsProps {
   needs: HomeNeed[];
   tasks: HomeTask[];
   counts: HomeCount[];
-  /** What the prompt is for when there is nothing to count: a skill list that cuts skills. */
-  cut: string | null;
+  /** A cut list or a history gap can still need attention when no count is available. */
+  headline: string | null;
   /** True once a read says no set-up agent has the Skill Studio MCP server. */
   noServer: boolean;
   updateCheck: UpdateCheck;
@@ -121,7 +121,7 @@ export function HomeNeeds({
   needs,
   tasks,
   counts,
-  cut,
+  headline,
   noServer,
   updateCheck,
   returnTo,
@@ -193,7 +193,7 @@ export function HomeNeeds({
             ))}
           </div>
         ) : (
-          <p className="text-heading leading-8 font-semibold">{cut ?? "Nothing needs you"}</p>
+          <p className="text-heading leading-8 font-semibold">{headline ?? "Nothing needs you"}</p>
         )}
         {!footer && check}
         {prompt && (

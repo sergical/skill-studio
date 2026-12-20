@@ -7,7 +7,13 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { agentDisplayName, agentsWithHistory, HARNESS_CATALOG } from "@skill-studio/lib";
+import {
+  agentDisplayName,
+  agentsWithHistory,
+  HARNESS_CATALOG,
+  historyNote,
+  joinNames,
+} from "@skill-studio/lib";
 import type { SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
@@ -141,10 +147,16 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
       listings.find((r) => r.harness === row.id),
       readable.has(row.id),
       days.byAgent.get(row.id),
+      historyNote(snapshot, row.id),
     ),
   );
   // Only the kept agents' history counts: an agent turned off adds no use and no "unused".
   const hasHistory = agentIds.some((id) => readable.has(id));
+  const incomplete = Object.entries(snapshot.history_status ?? {})
+    .filter(
+      ([id, status]) => shown.has(id) && (status === "unreadable" || status === "skipped_records"),
+    )
+    .map(([id]) => agentDisplayName(id));
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);
@@ -168,7 +180,9 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
               needs={needs}
               tasks={tasks}
               counts={chips}
-              cut={chips.length === 0 ? cutHeadline(agents) : null}
+              headline={
+                cutHeadline(agents) ?? (incomplete.length ? "Usage history is incomplete" : null)
+              }
               noServer={noServer}
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
@@ -183,6 +197,12 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
               }}
               openSettings={() => navigate({ kind: "settings" })}
             />
+            {incomplete.length > 0 && (
+              <p className="mt-2 text-small text-text-secondary">
+                We left skills available to {joinNames(incomplete)} out of the unused count because
+                some history is missing.
+              </p>
+            )}
           </div>
           <HomeWeek
             days={hasHistory ? days : null}

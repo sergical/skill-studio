@@ -23,6 +23,7 @@ use crate::agent::skill_facts::{
     own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts,
     SkillStatus, UsageState,
 };
+use crate::agent::usage_compare::{compare_skill, CompareEvidence, UsageAdvice};
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::FixCall;
@@ -258,7 +259,7 @@ pub fn source_update_count(
 pub fn build_overview(
     rt: &crate::ports::Runtime,
     inputs: &AgentReadInputs<'_>,
-    park_evidence_complete: bool,
+    evidence: CompareEvidence<'_>,
     partial: bool,
     notes: Vec<String>,
 ) -> OverviewAnswer {
@@ -306,7 +307,7 @@ pub fn build_overview(
         if !row.dependents.is_empty() {
             row.blockers.push("has_dependents".into());
         }
-        if !park_evidence_complete {
+        if !evidence.complete {
             row.blockers.push("incomplete_evidence".into());
         }
         if !inputs.live_scope {
@@ -319,6 +320,8 @@ pub fn build_overview(
                 crate::ops::BatchAction::RecommendPark,
             ) {
                 row.blockers.push(error.code.as_str().into());
+            } else if compare_skill(inputs, &evidence, f).advice != UsageAdvice::Park {
+                row.blockers.push("not_recommended".into());
             }
         }
         row

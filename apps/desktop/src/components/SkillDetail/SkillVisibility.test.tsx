@@ -34,21 +34,23 @@ it("does not claim an agent with recent uses is missing from a list that failed 
     <SkillVisibility
       skill={skill}
       deployment={skill.deployments[0]!}
-      invocations={[
-        {
-          skill: skill.name,
-          last_24_hours: 0,
-          last_7_days: 3,
-          last_14_days: 3,
-          last_30_days: 3,
-          last_used: null,
-          by_project_30_days: {},
-          by_day: {},
-          by_harness_30_days: { codex: 3 },
-          by_trigger_30_days: { user: 0, agent: 3, file_read: 0 },
-          by_hour: [],
-        },
-      ]}
+      history={{
+        invocations: [
+          {
+            skill: skill.name,
+            last_24_hours: 0,
+            last_7_days: 3,
+            last_14_days: 3,
+            last_30_days: 3,
+            last_used: null,
+            by_project_30_days: {},
+            by_day: {},
+            by_harness_30_days: { codex: 3 },
+            by_trigger_30_days: { user: 0, agent: 3, file_read: 0 },
+            by_hour: [],
+          },
+        ],
+      }}
       listingScope="global"
     />,
   );
@@ -80,21 +82,23 @@ it("says the list was not read when a refresh fails after an earlier report", as
     <SkillVisibility
       skill={skill}
       deployment={skill.deployments[0]!}
-      invocations={[
-        {
-          skill: skill.name,
-          last_24_hours: 0,
-          last_7_days: 3,
-          last_14_days: 3,
-          last_30_days: 3,
-          last_used: null,
-          by_project_30_days: {},
-          by_day: {},
-          by_harness_30_days: { codex: 3 },
-          by_trigger_30_days: { user: 0, agent: 3, file_read: 0 },
-          by_hour: [],
-        },
-      ]}
+      history={{
+        invocations: [
+          {
+            skill: skill.name,
+            last_24_hours: 0,
+            last_7_days: 3,
+            last_14_days: 3,
+            last_30_days: 3,
+            last_used: null,
+            by_project_30_days: {},
+            by_day: {},
+            by_harness_30_days: { codex: 3 },
+            by_trigger_30_days: { user: 0, agent: 3, file_read: 0 },
+            by_hour: [],
+          },
+        ],
+      }}
       listingScope="global"
     />,
   );

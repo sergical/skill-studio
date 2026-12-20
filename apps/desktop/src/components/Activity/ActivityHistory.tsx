@@ -53,7 +53,7 @@ export function ActivitySources({
       <AgentSplit
         agents={lens.agents}
         counts={historyByHarness(stats, lens.trigger)}
-        readable={historyByHarness(stats, "all")}
+        notes={lens.notes}
         harness={lens.harness}
         setHarness={lens.setHarness}
       />

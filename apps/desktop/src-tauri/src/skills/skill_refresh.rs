@@ -90,6 +90,9 @@ pub struct SkillSnapshot {
     /// Agents with retained usage records, including uses of skills since removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_with_history: Option<BTreeSet<String>>,
+    /// Per-agent history conditions, independent of the installed skill counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub history_status: BTreeMap<String, skill_studio_core::skill_health::HistoryStatus>,
     pub heatmap: InvocationHeatmap,
     pub scanned_at: String,
     /// The latest background update-check result - see `skill_update_check`.
@@ -920,6 +923,7 @@ fn rebuild_snapshot_with(
             .ne(previous.skills.iter().map(|s| &s.name));
         built.invocations = previous.invocations;
         built.agents_with_history = previous.agents_with_history;
+        built.history_status = previous.history_status;
         built.heatmap = previous.heatmap;
     }
     if reindex {
@@ -1389,6 +1393,7 @@ pub(crate) fn rebuild_invocations_at(
         let mut built = snapshot.clone();
         built.invocations = invocations;
         built.agents_with_history = Some(agents_with_history);
+        built.history_status = report.history_status;
         built.heatmap = heatmap;
         built.scanned_at = now.to_rfc3339();
         built
@@ -2960,6 +2965,7 @@ fn build_snapshot_releasing(
             .collect(),
         invocations,
         agents_with_history: Some(agents_with_history),
+        history_status: report.history_status.clone(),
         heatmap,
         scanned_at: now.to_rfc3339(),
         update_check,
@@ -5073,6 +5079,7 @@ mod tests {
             projects: Vec::new(),
             invocations: Vec::new(),
             agents_with_history: None,
+            history_status: Default::default(),
             heatmap: InvocationHeatmap::default(),
             scanned_at: Utc::now().to_rfc3339(),
             update_check: Default::default(),

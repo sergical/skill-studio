@@ -162,7 +162,25 @@ export function usesIn30DaysBySkill(
   );
 }
 
-export type SkillHistory = Pick<SkillSnapshot, "invocations" | "agents_with_history">;
+export type SkillHistory = Pick<
+  SkillSnapshot,
+  "invocations" | "agents_with_history" | "history_status"
+>;
+
+const HISTORY_LABELS = {
+  no_files: "No local history found",
+  indexing: "Reading history…",
+  skipped_records: "Some records skipped",
+  unreadable: "Couldn’t read all history",
+  disabled: "History turned off",
+} satisfies Record<NonNullable<SkillHistory["history_status"]>[string], string>;
+
+/** Only a confirmed read problem should be described as one. */
+export function historyNote(history: SkillHistory, agent: string): string | null {
+  const status = history.history_status?.[agent];
+  if (status) return HISTORY_LABELS[status];
+  return agentsWithHistory(history).has(agent) ? null : "No skill activity in 30 days";
+}
 
 /** Older snapshots only recorded agents in the per-skill activity totals. */
 export function agentsWithHistory(history: SkillHistory): Set<string> {
@@ -183,15 +201,17 @@ export type SkillUsageIn30Days = "used" | "unused" | "no-readable-history";
 /**
  * Core's `skill_usage_state` (crates/skill-studio-core/src/skill_health.rs), over the history and
  * the agents that load the skill (`skill.health.readers`, from the core scan): used with a use;
- * else unused when an agent that loads it has readable history; else no readable history. The
+ * else unused with evidence and no read gaps for its readers. The
  * shared cases in `usage-state-cases.json` hold both to the same answers.
  */
 export function usageState(
   uses: number,
   readers: readonly string[],
   agentsWithReadableHistory: ReadonlySet<string>,
+  status?: Readonly<Record<string, string | undefined>>,
 ): SkillUsageIn30Days {
   if (uses > 0) return "used";
+  if (readers.some((id) => status?.[id] && status[id] !== "no_files")) return "no-readable-history";
   return readers.some((agent) => agentsWithReadableHistory.has(agent))
     ? "unused"
     : "no-readable-history";
@@ -208,11 +228,17 @@ export function skillUsageIn30Days(
   agents?: readonly string[],
 ): (skill: InstalledSkill) => SkillUsageIn30Days {
   const usesBySkill = usesIn30DaysBySkill(history.invocations, agents);
+  const status =
+    agents && history.history_status
+      ? Object.fromEntries(
+          Object.entries(history.history_status).filter(([id]) => agents.includes(id)),
+        )
+      : history.history_status;
   const readable = new Set(
     [...agentsWithHistory(history)].filter((id) => !agents || agents.includes(id)),
   );
   return (skill) =>
-    usageState(usesBySkill.get(skill.name) ?? 0, skill.health?.readers ?? [], readable);
+    usageState(usesBySkill.get(skill.name) ?? 0, skill.health?.readers ?? [], readable, status);
 }
 
 /**

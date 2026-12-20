@@ -5,6 +5,7 @@ import {
   LISTING_STATE_LABEL,
   agentDisplayName,
   homeRelativePath,
+  historyNote,
 } from "@skill-studio/lib";
 import type {
   HarnessListing,
@@ -377,7 +378,7 @@ function DontFit({
       title={`Don’t fit · ${out.length}`}
       meta={
         <>
-          <span>{uses ? "Fewest uses in 30 days first" : "No readable history"}</span>
+          <span>{historyNote(history, row.harness) ?? "Fewest uses in 30 days first"}</span>
           <CopyTextButton
             variant="ghost"
             className="-mr-2.5"

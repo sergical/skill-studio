@@ -20,6 +20,7 @@ use skill_studio_core::dto::{Completeness, Inventory};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{RootKind, RootScope};
 use skill_studio_core::ops::{OpStatus, Outcome};
+use skill_studio_core::skill_health::HistoryStatus;
 use skill_studio_core::skill_uses::{
     history_start, SkillInvocation, SkillTrigger, SkillTriggerCounts, HISTORY_DAYS,
 };
@@ -83,6 +84,9 @@ pub struct SkillUsageRow {
 /// Uses for every installed, not parked skill over one window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UsageReport {
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) history_status: BTreeMap<String, HistoryStatus>,
     /// Roots or files whose history was unavailable or skipped.
     pub observations: Vec<crate::skill_uses::UsageObservation>,
     /// Window used by the tally.
@@ -211,9 +215,28 @@ pub fn parse_usage_time(text: &str) -> Result<DateTime<Utc>, String> {
 }
 
 pub(crate) struct UsageHistory {
+    pub(crate) history_status: BTreeMap<String, HistoryStatus>,
     pub(crate) rows: Vec<SkillUsageRow>,
     pub(crate) observations: Vec<crate::skill_uses::UsageObservation>,
     pub(crate) agents_with_history: BTreeSet<String>,
+}
+
+pub(crate) fn history_notes(
+    statuses: &BTreeMap<String, HistoryStatus>,
+    catalog: &HarnessCatalog,
+) -> Vec<String> {
+    statuses
+        .iter()
+        .filter(|(_, status)| status.is_gap())
+        .map(|(agent, status)| {
+            let name = catalog
+                .facts
+                .iter()
+                .find(|f| f.id.as_str() == agent)
+                .map_or(agent.as_str(), |f| f.display_name.as_str());
+            status.explanation(name)
+        })
+        .collect()
 }
 
 impl UsageHistory {
@@ -250,7 +273,9 @@ impl UsageHistory {
                     })
                     .collect();
                 let readers = readers_of_copies(&copies, catalog);
-                if skill_usage_state(0, &readers, &self.agents_with_history) == UsageState::Unused {
+                if skill_usage_state(0, &readers, &self.agents_with_history, &self.history_status)
+                    == UsageState::Unused
+                {
                     unused.push(skill.name.0.clone());
                 }
             }
@@ -266,6 +291,7 @@ impl UsageHistory {
             unused,
             partial: !self.observations.is_empty(),
             observations: self.observations,
+            history_status: self.history_status,
         }
     }
 }
@@ -389,11 +415,22 @@ impl SkillUsage {
         selection: &UsageFilter,
         installed: &BTreeSet<String>,
     ) -> UsageHistory {
+        // Parking changes shared copies for every agent. An agent added
+        // after desktop setup can already be using a skill.
         let sources = DiscoverySources::read(&RealFs::new(), home);
-        let refresh = self.index.refresh_all(home, &sources);
+        let harness = selection.harness.as_deref().map(|id| {
+            skill_studio_core::identity::AgentId::parse_harness(id)
+                .map_or_else(|_| id.to_owned(), |agent| agent.to_string())
+        });
+        let end = selection.until.unwrap_or(now);
+        let cutoff = selection
+            .since
+            .unwrap_or_else(|| end - chrono::Duration::days(i64::from(days)));
+        let refresh = self
+            .index
+            .refresh_all(home, &sources, cutoff, harness.as_deref());
 
-        let mut observations = self.index.observations(home, &sources);
-        observations.extend(refresh.observations);
+        let mut observations = refresh.observations;
         if inventory.completeness == Completeness::Partial {
             observations.push(crate::skill_uses::UsageObservation {
                 path: home.to_path_buf(),
@@ -412,10 +449,6 @@ impl SkillUsage {
         }
         observations.sort();
         observations.dedup();
-        let end = selection.until.unwrap_or(now);
-        let cutoff = selection
-            .since
-            .unwrap_or_else(|| end - chrono::Duration::days(i64::from(days)));
         let history = history_start(now);
         let mut by_skill: BTreeMap<&str, Tally> = installed
             .iter()
@@ -426,15 +459,13 @@ impl SkillUsage {
             .all_uses()
             .filter(|u| is_retained_usage(u, history, &sources))
             .filter(|u| {
-                selection.harness.as_ref().is_none_or(|h| {
-                    skill_studio_core::identity::AgentId::parse_harness(h)
-                        .is_ok_and(|id| id.as_str() == u.harness)
-                }) && (selection.projects.is_empty()
-                    || selection.projects.iter().any(|p| {
-                        u.project_path
-                            .as_deref()
-                            .is_some_and(|recorded| Path::new(recorded) == p)
-                    }))
+                harness.as_deref().is_none_or(|id| id == u.harness)
+                    && (selection.projects.is_empty()
+                        || selection.projects.iter().any(|p| {
+                            u.project_path
+                                .as_deref()
+                                .is_some_and(|recorded| Path::new(recorded) == p)
+                        }))
             })
             .collect();
         let mut agents_with_history = BTreeSet::new();
@@ -515,6 +546,7 @@ impl SkillUsage {
         }
 
         UsageHistory {
+            history_status: refresh.history_status,
             rows,
             observations,
             agents_with_history: agents_with_history.into_iter().map(str::to_owned).collect(),
@@ -762,7 +794,12 @@ mod tests {
         fs::write(&path, (record.to_string() + "\n").repeat(2)).unwrap();
         let cache = fixture.home.join("usage-cache.json");
         let mut index = SkillInvocationIndex::default();
-        index.refresh_all(&fixture.home, &DiscoverySources::default());
+        index.refresh_all(
+            &fixture.home,
+            &DiscoverySources::default(),
+            history_start(now()),
+            None,
+        );
         index.save(&cache).unwrap();
         let mut old: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&cache).unwrap()).unwrap();

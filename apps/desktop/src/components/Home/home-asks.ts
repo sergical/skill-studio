@@ -138,11 +138,14 @@ export function cutHeadline(agents: HomeAgent[]): string | null {
   return `${formatCount(cutting.length)} agents cut skills from their skill lists`;
 }
 
+const REVIEW =
+  "Compare usage across all agents in Skill Studio. Only suggest skills marked Park and wait for my approval.";
+
 export function cutLine(agent: HomeAgent): string | null {
   const parts = cutParts(agent);
   if (!parts) return null;
   const cut = [...(agent.nameOnly ?? []), ...(agent.notListed ?? [])];
-  return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. Suggest which skills I use least to park.`;
+  return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. ${REVIEW}`;
 }
 
 /** The prompt lines and the counts, most harmful first. */
@@ -196,7 +199,7 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   if (unused.length) {
     tasks.push({
       id: "unused",
-      line: `Park the ${plural(unused.length, "skill")} I have not used in 30 days, after I confirm the list: ${names(unused)}.`,
+      line: `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
     });
     chips.push({
       id: "unused",

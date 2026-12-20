@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import {
   agentIdFromDeploymentLabel,
   agentDisplayName,
-  historyByHarness,
+  historyNote,
   homeRelativePath,
   LISTING_STATE_LABEL,
 } from "@skill-studio/lib";
@@ -15,7 +15,7 @@ import type {
   InstalledSkill,
   ListingEntry,
   ListingState,
-  SkillInvocationStats,
+  SkillHistory,
 } from "@skill-studio/lib";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger, cn } from "@skill-studio/ui";
 import { useClientRows } from "../../hooks/useClientRows";
@@ -217,11 +217,11 @@ function hasDetail({ row, entry }: AgentRow): boolean {
   );
 }
 
-/** "3 uses", "No uses", or "No readable history" when the agent's history has no record at all. */
-function usesLabel(harness: string, stats: SkillInvocationStats[], name: string): string {
-  const uses = stats.find((s) => s.skill === name)?.by_harness_30_days[harness] ?? 0;
-  if (uses > 0) return `${uses.toLocaleString()} ${uses === 1 ? "use" : "uses"}`;
-  return historyByHarness(stats, "all")[harness] ? "No uses" : "No readable history";
+function usesLabel(history: SkillHistory, harness: string, uses: number): string {
+  const note = historyNote(history, harness);
+  if (!uses) return note ?? "No uses";
+  const count = `${uses.toLocaleString()} ${uses === 1 ? "use" : "uses"}`;
+  return note ? `${count} · ${note}` : count;
 }
 
 /** " · you asked 1 · it chose 8": how the uses started, when the agent records it. */
@@ -241,7 +241,7 @@ interface SkillVisibilityProps {
   skill: InstalledSkill;
   deployment: Deployment;
   /** The 30-day use history Home and Activity read. Without it the uses column stays out. */
-  invocations?: SkillInvocationStats[];
+  history?: SkillHistory;
   initialClient?: string;
   listingScope?: string;
 }
@@ -251,7 +251,7 @@ interface SkillVisibilityProps {
 export function SkillVisibility({
   skill,
   deployment,
-  invocations,
+  history,
   initialClient,
   listingScope,
 }: SkillVisibilityProps) {
@@ -277,7 +277,7 @@ export function SkillVisibility({
       row.entries.find((e) => e.path && paths.has(e.path));
     return entry ? [{ harness: row.harness, row, entry }] : [];
   });
-  const stats = invocations?.find((s) => s.skill === skill.name);
+  const stats = history?.invocations.find((s) => s.skill === skill.name);
   const listedHarnesses = new Set(listed.map((a) => a.harness));
   const usedOnly: AgentRow[] = Object.entries(stats?.by_harness_30_days ?? {}).flatMap(
     ([harness, uses]) =>
@@ -302,12 +302,12 @@ export function SkillVisibility({
       {agents.length > 0 && (
         <div className={cn(ROW_GRID, "min-h-0 pb-1 text-caption text-text-tertiary")}>
           <span className="col-start-4">Skill list</span>
-          {invocations && <span className="text-right">Last 30 days</span>}
+          {history && <span className="text-right">Last 30 days</span>}
         </div>
       )}
       {agents.length === 0 && hasListing && (
         <p className="m-0 text-body text-text-secondary">
-          No agent lists this copy{invocations && " or used the skill in the last 30 days"}.
+          No agent lists this copy{history && " or used the skill in the last 30 days"}.
         </p>
       )}
       <ul
@@ -354,9 +354,9 @@ export function SkillVisibility({
                   </span>
                 )}
               </span>
-              {invocations && (
+              {history && (
                 <span className="text-right text-small text-text-secondary tabular-nums">
-                  {usesLabel(agent.harness, invocations, skill.name)}
+                  {usesLabel(history, agent.harness, stats?.by_harness_30_days[agent.harness] ?? 0)}
                   {startedLabel(compare?.agents[agent.harness])}
                 </span>
               )}

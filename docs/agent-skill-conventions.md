@@ -261,11 +261,26 @@ use counts.
 A changed compressed file is decoded again; an unchanged file uses the cache.
 Large files resume at a decoded byte offset. The decoder replays the prefix
 without buffering it because zstd does not provide a byte seek.
+A refresh pauses at a record boundary. A single record may exceed the 16 MiB
+file slice within the 128 MiB refresh budget. Records larger than 32 MiB,
+invalid UTF-8 and malformed records are reported separately. Older cache
+entries with skip warnings are read again once. A skip stops affecting the
+report once the whole file predates the selected window.
+
+The usage reader reports missing files, indexing in progress, disabled sources,
+skipped records and read failures by agent. An observed use still counts when
+another record is missing. A zero can count as unused only when at least one
+agent that loads this skill has recorded skill activity and none of its readers
+has a known gap. An absent agent with no local history does not veto another
+agent's evidence. Unreadable inventory and dependency links still block parking
+across the library.
 
 CLI `usage --harness codex --project /absolute/project` and MCP
 `skill_usage({"harness":"codex","project":"/absolute/project"})` select exact
 recorded values before counting. CLI `--project` can repeat to include several
-paths. An empty selection includes all history. Records with no project path
+paths. Home shows the agents selected during setup. An unfiltered CLI or MCP
+report checks every agent with discovery enabled, including agents added
+after setup, because parking affects shared copies. Records with no project path
 do not match a project filter. Existing file-read deduplication still applies.
 
 `observations` names disabled, unreadable, corrupt, or skipped history. Missing

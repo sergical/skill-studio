@@ -41,8 +41,9 @@ pub struct AgentReadInputs<'a> {
     pub library: &'a LibraryReport,
     /// Invocation modes of agents that can load each particular copy.
     pub copy_modes: &'a BTreeMap<DeploymentId, Vec<InvocationDeployment>>,
-    /// Agents with any counted use in the last 30 days: the agents whose
-    /// history is readable.
+    /// Source diagnostics, keyed by canonical agent ID.
+    pub history_status: &'a BTreeMap<String, crate::skill_health::HistoryStatus>,
+    /// Agents with a skill use in the last 30 days, including removed skills.
     pub agents_with_history: &'a BTreeSet<String>,
     /// Links between skills over the same scan.
     pub links: &'a [NamedSkillLink],
@@ -52,6 +53,16 @@ pub struct AgentReadInputs<'a> {
     pub catalog: &'a HarnessCatalog,
     /// Days the uses count over.
     pub window_days: u32,
+}
+
+impl AgentReadInputs<'_> {
+    pub(super) fn has_complete_history(&self, agent: &str) -> bool {
+        self.agents_with_history.contains(agent)
+            && !self
+                .history_status
+                .get(agent)
+                .is_some_and(|status| status.is_gap())
+    }
 }
 
 /// A status a skill can have; the `skills` tool filters on it.
@@ -363,7 +374,12 @@ fn skill_facts<'a>(
         modes,
         live,
         parked,
-        usage: skill_usage_state(uses, &readers, inputs.agents_with_history),
+        usage: skill_usage_state(
+            uses,
+            &readers,
+            inputs.agents_with_history,
+            inputs.history_status,
+        ),
         readers,
         problems,
         drifting,

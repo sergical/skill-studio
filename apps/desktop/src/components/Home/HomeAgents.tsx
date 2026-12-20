@@ -37,7 +37,6 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
               agent.nameOnly?.length ? `${formatCount(agent.nameOnly.length)} name only` : "",
               agent.notListed?.length ? `${formatCount(agent.notListed.length)} not listed` : "",
             ].filter(Boolean);
-            const noHistory = showUses && agent.uses === null;
             return (
               <li key={agent.id} className="col-span-3 grid grid-cols-subgrid">
                 {/* A row has no room to say twice per agent what could not be measured, so it
@@ -47,7 +46,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
                     ...(agent.noEstimate
                       ? [{ text: "No estimate of what fits its skill list" }]
                       : []),
-                    ...(noHistory ? [{ text: "No readable history" }] : []),
+                    ...(agent.historyNote ? [{ text: agent.historyNote }] : []),
                   ]}
                 >
                   <Button
@@ -62,6 +61,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
                         </span>
                       )}
                       {agentDisplayName(agent.id)}
+                      {agent.historyNote && <span className="sr-only">, {agent.historyNote}</span>}
                     </span>{" "}
                     <span className="flex flex-wrap gap-x-3 text-small text-text-secondary tabular-nums">
                       <span className="whitespace-nowrap">
@@ -78,10 +78,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
                     {showUses ? (
                       <span className="text-right text-small text-text-secondary tabular-nums">
                         {agent.uses === null ? (
-                          <>
-                            <span aria-hidden>–</span>
-                            <span className="sr-only">No readable history</span>
-                          </>
+                          <span aria-hidden>–</span>
                         ) : (
                           <>
                             {formatCount(agent.uses)}

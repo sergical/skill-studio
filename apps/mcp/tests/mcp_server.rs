@@ -3818,8 +3818,8 @@ fn schema_2_answer(result: &rmcp::model::CallToolResult) -> serde_json::Value {
 /// Flow: an agent tidies up through the schema 2 reads: `overview`, then
 /// `skills` for the unused ones, then `skill` by name and by a copy's ref,
 /// then a misspelled name.
-/// Expectation: lean answers under 4 KB with the candidates and the call
-/// that acts on them, refs that read the same skill, and an error whose
+/// Expectation: lean answers under 4 KB, no park suggestion for a new
+/// skill, refs that read the same skill, and an error whose
 /// `fix` is a call that works.
 /// A failure means an agent pays for or misreads the first answers of
 /// every job.
@@ -3873,10 +3873,8 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         overview["unused"]["skills"][0]["name"], "manual-only",
         "{overview}"
     );
-    assert_eq!(
-        overview["unused"]["call"],
-        serde_json::json!({"tool": "park", "args": {"skills": ["manual-only"]}})
-    );
+    // Zero uses on the day of installation is not a Park recommendation.
+    assert!(overview["unused"].get("call").is_none(), "{overview}");
     let untrusted: Vec<String> = serde_json::from_value(overview["untrusted"].clone()).unwrap();
     assert!(
         untrusted.contains(&"unused.skills[].name".to_owned()),
@@ -3924,12 +3922,11 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         error["untrusted"],
         serde_json::json!(["error.message", "error.fix.args"])
     );
-    let suggested = &overview["unused"]["call"];
     let skill_md = std::fs::read(home.join(".claude/skills/manual-only/SKILL.md")).unwrap();
     let parked = call_tool(
         &client,
-        suggested["tool"].as_str().unwrap(),
-        suggested["args"].clone(),
+        "park",
+        serde_json::json!({"skills": ["manual-only"]}),
     )
     .await;
     assert_eq!(parked["changed"][0]["skill"], "manual-only", "{parked}");

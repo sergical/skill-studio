@@ -15,7 +15,7 @@ use crate::skill_uses::{
 
 /// Fast-path substrings a line must contain before it's worth a full JSON
 /// parse.
-const SESSION_MARKER: &str = "\"type\":\"session\"";
+const SESSION_MARKER: &str = "\"session\"";
 const SKILL_BLOCK_MARKER: &str = "<skill name=";
 const SKILL_MD_MARKER: &str = "SKILL.md";
 
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn context_is_kept_between_two_calls() {
         let mut context = TranscriptContext::default();
-        let first = header_line("s1", "/proj-a");
+        let first = header_line("s1", "/proj-a").replace(':', ": ");
         assert!(parse_pi_uses(&first, &mut context).is_empty());
 
         let second = user_array_line(
