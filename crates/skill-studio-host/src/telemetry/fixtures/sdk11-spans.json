@@ -1,6 +1,17 @@
 [
   {
-    "sent_at": "2026-11-11T02:50:33.084Z"
+    "sent_at": "2023-11-14T22:14:00.000Z",
+    "trace": {
+      "environment": "production",
+      "public_key": "webview",
+      "trace_id": "0123456789abcdef0123456789abcdef",
+      "transaction": "view.home",
+      "sampled": "true"
+    },
+    "sdk": {
+      "name": "sentry.javascript.react",
+      "version": "11.28.0"
+    }
   },
   [
     [
@@ -33,6 +44,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd00",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -57,6 +94,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd01",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -81,6 +144,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd02",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -109,6 +198,32 @@
               "browser.web_vital.inp.value": {
                 "value": 100,
                 "type": "integer"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd03",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -133,6 +248,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd04",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -157,6 +298,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd05",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -181,6 +348,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd06",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -205,6 +398,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd07",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -229,6 +448,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd08",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -253,6 +498,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd09",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           },
@@ -277,6 +548,32 @@
               "sentry.segment.name": {
                 "value": "view.home",
                 "type": "string"
+              },
+              "sentry.trace_lifecycle": {
+                "value": "stream",
+                "type": "string"
+              },
+              "sentry.segment.id": {
+                "value": "0123456789abcd0a",
+                "type": "string"
+              },
+              "sentry.sdk.name": {
+                "value": "sentry.javascript.react",
+                "type": "string"
+              },
+              "sentry.sdk.version": {
+                "value": "11.28.0",
+                "type": "string"
+              },
+              "sentry.environment": {
+                "value": "production",
+                "type": "string"
+              },
+              "sentry.sdk.integrations": {
+                "value": [
+                  "SpanStreaming"
+                ],
+                "type": "array"
               }
             }
           }

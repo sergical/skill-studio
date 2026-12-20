@@ -2,7 +2,7 @@
 // Skill Studio - skill-coverage tests
 // ============================================================================
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_MATRIX_LABELS,
@@ -112,7 +112,7 @@ describe("agent label <-> id", () => {
   it("maps an unknown label to no agent and shows an unknown id as itself", () => {
     const known = new Set<string>([...AGENT_MATRIX_LABELS, "shared"]);
     const knownIds = new Set<string>(INSTALL_HARNESSES.map((h) => h.id));
-    fc.assert(
+    return fc.assert(
       fc.property(fc.string(), (text) => {
         if (!known.has(text)) expect(agentIdFromDeploymentLabel(text)).toBeNull();
         if (!knownIds.has(text)) expect(deploymentLabelFromAgentId(text)).toBe(text);

@@ -2,7 +2,7 @@
 // Skill Studio - skill-source-parse tests
 // ============================================================================
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseSkillSource, type ParsedSkillSource } from "./skill-source-parse";
 
@@ -70,7 +70,7 @@ describe("parseSkillSource properties", () => {
   );
 
   it("parses any text to a source or an error, and the source's own text parses back to it", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(sourceInput, fc.constantFrom("", " ", "\t"), (input, pad) => {
         const parsed = parseSkillSource(`${pad}${input}${pad}`);
         if ("error" in parsed) {

@@ -4,7 +4,7 @@
 // exactly once, in priority order, before the virtualizer trims what's painted.
 // ============================================================================
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { attentionBySkill, collectDashboardIssues, usesIn30DaysBySkill } from "@skill-studio/lib";
 import { buildHarnessSnapshot } from "../dev/harness/skill-fixture";
@@ -15,7 +15,7 @@ const snapshot = buildHarnessSnapshot(400);
 
 describe("groupSkillRows", () => {
   it("puts every skill in exactly one state bucket, and rows lists the buckets most serious first", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(
         fc.subarray(snapshot.skills),
         fc.constantFrom("name", "used", "size"),

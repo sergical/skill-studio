@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   parseYamlFrontmatterError,
@@ -29,7 +29,7 @@ describe("proposeFrontmatterQuoteRepair", () => {
         fc.string({ minLength: 1, maxLength: 1 }),
       ),
     });
-    fc.assert(
+    return fc.assert(
       fc.property(text, text, (head, tail) => {
         const value = `x${head}: ${tail}y`;
         const file = `---\nname: a\ndescription: ${value}\nother: z\n---\nBody.\n`;

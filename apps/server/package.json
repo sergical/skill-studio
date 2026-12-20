@@ -12,16 +12,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
-    "@sentry/cloudflare": "^11.11.0",
-    "hono": "^5.0.0"
+    "@hono/node-server": "^2.1.13",
+    "@sentry/cloudflare": "^11.28.0",
+    "hono": "^5.0.3"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.172.0"
+    "wrangler": "^4.176.0"
   },
   "engines": {
     "node": "^22.18.0 || >=24.11.0"

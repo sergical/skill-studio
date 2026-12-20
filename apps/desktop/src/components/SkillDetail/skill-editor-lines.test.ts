@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   contentForSave,
@@ -16,7 +16,7 @@ const rawText = fc
 
 describe("lineRange", () => {
   it("line_range_selects_exactly_the_requested_line_in_the_lf_text_for_any_line_ending_or_jumps_to_the_wrong_row", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(rawText, fc.integer({ min: -2, max: 10 }), (raw, line) => {
         const lines = normalizeLineEndings(raw).split("\n");
         const range = lineRange(raw, line);
@@ -56,7 +56,7 @@ describe("normalizeLineEndings", () => {
 
 describe("contentForSave", () => {
   it("save_content_gives_back_a_crlf_or_lf_file_byte_for_byte_after_open_and_save_or_rewrites_its_line_ends", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(fc.array(lineText, { maxLength: 6 }), fc.boolean(), (lines, crlf) => {
         const raw = lines.join(crlf ? "\r\n" : "\n");
         expect(contentForSave(normalizeLineEndings(raw), raw)).toBe(raw);
@@ -65,7 +65,7 @@ describe("contentForSave", () => {
   });
 
   it("save_content_writes_only_crlf_for_a_crlf_file_whatever_the_editor_holds_or_doubles_a_carriage_return", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(rawText, (content) => {
         const saved = contentForSave(content.replace(/\r(?!\n)/g, "\n"), "x\r\ny");
         expect(saved).not.toMatch(/\r\r|\r(?!\n)|(?<!\r)\n/);
