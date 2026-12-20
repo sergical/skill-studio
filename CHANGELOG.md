@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.2
+
+### Fixed
+
+- Skill Studio now counts OpenCode uses saved separately from messages, reads more pi and Codex session formats, and retries history records split across refreshes.
+- Home explains when incomplete history affects the unused count. Skills with a known gap in their history stay out of that count. A gap in one agent no longer blocks suggestions for skills only other agents can load.
+- The agent overview checks whether a skill is safe to suggest for parking. A newly installed pack no longer hides older suggestions. The Home prompt asks your agent to review the evidence with you before parking anything.
+
 ## v0.5.1
 
 ### Fixed
