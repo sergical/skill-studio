@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { holdLayout } from "./held-layout";
 
@@ -50,7 +50,7 @@ describe("holdLayout", () => {
           healthy: order.filter((_, i) => groups[i] === "healthy").map((n) => item(n, 1)),
         })),
     );
-    fc.assert(
+    return fc.assert(
       fc.property(layout, layout, fc.subarray(NAMES), (prev, next, heldNames) => {
         const held = new Set(heldNames);
         const once = holdLayout(prev, next, key, key, held);

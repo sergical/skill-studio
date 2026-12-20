@@ -2,7 +2,7 @@
 // Skill Studio - skill-list-filter tests
 // ============================================================================
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { applySkillListFilter, defaultSkillListFilter } from "./skill-list-filter";
 import type { SkillListFilter } from "./skill-list-filter";
@@ -286,7 +286,7 @@ describe("applySkillListFilter query properties", () => {
     applySkillListFilter(skills, { ...defaultSkillListFilter(), query: q }).map((s) => s.name);
 
   it("matches the same skills whichever word break the name and query use, or a hyphenated name hides from a spaced query", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(
         words.chain((parts) => fc.tuple(fc.constant(parts), joined(parts))),
         words.chain((parts) => fc.tuple(fc.constant(parts), joined(parts))),
@@ -306,7 +306,7 @@ describe("applySkillListFilter query properties", () => {
   });
 
   it("keeps a subset of the input in input order", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(
         fc.uniqueArray(word, { minLength: 0, maxLength: 8 }),
         fc.string({ maxLength: 4 }),

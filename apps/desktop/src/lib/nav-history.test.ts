@@ -3,7 +3,7 @@
 // Back/forward stacks behind the mouse buttons and ⌘[ / ⌘].
 // ============================================================================
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ActiveView } from "../store/appStore";
 import {
@@ -55,7 +55,7 @@ describe("stepBack and stepForward", () => {
       fc.constant({ kind: "back" as const }),
       fc.constant({ kind: "forward" as const }),
     );
-    fc.assert(
+    return fc.assert(
       fc.property(fc.array(op, { maxLength: 200, size: "max" }), (ops) => {
         let history = EMPTY_NAV_HISTORY;
         let current: ActiveView = home;
