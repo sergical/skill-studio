@@ -428,9 +428,9 @@ impl HistoryStatus {
 pub enum UsageState {
     /// At least one use.
     Used,
-    /// No use, and an agent that reads it has readable history.
+    /// No use. At least one reader has history and none has gaps.
     Unused,
-    /// No use, but history is missing or incomplete for this skill.
+    /// No recorded use. History is missing or incomplete.
     NoHistory,
 }
 
