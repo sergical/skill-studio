@@ -152,11 +152,13 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
   );
   // Only the kept agents' history counts: an agent turned off adds no use and no "unused".
   const hasHistory = agentIds.some((id) => readable.has(id));
-  const incomplete = Object.entries(snapshot.history_status ?? {})
-    .filter(
-      ([id, status]) => shown.has(id) && (status === "unreadable" || status === "skipped_records"),
-    )
-    .map(([id]) => agentDisplayName(id));
+  const incomplete: string[] = [];
+  for (const id of agentIds) {
+    const status = snapshot.history_status?.[id];
+    if (status === "unreadable" || status === "skipped_records") {
+      incomplete.push(agentDisplayName(id));
+    }
+  }
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);
