@@ -175,7 +175,6 @@ const HISTORY_LABELS = {
   disabled: "History turned off",
 } satisfies Record<NonNullable<SkillHistory["history_status"]>[string], string>;
 
-/** Only a confirmed read problem should be described as one. */
 export function historyNote(history: SkillHistory, agent: string): string | null {
   const status = history.history_status?.[agent];
   if (status) return HISTORY_LABELS[status];

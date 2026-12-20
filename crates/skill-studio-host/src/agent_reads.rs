@@ -547,11 +547,11 @@ mod tests {
             skill_studio_core::agent::overview::LOCAL_UPDATES_NOTE
         );
 
-        assert_eq!(names(&answer.unused), ["drift", "idle", "needs-idle"]);
-        let idle = &answer.unused.skills[1];
+        assert_eq!(names(&answer.unused), ["needs-idle", "drift", "idle"]);
+        let idle = &answer.unused.skills[2];
         assert_eq!(idle.dependents, ["needs-idle"]);
         assert_eq!(idle.blockers, ["has_dependents"]);
-        assert_eq!(answer.unused.skills[0].blockers, ["ambiguous_target"]);
+        assert_eq!(answer.unused.skills[1].blockers, ["ambiguous_target"]);
         assert_eq!(idle.r#where, ["global", "global/claude-code"]);
         let call = answer.unused.call.as_ref().unwrap();
         assert_eq!(call.tool, "park");
@@ -587,6 +587,30 @@ mod tests {
         assert!(
             partial.partial && partial.unused.call.is_none(),
             "{partial:?}"
+        );
+    }
+
+    #[test]
+    fn a_new_pack_cannot_hide_an_older_park_suggestion() {
+        let home = home(true);
+        let claude = home.home.join(".claude/skills");
+        for i in 0..10 {
+            write_skill(&claude, &format!("added-{i}"), "Body.");
+        }
+        let answer = overview_with_age(&runtime(&home), &ctx(), None, &|copies| {
+            Some(if copies.iter().any(|c| c.path.ends_with("needs-idle")) {
+                45
+            } else {
+                1
+            })
+        })
+        .unwrap();
+        assert_eq!(answer.unused.total, 13);
+        assert_eq!(answer.unused.skills.len(), 10);
+        assert!(names(&answer.unused).contains(&"needs-idle"));
+        assert_eq!(
+            answer.unused.call.unwrap().args["skills"],
+            serde_json::json!(["needs-idle"])
         );
     }
 
