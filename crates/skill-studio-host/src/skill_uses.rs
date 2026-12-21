@@ -3946,7 +3946,7 @@ mod tests {
                 .join("p/agent-transcripts/s1");
             let foo = read_line("/x/skills/foo/SKILL.md");
             let path = write_transcript(&session, "s1.jsonl", std::slice::from_ref(&foo));
-            let yesterday = SystemTime::now() - std::time::Duration::from_secs(26 * 60 * 60);
+            let yesterday = SystemTime::now() - std::time::Duration::from_hours(26);
             fs::File::options()
                 .write(true)
                 .open(&path)
