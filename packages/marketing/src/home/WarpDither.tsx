@@ -114,7 +114,7 @@ export function WarpDither({ colorBack, colorFront, eager = false }: WarpDitherP
 
   useEffect(() => {
     const box = boxRef.current;
-    if (!box || reducedMotion) return;
+    if (!box || reducedMotion || !hasWebGl()) return;
     return paceWhileVisible(box, (ms) => {
       frame.current += ms * DITHER_SPEED;
       shaderRef.current?.paperShaderMount?.setFrame(frame.current);
