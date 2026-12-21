@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use super::{outcome_tags, send_timing, CommandSpan, Hub, Surface, TraceParent, Trigger, PROCESS};
 use sentry::{metrics, protocol::Unit};
+use skill_studio_core::ErrorCode;
 
 /// A timed CLI command, MCP tool call or child process from an opted-in surface.
 pub struct Invocation {
@@ -30,7 +31,7 @@ impl Invocation {
             return work();
         };
         let result = timing.span.enter(work);
-        timing.finish("background.check", name, result.is_ok());
+        timing.finish("background.check", name, result.is_ok(), None);
         result
     }
 
@@ -57,13 +58,14 @@ impl Invocation {
         poll_fn(|cx| self.span.enter(|| future.as_mut().poll(cx))).await
     }
 
-    /// Only registered names may leave the process.
-    pub fn finish(&self, op: &'static str, name: &str, ok: bool) {
+    /// Only registered names and codes may leave the process. `failure` is why a
+    /// call that is not `ok` failed, when the answer said.
+    pub fn finish(&self, op: &'static str, name: &str, ok: bool, failure: Option<ErrorCode>) {
         let Some(client) = Hub::current().client() else {
             return;
         };
         let elapsed = self.started.elapsed();
-        let tags = outcome_tags(self.surface, ok, None);
+        let tags = outcome_tags(self.surface, ok, failure.map(ErrorCode::as_str));
         self.span.enter(|| {
             if op == "mcp.tool" {
                 sentry::logger_info!(surface = "mcp", tool = name, ok = ok, "MCP tool finished");
@@ -155,7 +157,7 @@ impl ProcessTiming {
 impl Drop for ProcessTiming {
     fn drop(&mut self) {
         if let Some((invocation, name)) = &self.timing {
-            invocation.finish("process.run", name, self.succeeded);
+            invocation.finish("process.run", name, self.succeeded, None);
         }
     }
 }

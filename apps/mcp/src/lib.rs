@@ -587,6 +587,25 @@ fn wants_feedback_nudge(value: &serde_json::Value) -> bool {
     }
 }
 
+/// Why a tool call failed, so an alert can tell a request the agent got wrong
+/// from a fault.
+fn failure_code(
+    result: &Result<CallToolResponse, rmcp::ErrorData>,
+) -> Option<skill_studio_core::ErrorCode> {
+    let Ok(CallToolResponse::Complete(answer)) = result else {
+        return None;
+    };
+    // rmcp answers arguments it cannot parse with text only.
+    let Some(answer) = &answer.structured_content else {
+        return Some(skill_studio_core::ErrorCode::InvalidRequest);
+    };
+    // An agent answer has one `error`, a result envelope lists `errors`.
+    let error = answer
+        .get("error")
+        .or_else(|| answer.pointer("/errors/0"))?;
+    serde_json::from_value(error.get("code")?.clone()).ok()
+}
+
 #[tool_router]
 impl SkillStudioServer {
     #[tool(
@@ -1639,7 +1658,8 @@ impl ServerHandler for SkillStudioServer {
             Ok(_) => true,
             Err(_) => false,
         };
-        timing.finish("mcp.tool", name, ok);
+        let failure = (!ok).then(|| failure_code(&result)).flatten();
+        timing.finish("mcp.tool", name, ok, failure);
         result
     }
 
