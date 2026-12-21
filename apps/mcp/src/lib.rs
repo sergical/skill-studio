@@ -12,9 +12,9 @@
 //! One tool per [`Operation`]. Every call builds a fresh `RuntimeScope` and
 //! `Ports`, re-reads disk, runs one core operation, and drops everything:
 //! no sessions, no subscriptions (decision D13). The one thing kept between
-//! calls is `skill_usage`'s in-memory use index, which only saves re-reading
-//! unchanged session history; it never changes an answer, so restarting the
-//! process between two calls must still give identical results. Input
+//! calls is a file with the parsed session history, which only saves
+//! re-reading what did not change; it never changes an answer, so restarting
+//! the process between two calls must still give identical results. Input
 //! schemas are the core's request DTOs' `schemars` output directly, not
 //! redeclared types. A core
 //! error is never a panic and never a bare string: it comes back as a tool

@@ -1768,6 +1768,13 @@ impl SkillInvocationIndex {
                 use_.use_session
                     .get_or_insert_with(|| log_session(&file, use_.session.as_deref(), false));
             }
+            if source.harness == AgentId::CURSOR {
+                // A Cursor use has its file's modification time, so an append
+                // moves the uses read earlier too, as a fresh parse would.
+                for use_ in &mut uses {
+                    use_.at = modified_utc;
+                }
+            }
             uses.extend(parsed);
             gaps.malformed += invalid as u64;
             if parsed_bytes < size && budget_before.saturating_sub(*run_budget) >= file_budget {
@@ -3928,6 +3935,38 @@ mod tests {
             assert_eq!(stats.len(), 1);
             assert_eq!(stats[0].last_30_days, 1);
             assert!(stats[0].by_project_30_days.is_empty());
+        }
+
+        #[test]
+        fn a_resumed_session_gives_the_same_uses_from_the_cache_as_from_a_fresh_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path();
+            let session = home
+                .join(CURSOR_PROJECTS_ROOT)
+                .join("p/agent-transcripts/s1");
+            let foo = read_line("/x/skills/foo/SKILL.md");
+            let path = write_transcript(&session, "s1.jsonl", std::slice::from_ref(&foo));
+            let yesterday = SystemTime::now() - std::time::Duration::from_secs(26 * 60 * 60);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(yesterday)
+                .unwrap();
+            let sources = DiscoverySources::default();
+            let mut cached = SkillInvocationIndex::default();
+            cached.refresh(home, &sources);
+
+            write_transcript(&session, "s1.jsonl", &[foo, r#"{"role":"user"}"#.into()]);
+            cached.refresh(home, &sources);
+            let mut fresh = SkillInvocationIndex::default();
+            fresh.refresh(home, &sources);
+
+            let times = |index: &SkillInvocationIndex| {
+                index.all_uses().map(|use_| use_.at).collect::<Vec<_>>()
+            };
+            assert_eq!(times(&fresh).len(), 1);
+            assert_eq!(times(&cached), times(&fresh));
         }
 
         #[test]

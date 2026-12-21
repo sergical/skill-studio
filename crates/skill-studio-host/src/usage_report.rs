@@ -341,12 +341,9 @@ impl SkillUsage {
 
     /// The report is right without the cache, so a failed save only costs
     /// the next read its time.
-    fn save_refresh(&mut self) {
-        let Some(path) = &self.save_to else { return };
-        match self.save_cache(path) {
-            Ok(()) if self.index != self.loaded_index => self.loaded_index = self.index.clone(),
-            Ok(()) => {}
-            Err(error) => eprintln!("Could not save usage cache: {error}"),
+    fn save_refresh(&self) {
+        if let Some(Err(error)) = self.save_to.as_deref().map(|path| self.save_cache(path)) {
+            eprintln!("Could not save usage cache: {error}");
         }
     }
 
