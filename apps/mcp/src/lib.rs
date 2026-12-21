@@ -1457,16 +1457,16 @@ fn feedback_failure(code: &str, message: &str) -> CallToolResult {
 impl SkillStudioServer {
     /// Every `#[tool]` above and in `agent_tools`, minus [`DEV_TOOLS`]
     /// unless they are turned on, with each input and output schema made
-    /// self-contained by [`inline_schema_refs`].
+    /// by [`published_schema`].
     fn published_tool_router() -> ToolRouter<Self> {
         let show_dev_tools = dev_tools_enabled();
         (Self::tool_router() + Self::agent_tool_router())
             .into_iter()
             .filter(|route| show_dev_tools || !DEV_TOOLS.contains(&route.name()))
             .fold(ToolRouter::new(), |router, mut route| {
-                route.attr.input_schema = Arc::new(inline_schema_refs(&route.attr.input_schema));
+                route.attr.input_schema = Arc::new(published_schema(&route.attr.input_schema));
                 if let Some(output) = &route.attr.output_schema {
-                    route.attr.output_schema = Some(Arc::new(inline_schema_refs(output)));
+                    route.attr.output_schema = Some(Arc::new(published_schema(output)));
                 }
                 router.with_route(route)
             })
@@ -1474,6 +1474,32 @@ impl SkillStudioServer {
 }
 
 type JsonObject = serde_json::Map<String, serde_json::Value>;
+
+/// A tool schema as an agent loads it on every connect: self-contained
+/// ([`inline_schema_refs`]), without the root `$schema` (since MCP
+/// 2025-11-25 a schema without one is JSON Schema 2020-12, the dialect
+/// schemars names) and without `"default": null`, which says no more than
+/// leaving the field out of `required`.
+fn published_schema(schema: &JsonObject) -> JsonObject {
+    let mut published = inline_schema_refs(schema);
+    published.remove("$schema");
+    drop_null_defaults(&mut published);
+    published
+}
+
+fn drop_null_defaults(object: &mut JsonObject) {
+    object.retain(|key, value| !(key == "default" && value.is_null()));
+    for value in object.values_mut() {
+        match value {
+            serde_json::Value::Object(child) => drop_null_defaults(child),
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+                .for_each(drop_null_defaults),
+            _ => {}
+        }
+    }
+}
 
 /// Replaces every `$ref` into `$defs` with the definition itself, drops
 /// `$defs`, and gives the root a `properties` object when it has none.
