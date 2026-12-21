@@ -11,10 +11,7 @@ pub fn review_due_report(
     let mut dates = skill_studio_core::ops::review_due(rt, ctx)?;
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
     dates.retain(|name, _| inventory.skills.iter().any(|s| s.name.0 == *name));
-    let cache = seed.map(crate::cli_usage_cache_path);
-    let mut usage =
-        crate::SkillUsage::load_read_only(cache.as_deref().filter(|path| path.exists()).or(seed));
-    let report = usage.history_for_scope(
+    let report = crate::SkillUsage::open(seed).history_for_scope(
         &rt.scope,
         &inventory,
         crate::DEFAULT_USAGE_DAYS,
@@ -22,9 +19,6 @@ pub fn review_due_report(
         &crate::UsageFilter::default(),
         &dates.keys().cloned().collect(),
     );
-    if let Some(path) = &cache {
-        let _ = usage.save_cache(path);
-    }
     Ok(ReviewDueReport {
         rows: dates
             .into_iter()

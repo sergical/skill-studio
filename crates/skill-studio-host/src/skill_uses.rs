@@ -1343,6 +1343,13 @@ impl SkillInvocationIndex {
         self.codex_home = Some(root);
     }
 
+    /// Whether this holds history that a refresh can build on. A refresh
+    /// drops everything another reader version wrote.
+    pub(crate) fn is_reusable(&self) -> bool {
+        self.reader_version == USAGE_READER_VERSION
+            && !(self.files.is_empty() && self.databases.is_empty())
+    }
+
     /// A test-only index with small per-file/per-run budgets, so a backlog
     /// that spans multiple `refresh` passes can be exercised without
     /// generating megabytes of fixture data.
@@ -1420,7 +1427,8 @@ impl SkillInvocationIndex {
         }
         let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
         let mut tmp_path = cache_path.as_os_str().to_owned();
-        tmp_path.push(".tmp");
+        // Each agent session runs its own MCP server, and two can save at once.
+        tmp_path.push(format!(".{}.tmp", std::process::id()));
         let tmp_path = PathBuf::from(tmp_path);
         fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
         fs::rename(&tmp_path, cache_path).map_err(|e| e.to_string())

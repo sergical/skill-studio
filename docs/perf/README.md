@@ -190,6 +190,10 @@ cargo build --workspace --all-features --bins
 python3 tools/perf-flows.py --cli target/debug/skill-studio --label "$(git rev-parse --short HEAD)" --check
 ```
 
+`tools/perf-history-cache.py --base <old build> --change <new build>` times the
+MCP reads that count uses, twice each, over generated session history in a
+temporary home. Run it for a change to how history is read or cached.
+
 It writes `target/perf-flows/flows.json` and `flows.md` (`--out` moves
 them). A run of 3 took 6.5 minutes on an Apple M3 Max with debug builds and
 other builds running; each command scans 90 projects.

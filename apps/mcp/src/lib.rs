@@ -1062,7 +1062,7 @@ impl SkillStudioServer {
                 let inventory = ops::scan_for_usage(rt, ctx)?;
                 let mut usage = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
                 let usage = usage.get_or_insert_with(|| {
-                    SkillUsage::load_read_only(scope::desktop_usage_cache().as_deref())
+                    SkillUsage::open(scope::desktop_usage_cache().as_deref())
                 });
                 Ok(usage.report_for_runtime(rt, &inventory, days, now, &filter))
             },

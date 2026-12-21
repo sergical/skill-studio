@@ -113,7 +113,7 @@ fn gather_agent_read_data(
     }
 
     let now = rt.ports.clock.now();
-    let mut usage = SkillUsage::load_read_only(cache);
+    let mut usage = SkillUsage::open(cache);
     let names = inventory
         .skills
         .iter()

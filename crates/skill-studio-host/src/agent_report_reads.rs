@@ -119,7 +119,7 @@ pub fn usage_answer(
     .checked_window(days, now)
     .map_err(invalid)?;
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
-    let mut usage = SkillUsage::load_read_only(cache);
+    let mut usage = SkillUsage::open(cache);
     let report = usage.report_for_runtime(rt, &inventory, days, now, &filter);
     let names = ProjectNames::for_inventory(&inventory);
     let in_scope: Vec<&Path> = rt
