@@ -1667,6 +1667,16 @@ impl SkillInvocationIndex {
                 self.files.remove(&path);
             }
 
+            // A Cursor use has its file's modification time, so an append moves
+            // the cached uses too. Caches from 0.5.2 and earlier kept the old time.
+            if source.harness == AgentId::CURSOR {
+                if let Some(entry) = self.files.get_mut(&path) {
+                    for use_ in &mut entry.uses {
+                        use_.at = DateTime::<Utc>::from(modified);
+                    }
+                }
+            }
+
             if is_zstd(&path) {
                 let file = TranscriptFile {
                     home,
@@ -1767,13 +1777,6 @@ impl SkillInvocationIndex {
             for use_ in &mut parsed {
                 use_.use_session
                     .get_or_insert_with(|| log_session(&file, use_.session.as_deref(), false));
-            }
-            if source.harness == AgentId::CURSOR {
-                // A Cursor use has its file's modification time, so an append
-                // moves the uses read earlier too, as a fresh parse would.
-                for use_ in &mut uses {
-                    use_.at = modified_utc;
-                }
             }
             uses.extend(parsed);
             gaps.malformed += invalid as u64;
@@ -3966,6 +3969,13 @@ mod tests {
                 index.all_uses().map(|use_| use_.at).collect::<Vec<_>>()
             };
             assert_eq!(times(&fresh).len(), 1);
+            assert_eq!(times(&cached), times(&fresh));
+
+            // As 0.5.2 saved it.
+            for use_ in cached.files.values_mut().flat_map(|entry| &mut entry.uses) {
+                use_.at = DateTime::<Utc>::from(yesterday);
+            }
+            cached.refresh(home, &sources);
             assert_eq!(times(&cached), times(&fresh));
         }
 
