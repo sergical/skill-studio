@@ -1427,8 +1427,7 @@ impl SkillInvocationIndex {
         }
         let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
         let mut tmp_path = cache_path.as_os_str().to_owned();
-        // Each agent session runs its own MCP server, and two can save at once.
-        tmp_path.push(format!(".{}.tmp", std::process::id()));
+        tmp_path.push(".tmp");
         let tmp_path = PathBuf::from(tmp_path);
         fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
         fs::rename(&tmp_path, cache_path).map_err(|e| e.to_string())

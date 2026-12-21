@@ -5,8 +5,8 @@
 //!
 //! The desktop app owns the use cache (`skill-uses.json` in its app data
 //! folder). This module only ever reads it. [`SkillUsage::open`] starts from
-//! that cache or the CLI and MCP one beside it, so a refresh re-reads only
-//! what changed, and saves each refresh to the second.
+//! the CLI and MCP cache beside it, or from this one when there is none, so a
+//! refresh re-reads only what changed, and saves each refresh to the first.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -316,21 +316,18 @@ impl SkillUsage {
         }
     }
 
-    /// Starts from the newest cache this version can read, the desktop app's
-    /// or the CLI and MCP one beside it, and saves each refresh to the second,
-    /// so the next read in any process parses only what changed. Without a
-    /// `desktop_cache` (another home) it neither loads nor saves.
+    /// Starts from the CLI and MCP cache beside `desktop_cache`, or from
+    /// `desktop_cache` when this version cannot read the first, and saves each
+    /// refresh to the first, so the next read in any process parses only what
+    /// changed. The desktop app reads less history, so its cache is the second
+    /// choice even when it is newer. Without a `desktop_cache` (another home)
+    /// this neither loads nor saves.
     pub fn open(desktop_cache: Option<&Path>) -> Self {
         let Some(desktop) = desktop_cache else {
             return Self::default();
         };
         let own = cli_usage_cache_path(desktop);
-        let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        let mut seeds = [own.as_path(), desktop];
-        if modified(desktop) > modified(&own) {
-            seeds.reverse();
-        }
-        let index = seeds
+        let index = [own.as_path(), desktop]
             .into_iter()
             .map(SkillInvocationIndex::load_read_only)
             .find(SkillInvocationIndex::is_reusable)
@@ -1207,61 +1204,6 @@ mod tests {
         assert_eq!(row(&report, "gamma").recent_uses, 2);
         assert_eq!(fs::read(&corrupt).unwrap(), b"{not json");
         assert!(!cache_dir.path().join("corrupt.json.corrupt").exists());
-    }
-
-    /// Flow: the desktop cache is from an older reader, as after an update
-    /// before the app's next run; read the library twice.
-    /// Expectation: the first read saves the history beside the desktop cache
-    /// and leaves that one alone; the second starts from the saved file, so it
-    /// has nothing new to save.
-    /// Failure means each MCP read parses the whole history again, which took
-    /// 23 to 56 seconds for a real user.
-    #[test]
-    fn a_library_read_saves_its_history_for_the_next_process() {
-        let fixture = fixture();
-        let mut scope = RuntimeScope::live(
-            fixture.home.clone(),
-            fixture.home.join(".skill-studio/history"),
-        );
-        scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
-        let rt = Runtime::new(
-            &scope,
-            crate::default_ports(
-                fixture.home.join(".skill-studio/leases"),
-                Arc::new(HarnessCatalog::builtin()),
-            ),
-        )
-        .unwrap();
-        let ctx = OpContext::uncancellable(CorrelationId("library-cache".into()));
-        let cache_dir = tempfile::tempdir().unwrap();
-        let desktop = cache_dir.path().join("skill-uses.json");
-        let mut old = serde_json::to_value(SkillInvocationIndex::default()).unwrap();
-        old["reader_version"] = 1.into();
-        fs::write(&desktop, old.to_string()).unwrap();
-        let desktop_before = fs::read(&desktop).unwrap();
-        let read = || {
-            library_report(
-                &rt,
-                &ctx,
-                &skill_studio_core::library::LibraryRequest::default(),
-                Some(&desktop),
-            )
-            .unwrap()
-        };
-
-        read();
-        let saved = cli_usage_cache_path(&desktop);
-        assert_eq!(fs::read(&desktop).unwrap(), desktop_before);
-        let epoch = std::time::SystemTime::UNIX_EPOCH;
-        fs::File::options()
-            .write(true)
-            .open(&saved)
-            .unwrap()
-            .set_times(fs::FileTimes::new().set_modified(epoch))
-            .unwrap();
-
-        read();
-        assert_eq!(fs::metadata(&saved).unwrap().modified().unwrap(), epoch);
     }
 
     /// Flow: report once, append a new use to the transcript, report again

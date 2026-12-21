@@ -288,8 +288,8 @@ roots mean no history and do not make the report partial. Existing history
 that could not be read makes the report partial; CLI exits with status 4.
 CLI and MCP read all changed history in one pass without byte deferral.
 They read the desktop cache but never write it. Both save what they read to
-`cli-skill-uses.json` beside that cache with an atomic rename, and start from
-the newer of the two files that their version can read.
+`cli-skill-uses.json` beside that cache with an atomic rename. They start
+from that file, or from the desktop cache when their version cannot read it.
 
 ## Update check
 

@@ -25,7 +25,7 @@ pf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pf)
 
 SKILLS = 20
-TOOLS = ("library", "usage", "review_due")
+TOOLS = {"overview": {}, "library": {}, "usage": {}, "skill": {"name": "skill-0"}, "review_due": {}}
 
 
 def make_home(home, megabytes):
@@ -57,7 +57,7 @@ def reset_caches(home):
 def call(cli, env, tool):
     mcp = pf.Mcp(cli, env)
     started = time.perf_counter()
-    result, line = mcp.request("tools/call", {"name": tool, "arguments": {}})
+    result, line = mcp.request("tools/call", {"name": tool, "arguments": TOOLS[tool]})
     elapsed = (time.perf_counter() - started) * 1000
     mcp.close()
     if result.get("isError"):

@@ -28,7 +28,7 @@ mod agent_tools;
 pub mod scope;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -95,15 +95,13 @@ fn dev_tools_enabled() -> bool {
     std::env::var("SKILL_STUDIO_MCP_DEV_TOOLS").is_ok_and(|value| value == "1")
 }
 
-/// The server. Holds the tool table and the use index behind
-/// `skill_usage`, which every clone shares and which loads on its first
-/// call. No `Runtime` is kept: each call builds its own.
+/// The server. Holds the tool table. No `Runtime` is kept: each call builds
+/// its own.
 #[derive(Clone)]
 pub struct SkillStudioServer {
     tool_router: ToolRouter<Self>,
     active_calls: Arc<tokio::sync::RwLock<()>>,
     stopping: Arc<AtomicBool>,
-    usage: Arc<Mutex<Option<SkillUsage>>>,
 }
 
 impl Default for SkillStudioServer {
@@ -112,7 +110,6 @@ impl Default for SkillStudioServer {
             tool_router: Self::published_tool_router(),
             active_calls: Arc::default(),
             stopping: Arc::default(),
-            usage: Arc::default(),
         }
     }
 }
@@ -1060,10 +1057,7 @@ impl SkillStudioServer {
                     CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
                 })?;
                 let inventory = ops::scan_for_usage(rt, ctx)?;
-                let mut usage = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
-                let usage = usage.get_or_insert_with(|| {
-                    SkillUsage::open(scope::desktop_usage_cache().as_deref())
-                });
+                let mut usage = SkillUsage::open(scope::desktop_usage_cache().as_deref());
                 Ok(usage.report_for_runtime(rt, &inventory, days, now, &filter))
             },
         )
