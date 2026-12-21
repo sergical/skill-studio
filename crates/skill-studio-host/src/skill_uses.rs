@@ -31,6 +31,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::identity::AgentId;
+use skill_studio_core::skill_health::HistoryStatus;
 use skill_studio_core::skill_uses::{
     history_start, local_command_parent, parse_claude_code_uses_checked, LOCAL_COMMAND_MARKER,
 };
@@ -54,14 +55,11 @@ pub(crate) fn is_retained_usage(
     record.at >= start && sources.is_enabled(&record.harness)
 }
 
-/// A single line examined while parsing a transcript is capped at this many
-/// bytes; a line that overruns the cap is drained and skipped (not parsed,
-/// not buffered in full) rather than abandoning the whole file, so one
-/// pathological line can't stop the rest of the file from being indexed.
+/// Above this size only records with a possible skill marker need parsing.
 const MAX_LINE_BYTES: usize = 256 * 1024;
 
-/// Total bytes read from a single transcript file in one `refresh` call
-/// before moving on; a file bigger than this needs further passes to finish.
+/// Work slice per file. The first record may borrow more from the run
+/// budget so that a large record doesn't prevent the file making progress.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Total bytes one `refresh` call may read across every changed file, so a
@@ -73,6 +71,9 @@ const MAX_RUN_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
 const USAGE_READER_VERSION: u32 = 9;
+
+// Changes to the database reader need not replay unrelated transcripts.
+const DATABASE_READER_VERSION: u8 = 1;
 
 /// Claude Code keeps one directory per project here, and (for subagent
 /// sessions) one `<session>/subagents/*.jsonl` per parent session inside it.
@@ -104,11 +105,7 @@ struct IndexedTranscript {
     modified: SystemTime,
     parsed_bytes: u64,
     uses: Vec<SkillInvocation>,
-    /// Set when `parsed_bytes` stopped mid-line because that line alone
-    /// couldn't fit the remaining budget (whether or not it's over
-    /// `MAX_LINE_BYTES`). The next pass resumes by draining - not
-    /// re-parsing - up to the next `\n` before returning to normal parsing,
-    /// so a line that will never fit one pass's budget still makes progress.
+    /// Only drain the rest of a record that exceeded the hard size limit.
     #[serde(default)]
     skipping_line: bool,
     /// The last <=64 bytes of the file immediately before `parsed_bytes`,
@@ -126,11 +123,43 @@ struct IndexedTranscript {
     #[serde(default)]
     context: IndexedContext,
     #[serde(default)]
-    observations: Vec<UsageObservation>,
-    #[serde(default)]
     compressed_complete: bool,
-    #[serde(default)]
-    skipped_lines: u64,
+    #[serde(default, skip_serializing_if = "LineGaps::is_empty")]
+    gaps: LineGaps,
+    // Earlier caches conflated an exhausted work budget with a damaged record.
+    #[serde(
+        default,
+        rename = "observations",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    legacy_observations: Vec<UsageObservation>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct LineGaps {
+    malformed: u64,
+    oversized: u64,
+    invalid_utf8: u64,
+}
+
+impl LineGaps {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn reason(self) -> String {
+        let reasons = [
+            (self.malformed, "unparseable"),
+            (self.oversized, "over 32 MiB"),
+            (self.invalid_utf8, "invalid UTF-8"),
+        ];
+        let counts = reasons
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, reason)| format!("{n} {reason}"))
+            .collect::<Vec<_>>();
+        format!("Skipped records ({})", counts.join(", "))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -244,6 +273,8 @@ fn database_stamp(path: &Path) -> DatabaseStamp {
 /// can tell whether it needs to be re-queried.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct IndexedDatabase {
+    #[serde(default)]
+    reader_version: u8,
     stamp: DatabaseStamp,
     /// Highest `time_updated` seen per table (`session_message`, `part`), so
     /// a refresh only re-queries rows that changed since the last pass.
@@ -271,6 +302,8 @@ pub struct UsageObservation {
 pub struct SkillUseRefreshReport {
     /// Read or listing failures during this pass.
     pub observations: Vec<UsageObservation>,
+    /// Source diagnostics without local paths or raw errors.
+    pub history_status: BTreeMap<String, HistoryStatus>,
     /// Number of transcript files re-parsed (in full or in part) this call.
     pub files_reparsed: usize,
     /// Number of cached files or databases removed because they no longer
@@ -286,6 +319,16 @@ pub struct SkillUseRefreshReport {
     /// `parsed_bytes < size` so a later refresh resumes and finishes
     /// draining the backlog.
     pub incomplete: bool,
+}
+
+impl SkillUseRefreshReport {
+    fn problem(&mut self, agent: &str, status: HistoryStatus, path: PathBuf, reason: String) {
+        self.history_status
+            .entry(agent.to_owned())
+            .and_modify(|old| *old = (*old).max(status))
+            .or_insert(status);
+        self.observations.push(UsageObservation { path, reason });
+    }
 }
 
 /// What a transcript parser may need to know besides the text: where the
@@ -1383,11 +1426,19 @@ impl SkillInvocationIndex {
         fs::rename(&tmp_path, cache_path).map_err(|e| e.to_string())
     }
 
-    /// Reports missing, disabled, or unreadable roots and cached file diagnostics.
-    pub fn observations(&self, home: &Path, sources: &DiscoverySources) -> Vec<UsageObservation> {
-        let mut out = Vec::new();
+    fn collect_diagnostics(
+        &self,
+        home: &Path,
+        sources: &DiscoverySources,
+        report: &mut SkillUseRefreshReport,
+        since: DateTime<Utc>,
+        harness: Option<&str>,
+    ) {
         let codex_home = self.codex_home.clone();
         for source in SOURCES {
+            if harness.is_some_and(|id| id != source.harness) {
+                continue;
+            }
             let (source, home) = match &codex_home {
                 Some(root) if source.harness == AgentId::CODEX => (&RESOLVED_CODEX, root.as_path()),
                 _ => (source, home),
@@ -1420,16 +1471,32 @@ impl SkillInvocationIndex {
                     )),
                 };
                 if let Some(reason) = reason {
-                    out.push(UsageObservation { path, reason });
+                    let status = if sources.is_enabled(source.harness) {
+                        HistoryStatus::Unreadable
+                    } else {
+                        HistoryStatus::Disabled
+                    };
+                    report.problem(source.harness, status, path, reason);
                 }
             }
         }
-        out.extend(
-            self.files
-                .values()
-                .flat_map(|entry| entry.observations.clone()),
-        );
-        out
+        for (path, entry) in &self.files {
+            // A damaged record has no reliable timestamp. Only retire
+            // its warning when the whole file predates the window.
+            if !entry.gaps.is_empty()
+                && harness.is_none_or(|id| id == entry.source_harness)
+                && sources.is_enabled(&entry.source_harness)
+                && (entry.modified == SystemTime::UNIX_EPOCH
+                    || DateTime::<Utc>::from(entry.modified) >= since)
+            {
+                report.problem(
+                    &entry.source_harness,
+                    HistoryStatus::SkippedRecords,
+                    path.clone(),
+                    entry.gaps.reason(),
+                );
+            }
+        }
     }
 
     /// Re-reads every enabled source in `SOURCES` that changed since the
@@ -1440,6 +1507,16 @@ impl SkillInvocationIndex {
     /// cached entries. Never panics: unreadable dirs/files/databases are
     /// skipped.
     pub fn refresh(&mut self, home: &Path, sources: &DiscoverySources) -> SkillUseRefreshReport {
+        self.refresh_since(home, sources, history_start(Utc::now()), None)
+    }
+
+    fn refresh_since(
+        &mut self,
+        home: &Path,
+        sources: &DiscoverySources,
+        since: DateTime<Utc>,
+        harness: Option<&str>,
+    ) -> SkillUseRefreshReport {
         if self.reader_version != USAGE_READER_VERSION {
             self.files.clear();
             self.databases.clear();
@@ -1455,6 +1532,9 @@ impl SkillInvocationIndex {
 
         let codex_home = self.codex_home.clone();
         for source in SOURCES {
+            if harness.is_some_and(|id| id != source.harness) {
+                continue;
+            }
             let (source, home) = match &codex_home {
                 Some(root) if source.harness == AgentId::CODEX => (&RESOLVED_CODEX, root.as_path()),
                 _ => (source, home),
@@ -1479,6 +1559,7 @@ impl SkillInvocationIndex {
             }
         }
 
+        self.collect_diagnostics(home, sources, &mut report, since, harness);
         report
     }
 
@@ -1487,11 +1568,13 @@ impl SkillInvocationIndex {
         &mut self,
         home: &Path,
         sources: &DiscoverySources,
+        since: DateTime<Utc>,
+        harness: Option<&str>,
     ) -> SkillUseRefreshReport {
         let budgets = (self.file_budget, self.run_budget);
         self.file_budget = u64::MAX;
         self.run_budget = u64::MAX;
-        let report = self.refresh(home, sources);
+        let report = self.refresh_since(home, sources, since, harness);
         (self.file_budget, self.run_budget) = budgets;
         report
     }
@@ -1519,12 +1602,19 @@ impl SkillInvocationIndex {
                 .insert(source.harness.to_owned(), owned_root.clone());
         }
         let listing = list(home);
+        if listing.files.is_empty() {
+            report
+                .history_status
+                .insert(source.harness.into(), HistoryStatus::NoFiles);
+        }
         if listing.incomplete {
             report.incomplete = true;
-            report.observations.push(UsageObservation {
-                path: owned_root.clone(),
-                reason: "Could not list all history directories".into(),
-            });
+            report.problem(
+                source.harness,
+                HistoryStatus::Unreadable,
+                owned_root.clone(),
+                "Could not list all history directories".into(),
+            );
         }
         let listed_dirs = listing.listed_dirs;
         let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
@@ -1539,10 +1629,26 @@ impl SkillInvocationIndex {
                 .unwrap_or_else(|| owned_root.clone());
 
             let Ok(meta) = fs::metadata(&path) else {
+                report.problem(
+                    source.harness,
+                    HistoryStatus::Unreadable,
+                    path,
+                    "Could not inspect transcript".into(),
+                );
                 continue;
             };
             let size = meta.len();
             let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+
+            // Replay only files with old skip diagnostics, even when the
+            // file stamp is unchanged. Clean entries stay warm.
+            if self
+                .files
+                .get(&path)
+                .is_some_and(|e| !e.legacy_observations.is_empty())
+            {
+                self.files.remove(&path);
+            }
 
             // Older caches discarded inherited uses. Replay those Codex rollouts once.
             if source.harness == AgentId::CODEX
@@ -1606,34 +1712,39 @@ impl SkillInvocationIndex {
 
             if *run_budget == 0 {
                 report.incomplete = true;
-                report.observations.push(UsageObservation {
-                    path: log_root.clone(),
-                    reason: "History read byte budget reached".into(),
-                });
+                report.problem(
+                    source.harness,
+                    HistoryStatus::Indexing,
+                    log_root.clone(),
+                    "History read byte budget reached".into(),
+                );
                 continue;
             }
 
             let file_budget = self.file_budget.min(*run_budget);
             let budget_before = *run_budget;
-            let Some((text, consumed, skipping_line, gaps)) = read_transcript_from_offset(
+            let mut gaps = self
+                .files
+                .get(&path)
+                .filter(|_| start_offset > 0)
+                .map(|e| e.gaps)
+                .unwrap_or_default();
+            let Some((text, consumed, skipping_line)) = read_transcript_from_offset(
                 &path,
                 start_offset,
                 file_budget,
                 run_budget,
                 skip_to_newline,
+                &mut gaps,
             ) else {
-                report.observations.push(UsageObservation {
-                    path: path.clone(),
-                    reason: "Could not read transcript".into(),
-                });
+                report.problem(
+                    source.harness,
+                    HistoryStatus::Unreadable,
+                    path.clone(),
+                    "Could not read transcript".into(),
+                );
                 continue;
             };
-            let mut observations = self
-                .files
-                .get(&path)
-                .filter(|_| start_offset > 0)
-                .map(|e| e.observations.clone())
-                .unwrap_or_default();
             let mut invalid = 0;
             let parsed_bytes = start_offset + consumed;
             let modified_utc = meta
@@ -1651,18 +1762,15 @@ impl SkillInvocationIndex {
                     .get_or_insert_with(|| log_session(&file, use_.session.as_deref(), false));
             }
             uses.extend(parsed);
-            if invalid > 0 || gaps > 0 {
-                observations.push(UsageObservation {
-                    path: path.clone(),
-                    reason: format!("Skipped {invalid} unparseable lines; {gaps} oversized or invalid UTF-8 lines"),
-                });
-            }
-            if parsed_bytes < size && budget_before.saturating_sub(*run_budget) == file_budget {
+            gaps.malformed += invalid as u64;
+            if parsed_bytes < size && budget_before.saturating_sub(*run_budget) >= file_budget {
                 report.incomplete = true;
-                report.observations.push(UsageObservation {
-                    path: log_root.clone(),
-                    reason: "Transcript read stopped before end of file".into(),
-                });
+                report.problem(
+                    source.harness,
+                    HistoryStatus::Indexing,
+                    log_root.clone(),
+                    "Transcript read stopped before end of file".into(),
+                );
             }
 
             report.files_reparsed += 1;
@@ -1679,9 +1787,9 @@ impl SkillInvocationIndex {
                     skipping_line,
                     tail_sample,
                     context,
-                    observations,
+                    gaps,
                     compressed_complete: false,
-                    skipped_lines: 0,
+                    legacy_observations: Vec::new(),
                 },
             );
         }
@@ -1728,10 +1836,12 @@ impl SkillInvocationIndex {
         }
         if *run_budget == 0 {
             report.incomplete = true;
-            report.observations.push(UsageObservation {
-                path: root.to_path_buf(),
-                reason: "History read byte budget reached".into(),
-            });
+            report.problem(
+                transcript.harness,
+                HistoryStatus::Indexing,
+                root.to_path_buf(),
+                "History read byte budget reached".into(),
+            );
             return;
         }
         let mut entry = previous.cloned().unwrap_or(IndexedTranscript {
@@ -1743,9 +1853,9 @@ impl SkillInvocationIndex {
             skipping_line: false,
             tail_sample: Vec::new(),
             context: IndexedContext::default(),
-            observations: Vec::new(),
+            gaps: LineGaps::default(),
             compressed_complete: false,
-            skipped_lines: 0,
+            legacy_observations: Vec::new(),
         });
         let result = (|| -> io::Result<()> {
             let file = fs::File::open(path)?;
@@ -1763,8 +1873,13 @@ impl SkillInvocationIndex {
             let mut reader = BufReader::new(decoder);
             let budget = self.file_budget.min(*run_budget);
             let budget_before = *run_budget;
-            let (text, consumed, skipping, gaps) =
-                read_transcript_lines(&mut reader, budget, run_budget, entry.skipping_line)?;
+            let (text, consumed, skipping) = read_transcript_lines(
+                &mut reader,
+                budget,
+                run_budget,
+                entry.skipping_line,
+                &mut entry.gaps,
+            )?;
             let mut invalid = 0;
             let mut parsed = parse(transcript, &text, &mut entry.context, &mut invalid);
             for use_ in &mut parsed {
@@ -1774,34 +1889,29 @@ impl SkillInvocationIndex {
             entry.uses.extend(parsed);
             entry.parsed_bytes += consumed;
             entry.skipping_line = skipping;
-            entry.skipped_lines += gaps + invalid as u64;
+            entry.gaps.malformed += invalid as u64;
             report.bytes_read += consumed;
             entry.compressed_complete = budget_before.saturating_sub(*run_budget) < budget;
             Ok(())
         })();
         if let Err(e) = result {
-            report.observations.push(UsageObservation {
-                path: path.to_path_buf(),
-                reason: format!("Could not decode compressed transcript: {e}"),
-            });
+            report.problem(
+                transcript.harness,
+                HistoryStatus::Unreadable,
+                path.to_path_buf(),
+                format!("Could not decode compressed transcript: {e}"),
+            );
             return;
-        }
-        if entry.skipped_lines > 0 {
-            entry.observations = vec![UsageObservation {
-                path: path.to_path_buf(),
-                reason: format!(
-                    "Skipped {} unparseable or oversized lines",
-                    entry.skipped_lines
-                ),
-            }];
         }
         report.files_reparsed += 1;
         if !entry.compressed_complete {
             report.incomplete = true;
-            report.observations.push(UsageObservation {
-                path: root.to_path_buf(),
-                reason: "Compressed transcript read stopped at the byte budget".into(),
-            });
+            report.problem(
+                transcript.harness,
+                HistoryStatus::Indexing,
+                root.to_path_buf(),
+                "Compressed transcript read stopped at the byte budget".into(),
+            );
         }
         self.files.insert(path.to_path_buf(), entry);
     }
@@ -1821,27 +1931,36 @@ impl SkillInvocationIndex {
         let owned_root = (source.root)(home);
         let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
 
-        for path in list(home) {
+        let paths = list(home);
+        if paths.is_empty() {
+            report
+                .history_status
+                .insert(source.harness.into(), HistoryStatus::NoFiles);
+        }
+        for path in paths {
             seen.insert(path.clone());
             let stamp = database_stamp(&path);
-            if self
+            let cached = self
                 .databases
                 .get(&path)
-                .is_some_and(|existing| existing.stamp == stamp)
-            {
+                .filter(|db| db.reader_version == DATABASE_READER_VERSION);
+            if cached.is_some_and(|existing| existing.stamp == stamp) {
                 continue;
             }
 
-            let mut entry = self.databases.get(&path).cloned().unwrap_or_default();
+            let mut entry = cached.cloned().unwrap_or_default();
             if read(&path, &mut entry) {
+                entry.reader_version = DATABASE_READER_VERSION;
                 entry.stamp = stamp;
                 self.databases.insert(path, entry);
                 report.databases_read += 1;
             } else {
-                report.observations.push(UsageObservation {
+                report.problem(
+                    source.harness,
+                    HistoryStatus::Unreadable,
                     path,
-                    reason: "Could not read history database".into(),
-                });
+                    "Could not read history database".into(),
+                );
             }
             // A failed read leaves the old cached stamp in place, so the
             // next refresh retries it on its own - `report.incomplete`
@@ -1995,7 +2114,8 @@ fn read_transcript_from_offset(
     file_budget: u64,
     run_budget: &mut u64,
     skip_to_newline: bool,
-) -> Option<(String, u64, bool, u64)> {
+    gaps: &mut LineGaps,
+) -> Option<(String, u64, bool)> {
     let mut file = fs::File::open(path).ok()?;
     file.seek(SeekFrom::Start(start_offset)).ok()?;
     read_transcript_lines(
@@ -2003,6 +2123,7 @@ fn read_transcript_from_offset(
         file_budget,
         run_budget,
         skip_to_newline,
+        gaps,
     )
     .ok()
 }
@@ -2029,44 +2150,47 @@ fn read_transcript_lines(
     budget: u64,
     run_budget: &mut u64,
     mut skipping: bool,
-) -> io::Result<(String, u64, bool, u64)> {
+    gaps: &mut LineGaps,
+) -> io::Result<(String, u64, bool)> {
     const SKILL_LINE_CAP: usize = 32 * 1024 * 1024;
     let mut text = String::new();
     let mut consumed = 0;
-    let mut gaps = 0;
     while consumed < budget {
+        // Retry a split record from its beginning on the next pass. Only
+        // the first record can exceed the file slice, never the run budget.
+        let limit = if consumed == 0 && !skipping {
+            budget.max((SKILL_LINE_CAP as u64 + 1).min(*run_budget))
+        } else {
+            budget
+        };
         let mut line = Vec::new();
         let mut length = 0;
-        let mut marker = false;
-        let mut tail = Vec::new();
         loop {
             let mut chunk = Vec::new();
             let n = reader
                 .by_ref()
-                .take((MAX_LINE_BYTES as u64).min(budget - consumed))
+                .take((MAX_LINE_BYTES as u64).min(limit - consumed))
                 .read_until(b'\n', &mut chunk)?;
             if n == 0 {
-                return Ok((text, consumed - length, skipping, gaps));
+                return Ok((text, consumed - length, skipping));
             }
             consumed += n as u64;
             length += n as u64;
             *run_budget = run_budget.saturating_sub(n as u64);
-            if length > SKILL_LINE_CAP as u64 {
-                tail.extend_from_slice(&chunk);
-                marker |= could_hold_skill_use(&tail);
-                tail = tail[tail.len().saturating_sub(32)..].to_vec();
-            }
-            if line.len() <= SKILL_LINE_CAP {
+            if !skipping && length <= SKILL_LINE_CAP as u64 {
                 line.extend_from_slice(&chunk);
             }
             if chunk.last() == Some(&b'\n') {
                 break;
             }
-            if consumed == budget {
-                if length >= budget || length > SKILL_LINE_CAP as u64 {
-                    return Ok((text, consumed, true, gaps + 1));
+            if consumed == limit {
+                if skipping || length > SKILL_LINE_CAP as u64 {
+                    if !skipping {
+                        gaps.oversized += 1;
+                    }
+                    return Ok((text, consumed, true));
                 }
-                return Ok((text, consumed - length, false, gaps));
+                return Ok((text, consumed - length, false));
             }
         }
         if skipping {
@@ -2074,24 +2198,23 @@ fn read_transcript_lines(
             text.push('\n');
             continue;
         }
-        marker |= length > MAX_LINE_BYTES as u64 && could_hold_skill_use(&line);
-        if length > MAX_LINE_BYTES as u64 && !marker {
+        if length > SKILL_LINE_CAP as u64 {
+            gaps.oversized += 1;
             text.push('\n');
             continue;
         }
-        if length > SKILL_LINE_CAP as u64 {
-            gaps += 1;
+        if length > MAX_LINE_BYTES as u64 && !could_hold_skill_use(&line) {
             text.push('\n');
             continue;
         }
         if let Ok(line) = std::str::from_utf8(&line) {
             text.push_str(line);
         } else {
-            gaps += 1;
+            gaps.invalid_utf8 += 1;
             text.push('\n');
         }
     }
-    Ok((text, consumed, skipping, gaps))
+    Ok((text, consumed, skipping))
 }
 
 #[cfg(test)]
@@ -2108,10 +2231,13 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut sources = DiscoverySources::default();
         sources.set("codex", false);
-        let index = SkillInvocationIndex::default();
-        assert!(index.observations(home.path(), &sources).is_empty());
+        let mut index = SkillInvocationIndex::default();
+        assert!(index.refresh(home.path(), &sources).observations.is_empty());
         fs::write(root.join("session.jsonl"), "{}\n").unwrap();
-        assert_eq!(index.observations(home.path(), &sources).len(), 1);
+        assert_eq!(
+            index.refresh(home.path(), &sources).history_status["codex"],
+            HistoryStatus::Disabled
+        );
     }
 
     fn skill_line(skill: &str, timestamp: &str, cwd: &str) -> String {
@@ -2617,37 +2743,28 @@ mod tests {
     }
 
     #[test]
-    fn line_larger_than_the_file_budget_is_skipped_over_multiple_passes() {
+    fn usage_retries_a_record_split_by_the_run_budget_even_when_larger_than_a_file_slice() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let session_dir = home.join(CLAUDE_PROJECTS_ROOT).join("-my-project");
-        fs::create_dir_all(&session_dir).unwrap();
-        let mut content = vec![b'x'; 2000];
-        content.push(b'\n');
-        content.extend(skill_line("write-tests", "2026-08-01T12:00:00Z", "/proj").into_bytes());
-        content.push(b'\n');
-        fs::write(session_dir.join("session.jsonl"), &content).unwrap();
-
-        let mut index = SkillInvocationIndex::with_budgets(200, 200);
-        let known_skills = known(&["write-tests"]);
+        let dir = home.join(CLAUDE_PROJECTS_ROOT).join("-my-project");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.jsonl"), "{}\n".repeat(60)).unwrap();
+        let line = skill_line("write-tests", "2026-08-01T12:00:00Z", "/proj");
+        let content = format!("{line}{}\n{line}\n", " ".repeat(150));
+        fs::write(
+            dir.join("b.jsonl.zst"),
+            zstd::stream::encode_all(content.as_bytes(), 1).unwrap(),
+        )
+        .unwrap();
+        let mut index = SkillInvocationIndex::with_budgets(200, 350);
         let sources = DiscoverySources::default();
-        let first = index.refresh(home, &sources);
-        assert!(first.incomplete);
-        assert!(stats(&index, &known_skills, &sources).is_empty());
-
-        let mut passes = 1;
-        loop {
-            let report = index.refresh(home, &sources);
-            passes += 1;
-            if !report.incomplete {
+        for _ in 0..5 {
+            if !index.refresh(home, &sources).incomplete {
                 break;
             }
-            assert!(passes < 50, "oversized line never drained");
         }
-        assert!(passes > 1, "expected the skip to span multiple passes");
-        let stats = stats(&index, &known_skills, &sources);
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].skill, "write-tests");
+        assert_eq!(index.all_uses().count(), 2);
+        assert!(index.refresh(home, &sources).observations.is_empty());
     }
 
     #[test]
@@ -3175,6 +3292,30 @@ mod tests {
                 assert_eq!(report.rows[0].recent_uses, 1, "compressed={compressed}");
                 assert_eq!(report.rows[0].sessions, 1, "compressed={compressed}");
             }
+        }
+
+        #[test]
+        fn usage_recovers_skipped_records_from_an_unchanged_legacy_cache() {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path();
+            let path = write_rollout(
+                &home.join(CODEX_SESSIONS_DIR),
+                "old.jsonl",
+                &[exec_cat_line(
+                    "2026-09-16T12:00:00Z",
+                    "/x/skills/foo/SKILL.md",
+                )],
+            );
+            let sources = DiscoverySources::default();
+            let mut index = SkillInvocationIndex::default();
+            index.refresh(home, &sources);
+            let mut old = serde_json::to_value(&index).unwrap();
+            let file = &mut old["files"][path.to_str().unwrap()];
+            file["uses"] = serde_json::json!([]);
+            file["observations"] = serde_json::json!([{"path": path, "reason": "Skipped 1 unparseable or oversized lines"}]);
+            let mut restored: SkillInvocationIndex = serde_json::from_value(old).unwrap();
+            assert!(restored.refresh(home, &sources).observations.is_empty());
+            assert_eq!(restored.all_uses().count(), 1);
         }
 
         #[test]
@@ -4282,6 +4423,76 @@ mod tests {
             let stats = stats(&index, &known_skills, &sources);
             assert_eq!(stats.len(), 1);
             assert_eq!(stats[0].by_project_30_days.get("/legacy-proj"), Some(&1));
+        }
+
+        #[test]
+        fn opencode_split_tools_count_sibling_uses_and_recheck_changed_parts() {
+            let (tmp, db_path) = temp_opencode_db_home();
+            let conn = Connection::open(&db_path).unwrap();
+            create_message_table(&conn);
+            create_session_v2_table(&conn);
+            insert_session_v2(&conn, "s1", "/proj");
+            let at = recent_ms(0);
+            insert_message(&conn, "m1", "s1", "assistant", at, at, r#"{"content":[]}"#);
+            // Advance the watermark past the tools, so the next refresh has
+            // to notice the changed part even when the message is unchanged.
+            insert_message(&conn, "m2", "s1", "user", at + 90_000, at + 90_000, "{}");
+            conn.execute_batch(
+                "CREATE TABLE session_part (
+                    message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT,
+                    time_created INTEGER, time_updated INTEGER, data TEXT,
+                    PRIMARY KEY (message_id, ordinal)
+                )",
+            )
+            .unwrap();
+            for (ordinal, tool) in [
+                (
+                    1,
+                    r#"{"type":"tool","name":"skill","state":{"status":"running","input":{"id":"deploy"}}}"#,
+                ),
+                (
+                    2,
+                    r#"{"type":"tool","name":"read","state":{"status":"completed","input":{"path":"/proj/.agents/skills/lint/SKILL.md"}}}"#,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO session_part VALUES ('m1', 's1', ?1, 'tool', ?2, ?2, ?3)",
+                    params![ordinal, at, tool],
+                )
+                .unwrap();
+            }
+
+            // Previous releases cached the database as read with no uses.
+            let old = serde_json::json!({
+                "reader_version": USAGE_READER_VERSION, "files": {},
+                "databases": {(db_path.to_str().unwrap()): {
+                    "stamp": database_stamp(&db_path),
+                    "watermarks": {"session_message": at + 90_000}, "rows": {}
+                }}
+            });
+            let mut index: SkillInvocationIndex = serde_json::from_value(old).unwrap();
+            let sources = DiscoverySources::default();
+            let skills = known(&["deploy", "lint"]);
+            index.refresh(tmp.path(), &sources);
+            let first = stats(&index, &skills, &sources);
+            assert_eq!(first.len(), 2);
+            let deploy = first.iter().find(|s| s.skill == "deploy").unwrap();
+            let lint = first.iter().find(|s| s.skill == "lint").unwrap();
+            assert_eq!(deploy.by_trigger_30_days.agent, 1);
+            assert_eq!(lint.by_trigger_30_days.file_read, 1);
+
+            conn.execute(
+                "UPDATE session_part SET data = replace(data, 'running', 'error'),
+                 time_updated = ?1 WHERE ordinal = 1",
+                [at + 120_000],
+            )
+            .unwrap();
+            index.clear_database_stamp(&db_path);
+            index.refresh(tmp.path(), &sources);
+            let next = stats(&index, &skills, &sources);
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].skill, "lint");
+            assert_eq!(next[0].by_project_30_days.get("/proj"), Some(&1));
         }
 
         #[test]

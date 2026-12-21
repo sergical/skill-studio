@@ -191,7 +191,7 @@ pub fn build_skills_list(
                     .agent
                     .as_ref()
                     .map_or(f.usage == UsageState::Unused, |agent| {
-                        uses(f) == 0 && inputs.agents_with_history.contains(agent.as_str())
+                        uses(f) == 0 && inputs.has_complete_history(agent.as_str())
                     })
         })
         .filter(|f| {

@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { Button } from "@skill-studio/ui";
 import { ClippedTooltip } from "../ui/RichTooltip";
+import { historyNote } from "@skill-studio/lib";
 import type { SkillSnapshot } from "@skill-studio/lib";
 import { PageSection } from "../Shell/PageSection";
 import { useAppStore } from "../../store/appStore";
@@ -29,7 +30,7 @@ interface AgentUsesProps {
 /** What Uses in 30 days says when the history holds no use by the agent. */
 function noUsesText(sessionsRead: number, sessionsWithUse: number, historyCounting: boolean) {
   if (sessionsWithUse > 0 || historyCounting) return "Not counted yet.";
-  return sessionsRead > 0 ? "No uses in 30 days." : "No readable history.";
+  return sessionsRead > 0 ? "No uses in 30 days." : "No skill activity recorded in 30 days.";
 }
 
 export function AgentUses({
@@ -42,6 +43,7 @@ export function AgentUses({
   const [all, setAll] = useState(false);
   const openSkill = useAppStore((s) => s.openSkill);
   const rows = agentUses(snapshot, harness);
+  const note = snapshot.history_status?.[harness] && historyNote(snapshot, harness);
   const installed = new Set(snapshot.skills.map((skill) => skill.name));
   const total = rows?.reduce((sum, row) => sum + row.uses, 0) ?? 0;
   const most = rows?.[0]?.uses ?? 0;
@@ -51,10 +53,13 @@ export function AgentUses({
       title="Uses in 30 days"
       meta={rows ? `${total.toLocaleString()} across ${rows.length} skills` : undefined}
     >
+      {note && <p className="m-0 text-small text-text-secondary">{note}</p>}
       {!rows ? (
-        <p className="m-0 text-small text-text-secondary">
-          {noUsesText(sessionsRead, sessionsWithUse, historyCounting)}
-        </p>
+        !note && (
+          <p className="m-0 text-small text-text-secondary">
+            {noUsesText(sessionsRead, sessionsWithUse, historyCounting)}
+          </p>
+        )
       ) : (
         <>
           <ul aria-label="Uses by skill" className="m-0 flex list-none flex-col p-0">

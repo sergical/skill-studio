@@ -16,7 +16,7 @@ use crate::skill_uses::{
 /// Fast-path substrings a line must contain before it's worth a full JSON
 /// parse: a `Skill` `tool_use`, a typed command block, or a `SKILL.md` path
 /// (a `Read` or `Bash` file read).
-pub(crate) const SKILL_TOOL_MARKER: &str = "\"name\":\"Skill\"";
+pub(crate) const SKILL_TOOL_MARKER: &str = "\"Skill\"";
 pub(crate) const COMMAND_MARKER: &str = "<command-name>";
 pub(crate) const SKILL_MD_MARKER: &str = "SKILL.md";
 
@@ -242,7 +242,8 @@ mod tests {
 
     #[test]
     fn skill_tool_use_gives_one_agent_use() {
-        let text = skill_tool_use_line("write-tests", "2026-08-01T12:00:00Z", "/proj", "sess-1");
+        let text = skill_tool_use_line("write-tests", "2026-08-01T12:00:00Z", "/proj", "sess-1")
+            .replace(r#""name":"Skill""#, r#""name": "Skill""#);
         let uses = parse_claude_code_uses(&text);
         assert_eq!(uses.len(), 1);
         assert_eq!(uses[0].skill, "write-tests");

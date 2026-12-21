@@ -151,7 +151,7 @@ function App() {
       <SkillPage
         skill={skill}
         upstreamAhead={snapshot?.update_check.upstream_ahead}
-        invocations={snapshot?.invocations}
+        history={snapshot}
         deploymentPath={view.deploymentPath}
         onBack={closeSkill}
         onRemoveComplete={closeSkill}

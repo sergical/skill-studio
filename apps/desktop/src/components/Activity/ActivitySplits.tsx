@@ -1,14 +1,11 @@
 // ============================================================================
 // ActivitySplits - Who the 30 days of uses came from: one row per agent and,
 // when the uses came in more than one way, one row per trigger. A row's bar
-// is its share of the total, and pressing a row filters the page to it. An
-// agent turned on in Settings with no uses in the data is named on one line
-// as having no readable history, since the data can't tell "read, unused"
-// from "nothing to read".
+// is its share of the total, and pressing a row filters the page to it.
 // ============================================================================
 
 import type { ComponentProps, ReactNode } from "react";
-import { agentDisplayName, formatCount, joinNames, ranked, TRIGGERS } from "@skill-studio/lib";
+import { agentDisplayName, formatCount, ranked, TRIGGERS } from "@skill-studio/lib";
 import type {
   AgentId,
   Counts,
@@ -76,7 +73,7 @@ function ShareRow({
 export function AgentSplit({
   agents,
   counts,
-  readable,
+  notes,
   harness,
   setHarness,
 }: {
@@ -84,8 +81,7 @@ export function AgentSplit({
   agents: AgentId[];
   /** Uses per agent under the trigger filter. */
   counts: Counts<string>;
-  /** Uses per agent under no trigger filter: an agent missing here has no readable history. */
-  readable: Counts<string>;
+  notes: ReadonlyMap<AgentId, string | null>;
   harness: HarnessFilter;
   setHarness: (next: HarnessFilter) => void;
 }) {
@@ -93,7 +89,6 @@ export function AgentSplit({
   // known AgentId.
   const used = ranked(counts) as [AgentId, number][];
   const total = used.reduce((sum, [, n]) => sum + n, 0);
-  const silent = agents.filter((id) => !readable[id]);
   return (
     <div className="flex flex-col gap-1.5">
       <PanelLabel>Agents</PanelLabel>
@@ -120,15 +115,14 @@ export function AgentSplit({
           </span>
         ))
       )}
-      {silent.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-tertiary">
-          <span className="flex items-center gap-1" aria-hidden="true">
-            {silent.map((id) => (
-              <HarnessIcon key={id} harness={id} size={12} muted />
-            ))}
-          </span>
-          No readable history from {joinNames(silent.map(agentDisplayName))}
-        </p>
+      {agents.map(
+        (id) =>
+          notes.get(id) && (
+            <p key={id} className="flex items-center gap-2 text-small text-text-tertiary">
+              <HarnessIcon harness={id} size={12} muted />
+              {agentDisplayName(id)} · {notes.get(id)}
+            </p>
+          ),
       )}
     </div>
   );

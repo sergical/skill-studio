@@ -1,4 +1,6 @@
 [
+  { "uses": 0, "readers": ["claude-code", "codex"], "agents_with_history": ["claude-code"], "history_status": { "codex": "skipped_records" }, "expected": "no_history" },
+  { "uses": 0, "readers": ["claude-code"], "agents_with_history": ["claude-code"], "history_status": { "codex": "skipped_records" }, "expected": "unused" },
   { "uses": 3, "readers": ["claude-code"], "agents_with_history": [], "expected": "used" },
   { "uses": 0, "readers": ["claude-code"], "agents_with_history": ["claude-code"], "expected": "unused" },
   { "uses": 0, "readers": ["cursor", "codex"], "agents_with_history": ["codex"], "expected": "unused" },

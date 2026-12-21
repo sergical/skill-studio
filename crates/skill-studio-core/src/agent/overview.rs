@@ -23,6 +23,7 @@ use crate::agent::skill_facts::{
     own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts,
     SkillStatus, UsageState,
 };
+use crate::agent::usage_compare::{compare_skill, CompareEvidence, UsageAdvice};
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::FixCall;
@@ -258,7 +259,7 @@ pub fn source_update_count(
 pub fn build_overview(
     rt: &crate::ports::Runtime,
     inputs: &AgentReadInputs<'_>,
-    park_evidence_complete: bool,
+    evidence: CompareEvidence<'_>,
     partial: bool,
     notes: Vec<String>,
 ) -> OverviewAnswer {
@@ -297,7 +298,7 @@ pub fn build_overview(
         .collect();
     // Home's order: skills an agent may load on its own first, then by name.
     unused.sort_by_key(|f| (!f.model_invocable(), f.name().to_owned()));
-    let mut unused = candidate_group(&unused, |f| {
+    let mut unused = unused_group(&unused, |f| {
         let mut row = candidate(inputs, f);
         row.r#where = copy_labels(&names, &f.live);
         if f.live.iter().any(|c| c.in_git_repo) {
@@ -306,7 +307,7 @@ pub fn build_overview(
         if !row.dependents.is_empty() {
             row.blockers.push("has_dependents".into());
         }
-        if !park_evidence_complete {
+        if !evidence.complete {
             row.blockers.push("incomplete_evidence".into());
         }
         if !inputs.live_scope {
@@ -319,6 +320,8 @@ pub fn build_overview(
                 crate::ops::BatchAction::RecommendPark,
             ) {
                 row.blockers.push(error.code.as_str().into());
+            } else if compare_skill(inputs, &evidence, f).advice != UsageAdvice::Park {
+                row.blockers.push("not_recommended".into());
             }
         }
         row
@@ -411,6 +414,33 @@ fn candidate(inputs: &AgentReadInputs<'_>, facts: &SkillFacts<'_>) -> Candidate 
             .collect(),
         blockers: Vec::new(),
         why: None,
+    }
+}
+
+/// A new pack can fill the whole list. Keep Park suggestions ahead of
+/// blocked rows, in Home order within each group.
+fn unused_group(
+    ranked: &[&SkillFacts<'_>],
+    to_candidate: impl Fn(&SkillFacts<'_>) -> Candidate,
+) -> CandidateGroup {
+    let mut skills = Vec::new();
+    let mut blocked = Vec::new();
+    for facts in ranked {
+        let row = to_candidate(facts);
+        if row.blockers.is_empty() {
+            skills.push(row);
+            if skills.len() == CANDIDATES_PER_JOB {
+                break;
+            }
+        } else if blocked.len() < CANDIDATES_PER_JOB {
+            blocked.push(row);
+        }
+    }
+    skills.extend(blocked.into_iter().take(CANDIDATES_PER_JOB - skills.len()));
+    CandidateGroup {
+        total: ranked.len(),
+        call: None,
+        skills,
     }
 }
 

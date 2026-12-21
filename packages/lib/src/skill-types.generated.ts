@@ -79,6 +79,12 @@ export type OriginTool = "dotagents" | "skills-sh";
  */
 export type AgentIdentity = string;
 /**
+ * What the reader knows independently of whether any skill was used.
+ * A missing source is common for agents that are not installed. Only
+ * gaps in an existing source make another reader's zero inconclusive.
+ */
+export type HistoryStatus = "no_files" | "indexing" | "skipped_records" | "unreadable" | "disabled";
+/**
  * Which `OpenCode` config format is present, so a caller can tell the user
  * to hand-edit a `.jsonc` file rather than silently showing no disables.
  */
@@ -1180,6 +1186,12 @@ export interface SkillSnapshot {
    * Agents with retained usage records, including uses of skills since removed.
    */
   agents_with_history?: string[] | null;
+  /**
+   * Per-agent history conditions, independent of the installed skill counts.
+   */
+  history_status?: {
+    [k: string]: HistoryStatus;
+  };
   heatmap: InvocationHeatmap;
   scanned_at: string;
   update_check: UpdateCheckSummary;

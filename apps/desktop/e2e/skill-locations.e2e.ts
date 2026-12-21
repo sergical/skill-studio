@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSidebarPage, openSkillPage } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -74,7 +74,8 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await turnOff();
   await openSidebarPage(page, "Activity");
   const history = page.getByRole("main");
-  // A History row shows Restore while the pointer is on the row.
+  // The three switch notifications can cover Restore as the row scrolls into view.
+  await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
   await history.getByText("Turned off for Claude Code", { exact: true }).first().hover();
   await history.getByRole("button", { name: "Restore" }).first().click();
   await expect(history.getByText("Restored", { exact: true })).toBeVisible();

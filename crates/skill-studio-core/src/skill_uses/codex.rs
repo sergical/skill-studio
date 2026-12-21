@@ -18,7 +18,7 @@ use crate::skill_uses::{
 pub(crate) const SESSION_META_MARKER: &str = "\"session_meta\"";
 pub(crate) const SKILL_BLOCK_MARKER: &str = "<skill>";
 pub(crate) const SKILL_MD_MARKER: &str = "SKILL.md";
-pub(crate) const SKILLS_NAMESPACE_MARKER: &str = "\"namespace\":\"skills\"";
+pub(crate) const SKILLS_NAMESPACE_MARKER: &str = "\"skills\"";
 
 /// The name in a user `<skill>\n<name>X</name>\n<path>P</path>...` block, or
 /// `None` when `text` doesn't open with that exact shape (many other lines
@@ -566,11 +566,8 @@ text(await eval(load('sj'))(`cd ${root} && sed -n '1,40p' ~/.agents/skills/testi
 
     #[test]
     fn skills_read_without_resource_gives_an_agent_use() {
-        let text = skills_read_line(
-            "2026-09-16T12:00:00Z",
-            "/u/.codex/skills/foo/SKILL.md",
-            None,
-        );
+        let text = skills_read_line("2026-09-16T12:00:00Z", "skill://root/foo", None)
+            .replace(r#""namespace":"skills""#, r#""namespace": "skills""#);
         let mut context = TranscriptContext::default();
         let uses = parse_codex_uses(&text, &mut context);
         assert_eq!(uses.len(), 1);

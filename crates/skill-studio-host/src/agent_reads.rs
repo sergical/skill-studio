@@ -22,6 +22,7 @@ use skill_studio_core::agent::AnswerDetail;
 use skill_studio_core::dto::{Completeness, Inventory, ListEventsRequest};
 use skill_studio_core::identity::SkillName;
 use skill_studio_core::library::{AgentReadLibrary, LibraryUses};
+use skill_studio_core::listing_visibility::{listing, ListingReport, ListingRequest};
 use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
 use skill_studio_core::ports::{OpContext, Runtime};
 use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
@@ -34,6 +35,7 @@ struct AgentReadData {
     inventory: Inventory,
     library: AgentReadLibrary,
     agents_with_history: BTreeSet<String>,
+    history_status: BTreeMap<String, skill_studio_core::skill_health::HistoryStatus>,
     triggers: BTreeMap<String, BTreeMap<String, SkillTriggerCounts>>,
     links: Vec<NamedSkillLink>,
     review_due: BTreeSet<String>,
@@ -45,6 +47,31 @@ struct AgentReadData {
 }
 
 impl AgentReadData {
+    fn read_listing(&mut self, rt: &Runtime, ctx: &OpContext) -> Option<ListingReport> {
+        listing(rt, ctx, &ListingRequest::default())
+            .map_err(|error| {
+                self.partial = true;
+                self.notes.push(format!(
+                    "Skill lists could not be estimated: {}",
+                    error.text()
+                ));
+            })
+            .ok()
+    }
+
+    fn evidence<'a>(
+        &'a self,
+        listing: Option<&'a ListingReport>,
+        age: &'a dyn Fn(&[skill_studio_core::dto::DeploymentDto]) -> Option<u32>,
+    ) -> CompareEvidence<'a> {
+        CompareEvidence {
+            triggers: &self.triggers,
+            listing,
+            days_here: age,
+            complete: self.park_evidence_complete && listing.is_some(),
+        }
+    }
+
     fn inputs<'a>(&'a self, rt: &'a Runtime) -> AgentReadInputs<'a> {
         AgentReadInputs {
             live_scope: rt.scope.raw.kind == skill_studio_core::scope::ScopeKind::Live,
@@ -52,6 +79,7 @@ impl AgentReadData {
             library: &self.library.report,
             copy_modes: &self.library.copy_modes,
             agents_with_history: &self.agents_with_history,
+            history_status: &self.history_status,
             links: &self.links,
             review_due: &self.review_due,
             catalog: &rt.ports.catalog,
@@ -101,17 +129,10 @@ fn gather_agent_read_data(
         &UsageFilter::default(),
         &names,
     );
-    let history_partial = window
-        .observations
-        .iter()
-        .any(|o| !o.reason.starts_with("Installed skill scan is partial"));
-    if history_partial {
-        partial = true;
-        notes.push(
-            "Some session history could not be read, so a skill counted unused may have uses."
-                .to_owned(),
-        );
-    }
+    let history_notes =
+        crate::usage_report::history_notes(&window.history_status, &rt.ports.catalog);
+    partial |= !history_notes.is_empty();
+    notes.extend(history_notes);
     let mut triggers = BTreeMap::new();
     let uses: Vec<LibraryUses> = window
         .rows
@@ -154,8 +175,7 @@ fn gather_agent_read_data(
             }
         }
     }
-    let park_evidence_complete =
-        inventory.completeness != Completeness::Partial && !history_partial && links_complete;
+    let park_evidence_complete = inventory.completeness != Completeness::Partial && links_complete;
     let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
         Ok(dates) => dates,
         Err(error) => {
@@ -173,6 +193,7 @@ fn gather_agent_read_data(
         inventory,
         library,
         agents_with_history: window.agents_with_history,
+        history_status: window.history_status,
         triggers,
         links,
         review_due,
@@ -190,11 +211,22 @@ pub fn overview_answer(
     ctx: &OpContext,
     cache: Option<&Path>,
 ) -> Result<OverviewAnswer, CoreError> {
-    let data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+    let now = rt.ports.clock.now();
+    overview_with_age(rt, ctx, cache, &|copies| days_here(copies, now))
+}
+
+fn overview_with_age(
+    rt: &Runtime,
+    ctx: &OpContext,
+    cache: Option<&Path>,
+    age: &dyn Fn(&[skill_studio_core::dto::DeploymentDto]) -> Option<u32>,
+) -> Result<OverviewAnswer, CoreError> {
+    let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+    let listing = data.read_listing(rt, ctx);
     let mut answer = build_overview(
         rt,
         &data.inputs(rt),
-        data.park_evidence_complete,
+        data.evidence(listing.as_ref(), age),
         data.partial,
         data.notes.clone(),
     );
@@ -203,21 +235,8 @@ pub fn overview_answer(
         &data.inventory,
         crate::gh_currency::owner_updates_in(rt, ctx, &data.inventory),
     )?;
-    match skill_studio_core::listing_visibility::listing(
-        rt,
-        ctx,
-        &skill_studio_core::listing_visibility::ListingRequest::default(),
-    ) {
-        Ok(report) => {
-            answer.skill_lists = skill_studio_core::agent::skill_lists::skill_list_cuts(&report);
-        }
-        Err(error) => {
-            answer.partial = true;
-            answer.notes.push(format!(
-                "Skill lists could not be estimated: {}",
-                error.text()
-            ));
-        }
+    if let Some(report) = listing {
+        answer.skill_lists = skill_studio_core::agent::skill_lists::skill_list_cuts(&report);
     }
     Ok(answer)
 }
@@ -343,37 +362,14 @@ pub fn usage_compare_answer(
     }
     let days = request.days.unwrap_or(HISTORY_DAYS);
     let mut data = gather_agent_read_data(rt, ctx, days, true, cache)?;
-    let listing = skill_studio_core::listing_visibility::listing(
-        rt,
-        ctx,
-        &skill_studio_core::listing_visibility::ListingRequest::default(),
-    )
-    .map_err(|error| {
-        data.partial = true;
-        data.notes.push(format!(
-            "Skill lists could not be estimated: {}",
-            error.text()
-        ));
-    })
-    .ok();
+    let listing = data.read_listing(rt, ctx);
     if let Some(skill) = &request.skill {
         find_skill(&data.inputs(rt), skill)?;
     }
     let now = rt.ports.clock.now();
-    let days_here = data
-        .inventory
-        .skills
-        .iter()
-        .filter_map(|skill| Some((skill.name.0.clone(), days_here(&skill.deployments, now)?)))
-        .collect();
     let answer = build_usage_compare(
         &data.inputs(rt),
-        CompareEvidence {
-            triggers: &data.triggers,
-            listing: listing.as_ref(),
-            days_here: &days_here,
-            complete: data.park_evidence_complete && listing.is_some(),
-        },
+        data.evidence(listing.as_ref(), &|copies| days_here(copies, now)),
         request,
         UsageWindow {
             days: Some(days),
@@ -530,7 +526,7 @@ mod tests {
         fs::rename(&header, &managed).unwrap();
         link(&managed, &header);
         let rt = runtime(&home);
-        let answer = overview_answer(&rt, &ctx(), None).unwrap();
+        let answer = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
 
         let counts = &answer.counts;
         assert_eq!(
@@ -551,11 +547,11 @@ mod tests {
             skill_studio_core::agent::overview::LOCAL_UPDATES_NOTE
         );
 
-        assert_eq!(names(&answer.unused), ["drift", "idle", "needs-idle"]);
-        let idle = &answer.unused.skills[1];
+        assert_eq!(names(&answer.unused), ["needs-idle", "drift", "idle"]);
+        let idle = &answer.unused.skills[2];
         assert_eq!(idle.dependents, ["needs-idle"]);
         assert_eq!(idle.blockers, ["has_dependents"]);
-        assert_eq!(answer.unused.skills[0].blockers, ["ambiguous_target"]);
+        assert_eq!(answer.unused.skills[1].blockers, ["ambiguous_target"]);
         assert_eq!(idle.r#where, ["global", "global/claude-code"]);
         let call = answer.unused.call.as_ref().unwrap();
         assert_eq!(call.tool, "park");
@@ -576,7 +572,7 @@ mod tests {
 
         let large_doc = home.home.join(".agents/skills/idle/guide.md");
         fs::write(&large_doc, vec![b'a'; 300_000]).unwrap();
-        let partial = overview_answer(&rt, &ctx(), None).unwrap();
+        let partial = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
         assert!(
             partial.partial && partial.unused.call.is_none(),
             "{partial:?}"
@@ -587,11 +583,94 @@ mod tests {
             "invalid json\n",
         )
         .unwrap();
-        let partial = overview_answer(&rt, &ctx(), None).unwrap();
+        let partial = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
         assert!(
             partial.partial && partial.unused.call.is_none(),
             "{partial:?}"
         );
+    }
+
+    #[test]
+    fn a_new_pack_cannot_hide_an_older_park_suggestion() {
+        let home = home(true);
+        let claude = home.home.join(".claude/skills");
+        for i in 0..10 {
+            write_skill(&claude, &format!("added-{i}"), "Body.");
+        }
+        let answer = overview_with_age(&runtime(&home), &ctx(), None, &|copies| {
+            Some(if copies.iter().any(|c| c.path.ends_with("needs-idle")) {
+                45
+            } else {
+                1
+            })
+        })
+        .unwrap();
+        assert_eq!(answer.unused.total, 13);
+        assert_eq!(answer.unused.skills.len(), 10);
+        assert!(names(&answer.unused).contains(&"needs-idle"));
+        assert_eq!(
+            answer.unused.call.unwrap().args["skills"],
+            serde_json::json!(["needs-idle"])
+        );
+    }
+
+    #[test]
+    fn usage_gap_only_blocks_skills_the_affected_agent_can_load() {
+        let home = home(true);
+        write_skill(&home.home.join(".claude/skills"), "private", "Body.");
+        let sessions = home.home.join(".codex/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("bad.jsonl"), "invalid json\n").unwrap();
+        let rt = runtime(&home);
+        let answer = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
+        assert!(answer.partial);
+        assert_eq!(names(&answer.unused), ["private"]);
+        assert_eq!(
+            answer.unused.call.unwrap().args["skills"],
+            serde_json::json!(["private"])
+        );
+        let compared = usage_compare_answer(&rt, &ctx(), &UsageRequest::default(), None).unwrap();
+        let shared = compared
+            .rows
+            .iter()
+            .find(|r| r.skill.as_deref() == Some("needs-idle"))
+            .unwrap();
+        let reason = shared.compare.as_ref().unwrap();
+        assert_eq!(
+            reason.advice,
+            skill_studio_core::agent::usage_compare::UsageAdvice::NotEnoughEvidence
+        );
+        assert!(reason.why.contains("Codex"), "{reason:?}");
+
+        let old = std::time::SystemTime::now() - std::time::Duration::from_hours(40 * 24);
+        fs::File::open(sessions.join("bad.jsonl"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let answer = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
+        assert!(names(&answer.unused).contains(&"needs-idle"), "{answer:?}");
+
+        // A new agent may use a shared skill before it appears on Home.
+        fs::write(
+            home.home.join(".agents/skill-studio.json"),
+            r#"{"version":4,"harnesses":{"kept":["claude-code"]}}"#,
+        )
+        .unwrap();
+        let record = serde_json::json!({
+            "type": "response_item", "timestamp": chrono::Utc::now().to_rfc3339(),
+            "payload": {"type": "function_call", "name": "exec_command",
+                        "arguments": r#"{"cmd":"cat /work/skills/needs-idle/SKILL.md"}"#}
+        });
+        fs::write(sessions.join("active.jsonl"), format!("{record}\n")).unwrap();
+        let active = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
+        assert_eq!(active.counts.used, 2);
+        assert!(!names(&active.unused).contains(&"needs-idle"));
+        let call = active.unused.call.unwrap();
+        assert!(!call.args["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|skill| skill == "needs-idle"));
     }
 
     struct SourceTrees;
@@ -691,7 +770,7 @@ mod tests {
         let local = build_overview(
             &rt,
             &data.inputs(&rt),
-            data.park_evidence_complete,
+            data.evidence(None, &|_| None),
             data.partial,
             data.notes.clone(),
         );

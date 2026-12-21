@@ -21,6 +21,7 @@ export interface HomeAgent {
   notListed: string[] | null;
   /** Uses this week; null when no history record names this agent. */
   uses: number | null;
+  historyNote?: string | null;
 }
 
 /** The names of the entries in `state`. */
@@ -36,6 +37,7 @@ export function homeAgent(
   listing: HarnessListing | undefined,
   hasHistory: boolean,
   weekUses: number[] | undefined,
+  historyNote?: string | null,
 ): HomeAgent {
   const estimated = listing !== undefined && hasBudgetEstimate(listing);
   const offered = (listing?.entries ?? []).filter((e) => e.state !== "hidden");
@@ -54,6 +56,7 @@ export function homeAgent(
     noEstimate: listing !== undefined && !estimated,
     nameOnly: estimated ? namesIn(offered, "name_only") : null,
     notListed: estimated ? namesIn(offered, "omitted") : null,
+    historyNote,
     uses: hasHistory ? (weekUses ?? []).reduce((a, b) => a + b, 0) : null,
   };
 }

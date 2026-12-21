@@ -384,28 +384,73 @@ pub fn inventory_health(
         .collect()
 }
 
+/// What the reader knows independently of whether any skill was used.
+/// A missing source is common for agents that are not installed. Only
+/// gaps in an existing source make another reader's zero inconclusive.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryStatus {
+    /// No local transcript or history database was found.
+    NoFiles,
+    /// A refresh has more records to read.
+    Indexing,
+    /// Some records were invalid or over the size limit.
+    SkippedRecords,
+    /// A file or directory could not be read.
+    Unreadable,
+    /// Discovery is off for a source with local history.
+    Disabled,
+}
+
+impl HistoryStatus {
+    /// Whether this condition can hide a use.
+    pub fn is_gap(self) -> bool {
+        self != Self::NoFiles
+    }
+
+    /// Explain an agent’s history without local paths or raw errors.
+    pub fn explanation(self, agent: &str) -> String {
+        match self {
+            Self::NoFiles => format!("No local history found for {agent}."),
+            Self::Indexing => format!("Skill Studio is still reading {agent} history."),
+            Self::SkippedRecords => format!("Skill Studio skipped some {agent} records."),
+            Self::Unreadable => format!("Skill Studio could not read all of {agent}’s history."),
+            Self::Disabled => format!("{agent} history is turned off in discovery settings."),
+        }
+    }
+}
+
 /// What the history says about one skill's uses in the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageState {
     /// At least one use.
     Used,
-    /// No use, and an agent that reads it has readable history.
+    /// No use. At least one reader has history and none has gaps.
     Unused,
-    /// No use, and no agent that reads it has readable history.
+    /// No recorded use. History is missing or incomplete.
     NoHistory,
 }
 
 /// The one rule for "unused": used when it has a use in the window; else
-/// unused only when an agent that reads a copy of it has readable history;
+/// unused only with positive history and no read gaps for its readers;
 /// else `no_history`.
 pub fn skill_usage_state(
     uses: u32,
     readers: &BTreeSet<AgentId>,
     agents_with_history: &BTreeSet<String>,
+    history_status: &BTreeMap<String, HistoryStatus>,
 ) -> UsageState {
     if uses > 0 {
         UsageState::Used
+    } else if readers.iter().any(|agent| {
+        history_status
+            .get(agent.as_str())
+            .is_some_and(|status| status.is_gap())
+    }) {
+        UsageState::NoHistory
     } else if readers
         .iter()
         .any(|agent| agents_with_history.contains(agent.as_str()))
@@ -430,6 +475,8 @@ mod tests {
             uses: u32,
             readers: Vec<String>,
             agents_with_history: BTreeSet<String>,
+            #[serde(default)]
+            history_status: BTreeMap<String, HistoryStatus>,
             expected: UsageState,
         }
         let text = include_str!("../tests/golden/usage_state_cases.json");
@@ -441,7 +488,12 @@ mod tests {
                 .map(|id| AgentId::parse(id).unwrap())
                 .collect();
             assert_eq!(
-                skill_usage_state(case.uses, &readers, &case.agents_with_history),
+                skill_usage_state(
+                    case.uses,
+                    &readers,
+                    &case.agents_with_history,
+                    &case.history_status
+                ),
                 case.expected,
                 "{:?} read by {:?}",
                 case.uses,

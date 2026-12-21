@@ -107,7 +107,7 @@ test("Uses in 30 days claims no uses only when the sessions read used none", asy
 
   await agent.click();
   await page.getByRole("option", { name: "Grok Build Desktop" }).click();
-  await expect(uses).toContainText("No readable history");
+  await expect(uses).toContainText(/no skill activity/i);
 });
 
 // Code review round 4: on a first launch, while the 30-day history was still being counted,
@@ -151,5 +151,5 @@ test("Uses in 30 days says not counted yet for Cursor while the history is still
     (status) => window.__harness?.publishBackgroundStatus(status),
     counting(false, 2),
   );
-  await expect(uses).toContainText("No readable history");
+  await expect(uses).toContainText(/no skill activity/i);
 });

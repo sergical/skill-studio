@@ -189,8 +189,10 @@ describe("unusedSkills", () => {
       ["unused", "unused"],
       ["no_history", "no-readable-history"],
     ]);
-    for (const { uses, readers, agents_with_history, expected } of usageCases) {
-      expect(usageState(uses, readers, new Set(agents_with_history))).toBe(core.get(expected));
+    for (const { uses, readers, agents_with_history, history_status, expected } of usageCases) {
+      expect(usageState(uses, readers, new Set(agents_with_history), history_status)).toBe(
+        core.get(expected),
+      );
     }
   });
 

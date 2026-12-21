@@ -123,7 +123,7 @@ export function HomeWeek({
   if (!days)
     return (
       <PageSection title="This week">
-        <p className="pt-1.5 text-body">No readable history yet</p>
+        <p className="pt-1.5 text-body">No recorded skill activity yet</p>
         <p className="mt-1 text-small text-pretty text-text-secondary">
           Uses show here once {orList(agentLabels) || "an agent"} runs a skill.
         </p>

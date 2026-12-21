@@ -764,6 +764,7 @@ mod tests {
             projects: Vec::new(),
             invocations: Vec::new(),
             agents_with_history: None,
+            history_status: Default::default(),
             heatmap: skill_studio_core::skill_uses::InvocationHeatmap::default(),
             scanned_at: "2024-01-01T00:00:00Z".to_string(),
             update_check: Default::default(),

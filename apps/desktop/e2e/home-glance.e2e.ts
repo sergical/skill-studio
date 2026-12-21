@@ -171,7 +171,7 @@ test("an agent on Home opens What it sees for that agent", async ({ page }) => {
 
 test("with no readable history Home says so, and calls nothing unused", async ({ page }) => {
   const home = await openHome(page, "no-history");
-  await expect(home).toContainText("No readable history yet");
+  await expect(home.getByRole("region", { name: "This week" }).getByRole("button")).toHaveCount(0);
   await expect(home.getByRole("button", { name: /unused$/ })).toHaveCount(0);
   await expect(home.getByRole("button", { name: /^Uses this week/ })).toHaveCount(0);
 });
@@ -238,21 +238,35 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   const cursorOnly = await addCursorHistory(page);
   await expect(home.getByRole("button", { name: /^10 unused$/ })).toBeVisible();
 
+  // The other nine skills are shared with Claude. A gap in its history
+  // leaves only the skill that Cursor reads on its own.
+  await page.evaluate(() => {
+    const harness = window.__harness!;
+    return harness.publish({
+      ...harness.snapshot(),
+      history_status: { "claude-code": "unreadable" },
+    });
+  });
+  await home.getByRole("button", { name: "1 unused", exact: true }).click();
+  expect(await skillsListed(page)).toBe(1);
+  await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
+
   await page.goto("/?persona=claude-history-cursor-skill");
   await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
   await page.getByRole("button", { name: "Continue" }).click();
   home = page.getByRole("region", { name: "Your skills at a glance" });
   await addCursorHistory(page);
+  await page.evaluate(() => {
+    const harness = window.__harness!;
+    return harness.publish({ ...harness.snapshot(), history_status: { cursor: "disabled" } });
+  });
 
   const unused = home.getByRole("button", { name: /^9 unused$/ });
   await expect(unused).toBeVisible();
   await home.getByRole("button", { name: "Show the prompt" }).click();
-  const park = home
-    .getByRole("list", { name: "Prompt lines" })
-    .getByRole("listitem")
-    .filter({ hasText: "not used in 30 days" });
-  await expect(park).toContainText(/park the 9 skills/i);
-  await expect(park).not.toContainText(cursorOnly);
+  const lines = home.getByRole("list", { name: "Prompt lines" });
+  await expect(lines).toContainText(/9 skills/);
+  await expect(lines).not.toContainText(cursorOnly);
   await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
   await expect(home.getByRole("button", { name: "Prompt copied" })).toBeVisible();
   expect(await copiedText(page)).not.toContain(cursorOnly);

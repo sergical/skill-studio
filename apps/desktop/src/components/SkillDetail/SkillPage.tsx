@@ -12,7 +12,7 @@ import type {
   FrontmatterQuoteRepair,
   FrontmatterRepairKind,
   InstalledSkill,
-  SkillInvocationStats,
+  SkillHistory,
   UpstreamAhead,
 } from "@skill-studio/lib";
 import type { ActiveView } from "../../store/appStore";
@@ -43,7 +43,7 @@ interface SkillPageProps {
   /** The snapshot's forks whose original repo is ahead. */
   upstreamAhead?: UpstreamAhead[];
   /** The snapshot's 30-day use history, for each agent's uses on the Agents section. */
-  invocations?: SkillInvocationStats[];
+  history?: SkillHistory;
   /** The specific deployment the caller clicked, when known - see `ActiveView`'s "skill" kind. */
   deploymentPath?: string;
   onBack: () => void;
@@ -199,7 +199,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
 export function SkillPage({
   skill,
   upstreamAhead,
-  invocations,
+  history,
   deploymentPath,
   onBack,
   onRemoveComplete,
@@ -319,7 +319,7 @@ export function SkillPage({
       key={deployment.path}
       skill={skill}
       deployment={deployment}
-      invocations={invocations}
+      history={history}
       initialClient={from.kind === "listing" ? from.harness : undefined}
       listingScope={from.kind === "listing" ? from.scope : undefined}
     />

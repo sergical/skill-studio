@@ -19,12 +19,14 @@ import {
   triggerLabel,
   historyByHarness,
   historyByTrigger,
+  historyNote,
 } from "@skill-studio/lib";
 import type {
   ActivityFilter,
   AgentId,
   HarnessFilter,
   SkillInvocationStats,
+  SkillHistory,
   TriggerFilter,
 } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
@@ -44,7 +46,7 @@ const FILTER_TRIGGER =
 const ITEM = "pr-8";
 
 /** Filter state, the harnesses turned on in Settings, and the data every section derives from them. */
-export function useActivityLens(stats: SkillInvocationStats[], now: Date) {
+export function useActivityLens(stats: SkillInvocationStats[], now: Date, history?: SkillHistory) {
   const stored = useAppStore((state) => state.activityFilter);
   const setFilter = useAppStore((state) => state.setActivityFilter);
   const getDiscoverySources = useAppStore((state) => state.getDiscoverySources);
@@ -89,6 +91,7 @@ export function useActivityLens(stats: SkillInvocationStats[], now: Date) {
     historyTotal,
     enabledHarnesses,
     agents,
+    notes: new Map(agents.map((id) => [id, historyNote(history ?? { invocations: stats }, id)])),
   };
 }
 
@@ -102,14 +105,14 @@ export function ActivityFilters({
   setTrigger,
   clearFilter,
   agents: harnesses,
+  notes,
 }: Pick<
   ActivityLens,
-  "harness" | "setHarness" | "trigger" | "setTrigger" | "clearFilter" | "agents"
+  "harness" | "setHarness" | "trigger" | "setTrigger" | "clearFilter" | "agents" | "notes"
 > & {
   stats: SkillInvocationStats[];
 }) {
   const harnessCounts = historyByHarness(stats, trigger);
-  const readable = trigger === "all" ? harnessCounts : historyByHarness(stats, "all");
   const triggerCounts = historyByTrigger(stats, harness);
   const harnessTotal = Object.values(harnessCounts).reduce((a: number, b) => a + (b ?? 0), 0);
   const triggerTotal = Object.values(triggerCounts).reduce((a: number, b) => a + (b ?? 0), 0);
@@ -154,7 +157,7 @@ export function ActivityFilters({
                 <HarnessIcon harness={id} size={14} muted={n === 0} />
                 {agentDisplayName(id)}
                 <span className="ml-auto pl-4 text-small text-text-tertiary tabular-nums">
-                  {n > 0 ? formatCount(n) : readable[id] ? "No uses" : "No readable history"}
+                  {n > 0 ? formatCount(n) : (notes.get(id) ?? "No uses")}
                 </span>
               </MenuRadioItem>
             );

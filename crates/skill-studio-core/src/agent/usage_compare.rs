@@ -106,15 +106,15 @@ impl AgentCompare {
 }
 
 /// What the host reads beside [`AgentReadInputs`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct CompareEvidence<'a> {
     /// Uses per skill, then agent, by how each started.
     pub triggers: &'a BTreeMap<String, BTreeMap<String, SkillTriggerCounts>>,
     /// Each agent's skill list.
     pub listing: Option<&'a ListingReport>,
-    /// Days each skill has been on this computer.
-    pub days_here: &'a BTreeMap<String, u32>,
-    /// The scan, history, links and lists were all read, so "no uses" holds.
+    /// Ask for age lazily. Overview needs only its first few candidates.
+    pub days_here: &'a dyn Fn(&[crate::dto::DeploymentDto]) -> Option<u32>,
+    /// Shared scan, links and lists were read. Each skill checks its own readers.
     pub complete: bool,
 }
 
@@ -184,7 +184,7 @@ pub fn build_usage_compare(
     }
 }
 
-fn compare_skill(
+pub(super) fn compare_skill(
     inputs: &AgentReadInputs<'_>,
     evidence: &CompareEvidence<'_>,
     facts: &SkillFacts<'_>,
@@ -194,7 +194,7 @@ fn compare_skill(
         .readers
         .iter()
         .map(AgentId::as_str)
-        .filter(|agent| inputs.agents_with_history.contains(*agent))
+        .filter(|agent| inputs.has_complete_history(agent))
         .chain(used.into_iter().flatten().map(|(agent, _)| agent.as_str()))
         .collect();
     let agents: BTreeMap<String, AgentCompare> = names
@@ -206,7 +206,7 @@ fn compare_skill(
         advice_agent: None,
         why: String::new(),
         agents,
-        days_here: evidence.days_here.get(facts.name()).copied(),
+        days_here: (evidence.days_here)(&facts.skill.deployments),
         linked_from: skill_mentions(inputs.links, facts.name())
             .1
             .into_iter()
@@ -290,7 +290,15 @@ fn advise(
     inputs: &AgentReadInputs<'_>,
     evidence: &CompareEvidence<'_>,
 ) {
-    let complete = evidence.complete;
+    let gaps: Vec<_> = facts
+        .readers
+        .iter()
+        .filter_map(|agent| {
+            let status = inputs.history_status.get(agent.as_str())?;
+            status.is_gap().then_some((agent.as_str(), status))
+        })
+        .collect();
+    let complete = evidence.complete && gaps.is_empty();
     let window_days = inputs.window_days;
     let name = |agent: &str| {
         inputs
@@ -316,7 +324,14 @@ fn advise(
         (
             UsageAdvice::NotEnoughEvidence,
             None,
-            "No agent that reads it keeps history Skill Studio can read.".to_owned(),
+            if gaps.is_empty() {
+                "No skill activity recorded in 30 days for the agents that can load it.".to_owned()
+            } else {
+                gaps.iter()
+                    .map(|(agent, status)| status.explanation(&name(agent)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
         )
     } else if let Some((agent, cut)) = ignored_cut.filter(|_| total > 0 || linked) {
         let shown = match (cut.listed_as, cut.shown_chars, cut.full_chars) {
@@ -339,7 +354,7 @@ fn advise(
         let why = if let Some(agent) = cut_by(evidence.listing, facts) {
             format!("No uses, but {} cuts its description short.", name(agent))
         } else if !complete {
-            "No uses found, but some skill files or history could not be read.".to_owned()
+            "Skill Studio could not check all skill folders, links or lists.".to_owned()
         } else if facts.live.iter().any(|copy| copy.in_git_repo) {
             "No uses here, but a copy is in a git project that others may share.".to_owned()
         } else if window_days < NEW_SKILL_DAYS {
@@ -373,6 +388,7 @@ fn advise(
         );
         (UsageAdvice::TurnOff, Some(agent), why)
     } else if !linked
+        && gaps.is_empty()
         && total >= PATTERN_USES
         && facts.model_invocable()
         && compare.agents.values().map(|a| a.asked).sum::<u32>() == total

@@ -158,13 +158,10 @@ pub fn usage_answer(
                 ),
         })
         .collect();
-    let mut notes = Vec::new();
-    // Coverage notes explain the answer; only a read gap makes it partial.
+    let mut notes = crate::usage_report::history_notes(&report.history_status, &rt.ports.catalog);
     let mut partial = report.partial;
-    if report.partial {
-        notes.push(
-            "Some session history could not be read, so some uses may be missing.".to_owned(),
-        );
+    if inventory.completeness == skill_studio_core::dto::Completeness::Partial {
+        notes.push(SKILL_FOLDERS_UNREAD.to_owned());
     }
     let window_since = filter
         .since
