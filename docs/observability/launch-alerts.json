@@ -57,7 +57,7 @@
       "config": {
         "frequency": 30
       },
-      "detectorIds": ["11130865", "11130866", "11130867", "11130868", "11130869"],
+      "detectorIds": ["11130865", "11130866", "11130867", "11130868", "11130869", "11349850"],
       "triggers": {
         "logicType": "any",
         "conditions": [],
@@ -166,7 +166,7 @@
       ]
     },
     "11130866": {
-      "name": "Skill Studio – scan p95 above two seconds",
+      "name": "Skill Studio – half of the day's scans take over two seconds",
       "projectId": "4512090767622144",
       "type": "metric_issue",
       "config": {
@@ -195,8 +195,8 @@
             "snubaQuery": {
               "dataset": "events_analytics_platform",
               "query": "span.op:skill.scan",
-              "aggregate": "p95(span.duration)",
-              "timeWindow": 1800,
+              "aggregate": "p50(span.duration)",
+              "timeWindow": 86400,
               "environment": "production",
               "eventTypes": ["trace_item_span"]
             }
@@ -471,6 +471,84 @@
               "aggregate": "count(span.duration)",
               "timeWindow": 86400,
               "environment": null,
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11031089": {
+      "name": "Skill Studio – more than five failed commands in an hour",
+      "projectId": "4512090767622144",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 5,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 5,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "is_transaction:true outcome:error !error_code:[invalid_request,invalid_scope,ambiguous_target,unsupported,backup_expired,cancelled]",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 3600,
+              "environment": "production",
+              "eventTypes": ["trace_item_span"]
+            }
+          }
+        }
+      ]
+    },
+    "11349850": {
+      "name": "Skill Studio – more than three MCP reads took over 10 seconds in a day",
+      "projectId": "4512090767622144",
+      "type": "metric_issue",
+      "config": {
+        "detectionType": "static"
+      },
+      "conditionGroup": {
+        "logicType": "any",
+        "conditions": [
+          {
+            "type": "gt",
+            "comparison": 3,
+            "conditionResult": 75
+          },
+          {
+            "type": "lte",
+            "comparison": 3,
+            "conditionResult": 0
+          }
+        ],
+        "actions": []
+      },
+      "dataSources": [
+        {
+          "type": "snuba_query_subscription",
+          "queryObj": {
+            "snubaQuery": {
+              "dataset": "events_analytics_platform",
+              "query": "span.op:mcp.tool transaction:[overview,library,skills,skill,usage,skill_usage,skill_sessions,review_due] span.duration:>10s",
+              "aggregate": "count(span.duration)",
+              "timeWindow": 86400,
+              "environment": "production",
               "eventTypes": ["trace_item_span"]
             }
           }
