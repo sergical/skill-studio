@@ -1054,14 +1054,20 @@ mod tests {
         .unwrap();
         let plugin = plugin_root.join("skills");
         write_skill(&plugin, "plugin-hides-code", "Body.");
-        for skill in [library.join("hides-code"), plugin.join("plugin-hides-code")] {
+        let inline = format!(
+            "eval(Buffer.from('{}', 'base64').toString());\n",
+            "Y29kZQ==".repeat(200)
+        );
+        for (skill, script) in [
+            (
+                library.join("hides-code"),
+                "const text = zlib.inflateRawSync(Buffer.from(DATA, 'base64'));\nvm.runInThisContext(text);\n",
+            ),
+            (plugin.join("plugin-hides-code"), inline.as_str()),
+        ] {
             let helper = skill.join("node_modules/helper");
             fs::create_dir_all(&helper).unwrap();
-            fs::write(
-                helper.join("index.js"),
-                "const text = zlib.inflateRawSync(Buffer.from(DATA, 'base64'));\nvm.runInThisContext(text);\n",
-            )
-            .unwrap();
+            fs::write(helper.join("index.js"), script).unwrap();
         }
         fs::write(
             library.join("honest/icon.mjs"),

@@ -92,8 +92,9 @@ export interface HomeNeed {
 /** The Skills filter that lists every skill `homeNeeds` names. */
 export const NEEDS_FILTER: Partial<SkillListFilter> = { attention: "any" };
 
-/** The skills behind the broken, warnings and updates counts, in that order, each once. Built
- * from the counts' own names, so a count and its rows cannot disagree. */
+/** The skills behind the broken, warnings and updates counts, in that order, each once. Skills
+ * whose script hides its code come before all others, because Home shows only the first rows.
+ * Built from the counts' own names, so a count and its rows cannot disagree. */
 export function homeNeeds(counts: HomeCounts): HomeNeed[] {
   const groups: [AttentionCategory, string[]][] = [
     ["broken", counts.broken],
@@ -101,13 +102,15 @@ export function homeNeeds(counts: HomeCounts): HomeNeed[] {
     ["update", counts.updates],
   ];
   const seen = new Set<string>();
-  return groups.flatMap(([category, list]) =>
+  const needs = groups.flatMap(([category, list]) =>
     list.flatMap((name) => {
       if (seen.has(name)) return [];
       seen.add(name);
       return [{ category, name, why: counts.why[name] ?? { text: "", more: [] } }];
     }),
   );
+  const hidden = (need: HomeNeed) => counts.hiddenCode.includes(need.name);
+  return [...needs.filter(hidden), ...needs.filter((need) => !hidden(need))];
 }
 
 export interface HomeTask {

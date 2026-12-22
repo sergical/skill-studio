@@ -174,6 +174,8 @@ describe("homeCounts", () => {
       attentionIssues([flagged]),
     );
     expect(listed.map((s) => s.name)).toEqual(["flagged"]);
+    // Home shows only its first rows, so this skill comes before the broken ones.
+    expect(homeNeeds({ ...counts, broken: ["broken-link"] })[0].name).toBe("flagged");
     // Home never offers a plugin's skill as unused, so that filter leaves it out too.
     const history = { invocations: [], agents_with_history: ["claude-code"], history_status: {} };
     const unused = applySkillListFilter(

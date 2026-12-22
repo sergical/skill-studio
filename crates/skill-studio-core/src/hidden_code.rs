@@ -46,7 +46,7 @@ const ENCODED_BLOCK_LEN: usize = 1_000;
 /// How close, in bytes, the unpacking and the running must be. Large honest
 /// bundles do both in unrelated places: Playwright inflates PNG files and
 /// compiles schema validators. The malware's two calls were 44 bytes apart;
-/// in 38,676 library files no two were within 1,000 (measured 2026-12-22).
+/// in 39,947 library files no two were within 1,000 (measured 2026-12-22).
 const NEAR: usize = 400;
 
 /// Whether the script at `path`, holding `bytes`, unpacks data and runs text
@@ -59,12 +59,24 @@ pub(crate) fn hides_code(path: &Path, bytes: &[u8]) -> bool {
             Some("py") => (&[], &[b"exec(", b"eval("]),
             _ => return false,
         };
-    let named = names.iter().flat_map(|name| memmem::find_iter(bytes, name));
-    let called = plain_calls.iter().flat_map(|call| calls(bytes, call));
-    named.chain(called).any(|at| {
-        let around = &bytes[at.saturating_sub(NEAR)..bytes.len().min(at + NEAR)];
-        has_any(around, &DECOMPRESS) || (has_any(around, &DECODE) && has_encoded_block(bytes))
-    })
+    if !has_any(bytes, names) && !has_any(bytes, plain_calls) {
+        return false;
+    }
+    // The encoded text can sit between the two calls, as in
+    // `eval(Buffer.from("<text>", "base64"))`, so it does not count as
+    // distance.
+    let code = without_encoded_blocks(bytes);
+    let has_block = code.len() < bytes.len();
+    let unpacks_near = |at: usize| {
+        let around = &code[at.saturating_sub(NEAR)..code.len().min(at + NEAR)];
+        has_any(around, &DECOMPRESS) || (has_block && has_any(around, &DECODE))
+    };
+    names
+        .iter()
+        .any(|name| memmem::find_iter(&code, name).any(unpacks_near))
+        || plain_calls
+            .iter()
+            .any(|call| calls(&code, call).any(unpacks_near))
 }
 
 fn has_any(bytes: &[u8], needles: &[&[u8]]) -> bool {
@@ -83,8 +95,12 @@ fn calls<'a>(bytes: &'a [u8], call: &'a [u8]) -> impl Iterator<Item = usize> + '
     })
 }
 
-fn has_encoded_block(bytes: &[u8]) -> bool {
+fn without_encoded_blocks(bytes: &[u8]) -> Vec<u8> {
+    let encoded = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
     bytes
-        .split(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')))
-        .any(|run| run.len() >= ENCODED_BLOCK_LEN)
+        .chunk_by(|a, b| encoded(a) == encoded(b))
+        .filter(|run| run.len() < ENCODED_BLOCK_LEN || !encoded(&run[0]))
+        .flatten()
+        .copied()
+        .collect()
 }
