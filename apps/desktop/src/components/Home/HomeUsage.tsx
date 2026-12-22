@@ -42,9 +42,9 @@ export function HomeUsage({
     keep.length === names.length && keep.every((n) => answers.get(n)?.linked_from?.length);
   const source = agents.length === 1 ? agentDisplayName(agents[0]) : "your selected agents";
   const userAgents = (n: string) =>
-    Object.entries(answers.get(n)?.agents ?? {})
-      .filter(([id, a]) => a.uses > 0 && !agents.includes(id))
-      .map(([id]) => id);
+    Object.entries(answers.get(n)?.agents ?? {}).flatMap(([id, a]) =>
+      a.uses > 0 && id !== agents[0] ? [id] : [],
+    );
   const elsewhere = agents.length === 1 && names.every((n) => userAgents(n).length > 0);
   const other = elsewhere ? [...new Set(names.flatMap(userAgents))] : [];
   const count = formatCount(names.length);

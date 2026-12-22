@@ -312,6 +312,22 @@ async function runAction(
   }
 }
 
+export function runParkAction(
+  skill: InstalledSkill,
+  addToast: AddToast,
+  setIsParking: (busy: boolean) => void,
+) {
+  return runAction(
+    addToast,
+    setIsParking,
+    skill.parked ? "Couldn't turn skill on" : "Couldn't park skill",
+    async () => {
+      const toast = await parkForEveryAgent(skill);
+      if (toast) addToast(toast);
+    },
+  );
+}
+
 export interface SkillPageAction {
   label: string;
   run: () => void;
@@ -426,16 +442,7 @@ export function useSkillPageActions(
     );
   };
 
-  const togglePark = () =>
-    runAction(
-      addToast,
-      setIsParking,
-      skill.parked ? "Couldn't turn skill on" : "Couldn't park skill",
-      async () => {
-        const toast = await parkForEveryAgent(skill);
-        if (toast) addToast(toast);
-      },
-    );
+  const togglePark = () => runParkAction(skill, addToast, setIsParking);
 
   const forkDeployment = sharedFolderDeployment(skill);
 

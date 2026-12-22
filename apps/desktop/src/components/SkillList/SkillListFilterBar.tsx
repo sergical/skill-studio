@@ -4,11 +4,9 @@
 // not in the sidebar - see the design rule in spec-ux-1.md section C.
 // ============================================================================
 
-import { useEffect, useRef } from "react";
-import type { KeyboardEvent } from "react";
 import { ClipboardList, ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { Button, Input, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
+import { Button, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
 import {
   ATTENTION_ANY_LABEL,
   ATTENTION_LABEL,
@@ -43,7 +41,7 @@ import { TooltipControl } from "../ui/TooltipControl";
 import { SORT_ITEMS, isSortMode } from "../../lib/skill-list-sort";
 import type { SortMode } from "../../lib/skill-list-sort";
 import { singleSelectToggleValue } from "../../lib/single-select-toggle-group";
-import { useAppStore } from "../../store/appStore";
+import { SkillSearch } from "./SkillSearch";
 
 // No "plugin" here: plugin-shipped skills have their own place (PluginSkillsView).
 const SOURCE_KINDS: SkillSourceKind[] = ["dotagents", "skills-sh", "in-repo", "manual", "fork"];
@@ -70,40 +68,6 @@ const MENU_RADIO_ITEM_CLASS =
 /** The Scope group's project trigger sits after the ToggleGroup, styled the same as its items. */
 const SEGMENTED_TRIGGER_CLASS =
   "inline-flex h-(--control-height) max-w-48 items-center gap-1 whitespace-nowrap @max-[44rem]:max-w-28 rounded-r-sm border-y border-r border-border bg-transparent px-3 text-body text-text-tertiary transition-colors duration-150 hover:bg-bg-hover hover:text-text-secondary aria-expanded:bg-bg-tertiary aria-expanded:text-text-primary";
-
-interface SkillSearchProps {
-  value: string;
-  onChange: (query: string) => void;
-  placeholder: string;
-  className: string;
-}
-
-export function SkillSearch({ value, onChange, placeholder, className }: SkillSearchProps) {
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchFocusRequest = useAppStore((state) => state.skillSearchFocusRequest);
-  useEffect(() => {
-    if (searchFocusRequest > 0) searchInputRef.current?.focus();
-  }, [searchFocusRequest]);
-
-  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape") {
-      onChange("");
-      searchInputRef.current?.blur();
-    }
-  }
-
-  return (
-    <Input
-      ref={searchInputRef}
-      className={className}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={handleSearchKeyDown}
-      placeholder={placeholder}
-      aria-label="Filter skills"
-    />
-  );
-}
 
 interface SkillListFilterBarProps {
   filter: SkillListFilter;

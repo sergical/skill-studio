@@ -8,12 +8,12 @@ import { inReview, useUsageReview } from "../../hooks/useUsageReview";
 import type { ReviewGroup } from "../../hooks/useUsageReview";
 import { parkEveryAgentPlan } from "../../lib/skill-lifecycle-target";
 import { addToast } from "../../lib/toast";
-import { parkForEveryAgent } from "../SkillDetail/skill-page-actions";
+import { runParkAction } from "../SkillDetail/skill-page-actions";
 import { requestUsageComparison } from "../../hooks/useStoreReports";
 import { adviceLabel } from "../../lib/skill-advice";
 import type { SortMode } from "../../lib/skill-list-sort";
 
-import { SkillSearch } from "./SkillListFilterBar";
+import { SkillSearch } from "./SkillSearch";
 import { SkillListEmptyState } from "./SkillListEmptyState";
 import { sortRows } from "./skill-row-format";
 
@@ -138,15 +138,7 @@ export function UsageReview({
   const count = matching.length;
   async function park(s: InstalledSkill) {
     if (refreshing || working || byName.get(s.name)?.advice !== "park") return;
-    setWorking(true);
-    try {
-      const toast = await parkForEveryAgent(s);
-      if (toast) addToast(toast);
-    } catch (e) {
-      addToast({ type: "error", title: "Couldn’t park this skill", message: String(e) });
-    } finally {
-      setWorking(false);
-    }
+    await runParkAction(s, addToast, setWorking);
   }
   const selected = agents?.length === 1 ? agentDisplayName(agents[0]) : "your selected agents";
   return (

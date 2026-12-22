@@ -246,26 +246,27 @@ export function HomeNeeds({
             {counts.length > 0 ? (
               // -mx-2 and each count's px-2 put the first number on the card's text edge.
               <div className="-mx-2 flex flex-wrap items-baseline gap-x-2">
-                {counts
-                  .filter((c) => c.id !== "unused")
-                  .map((count) => (
-                    <Button
-                      key={count.id}
-                      variant="ghost"
-                      className="h-auto items-baseline gap-1.5 px-2 py-0.5 font-normal"
-                      onClick={() => openCount(count)}
-                    >
-                      <span
-                        className={cn(
-                          "text-display leading-8 font-semibold tabular-nums",
-                          COUNT_TONE[count.tone],
-                        )}
+                {counts.map(
+                  (count) =>
+                    count.id !== "unused" && (
+                      <Button
+                        key={count.id}
+                        variant="ghost"
+                        className="h-auto items-baseline gap-1.5 px-2 py-0.5 font-normal"
+                        onClick={() => openCount(count)}
                       >
-                        {formatCount(count.count)}
-                      </span>{" "}
-                      <span className="text-body text-text-secondary">{count.word}</span>
-                    </Button>
-                  ))}
+                        <span
+                          className={cn(
+                            "text-display leading-8 font-semibold tabular-nums",
+                            COUNT_TONE[count.tone],
+                          )}
+                        >
+                          {formatCount(count.count)}
+                        </span>{" "}
+                        <span className="text-body text-text-secondary">{count.word}</span>
+                      </Button>
+                    ),
+                )}
               </div>
             ) : (
               <p className="text-heading leading-8 font-semibold">
