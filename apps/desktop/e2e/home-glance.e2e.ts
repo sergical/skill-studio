@@ -483,7 +483,14 @@ test("Review keeps the unused selection separate from parking advice and opens t
   await page.keyboard.press("Escape");
   await expect(linked).toBeFocused();
 
-  await page.getByRole("textbox", { name: "Filter skills" }).fill("changelog-draft");
+  const search = page.getByRole("textbox", { name: "Filter skills" });
+  await search.fill("dependency-upgrade-planx");
+  await expect(linked).toHaveCount(0);
+  await search.press("Backspace");
+  await expect(linked).toBeVisible();
+  await expect(search).toBeFocused();
+
+  await search.fill("changelog-draft");
   await expect(park).toBeVisible();
   await expect(linked).toHaveCount(0);
   await page.getByRole("button", { name: "List view" }).click();

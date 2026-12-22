@@ -159,7 +159,7 @@ export function SkillsView({
           onSelectSkill={onSelectSkill}
           deploymentPathForSkill={deploymentPathForSkill}
         />
-      ) : review?.active && matches.length > 0 ? (
+      ) : review?.active && listedSkills.length > 0 ? (
         <UsageReview
           skills={matches}
           snapshot={snapshot}
@@ -167,6 +167,7 @@ export function SkillsView({
           sort={sort}
           active={active}
           initialKey={lastClosedSkillName}
+          onClearFilters={resetSkillListFilter}
           onOpen={(skill) => onSelectSkill(skill.name, deploymentPathForSkill(skill))}
         />
       ) : (

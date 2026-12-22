@@ -73,7 +73,7 @@ export function useUsageCompare(skillState: string) {
 
   const report = useAppStore((state) => state.usageCompare);
   // A refresh failure keeps old data in the cache. Never recommend a change from it.
-  return report?.refreshing || report?.error ? { ...report, data: undefined } : report;
+  return report?.error ? { ...report, data: undefined } : report;
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */

@@ -7,6 +7,7 @@ import { requestUsageComparison, useUsageCompare } from "../../hooks/useStoreRep
 import { adviceLabel } from "../../lib/skill-advice";
 import type { SortMode } from "../../lib/skill-list-sort";
 
+import { SkillListEmptyState } from "./SkillListEmptyState";
 import { sortRows } from "./skill-row-format";
 
 interface UsageReviewProps {
@@ -17,6 +18,7 @@ interface UsageReviewProps {
   initialKey: string | null;
   sort: SortMode;
   onOpen: (skill: InstalledSkill) => void;
+  onClearFilters: () => void;
 }
 
 // Recheck on new usage, changes to readers or edits to linked skills. Typing
@@ -33,6 +35,15 @@ function evidenceKey(snapshot: SkillSnapshot) {
     snapshot.invocations.map((stat) => [stat.skill, stat.by_harness_30_days]),
   ]);
 }
+
+const priority = {
+  park: 0,
+  make_visible: 1,
+  turn_off: 2,
+  manual_only: 3,
+  keep: 4,
+  not_enough_evidence: 5,
+} satisfies Record<SkillCompare["advice"], number>;
 
 function usedBy(compare: SkillCompare) {
   return Object.entries(compare.agents)
@@ -53,6 +64,7 @@ export function UsageReview({
   initialKey,
   sort,
   onOpen,
+  onClearFilters,
 }: UsageReviewProps) {
   const report = useUsageCompare(evidenceKey(snapshot));
 
@@ -61,14 +73,21 @@ export function UsageReview({
 
   const byName = new Map(data?.rows.map((row) => [row.skill, row.compare]));
   const sorted = sortRows(skills, sort, usesIn30DaysBySkill(snapshot.invocations, agents));
+  // Stable sort keeps the selected sort within each recommendation.
+  const rank = (skill: InstalledSkill) => {
+    const advice = byName.get(skill.name)?.advice;
+    return advice ? priority[advice] : Infinity;
+  };
+  sorted.sort((a, b) => rank(a) - rank(b));
   const groups = new Map<string, InstalledSkill[]>();
   for (const skill of sorted) {
     const compare = byName.get(skill.name);
-    const label = loading
-      ? "Checking all agents…"
-      : compare
-        ? adviceLabel(compare)
-        : "Advice unavailable";
+    const label =
+      loading && !data
+        ? "Checking all agents…"
+        : compare
+          ? adviceLabel(compare)
+          : "Advice unavailable";
     const group = groups.get(label) ?? [];
     group.push(skill);
     groups.set(label, group);
@@ -81,13 +100,14 @@ export function UsageReview({
   const { rowRef, containerRef, tabIndexFor, onGridKeyDown, followRow, focusCursor, statusText } =
     useRowCursor({ keys: rows.map((s) => s.name), onOpen: open, initialKey, active });
   useRowCursorWindowEntry(active, focusCursor);
+  if (!rows.length) return <SkillListEmptyState hasAnySkills onClearFilters={onClearFilters} />;
   const selected = agents?.length === 1 ? agentDisplayName(agents[0]) : "your selected agents";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3 text-small text-text-secondary">
         <p>No recorded use by {selected} in 30 days. Advice considers all agents.</p>
         <Button size="xs" variant="ghost" disabled={loading} onClick={requestUsageComparison}>
-          {report?.error ? "Try again" : "Refresh advice"}
+          {loading ? "Checking…" : report?.error ? "Try again" : "Refresh advice"}
         </Button>
       </div>
       {report?.error && (
@@ -130,7 +150,7 @@ export function UsageReview({
                   ref={rowRef(skill.name)}
                   tabIndex={tabIndexFor(skill.name)}
                   onClick={() => onOpen(skill)}
-                  className="grid min-h-14 cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_16px] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
+                  className="grid min-h-14 [content-visibility:auto] [contain-intrinsic-block-size:auto_56px] cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_16px] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
                 >
                   <div
                     role="gridcell"

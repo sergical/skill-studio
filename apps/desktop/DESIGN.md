@@ -139,7 +139,7 @@ Home says whether your skills need you, and which ones. It has three blocks:
   color, its name, and what is wrong in a few words. The footer counts the
   rest ("9 more") and opens Skills filtered to Needs attention; the update
   check sits there too. When unused is the only count, Review skills leads
-  and the prompt is secondary. Its preview also offers the MCP connection.
+  and the prompt is secondary. Keep the MCP setup beside Copy prompt when needed.
 
   The unused count and Review skills open the same filtered Skills view.
   The selected agents determine membership. The all-agent comparison that

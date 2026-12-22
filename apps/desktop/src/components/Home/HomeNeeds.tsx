@@ -268,7 +268,7 @@ export function HomeNeeds({
                 />
               </Button>
             </span>
-            {noServer && (!review || open) && (
+            {noServer && (
               <TooltipControl content="The prompt needs it, and no agent has it yet.">
                 <Button size="sm" variant="outline" onClick={openSettings}>
                   Connect the MCP server
@@ -346,7 +346,6 @@ export function HomeNeeds({
               <ChevronRight aria-hidden className="opacity-60" />
             </Button>
           ) : (
-            // Explain the scope of the unused count beside the action.
             <span className="text-small text-text-secondary">
               {review
                 ? "No recorded use by your selected agents in 30 days."
