@@ -589,14 +589,22 @@ export function createSkillsProxyApp({
     const rule =
       proxyRouteFor(c.req.path) === "detail" ? rateLimits.detail : rateLimits.listAndSearch;
     const key = c.req.header("CF-Connecting-IP") ?? "unknown";
-    const { success } = await rule.limiter.limit({ key });
+    let allowed: boolean;
+    try {
+      allowed = (await rule.limiter.limit({ key })).success;
+    } catch (error) {
+      reportServerError?.(error, { kind: "unhandled" });
+      return c.json({ error: "Skill browsing is temporarily unavailable" }, 503, {
+        "Cache-Control": "no-store",
+      });
+    }
     // The binding says only pass or fail, so `Reset` is the latest the
     // current window can end, and `Remaining` is sent only when it is known: 0.
     const quota = {
       "X-RateLimit-Limit": String(rule.limit),
       "X-RateLimit-Reset": String(Math.ceil(Date.now() / 1000) + rule.periodSeconds),
     };
-    if (!success) {
+    if (!allowed) {
       return c.json({ error: "Too many requests" }, 429, {
         ...quota,
         "X-RateLimit-Remaining": "0",
