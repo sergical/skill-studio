@@ -3923,6 +3923,10 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
         assert_eq!(answer["counts"]["skills"], 2, "{answer}");
         // A park call needs complete evidence.
         assert!(answer["unused"].get("call").is_none(), "{answer}");
+        assert_eq!(
+            answer["unused"]["blocked"]["incomplete_evidence"], 1,
+            "{answer}"
+        );
         for tool in ["history", "extras"] {
             let during =
                 schema_2_answer(&call_tool_result(&client, tool, serde_json::json!({})).await);
@@ -3935,19 +3939,18 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     assert_eq!(overview["counts"]["skills"], 2, "{overview}");
     assert_eq!(overview["counts"]["used"], 1, "{overview}");
     assert_eq!(overview["counts"]["unused"], 1, "{overview}");
+    // Zero uses on the day of installation is not a Park recommendation.
     assert_eq!(
-        overview["unused"]["skills"][0]["name"], "manual-only",
+        overview["unused"]["blocked"],
+        serde_json::json!({"not_recommended": 1}),
         "{overview}"
     );
-    // Zero uses on the day of installation is not a Park recommendation.
     assert!(overview["unused"].get("call").is_none(), "{overview}");
     let untrusted: Vec<String> = serde_json::from_value(overview["untrusted"].clone()).unwrap();
     assert!(
-        untrusted.contains(&"unused.skills[].name".to_owned()),
-        "{untrusted:?}"
-    );
-    assert!(
-        !untrusted.iter().any(|p| p.starts_with("broken.")),
+        !untrusted
+            .iter()
+            .any(|p| p.starts_with("broken.") || p.starts_with("unused.")),
         "{untrusted:?}"
     );
 
@@ -4004,11 +4007,9 @@ async fn schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes() {
     std::os::unix::fs::symlink(other, home.join(".claude/skills/manual-only")).unwrap();
     let overview =
         schema_2_answer(&call_tool_result(&client, "overview", serde_json::json!({})).await);
-    let candidate = &overview["unused"]["skills"][0];
-    assert_eq!(candidate["name"], "manual-only", "{overview}");
     assert_eq!(
-        candidate["blockers"],
-        serde_json::json!(["unsupported"]),
+        overview["unused"]["blocked"],
+        serde_json::json!({"unsupported": 1}),
         "{overview}"
     );
     assert!(overview["unused"].get("call").is_none(), "{overview}");

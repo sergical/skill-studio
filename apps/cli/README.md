@@ -132,18 +132,25 @@ continues its own list. The other lists return only totals. If the cursor
 is from an older version or the list has changed, the CLI returns
 `invalid_request` and asks you to start again without a cursor.
 
-If a pack row alone exceeds the 32 KB budget, the answer keeps its metadata
-and starts paging its installed skills at `/packs/0/skills` in `page.also`.
-Pass that list's cursor to the same pack command. On continuation, `page`
-describes the skill list and `--limit`, `--fields`, and `--count-by` apply to
-skill rows. The outer cursor, when present, continues with the next pack.
+If one row alone exceeds the 32 KB budget, the answer keeps its other fields
+and starts paging each of its lists that does not fit in `page.also`, such as
+`/packs/0/skills`, `/listings/0/entries` or `/sessions/0/entries`.
+Pass that list's cursor to the same command. On continuation, `page`
+describes the nested list and `--limit`, `--fields`, and `--count-by` apply to
+its rows. The outer cursor, when present, continues with the next row. A
+text too long for the answer is cut, and its note names the field to ask
+for. `--fields <name>` with that field alone starts paging the text the same
+way: `total` and `returned` count its characters, and the parts in order are
+the whole text. A text further inside a row, such as one skill's description in
+`listing`, gives a longer part and says how long the whole is. `sessions` pages each agent's
+recorded descriptions at `/agents/<n>/captured_descriptions`.
 
 These flags need `--json`. The MCP read tools take the same names
 (`limit`, `cursor`, `fields`, `count_by`) as arguments.
 
 | Flag                 | Effect                                                                |
 | -------------------- | --------------------------------------------------------------------- |
-| `--limit <n>`        | Return at most `n` rows. `--limit 0` returns only the totals.         |
+| `--limit <n>`        | Return `n` rows, even over 32 KB. `0` returns only the totals.        |
 | `--cursor <c>`       | Continue the list of a `next_cursor` from an earlier call.            |
 | `--fields a,b`       | Keep only these keys in each row.                                     |
 | `--count-by <field>` | Put row counts per value of `field` in `page.counts`, over every row. |

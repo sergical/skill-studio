@@ -86,14 +86,18 @@ tools keep the schema 1 envelope until later slices replace them.
 
 - `overview` (loaded up front through `_meta["anthropic/alwaysLoad"]`):
   counts over 30 days, Broken, Warnings and Updates, and up to 10
-  candidates per job (unused, duplicate, broken) with uses, `where`,
-  dependents and blockers. The suggested `park` call includes only shown
-  skills with a single eligible target, complete scan, link and usage evidence,
-  and no strong dependents or Git changes to consider. Duplicate rows identify
-  extra copies visible to the same agent. Broken rows identify the problem
-  for inspection with `skill`. Updates counts each skill once if any
-  installed copy is behind its source, even if Home cannot update it
-  (`openWorldHint: true`; needs `gh`). Excludes plugins.
+  candidates per job (broken, unused, duplicate) with uses, `where` and
+  dependents. The jobs share the answer, so a long one does not hide the
+  others. `unused` lists only the skills its `park` call names: those with a
+  single eligible target, complete scan, link and usage evidence, and no
+  strong dependents or Git changes to consider. `unused.blocked` counts the
+  others by reason, and a skill counts once per reason. A row shows 3 of its
+  `where`, `copies` and `dependents`, and `left_out` counts the rest;
+  `detail: "full"` or `skill` shows them all. Duplicate rows identify
+  extra copies visible to the same agent; those in a Git repo come last.
+  Broken rows identify the problem for inspection with `skill`. Updates counts
+  each skill once if any installed copy is behind its source, even if Home
+  cannot update it (`openWorldHint: true`; needs `gh`). Excludes plugins.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
 - `skill`: one skill by name or by a copy's `ref`.
@@ -192,15 +196,28 @@ dry run can change what it does.
 
 A read tool may return a `page` with an opaque `next_cursor`. Copy the
 cursor exactly and call the same tool with the same scope and filters.
-The cursor continues its own list. If the cursor is invalid or that
+The cursor continues its own list; the other lists return only totals.
+`limit` is a maximum: an answer at 32 KB has fewer rows and a cursor. If the cursor is invalid or that
 list has changed, the tool returns `invalid_request` and asks you to start
 again without a cursor.
 
-For a pack that exceeds the 32 KB answer budget, `pack_show` and `pack_list`
-return pack metadata and an installed skill page at `/packs/0/skills` in
-`page.also`. Pass the nested cursor to the same tool to continue that list.
-On continuation, `page` describes the skill list. Any outer cursor continues
-the pack list independently.
+When one row alone exceeds the 32 KB answer budget, the answer holds that row
+and pages each of its lists that does not fit in `page.also`: a pack's skills at
+`/packs/0/skills`, a listing's at `/listings/0/entries`, a session's at
+`/sessions/0/entries`. Pass the nested cursor to the same tool to continue
+that list. On continuation, `page` describes the nested list. Any outer cursor
+continues the outer list independently. A text too long for such an answer is
+cut, and its note names the field to ask for. As the only one of `fields`,
+that text pages the same way, for example at `/listings/0/base_prompt_skills`:
+`total` and `returned` count its characters, and the parts in order are the
+whole text. A text further inside a row, such as one skill's description in a
+listing, gives a longer part and says how long the whole is.
+
+32 KB is about 8,000 tokens. The limit is there so no agent shortens an answer
+again: Codex drops the middle of a tool answer over 10,000 tokens, and Claude
+Code moves one over 50,000 characters to a file. `skill_sessions` pages each agent's recorded descriptions at
+`/agents/<n>/captured_descriptions`; a `description_index` counts from the
+start of that whole list.
 
 ## Progress
 

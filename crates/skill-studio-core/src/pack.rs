@@ -313,9 +313,8 @@ fn share_git_url(raw: &str) -> Option<String> {
 
 impl Outcome for PackReport {
     const LISTS: &'static [ViewList<'static>] =
-        &[ViewList::new("/packs", &["/kind", "/source", "/ref_pin"])];
-    const NESTED_LIST: Option<ViewList<'static>> =
-        Some(ViewList::new("/skills", &["/scope", "/name"]));
+        &[ViewList::new("/packs", &["/kind", "/source", "/ref_pin"])
+            .with_nested("/skills", &["/scope", "/name"])];
 
     fn status(&self) -> OpStatus {
         if self

@@ -30,7 +30,7 @@
       "x-untrusted": true
     },
     "DeploymentId": {
-      "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+      "description": "Opaque deployment id.",
       "type": "string"
     }
   }
