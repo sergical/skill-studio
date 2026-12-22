@@ -43,8 +43,9 @@ impl CommitLookup for FixedCommitLookup {
         &self,
         _repo: &str,
         _path: &str,
-        _at: Option<&str>,
+        at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError> {
+        assert_eq!(at, Some("v1"), "a pull reads the ref the fork was cut from");
         Ok(Some(self.0.clone()))
     }
 }
@@ -134,6 +135,7 @@ resolved_commit = "ledger-sha"
                             "skill_dir": "",
                             "repo": "getsentry/find-bugs",
                             "path": "skills/find-bugs",
+                            "declared_ref": "v1",
                             "base_commit": "base-sha"
                         }
                     }

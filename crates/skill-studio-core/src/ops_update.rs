@@ -950,6 +950,37 @@ pub fn update_replaced_folders(rt: &Runtime, req: &UpdateRequest) -> Vec<PathBuf
     replaced_folders(rt, req, &destination, &siblings)
 }
 
+/// The other skills whose shared copies are among `folders`, a result of
+/// [`update_replaced_folders`] in `scope`: one `dotagents install` rewrites
+/// them too. Only skills that an update can name: not one with a `path:`
+/// source or one that is not installed yet.
+pub(crate) fn sibling_names(rt: &Runtime, scope: &RootScope, folders: &[PathBuf]) -> Vec<String> {
+    // The skill's own shared copy is always first.
+    let Some((shared, others)) = folders.split_first() else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = others
+        .iter()
+        .filter(|folder| folder.parent() == shared.parent())
+        .filter_map(|folder| Some(folder.file_name()?.to_str()?.to_owned()))
+        .collect();
+    if !names.is_empty() {
+        let project = match scope {
+            RootScope::Global => None,
+            RootScope::Project(project) => Some(project.0.as_path()),
+        };
+        let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
+        let ledger = crate::dotagents_ledger::read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)
+            .unwrap_or_default();
+        names.retain(|name| {
+            ledger
+                .iter()
+                .any(|row| row.name == *name && !row.is_local_path())
+        });
+    }
+    names
+}
+
 /// Refuses when a folder this update replaces is not what the caller saw:
 /// the user agreed to replace that content, not what is there now. Each of
 /// `replaced` must be in `req.expected_folders` with the hash it has now. A

@@ -43,9 +43,7 @@ test("a skill with local edits is skipped with its reason, and with nothing to r
 
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("status")).toHaveText("2 skipped");
-  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText(
-    "has local edits, which the owner tool would overwrite or delete",
-  );
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText(/local edits/);
   await expect(dialog.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
 });
 

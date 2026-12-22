@@ -117,6 +117,20 @@ pub trait ForkRemote: Send + Sync {
         revision: &str,
         cancel: &dyn CancelToken,
     ) -> Result<String, CoreError>;
+    /// [`tree_at`](Self::tree_at) for several folders of one commit, in order.
+    /// A folder the commit does not have gives an empty ID.
+    fn trees_at(
+        &self,
+        url: &str,
+        paths: &[&str],
+        revision: &str,
+        cancel: &dyn CancelToken,
+    ) -> Result<Vec<String>, CoreError> {
+        paths
+            .iter()
+            .map(|path| self.tree_at(url, path, revision, cancel))
+            .collect()
+    }
     /// Read the committed contents of one upstream skill directory.
     fn fetch_dir(
         &self,

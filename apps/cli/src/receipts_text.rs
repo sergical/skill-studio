@@ -16,14 +16,14 @@ use skill_studio_core::identity::{EventId, RootScope, SkillName};
 use skill_studio_core::ops_fork::{ForkOutcome, PullResult, UnforkOutcome};
 use skill_studio_core::ops_invocation::{InvocationMode, InvocationReport};
 use skill_studio_core::ops_recovery::{RecoveryDropOutcome, RecoveryPlan, RecoveryReport};
-use skill_studio_core::pack_action::{PackActionReport, PackStep, PackStepState};
+use skill_studio_core::pack_action::{PackActionReport, PackStep, PackStepAction, PackStepState};
 use skill_studio_core::pack_export::PackExportReport;
 use skill_studio_core::ports::PlanStatus;
 use skill_studio_core::review::{ReviewDueReport, ReviewOutcome};
 
 use crate::text::{
-    agent_name, also_undoes, command, counted, fold_home, joined, rerun_with, shell_word, table,
-    View,
+    agent_name, also_undoes, command, counted, first_names, fold_home, joined, rerun_with,
+    shell_word, table, View,
 };
 
 /// Undo commands, paths and reasons a receipt lists before it stops.
@@ -155,7 +155,7 @@ fn named(verb: &str, names: &[String]) -> String {
         several => format!(
             "{verb} {}: {}.\n",
             counted(several.len(), "skill"),
-            joined(several)
+            first_names(several)
         ),
     }
 }
@@ -171,7 +171,7 @@ fn not_tried(failure: Option<&BatchFailure>, names: &[SkillName]) -> String {
     if left.is_empty() {
         String::new()
     } else {
-        format!("Not changed: {}.\n", joined(&left))
+        format!("Not changed: {}.\n", first_names(&left))
     }
 }
 
@@ -199,7 +199,7 @@ pub(super) fn parked_batch(outcome: &BatchParkOutcome, _view: &View<'_>) -> Rece
     };
     let mut text = named("Parked", &names(&moved));
     if !already.is_empty() {
-        let _ = writeln!(text, "Already parked: {}.", joined(&names(&already)));
+        let _ = writeln!(text, "Already parked: {}.", first_names(&names(&already)));
     }
     text.push_str(&not_tried(outcome.failure.as_ref(), &outcome.not_tried));
     let newest = moved.last().and_then(|item| item.event_id.clone());
@@ -353,7 +353,7 @@ pub(super) fn updated_all(outcome: &UpdateAllOutcome) -> Receipt {
     };
     let mut text = named("Updated", &names(&new));
     if !same.is_empty() {
-        let _ = writeln!(text, "Already up to date: {}.", joined(&names(&same)));
+        let _ = writeln!(text, "Already up to date: {}.", first_names(&names(&same)));
     }
     for item in &outcome.items {
         if item.outcome.is_none() && item.error.is_none() {
@@ -366,7 +366,7 @@ pub(super) fn updated_all(outcome: &UpdateAllOutcome) -> Receipt {
     }
     if !outcome.not_run.is_empty() {
         let names: Vec<String> = outcome.not_run.iter().map(|name| name.0.clone()).collect();
-        let _ = writeln!(text, "Not tried: {}.", joined(&names));
+        let _ = writeln!(text, "Not tried: {}.", first_names(&names));
     }
     let events = |items: &[&UpdateOutcome]| {
         by_change(
@@ -734,7 +734,15 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
         .summary
         .replace("; 0 skipped", "")
         .replace("; 0 failed", "");
-    let mut text = format!("{summary}\n");
+    // An update that ran and found nothing new keeps its count.
+    let not_run = |step: &PackStep| {
+        matches!(step.state, PackStepState::Skipped { .. }) && step.unchanged_by.is_none()
+    };
+    let mut text = if report.steps.iter().all(not_run) {
+        "Nothing changed.\n".to_owned()
+    } else {
+        format!("{summary}\n")
+    };
     let label = |step: &PackStep| match &step.scope {
         RootScope::Global => step.skill.clone(),
         RootScope::Project(project) => format!("{} in {}", step.skill, shown(&project.0, view)),
@@ -751,23 +759,54 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
             PackStepState::Skipped { reason } => {
                 skipped.entry(reason).or_default().push(label(step));
             }
-            PackStepState::Failed { reason, .. } => {
-                let _ = writeln!(text, "\nFailed: {}\n  {reason}", label(step));
-            }
+            // The error names the skill and says why.
+            PackStepState::Failed { .. } => {}
         }
         for path in &step.conflicts {
             let _ = writeln!(text, "\nResolve in {}: {path}", label(step));
         }
     }
+    let updates = report
+        .steps
+        .iter()
+        .any(|step| step.action == PackStepAction::Update);
+    let keeps_edits = updates
+        && skipped
+            .keys()
+            .any(|reason| reason.contains("local edits") || reason.contains("overwrite"));
     for (reason, names) in skipped {
-        let _ = writeln!(text, "\nSkipped, {reason}:\n  {}", joined(&names));
+        let _ = writeln!(text, "\nSkipped, {reason}:\n  {}", first_names(&names));
+        // `fork` takes a global skill, and a pull merges into its edits.
+        if let ([name], true) = (names.as_slice(), reason.starts_with("has local edits")) {
+            let forkable = report.steps.iter().any(|step| {
+                step.skill == *name
+                    && step.scope == RootScope::Global
+                    && step.action == PackStepAction::Update
+            });
+            if forkable {
+                let fork = command(&format!("fork {}", shell_word(name)));
+                let _ = writeln!(text, "  To keep the edits and still get updates: {fork}");
+            }
+        }
+    }
+    if keeps_edits {
+        let _ = writeln!(
+            text,
+            "\nTo update them too: {}\n  Undo then puts the edits back.",
+            rerun_with("--overwrite-edits")
+        );
     }
     if !planned.is_empty() {
-        let _ = writeln!(text, "\nSkills: {}", joined(&planned));
+        let _ = writeln!(text, "\nSkills: {}", first_names(&planned));
+    }
+    let changes = by_change(done);
+    // Several changes are named by the undo list under the receipt.
+    if let [(names, _)] = changes.as_slice() {
+        text = text.replacen('\n', &format!("\n  {}\n", first_names(names)), 1);
     }
     Receipt {
         text,
-        changes: by_change(done),
+        changes,
         unchanged: by_change(same),
         ..Receipt::default()
     }

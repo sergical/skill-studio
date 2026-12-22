@@ -2436,7 +2436,7 @@ export interface PackAddRequest {
   dry_run: boolean;
 }
 /**
- * Input for `pack_update`. Give `source` or `all`, not both.
+ * Input for `pack_update`. Give `source`, `skills` or both, or `all` alone.
  */
 export interface PackUpdateRequest {
   /**
@@ -2448,6 +2448,10 @@ export interface PackUpdateRequest {
    */
   all: boolean;
   /**
+   * Only these skills, by name. Without `source`, from any pack.
+   */
+  skills: string[];
+  /**
    * Only this tracked project. Absent: the home and every tracked project.
    */
   project_path: string | null;
@@ -2455,6 +2459,11 @@ export interface PackUpdateRequest {
    * Return the plan and change nothing.
    */
   dry_run: boolean;
+  /**
+   * Also update skills with local edits, which the new files replace.
+   * Undo puts the edits back.
+   */
+  overwrite_edits: boolean;
 }
 /**
  * Input for `pack_remove`.

@@ -533,29 +533,46 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Update installed skills.
+    /// Update skills from where they came from.
+    ///
+    /// Works for skills that skills.sh or dotagents installed. Skills with
+    /// local edits are skipped. dotagents updates all its skills at once, so
+    /// name all of them or use --all, and one with local edits holds back the
+    /// others. To get your files back, run the undo command that this prints.
     Update {
-        #[command(flatten)]
-        scope: ScopeArgs,
-        /// Skill to update. Repeat for more than one.
-        #[arg(long = "skill", required = true)]
+        /// Skills to update.
+        #[arg(value_name = "SKILL")]
+        names: Vec<String>,
+        /// Same as naming the skill.
+        #[arg(long = "skill", hide = true)]
         skills: Vec<String>,
-        /// How the skill was installed.
-        #[arg(long, value_parser = ["copy", "dotagents", "skills-sh"])]
-        method: String,
-        /// Project the skill is in. Leave it out for your global skills.
+        /// Update every skill that has a source.
+        #[arg(long, conflicts_with_all = ["names", "skills", "method"])]
+        all: bool,
+        /// Only the copies in this project.
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
-        /// For copy: the folder to read the new files from.
-        #[arg(long)]
+        /// With --method copy: the folder to read the new files from.
+        #[arg(long, hide = true, requires = "method")]
         source_dir: Option<PathBuf>,
-        /// For skills-sh or dotagents: where to get the skill again, such as
-        /// owner/repo.
-        #[arg(long)]
+        /// Print the plan and change nothing.
+        #[arg(long, conflicts_with = "method")]
+        dry_run: bool,
+        /// Also update skills with local edits. `undo` puts the edits back.
+        #[arg(long, conflicts_with = "method")]
+        overwrite_edits: bool,
+        /// How the skill was installed. Skill Studio finds this itself. Kept
+        /// for old scripts, which name the skill with --skill.
+        #[arg(long, hide = true, conflicts_with = "names", value_parser = ["copy", "dotagents", "skills-sh"])]
+        method: Option<String>,
+        /// With --method skills-sh or dotagents: where to get the skill again.
+        #[arg(long, hide = true, requires = "method")]
         source: Option<String>,
-        /// For dotagents: the commit to update to.
-        #[arg(long)]
+        /// With --method dotagents: the commit to update to.
+        #[arg(long, hide = true, requires = "method")]
         ref_pin: Option<String>,
+        #[command(flatten)]
+        scope: ScopeArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -979,6 +996,9 @@ enum PackCommand {
         /// Update every installed pack.
         #[arg(long, conflicts_with = "source")]
         all: bool,
+        /// Also update skills with local edits. `undo` puts the edits back.
+        #[arg(long)]
+        overwrite_edits: bool,
         #[command(flatten)]
         args: PackWriteArgs,
     },
@@ -1558,27 +1578,56 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => run_outdated(&scope, skills, &view.into(), json, time),
         Command::SweepQuarantine { scope, json } => run_sweep_quarantine(&scope, json, time),
         Command::Update {
-            scope,
-            skills,
-            method,
+            names,
+            mut skills,
+            all,
             project_path,
             source_dir,
+            dry_run,
+            overwrite_edits,
+            method,
             source,
             ref_pin,
+            scope,
             json,
-        } => run_update(
-            UpdateArgs {
-                scope: &scope,
-                skills,
-                method,
-                project_path,
-                source_dir,
-                source,
-                ref_pin,
-                json,
-            },
-            time,
-        ),
+        } => {
+            skills.extend(names);
+            match method {
+                Some(method) if !skills.is_empty() => run_update(
+                    UpdateArgs {
+                        scope: &scope,
+                        skills,
+                        method,
+                        project_path,
+                        source_dir,
+                        source,
+                        ref_pin,
+                        json,
+                    },
+                    time,
+                ),
+                None if all || !skills.is_empty() => {
+                    let action = PackCommand::Update {
+                        source: None,
+                        all,
+                        overwrite_edits,
+                        args: PackWriteArgs {
+                            scope,
+                            project_path,
+                            dry_run,
+                            json,
+                        },
+                    };
+                    run_pack_action(action, skills, time)
+                }
+                _ => Cli::command()
+                    .error(
+                        clap::error::ErrorKind::MissingRequiredArgument,
+                        "name the skills to update, or use --all; `skill-studio outdated` lists those with an update",
+                    )
+                    .exit(),
+            }
+        }
         Command::Schema { out } => output::write_schemas(out),
         Command::Feedback {
             task,
@@ -3023,7 +3072,7 @@ fn run_outdated(
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(&envelope, view, &req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |report, view| {
-            findings_text::outdated_text(&report.records, view)
+            findings_text::outdated_text(report, view)
         });
     })
 }
@@ -3515,7 +3564,7 @@ fn receipt_with_undo(
             let what = match (named.as_slice(), &effect.copy) {
                 ([], Some(copy)) => text::fold_home(&copy.display().to_string(), view.home),
                 ([], None) => event.skill.0.clone(),
-                (named, _) => text::joined(named),
+                (named, _) => text::first_names(named),
             };
             Some(receipts_text::Undoable {
                 what,
@@ -3856,7 +3905,7 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
             source,
             args,
         } => return run_pack_export(dir, skills, source, &args, time),
-        write => return run_pack_action(write, time),
+        write => return run_pack_action(write, Vec::new(), time),
     };
     let operation = if source.is_some() {
         Operation::PackShow
@@ -3919,10 +3968,11 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     }
 }
 
-fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
+/// `only` narrows an update to skills by name. Empty: every skill.
+fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCode {
     use skill_studio_core::pack_action::{
-        pack_update_bounded, PackActionReport, PackAddRequest, PackRemoveRequest,
-        PackSwitchSourceRequest, PackUpdateRequest,
+        PackActionReport, PackAddRequest, PackRemoveRequest, PackSwitchSourceRequest,
+        PackUpdateRequest,
     };
     let (operation, args) = match &action {
         PackCommand::Restore { args, .. } => (Operation::PackRestore, args),
@@ -4004,14 +4054,21 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
                         .map(|r| r as &dyn skill_studio_core::pack::PackRemote),
                 )
             }),
-        PackCommand::Update { source, all, .. } => pack_update_bounded(
+        PackCommand::Update {
+            source,
+            all,
+            overwrite_edits,
+            ..
+        } => ops::pack_update(
             &rt,
             &ctx,
             &PackUpdateRequest {
                 source,
                 all,
+                skills: only,
                 project_path,
                 dry_run,
+                overwrite_edits,
             },
         ),
         PackCommand::Remove { source, .. } => ops::pack_remove(
