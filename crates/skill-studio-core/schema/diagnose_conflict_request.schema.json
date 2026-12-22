@@ -1,6 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "DiagnoseConflictRequest",
-  "description": "Request for `diagnose_conflict`. Empty: a conflict is a relationship\nbetween two deployments of one skill, found by scanning the whole\ninventory rather than named one deployment at a time.",
-  "type": "object"
+  "description": "Request for `diagnose_conflict`: a conflict is a relationship\nbetween two deployments of one skill, found by scanning the whole\ninventory rather than named one deployment at a time.",
+  "type": "object",
+  "properties": {
+    "skills": {
+      "description": "Only these skills; empty means all.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SkillName"
+      },
+      "default": []
+    }
+  },
+  "$defs": {
+    "SkillName": {
+      "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+      "type": "string",
+      "x-untrusted": true
+    }
+  }
 }

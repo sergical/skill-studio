@@ -735,6 +735,21 @@
   },
   "crates/skill-studio-core/schema/conflict_report.schema.json": {
     "$defs": {
+      "Completeness": {
+        "description": "Whether a scan saw everything it was asked to see.",
+        "oneOf": [
+          {
+            "const": "complete",
+            "description": "Every root was read.",
+            "type": "string"
+          },
+          {
+            "const": "partial",
+            "description": "Some roots were skipped; see `observations`.",
+            "type": "string"
+          }
+        ]
+      },
       "ConflictSummary": {
         "description": "One pair of differing copies: never merged, named for the caller to open\nside by side in the user's editor.",
         "properties": {
@@ -775,6 +790,10 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Result of `diagnose_conflict`.",
     "properties": {
+      "completeness": {
+        "$ref": "#/$defs/Completeness",
+        "description": "Whether every folder was read. A skill in a folder that was not read\nhas no row."
+      },
       "conflicts": {
         "description": "Every conflict found. Read-only: nothing is written.",
         "items": {
@@ -784,14 +803,32 @@
       }
     },
     "required": [
-      "conflicts"
+      "conflicts",
+      "completeness"
     ],
     "title": "ConflictReport",
     "type": "object"
   },
   "crates/skill-studio-core/schema/diagnose_conflict_request.schema.json": {
+    "$defs": {
+      "SkillName": {
+        "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+        "type": "string",
+        "x-untrusted": true
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Request for `diagnose_conflict`. Empty: a conflict is a relationship\nbetween two deployments of one skill, found by scanning the whole\ninventory rather than named one deployment at a time.",
+    "description": "Request for `diagnose_conflict`: a conflict is a relationship\nbetween two deployments of one skill, found by scanning the whole\ninventory rather than named one deployment at a time.",
+    "properties": {
+      "skills": {
+        "default": [],
+        "description": "Only these skills; empty means all.",
+        "items": {
+          "$ref": "#/$defs/SkillName"
+        },
+        "type": "array"
+      }
+    },
     "title": "DiagnoseConflictRequest",
     "type": "object"
   },
@@ -8023,6 +8060,21 @@
         ],
         "type": "object"
       },
+      "Completeness": {
+        "description": "Whether a scan saw everything it was asked to see.",
+        "oneOf": [
+          {
+            "const": "complete",
+            "description": "Every root was read.",
+            "type": "string"
+          },
+          {
+            "const": "partial",
+            "description": "Some roots were skipped; see `observations`.",
+            "type": "string"
+          }
+        ]
+      },
       "LinkEvidence": {
         "description": "The line that made a link.",
         "properties": {
@@ -8202,6 +8254,10 @@
         "minimum": 0,
         "type": "integer"
       },
+      "completeness": {
+        "$ref": "#/$defs/Completeness",
+        "description": "Whether every folder was read. A skill in a folder that was not read\nhas no links here."
+      },
       "indexes": {
         "description": "Skills that list most of their pack. Their list entries never alert.",
         "items": {
@@ -8244,7 +8300,8 @@
       "unverified",
       "indexes",
       "broken",
-      "not_known"
+      "not_known",
+      "completeness"
     ],
     "title": "SkillLinksReport",
     "type": "object"

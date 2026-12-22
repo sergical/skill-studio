@@ -1375,9 +1375,7 @@ impl SkillStudioServer {
             &view,
             &req,
             &context,
-            |rt, ctx| {
-                skill_studio_host::check_for_updates(rt, ctx, &req).map(|report| report.records)
-            },
+            |rt, ctx| skill_studio_host::check_for_updates(rt, ctx, &req),
         )
         .await
     }

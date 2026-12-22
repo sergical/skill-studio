@@ -44,6 +44,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "completeness": {
+      "description": "Whether every folder was read. A skill in a folder that was not read\nhas no links here.",
+      "$ref": "#/$defs/Completeness"
     }
   },
   "required": [
@@ -52,7 +56,8 @@
     "unverified",
     "indexes",
     "broken",
-    "not_known"
+    "not_known",
+    "completeness"
   ],
   "$defs": {
     "RootScope": {
@@ -248,6 +253,21 @@
           "description": "The available evidence cannot establish which file the agent reads.",
           "type": "string",
           "const": "not_known"
+        }
+      ]
+    },
+    "Completeness": {
+      "description": "Whether a scan saw everything it was asked to see.",
+      "oneOf": [
+        {
+          "description": "Every root was read.",
+          "type": "string",
+          "const": "complete"
+        },
+        {
+          "description": "Some roots were skipped; see `observations`.",
+          "type": "string",
+          "const": "partial"
         }
       ]
     }

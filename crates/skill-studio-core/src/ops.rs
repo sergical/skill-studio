@@ -251,7 +251,13 @@ impl Outcome for Inventory {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/name"])];
 
     fn status(&self) -> OpStatus {
-        match self.completeness {
+        self.completeness.into()
+    }
+}
+
+impl From<Completeness> for OpStatus {
+    fn from(completeness: Completeness) -> Self {
+        match completeness {
             Completeness::Complete => OpStatus::Ok,
             Completeness::Partial => OpStatus::Partial,
         }
@@ -278,6 +284,10 @@ impl Outcome for Diagnosis {
 impl Outcome for crate::ops_skill_links::SkillLinksReport {
     const LISTS: &'static [ViewList<'static>] =
         &[ViewList::new("/links", &["/from", "/to", "/strength"])];
+
+    fn status(&self) -> OpStatus {
+        self.completeness.into()
+    }
 }
 impl Outcome for crate::extras::ExtrasReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new(
@@ -398,6 +408,10 @@ impl Outcome for crate::dto::ConflictReport {
         &["/skill", "/path_a", "/path_b"],
     )];
 
+    fn status(&self) -> OpStatus {
+        self.completeness.into()
+    }
+
     fn found_issues(&self) -> bool {
         !self.conflicts.is_empty()
     }
@@ -475,11 +489,14 @@ impl Outcome for crate::dto::InstallOutcome {
     }
 }
 impl Outcome for crate::dto::InstallPreferences {}
-/// `outdated`'s per-skill currency map carries no event and is never
-/// partial - a lookup failure resolves the affected skill to `Unknown`
-/// rather than raising.
-impl Outcome for std::collections::BTreeMap<String, crate::skill_update_check::OutdatedRecord> {
+/// Partial when the scan could not read every folder. A failed lookup is not:
+/// it makes that skill `Unknown`.
+impl Outcome for OutdatedReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("", &[])];
+
+    fn status(&self) -> OpStatus {
+        self.completeness.into()
+    }
 }
 /// `sweep_quarantine` has no outcome payload of its own - it either prunes
 /// the cap or returns an error - so it wraps in an envelope over `()`,
@@ -568,7 +585,8 @@ impl<T: Outcome> ResultEnvelope<T> {
                     vec![ErrorEntry {
                         code: ErrorCode::Incomplete,
                         busy: None,
-                        message: "some roots were not read; see observations".into(),
+                        message: "some folders were not read, so this answer may be incomplete"
+                            .into(),
                         path: None,
                         detail: None,
                     }]
@@ -4094,13 +4112,18 @@ pub fn diagnose_conflict(
 fn diagnose_conflict_body(
     rt: &Runtime,
     ctx: &OpContext,
-    _req: &crate::dto::DiagnoseConflictRequest,
+    req: &crate::dto::DiagnoseConflictRequest,
 ) -> Result<crate::dto::ConflictReport, CoreError> {
     let clock = rt.ports.clock.as_ref();
     let start = clock.monotonic();
-    let diagnosis = diagnose(rt, ctx, &ScanRequest::default())?;
+    let scan = ScanRequest {
+        skills: req.skills.clone(),
+        ..ScanRequest::default()
+    };
+    let diagnosis = diagnose(rt, ctx, &scan)?;
     let report = crate::dto::ConflictReport {
         conflicts: conflicts_in(&diagnosis.inventory),
+        completeness: diagnosis.inventory.completeness,
     };
     ctx.record_timing(crate::timing::op_timing(
         clock,
@@ -4479,11 +4502,15 @@ pub fn outdated(
 /// What [`outdated`] found: one record per skill name, and whether the
 /// scan behind it read every skill folder. A skill in a folder the scan
 /// could not read has no record, so a partial check is not a clean one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// On the wire it is the records alone; the envelope's status says whether
+/// the check was partial.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(transparent)]
 pub struct OutdatedReport {
     /// One record per skill name.
     pub records: BTreeMap<String, crate::skill_update_check::OutdatedRecord>,
     /// Whether the scan read every skill folder.
+    #[serde(skip)]
     pub completeness: Completeness,
 }
 

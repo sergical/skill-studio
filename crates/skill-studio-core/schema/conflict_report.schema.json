@@ -10,10 +10,15 @@
       "items": {
         "$ref": "#/$defs/ConflictSummary"
       }
+    },
+    "completeness": {
+      "description": "Whether every folder was read. A skill in a folder that was not read\nhas no row.",
+      "$ref": "#/$defs/Completeness"
     }
   },
   "required": [
-    "conflicts"
+    "conflicts",
+    "completeness"
   ],
   "$defs": {
     "ConflictSummary": {
@@ -51,6 +56,21 @@
       "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
       "type": "string",
       "x-untrusted": true
+    },
+    "Completeness": {
+      "description": "Whether a scan saw everything it was asked to see.",
+      "oneOf": [
+        {
+          "description": "Every root was read.",
+          "type": "string",
+          "const": "complete"
+        },
+        {
+          "description": "Some roots were skipped; see `observations`.",
+          "type": "string",
+          "const": "partial"
+        }
+      ]
     }
   }
 }

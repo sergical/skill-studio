@@ -1,0 +1,246 @@
+//! What every command's text output shares: color, counts, tables, short
+//! lists that say how to get the rest, and commands to copy.
+//! The rules are in `docs/cli-output.md`.
+
+use std::fmt::Write;
+use std::io::IsTerminal;
+use std::path::Path;
+
+use skill_studio_core::harness::CatalogAgent;
+
+/// Rows a list prints when the user gives no `--limit`.
+const DEFAULT_ROWS: usize = 10;
+
+/// How a command prints: rows per list, the home folder that becomes `~`,
+/// and color.
+pub(crate) struct View<'a> {
+    pub(crate) limit: Option<usize>,
+    pub(crate) home: &'a Path,
+    pub(crate) style: Style,
+    /// Some folders could not be read, so finding nothing proves nothing.
+    pub(crate) partial: bool,
+}
+
+impl View<'_> {
+    pub(crate) fn rows(&self) -> usize {
+        self.limit.unwrap_or(DEFAULT_ROWS)
+    }
+
+    /// The verdict when there is nothing to report.
+    pub(crate) fn nothing<'v>(&self, verdict: &'v str) -> &'v str {
+        if self.partial {
+            "Nothing found, but some folders could not be read."
+        } else {
+            verdict
+        }
+    }
+
+    /// Names in one line, cut like every other list.
+    pub(crate) fn names(&self, title: &str, names: &[String]) -> String {
+        if names.is_empty() {
+            return String::new();
+        }
+        let shown = names.len().min(self.rows());
+        format!(
+            "\n{title}: {}\n{}",
+            joined(&names[..shown]),
+            more(self.style, shown, names.len())
+        )
+    }
+}
+
+/// Color for stdout, or none: a pipe, `NO_COLOR` and `TERM=dumb` get plain
+/// text, and `CLICOLOR_FORCE` keeps color in a pipe.
+#[derive(Clone, Copy)]
+pub(crate) struct Style {
+    color: bool,
+}
+
+impl Style {
+    pub(crate) fn stdout() -> Self {
+        let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        let forced = std::env::var_os("CLICOLOR_FORCE")
+            .is_some_and(|value| !value.is_empty() && value != "0");
+        let dumb = std::env::var_os("TERM").is_some_and(|value| value == "dumb");
+        Self {
+            color: !set("NO_COLOR") && (forced || (!dumb && std::io::stdout().is_terminal())),
+        }
+    }
+
+    fn paint(self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    pub(crate) fn bold(self, text: &str) -> String {
+        self.paint("1", text)
+    }
+
+    pub(crate) fn dim(self, text: &str) -> String {
+        self.paint("2", text)
+    }
+
+    pub(crate) fn error(self, text: &str) -> String {
+        self.paint("1;31", text)
+    }
+
+    pub(crate) fn warning(self, text: &str) -> String {
+        self.paint("1;33", text)
+    }
+}
+
+/// `1 skill`, `2 skills`, `16,875 tokens`.
+pub(crate) fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{} {noun}{plural}", grouped(count as u64))
+}
+
+/// `16875` as `16,875`.
+pub(crate) fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The agent's name as its maker writes it.
+pub(crate) fn agent_name(id: &str) -> &str {
+    CatalogAgent::all()
+        .into_iter()
+        .find(|agent| agent.cli_name() == id)
+        .map_or(id, |agent| agent.display_name())
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub(crate) fn joined(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// `text` with every path under `home` starting with `~`.
+pub(crate) fn fold_home(text: &str, home: &Path) -> String {
+    let home = home.display().to_string();
+    if home.is_empty() || home == "/" {
+        return text.to_owned();
+    }
+    text.replace(&format!("{home}/"), "~/")
+}
+
+/// Rows in aligned columns, indented two spaces. The first row is the
+/// header. The last column is never padded.
+pub(crate) fn table<const N: usize>(style: Style, rows: &[[String; N]]) -> String {
+    let widths: Vec<usize> = (0..N)
+        .map(|column| {
+            rows.iter()
+                .map(|row| row[column].chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut text = String::new();
+    for (index, row) in rows.iter().enumerate() {
+        let mut line = String::new();
+        for (cell, width) in row.iter().zip(&widths) {
+            let _ = write!(line, "  {cell:<width$}");
+        }
+        let line = line.trim_end();
+        let _ = writeln!(
+            text,
+            "{}",
+            if index == 0 {
+                style.dim(line)
+            } else {
+                line.to_owned()
+            }
+        );
+    }
+    text
+}
+
+/// The line under a cut list: how many rows are left and the command that
+/// prints them all. Empty when nothing was cut.
+pub(crate) fn more(style: Style, shown: usize, total: usize) -> String {
+    if shown >= total {
+        return String::new();
+    }
+    format!(
+        "  {}\n",
+        style.dim(&format!(
+            "and {} more: {}",
+            grouped((total - shown) as u64),
+            with_limit(std::env::args().skip(1), total)
+        ))
+    )
+}
+
+/// The command the user ran, with `--limit total` in place of its own limit.
+fn with_limit(args: impl Iterator<Item = String>, total: usize) -> String {
+    let mut words = Vec::new();
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        if arg == "--limit" {
+            args.next();
+        } else if !arg.starts_with("--limit=") {
+            words.push(shell_word(&arg));
+        }
+    }
+    format!("{} {} --limit {total}", program(), words.join(" "))
+}
+
+/// A command the user can copy. It reads the same home and projects as the
+/// command they ran.
+pub(crate) fn command(args: &str) -> String {
+    let scope = scope_flags(std::env::args().skip(1));
+    format!("{} {args}{scope}", program())
+}
+
+/// The flags of `ScopeArgs` that choose what is read, as the user gave them.
+fn scope_flags(args: impl Iterator<Item = String>) -> String {
+    let mut flags = String::new();
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        let (flag, value) = match arg.split_once('=') {
+            Some((flag, value)) => (flag.to_owned(), Some(value.to_owned())),
+            None => (arg, None),
+        };
+        if matches!(flag.as_str(), "--home" | "--project" | "--fixture") {
+            if let Some(value) = value.or_else(|| args.next()) {
+                let _ = write!(flags, " {flag} {}", shell_word(&value));
+            }
+        }
+    }
+    flags
+}
+
+/// How the user started this command: npx installs no `skill-studio`.
+fn program() -> &'static str {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let npx =
+        var("npm_lifecycle_event") == "npx" && var("npm_lifecycle_script").contains("skill-studio");
+    if npx {
+        "npx skill-studio@latest"
+    } else {
+        "skill-studio"
+    }
+}
+
+/// `text` as one shell word.
+pub(crate) fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@=:,".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
