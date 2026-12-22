@@ -55,6 +55,18 @@ export function paceWhileVisible(target: Element, onStep: (ms: number) => void) 
   };
 }
 
+let webGl: boolean | undefined;
+
+/** Paper Shaders throws where no caller can catch it when the browser has no WebGL 2. */
+function hasWebGl() {
+  if (webGl === undefined) {
+    const probe = document.createElement("canvas").getContext("webgl2");
+    webGl = probe !== null;
+    probe?.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+  return webGl;
+}
+
 interface WarpDitherProps {
   eager?: boolean;
   colorBack: string;
@@ -73,7 +85,8 @@ export function WarpDither({ colorBack, colorFront, eager = false }: WarpDitherP
 
   useLayoutEffect(() => {
     const box = boxRef.current;
-    if (!box) return;
+    // The colour behind each dither stands in for it.
+    if (!box || !hasWebGl()) return;
     const observer = new ResizeObserver(([entry]) => {
       const { inlineSize, blockSize } = entry.contentBoxSize[0];
       setCells(Math.round(inlineSize / CELL_SIZE) * Math.round(blockSize / CELL_SIZE));
@@ -101,7 +114,7 @@ export function WarpDither({ colorBack, colorFront, eager = false }: WarpDitherP
 
   useEffect(() => {
     const box = boxRef.current;
-    if (!box || reducedMotion) return;
+    if (!box || reducedMotion || !hasWebGl()) return;
     return paceWhileVisible(box, (ms) => {
       frame.current += ms * DITHER_SPEED;
       shaderRef.current?.paperShaderMount?.setFrame(frame.current);
