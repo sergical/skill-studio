@@ -122,6 +122,7 @@ export interface HomeCount {
  * only and leaves 2 skills out". Empty when it cuts nothing or has no estimate. */
 function cutParts(agent: HomeAgent): string {
   return [
+    agent.shortened?.length ? `shortens ${plural(agent.shortened.length, "description")}` : "",
     agent.nameOnly?.length ? `lists ${plural(agent.nameOnly.length, "skill")} by name only` : "",
     agent.notListed?.length ? `leaves ${plural(agent.notListed.length, "skill")} out` : "",
   ]
@@ -135,7 +136,7 @@ export function cutHeadline(agents: HomeAgent[]): string | null {
   const cutting = agents.filter((agent) => cutParts(agent) !== "");
   if (cutting.length === 0) return null;
   if (cutting.length === 1) return `${cutting[0].label} ${cutParts(cutting[0])}`;
-  return `${formatCount(cutting.length)} agents cut skills from their skill lists`;
+  return `${formatCount(cutting.length)} agents shorten descriptions or leave skills out`;
 }
 
 const REVIEW =
@@ -144,7 +145,10 @@ const REVIEW =
 export function cutLine(agent: HomeAgent): string | null {
   const parts = cutParts(agent);
   if (!parts) return null;
-  const cut = [...(agent.nameOnly ?? []), ...(agent.notListed ?? [])];
+  const cut = [...(agent.shortened ?? []), ...(agent.nameOnly ?? []), ...(agent.notListed ?? [])];
+  if (agent.shortened?.length) {
+    return `Check what ${agent.label} sees. It ${parts}: ${names(cut)}. Suggest how to make the important details visible and wait for my approval.`;
+  }
   return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. ${REVIEW}`;
 }
 

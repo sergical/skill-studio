@@ -34,6 +34,7 @@ export function HomeAgents({ agents, missing, showUses, error, open }: HomeAgent
           {agents.map((agent) => {
             const icon = harnessIdFromLabel(agent.label);
             const cut = [
+              agent.shortened?.length ? `${formatCount(agent.shortened.length)} shortened` : "",
               agent.nameOnly?.length ? `${formatCount(agent.nameOnly.length)} name only` : "",
               agent.notListed?.length ? `${formatCount(agent.notListed.length)} not listed` : "",
             ].filter(Boolean);

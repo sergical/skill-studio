@@ -20,14 +20,16 @@ it("counts only the skills an agent's list holds, and says No estimate for an ag
     { id: "codex", label: "Codex" },
     {
       ...codex,
-      entries: entries(codex, ["described", "described", "omitted", "omitted", "omitted"]),
+      entries: entries(codex, ["described", "truncated", "omitted", "omitted", "omitted"]),
     },
     false,
     undefined,
   );
   expect(cell).toMatchObject({ sees: 2, seesUnit: "in skill list", noEstimate: false, uses: null });
   expect(cell.notListed).toHaveLength(3);
-  expect(cutLine(cell)).toMatch(/^Make room in Codex's skill list\. It leaves 3 skills out:/);
+  expect(cutLine(cell)).toContain("skill-1");
+  expect(cutLine(cell)).toContain("skill-2");
+  expect(cutLine(cell)).not.toContain("skill-0");
 
   const cursor = homeAgent({ id: "cursor", label: "Cursor" }, listing("cursor"), false, undefined);
   expect(cursor).toMatchObject({ seesUnit: "in its folders", noEstimate: true, nameOnly: null });
@@ -42,7 +44,7 @@ it("makes no cut claim or park advice when Claude's model window is unknown, and
       ...claude,
       uses_default_context_window: true,
       entries: [
-        ...entries(claude, ["described", "name_only", "omitted"]),
+        ...entries(claude, ["truncated", "name_only", "omitted"]),
         // Known only from a recorded session: it is in no folder.
         { ...claude.entries[0], name: "bundled", path: null, scanned: false, state: "described" },
       ],
