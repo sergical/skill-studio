@@ -112,7 +112,7 @@ touched. The covered functions, and the model actions that mirror each:
 | `crates/skill-studio-host/src/history.rs`              | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
 | `crates/skill-studio-host/src/history.rs`              | `held_restore_claims`, `pending`, `finish`                              | which claims recovery releases, which rows it marks                                                                        |
 | `apps/desktop/src-tauri/src/skills/event_store.rs`     | `reconcile_at_startup`                                                  | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                                                                     |
-| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `core_restore_event_at`                                                 | `YouAskCoreToUndo`: Activity Undo runs the core's `restore_event`                                                          |
+| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `core_restore_event_at`, `core_restore_event_in`                        | `YouAskCoreToUndo`: Activity Undo runs the core's `restore_event`                                                          |
 | `apps/desktop/src-tauri/src/lib.rs`                    | `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs                                                                          |
 
 One piece of covered code has no hash: the recovery closure in `run`

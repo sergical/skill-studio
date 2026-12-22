@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "9083136b63f900251a77ed3214eb65c928cd5499",
+  "accepted_on_top_of": "dc86367fdfec7ce12a80690a9073bcd10fc3514a",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -132,7 +132,13 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "core_restore_event_at",
       "mirrors": ["YouAskCoreToUndo"],
-      "sha256": "14c8f5e02cd03803c204e8c0f7df1f251ebda54e7e48bb0a90b3d58657edbc15"
+      "sha256": "bfd52452cf6ccbeb400524201f899fa2bada0a1a8a002df085747d726276a2f8"
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
+      "function": "core_restore_event_in",
+      "mirrors": ["YouAskCoreToUndo"],
+      "sha256": "75de1b55f0225544854f625a445c4e80249c462b91b9e3827581d46d51435bad"
     },
     {
       "file": "crates/skill-studio-core/src/journal.rs",
