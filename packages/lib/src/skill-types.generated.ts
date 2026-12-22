@@ -3648,7 +3648,8 @@ export interface ListingSkillCost {
  */
 export interface DoctorViolation {
   /**
-   * Warning for a retained entry or external link; error for broken state.
+   * Error for broken state, warning for a retained entry or external link,
+   * off for a folder doctor did not check.
    */
   severity: "off" | "warning" | "error";
   /**

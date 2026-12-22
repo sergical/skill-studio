@@ -38,6 +38,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { eprint!("{}\n", format_args!($($arg)*)) };
 }
 
+mod doctor_text;
 mod output;
 mod scope;
 

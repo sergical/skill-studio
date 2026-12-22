@@ -389,8 +389,8 @@ pub(crate) fn retained_state(
             warnings.push(violation(
                 DoctorInvariant::QuarantineWithinCap,
                 link.to_path_buf(),
-                Severity::Warning,
-                "retained root has a linked ancestor; skipped".into(),
+                Severity::Off,
+                "not checked for old recovery copies, because this folder is a link".into(),
             ));
             continue;
         }

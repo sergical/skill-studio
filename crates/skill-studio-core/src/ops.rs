@@ -409,7 +409,14 @@ impl Outcome for crate::dto::DoctorReport {
     ];
 
     fn found_issues(&self) -> bool {
-        !self.violations.is_empty() || self.listing_cost.iter().any(|row| row.warning.is_some())
+        self.violations
+            .iter()
+            .any(|violation| violation.severity != crate::dto::Severity::Off)
+            || self.listing_cost.iter().any(|row| row.warning.is_some())
+            || self
+                .requirements
+                .iter()
+                .any(crate::requirements::RequirementCheck::is_unmet)
     }
 }
 impl Outcome for crate::dto::RemoveOutcome {
