@@ -783,6 +783,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** Enter Skills from either navigation surface, leaving Parked or a Home review. */
+export function openSkills() {
+  const { activeView, skillListFilter, resetSkillListFilter, setActiveView } =
+    useAppStore.getState();
+  const origin = activeView.kind === "skill" ? activeView.from : activeView;
+  if (
+    skillListFilter.scope === "parked" ||
+    (skillListFilter.usage === "unused-30d" && origin.kind === "skills" && origin.review)
+  )
+    resetSkillListFilter();
+  setActiveView({ kind: "skills" });
+}
+
 // Wires the live OS-follow listener when the stored preference is "system".
 // main.tsx's pre-paint stamp already painted the initial frame, so this
 // `setTheme` call re-stamps the same value (a no-op) - it exists only to

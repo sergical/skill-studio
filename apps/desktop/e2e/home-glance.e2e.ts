@@ -460,6 +460,11 @@ test("Review keeps the unused selection separate from parking advice and opens t
   await grid.getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("dialog")).toContainText("schema-migration-check");
   await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Command or skill" }).fill("Skills");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  await expect(grid.getByRole("gridcell", { name: "code-review", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
   await home.getByRole("button", { name: "Review 2 skills" }).click();
   await expect(grid.getByRole("gridcell", { name: "changelog-draft" })).toBeVisible();
