@@ -383,6 +383,19 @@ impl CommitLookup for GhUpdateLookup<'_> {
         })
     }
 
+    fn latest_commits(
+        &self,
+        repo: &str,
+        paths: &[String],
+        at: Option<&str>,
+    ) -> HashMap<String, CommitInfo> {
+        // Each path of a failed request is asked for on its own.
+        read_commits(repo, paths, at, |args| {
+            self.query(args, COMMIT_BATCH_TIMEOUT)
+        })
+        .unwrap_or_default()
+    }
+
     fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
         read_contains(repo, commit, ancestor, |args| {
             self.query(args, std::time::Duration::MAX)
@@ -412,6 +425,76 @@ fn read_contains(
         String::from_utf8_lossy(&stdout).trim(),
         "ahead" | "identical"
     ))
+}
+
+const COMMIT_BATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`read_commit`] for many paths in one `gh api graphql` call. The answer
+/// holds only the paths GitHub named a commit for. `at` is asked for as a full
+/// commit sha or a branch, so a tag gives no answer here.
+fn read_commits(
+    repo: &str,
+    paths: &[String],
+    at: Option<&str>,
+    fetch: impl FnOnce(&[&str]) -> Result<String, CoreError>,
+) -> Result<HashMap<String, CommitInfo>, CoreError> {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return Ok(HashMap::new());
+    };
+    let histories = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            // A JSON string is also a valid GraphQL string.
+            let path = serde_json::Value::from(path.as_str());
+            format!("p{index}:history(first:1,path:{path}){{nodes{{oid committedDate}}}}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let query = format!(
+        "query=query($owner:String!,$name:String!,$at:String!){{repository(owner:$owner,name:$name)\
+         {{object(expression:$at){{...on Commit{{{histories}}}}}}}}}"
+    );
+    let at = match at {
+        None => "HEAD".to_owned(),
+        Some(sha) if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            sha.to_owned()
+        }
+        Some(branch) => format!("refs/heads/{branch}"),
+    };
+    let stdout = fetch(&[
+        "api",
+        "graphql",
+        "-f",
+        &query,
+        "-f",
+        &format!("owner={owner}"),
+        "-f",
+        &format!("name={name}"),
+        "-f",
+        &format!("at={at}"),
+    ])?;
+    let answer: serde_json::Value = serde_json::from_str(&stdout).map_err(|e| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            format!("{repo}: could not parse commit listing: {e}"),
+        )
+    })?;
+    let commits = &answer["data"]["repository"]["object"];
+    Ok(paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            let newest = &commits[format!("p{index}")]["nodes"][0];
+            Some((
+                path.clone(),
+                CommitInfo {
+                    sha: newest["oid"].as_str()?.to_owned(),
+                    committed_at: newest["committedDate"].as_str().map(str::to_owned),
+                },
+            ))
+        })
+        .collect())
 }
 
 fn read_commit(
@@ -618,6 +701,30 @@ mod tests {
         assert!(calls[0][1].contains("path=skills%2Fx"), "{:?}", calls[0]);
         assert!(calls[0][1].contains("sha=feature%2Fx"), "{:?}", calls[0]);
         assert!(calls[1][1].contains("compare/new...head"), "{:?}", calls[1]);
+    }
+
+    /// Flow: two skills of one repo follow `main`; GitHub names a commit for
+    /// one path and none for the other.
+    /// Expectation: one `gh` call that asks for the branch, and an answer
+    /// that leaves out the path with no commit, so it is not read as current.
+    #[test]
+    fn a_batched_commit_lookup_answers_only_the_paths_github_names_a_commit_for() {
+        let calls = Mutex::new(Vec::new());
+        let paths = ["skills/x".to_owned(), "skills/\"y".to_owned()];
+        let found = read_commits("o/r", &paths, Some("main"), |args| {
+            calls.lock().unwrap().push(args.join(" "));
+            Ok(r#"{"data":{"repository":{"object":{
+                "p0":{"nodes":[{"oid":"abc","committedDate":"2026-02-01T00:00:00Z"}]},
+                "p1":{"nodes":[]}}}}}"#
+                .to_owned())
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["skills/x"].sha, "abc");
+        let calls = calls.into_inner().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("at=refs/heads/main"), "{}", calls[0]);
+        assert!(calls[0].contains(r#"path:"skills/\"y""#), "{}", calls[0]);
     }
 
     /// Flow: the tree endpoint's real JSON shape, `tree[]` entries plus a

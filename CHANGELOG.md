@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- Update checks (`skill-studio outdated`, MCP `check_updates` and `overview`) ask GitHub about up to 30 skills of one repo at a time. They used to start `gh` once for each skill.
+
 ## v0.5.3
 
 ### Changed
