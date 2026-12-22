@@ -181,8 +181,9 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                   />
                 </label>
                 <p id="telemetry-help" className="text-sm text-text-secondary">
-                  Never includes skill names, files, paths or your machine name, and is used only to
-                  improve the app. Change it any time in Settings.
+                  These reports exclude skill names, files, paths and your Mac’s name. This also
+                  lets agents send written feedback about Skill Studio through Sentry without asking
+                  each time. Change it any time in Settings.
                 </p>
               </div>
             </div>

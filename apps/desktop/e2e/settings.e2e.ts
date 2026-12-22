@@ -58,72 +58,50 @@ test("an agent picked in Activity's filter and then turned off under Find projec
   await expect(page.getByRole("menuitemradio", { name: /^Codex/ })).not.toBeChecked();
 });
 
-test("feedback locks the draft while sending, keeps it after a failure, and retries the same report", async ({
+test("send feedback with telemetry off and retry a failed send without losing the draft", async ({
   page,
 }) => {
+  const telemetry = page.getByRole("switch", { name: "Telemetry" });
+  await telemetry.click();
+  await expect(telemetry).not.toBeChecked();
+  const write = page.getByRole("button", { name: "Write feedback" });
+  await expect(write).toBeVisible();
+  await write.click();
+  const message = page.getByRole("textbox", { name: "Your feedback" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await expect(message).toBeFocused();
+  await expect(send).toBeDisabled();
+  const note = "I couldn't tell which skills were safe to park.";
+  await message.fill(note);
+  await message.press("Escape");
+  await expect(write).toBeFocused();
+  await write.click();
+  await expect(message).toHaveValue(note);
   await page.evaluate(() => window.__harness?.setLatency(1500));
-
-  await page.getByRole("button", { name: "Send feedback" }).click();
-  await page.getByLabel("What you were doing").fill("Scanning my skills");
-  await page.getByRole("combobox", { name: "Kind" }).click();
-  await page.getByRole("option", { name: "Broken" }).click();
-  await page.getByRole("combobox", { name: "Impact" }).click();
-  await page.getByRole("option", { name: "Blocked" }).click();
-  await page.getByLabel("What happened").fill("Scan returned nothing and I expected the list.");
-
-  const form = page.locator("form");
-  await form.getByRole("button", { name: "Send feedback" }).click();
-  await expect(page.getByLabel("What you were doing")).toBeDisabled();
-  await expect(page.getByLabel("What happened")).toBeDisabled();
-  await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await expect(page.getByLabel("What you were doing")).toHaveValue("Scanning my skills");
+  await send.click();
+  await expect(message).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await page.keyboard.press("Escape");
-  await expect(page.getByLabel("What you were doing")).toBeVisible();
-  await expect(page.getByLabel("What you were doing")).toBeDisabled();
+  await expect(message).toBeDisabled();
   await expect(page.getByText("Feedback sent")).toBeVisible();
-  await expect(page.getByLabel("What you were doing")).toHaveCount(0);
+  await expect(write).toBeFocused();
+  await expect(telemetry).not.toBeChecked();
 
   await page.evaluate(() => window.__harness?.setLatency(0));
-  await page.getByRole("button", { name: "Send feedback" }).click();
-  await page.getByLabel("What you were doing").fill("Scanning my skills");
-  await page.getByRole("combobox", { name: "Kind" }).click();
-  await page.getByRole("option", { name: "Broken" }).click();
-  await page.getByRole("combobox", { name: "Impact" }).click();
-  await page.getByRole("option", { name: "Blocked" }).click();
-  await page.getByLabel("What happened").fill("fail once: scan returned nothing");
-
-  await form.getByRole("button", { name: "Send feedback" }).click();
+  await write.click();
+  await expect(message).toHaveValue("");
+  const retry = "fail once: scan returned nothing";
+  await message.fill(retry);
+  await send.click();
   await expect(page.getByText("Couldn't send feedback")).toBeVisible();
   await expect(page.getByText("Feedback could not be delivered. Try again.")).toBeVisible();
-  await expect(page.getByLabel("What you were doing")).toHaveValue("Scanning my skills");
-  await expect(page.getByLabel("What happened")).toHaveValue("fail once: scan returned nothing");
-
-  await form.getByRole("button", { name: "Send feedback" }).click();
-  await expect(page.getByLabel("What you were doing")).toHaveCount(0);
-
-  const sends = await page.evaluate(() => window.__harness?.feedbackSends() ?? []);
-  expect(sends).toEqual([
-    {
-      task: "Scanning my skills",
-      kind: "broken",
-      impact: "blocked",
-      description: "Scan returned nothing and I expected the list.",
-      tool: null,
-    },
-    {
-      task: "Scanning my skills",
-      kind: "broken",
-      impact: "blocked",
-      description: "fail once: scan returned nothing",
-      tool: null,
-    },
-    {
-      task: "Scanning my skills",
-      kind: "broken",
-      impact: "blocked",
-      description: "fail once: scan returned nothing",
-      tool: null,
-    },
+  await expect(message).toHaveValue(retry);
+  await send.click();
+  await expect(write).toBeVisible();
+  expect(await page.evaluate(() => window.__harness?.feedbackSends())).toEqual([
+    note,
+    retry,
+    retry,
   ]);
 });
 

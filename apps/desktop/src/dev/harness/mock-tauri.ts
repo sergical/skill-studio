@@ -134,13 +134,7 @@ interface HarnessControl {
   /** How many update commands Update all has started, each a `npx skills` or `dotagents` call. */
   updateCommandsStarted(): number;
   /** Feedback reports Settings submitted, including a delivery that the harness refused. */
-  feedbackSends(): Array<{
-    task: string;
-    kind: string;
-    impact: string;
-    description: string;
-    tool: string | null;
-  }>;
+  feedbackSends(): string[];
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
@@ -315,13 +309,7 @@ export function installMockTauri(
   const askAnswers: boolean[] = [];
   let telemetryEnabled = false;
   let feedbackFailOnceUsed = false;
-  const feedbackSends: Array<{
-    task: string;
-    kind: string;
-    impact: string;
-    description: string;
-    tool: string | null;
-  }> = [];
+  const feedbackSends: string[] = [];
   // `null` until the welcome screen or Settings saves a choice. The welcome
   // switch stays on only while this is absent.
   let savedTelemetryChoice: boolean | null = null;
@@ -1248,22 +1236,11 @@ export function installMockTauri(
           savedTelemetryChoice = telemetryEnabled;
           return telemetryEnabled;
         case "feedback_available":
-          return telemetryEnabled;
+          return true;
         case "send_feedback": {
-          if (!telemetryEnabled) {
-            throw new Error("Telemetry is off, so feedback is not sent.");
-          }
-          // One-shot failure for Settings regression coverage: a description
-          // that starts with "fail once:" refuses the first matching send.
-          const description = z.string().parse(payload.description ?? "");
-          feedbackSends.push({
-            task: z.string().parse(payload.task ?? ""),
-            kind: z.string().parse(payload.kind ?? ""),
-            impact: z.string().parse(payload.impact ?? ""),
-            description,
-            tool: payload.tool == null ? null : z.string().parse(payload.tool),
-          });
-          if (description.startsWith("fail once:") && !feedbackFailOnceUsed) {
+          const message = z.string().parse(payload.message);
+          feedbackSends.push(message);
+          if (message.startsWith("fail once:") && !feedbackFailOnceUsed) {
             feedbackFailOnceUsed = true;
             throw new Error("Feedback could not be delivered. Try again.");
           }
@@ -2374,7 +2351,7 @@ export function installMockTauri(
       latency = ms;
     },
     updateCommandsStarted: () => updateCommandsStarted,
-    feedbackSends: () => feedbackSends.map((send) => ({ ...send })),
+    feedbackSends: () => [...feedbackSends],
     catalogRequests: () => catalogRequests,
     setCatalogOnline: (online) => {
       catalogOnline = online;

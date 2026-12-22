@@ -16,9 +16,11 @@ Skill Studio reads skill folders, local install records, agent settings and proj
 
 ## Feedback you send
 
-Feedback is separate from telemetry. You can send feedback from the Feedback form in Settings or with `skill-studio feedback`. An MCP agent can also write and send feedback with `send_feedback` without a separate confirmation prompt. Telemetry must be on for any of them. While it is off, the form asks you to turn it on, and the CLI and MCP server refuse.
+In Settings, choose **Write feedback** to send a message to the Skill Studio team through Sentry. Only **Send** submits your message. This works with the Telemetry switch off and leaves it off. Setting `SKILL_STUDIO_TELEMETRY=0` disables sending for the whole process, including this form.
 
-A report holds the task (up to 200 characters), the kind (missing, broken, confusing or idea), the impact (blocked, worked around or friction), the description (up to 4,096 characters) and the tool name, if one is given. Skill Studio replaces your home folder with `~` and redacts email addresses and secrets it recognizes. It adds no name, email or network address. The rest is sent as written, so leave out private names and details.
+The CLI command `skill-studio feedback` and the MCP tool `send_feedback` require telemetry. Agents can send a report without a separate confirmation from Skill Studio. With telemetry off, the CLI refuses and the MCP server hides the tool. These reports include a task summary, the kind of problem, its impact, a description and an optional tool name.
+
+Messages and descriptions can be up to 4,096 characters. Skill Studio replaces your home folder with `~` and redacts email addresses and secrets it recognizes before sending. It adds no name, email or network address. The rest goes through as written, so leave out private names and details.
 
 ## Turn off desktop telemetry
 

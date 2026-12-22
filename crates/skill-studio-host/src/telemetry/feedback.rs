@@ -8,7 +8,7 @@
 
 use sentry::{Client, Hub};
 
-use super::{consent_from_registry, resolve_consent, PROCESS, SHUTDOWN_FLUSH};
+use super::{consent_from_registry, resolve_consent, Surface, PROCESS, SHUTDOWN_FLUSH};
 
 const TASK_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 4096;
@@ -73,16 +73,34 @@ impl FeedbackSource {
 /// A report that has already passed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feedback {
-    task: String,
+    message: String,
+    source: FeedbackSource,
+    classification: Option<Classification>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Classification {
     kind: String,
     impact: String,
-    description: String,
     tool: Option<String>,
-    source: FeedbackSource,
 }
 
 impl Feedback {
-    /// Checks the fields. `kind` is `missing`, `broken`, `confusing`, or
+    /// A person writes a message in Settings. Do not infer a kind or impact.
+    pub fn desktop(message: &str) -> Result<Self, FeedbackError> {
+        Ok(Self {
+            message: required(
+                message,
+                "Write a message first.",
+                DESCRIPTION_MAX,
+                "Message must be 4096 characters or fewer.",
+            )?,
+            source: FeedbackSource::Desktop,
+            classification: None,
+        })
+    }
+
+    /// Checks the fields of a structured CLI or MCP report. `kind` is `missing`, `broken`, `confusing`, or
     /// `idea`. `impact` is `blocked`, `worked_around`, or `friction`.
     pub fn try_new(
         task: &str,
@@ -123,13 +141,18 @@ impl Feedback {
             Some(value) => Some(field(value)?),
             None => None,
         };
+        let mut message = format!("Task: {task}\n");
+        if let Some(name) = &tool {
+            message.push_str("Tool: ");
+            message.push_str(name);
+            message.push('\n');
+        }
+        message.push('\n');
+        message.push_str(&description);
         Ok(Self {
-            task,
-            kind,
-            impact,
-            description,
-            tool,
+            message,
             source,
+            classification: Some(Classification { kind, impact, tool }),
         })
     }
 }
@@ -173,7 +196,12 @@ fn feedback_gate() -> Gate {
                 consent_from_registry(&home),
             )
         },
-        |(_, consent)| consent.enabled(),
+        // Only Settings has a person pressing Send. Decide from the running
+        // binary, never a caller-supplied field. A process-wide opt-out still wins.
+        |(surface, consent)| match surface {
+            Surface::Desktop => resolve_consent(std::env::var("SKILL_STUDIO_TELEMETRY").ok(), true),
+            Surface::Cli | Surface::Mcp => consent.enabled(),
+        },
     );
     if !consent {
         return Gate::Off;
@@ -237,25 +265,14 @@ fn envelope_bytes(
     environment: Option<&str>,
 ) -> Result<(String, Vec<u8>), FeedbackError> {
     let id = event_id();
-    let mut message = format!("Task: {}\n", feedback.task);
-    if let Some(tool) = &feedback.tool {
-        message.push_str("Tool: ");
-        message.push_str(tool);
-        message.push('\n');
-    }
-    message.push('\n');
-    message.push_str(&feedback.description);
-    // Task, tool and description are already bounded in `try_new`. Do not
-    // re-apply DESCRIPTION_MAX here: that silently dropped the end of a
-    // valid description after the Task/Tool prefix.
-    let message = scrub(&message);
-    let mut tags = serde_json::json!({
-        "feedback.kind": feedback.kind,
-        "feedback.impact": feedback.impact,
-        "surface": feedback.source.surface(),
-    });
-    if let Some(tool) = &feedback.tool {
-        tags["feedback.tool"] = serde_json::json!(scrub(tool));
+    let message = scrub(&feedback.message);
+    let mut tags = serde_json::json!({ "surface": feedback.source.surface() });
+    if let Some(details) = &feedback.classification {
+        tags["feedback.kind"] = serde_json::json!(details.kind);
+        tags["feedback.impact"] = serde_json::json!(details.impact);
+        if let Some(tool) = &details.tool {
+            tags["feedback.tool"] = serde_json::json!(scrub(tool));
+        }
     }
     let mut payload = serde_json::json!({
         "event_id": id,
@@ -1025,6 +1042,47 @@ mod tests {
             "Scan returned nothing and I expected the list."
         )
         .is_err());
+    }
+
+    // Run in a child because the Sentry client and the desktop consent are process-wide.
+    #[test]
+    fn desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off() {
+        use crate::telemetry;
+
+        if let Ok(port) = std::env::var("SKILL_STUDIO_TEST_FEEDBACK_PORT") {
+            assert!(telemetry::compiled_dsn().is_none());
+            assert_eq!(
+                std::env::var("SKILL_STUDIO_SENTRY_DSN").unwrap(),
+                format!("http://public@127.0.0.1:{}/1", port.parse::<u16>().unwrap())
+            );
+            let consent = telemetry::Consent::new(false);
+            let _guard = telemetry::init(Surface::Desktop, "0.0.0", consent.clone()).unwrap();
+            assert!(feedback_offered());
+            send_feedback(&Feedback::desktop("Scan missed ada@example.com").unwrap()).unwrap();
+            assert!(!consent.enabled());
+            return;
+        }
+
+        let (port, rx) = loopback_receiver("200 OK");
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off")
+            .env_remove("SKILL_STUDIO_TELEMETRY")
+            .env("SKILL_STUDIO_TEST_FEEDBACK_PORT", port.to_string())
+            .env(
+                "SKILL_STUDIO_SENTRY_DSN",
+                format!("http://public@127.0.0.1:{port}/1"),
+            )
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let body = String::from_utf8(rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+        let event: serde_json::Value = serde_json::from_str(body.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(
+            event["contexts"]["feedback"]["message"],
+            "Scan missed [filtered]"
+        );
+        assert_eq!(event["contexts"]["feedback"]["source"], "desktop");
+        assert_eq!(event["tags"], serde_json::json!({"surface": "desktop"}));
     }
 
     /// Flow: paste GitHub tokens and Authorization bearer variants into
