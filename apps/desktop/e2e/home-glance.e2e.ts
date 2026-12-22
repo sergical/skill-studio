@@ -497,13 +497,13 @@ test("Review keeps the unused selection separate from parking advice and opens t
   await expect(page.getByRole("gridcell", { name: "changelog-draft", exact: true })).toBeVisible();
 });
 
-test("a skill whose script hides its code is named on Home and Skills, and the copied prompt says not to run it", async ({
+test("a skill whose script hides its code is named on Home, Skills and its page, and every prompt that covers it says not to run it", async ({
   page,
 }) => {
   await catchClipboard(page);
   const home = await openHome(page, "everything-wrong");
   const script = "node_modules/helper/index.js";
-  // A skill that is broken too: the safety warning must not hide behind the broken link.
+  // A skill that is broken and has an update too: neither may hide the safety warning.
   const name = await page.evaluate(async (message) => {
     const harness = window.__harness!;
     const broken = harness
@@ -511,6 +511,7 @@ test("a skill whose script hides its code is named on Home and Skills, and the c
       .skills.find((s) => s.health.problems.some((p) => p.level === "broken"))!;
     await harness.updateSkill(broken.name, (s) => ({
       ...s,
+      update_owner_ids: ["test-owner"],
       health: {
         ...s.health,
         problems: [
@@ -525,7 +526,21 @@ test("a skill whose script hides its code is named on Home and Skills, and the c
   await expect(home.getByText("Script hides its code")).toBeVisible();
   await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
   await expect.poll(() => copiedText(page)).toContain(`Do not run any script from ${name}`);
+  await home.getByRole("button", { name: "Show the prompt" }).click();
+  await home
+    .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })
+    .click();
+  await expect
+    .poll(() => copiedText(page))
+    .toMatch(new RegExp(`how me what changed.*Do not run any script from ${name}`));
 
-  await openSkillsPage(page, "Skills", name);
-  await expect(skillRow(page, name).getByText(script)).toBeVisible();
+  for (const count of [/^\d+ updates?$/, /^\d+ warnings?$/]) {
+    await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+    await home.getByRole("button", { name: count }).click();
+    await expect(skillRow(page, name).getByText(script)).toBeVisible();
+  }
+
+  await skillRow(page, name).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
 });

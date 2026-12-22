@@ -13,6 +13,7 @@ import {
   ROW_GROUP_ORDER,
   rowGroup,
   rowState,
+  hiddenCodeRowState,
   updateRowState,
 } from "../components/SkillList/skill-row-state";
 import type { RowGroup, RowState } from "../components/SkillList/skill-row-state";
@@ -47,8 +48,11 @@ export function groupSkillRows(
   for (const skill of sorted) {
     const group = rowGroup(skill, attention.get(skill.name), filter);
     // A row shows the state and action of the group it sits in, so a skill under Updates offers
-    // Update even when it also has a warning, as Home's Updates group does.
-    statesBySkill.set(skill.name, group === "update" ? updateRowState(skill) : rowState(skill));
+    // Update even when it also has a warning, as Home's Updates group does. A script that hides
+    // its code is the exception: the row warns in every group.
+    const state =
+      group === "update" ? (hiddenCodeRowState(skill) ?? updateRowState(skill)) : rowState(skill);
+    statesBySkill.set(skill.name, state);
     buckets[group].push(skill);
   }
   // Inside an attention group the most serious issue kind comes first, as Home lists it; the

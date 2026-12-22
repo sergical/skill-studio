@@ -69,17 +69,8 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
  * then the folder rollup, then an update or parked.
  * `null` when the skill is unremarkable. */
 export function rowState(skill: InstalledSkill): RowState | null {
-  const [hidden] = hiddenCodeScripts(skill);
-  if (hidden) {
-    return {
-      kind: "violation",
-      level: "warning",
-      label: ISSUE_ROW_LABEL["hidden-code"],
-      detail: `Do not run ${hidden.script}: it hides its code`,
-      // What to do depends on where the skill came from, which its page shows.
-      action: null,
-    };
-  }
+  const hidden = hiddenCodeRowState(skill);
+  if (hidden) return hidden;
   const blocking = headerProblemMessages(skill, "broken");
   if (blocking.length > 0) {
     return {
@@ -172,6 +163,21 @@ export function rowNote(state: RowState | null): string | undefined {
     case "issue":
       return state.label;
   }
+}
+
+/** The hidden-code rung on its own, so the Updates group shows it too: an update must not be the
+ * only thing the row offers for a skill that may be malicious. */
+export function hiddenCodeRowState(skill: InstalledSkill): RowState | null {
+  const [hidden] = hiddenCodeScripts(skill);
+  if (!hidden) return null;
+  return {
+    kind: "violation",
+    level: "warning",
+    label: ISSUE_ROW_LABEL["hidden-code"],
+    detail: `Do not run ${hidden.script}: it hides its code`,
+    // What to do depends on where the skill came from, which its page shows.
+    action: null,
+  };
 }
 
 /** The "Update available" rung on its own, so the Updates group can show it without running the

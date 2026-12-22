@@ -148,11 +148,18 @@ export function cutHeadline(agents: HomeAgent[]): string | null {
 const REVIEW =
   "Compare usage across all agents in Skill Studio. Only suggest skills marked Park and wait for my approval.";
 
+/** The skills an agent's list cuts. Omitted skills lead, so the ten-name preview cannot crowd
+ * them out. */
+const cutSkills = (agent: HomeAgent) => [
+  ...(agent.notListed ?? []),
+  ...(agent.nameOnly ?? []),
+  ...(agent.shortened ?? []),
+];
+
 export function cutLine(agent: HomeAgent): string | null {
   const parts = cutParts(agent);
   if (!parts) return null;
-  // Lead with omitted skills so the ten-name preview cannot crowd them out.
-  const cut = [...(agent.notListed ?? []), ...(agent.nameOnly ?? []), ...(agent.shortened ?? [])];
+  const cut = cutSkills(agent);
   if (!agent.nameOnly?.length && !agent.notListed?.length) {
     return `Check what ${agent.label} sees. It ${parts}: ${names(cut)}. Suggest how to make the important details visible and wait for my approval.`;
   }
@@ -160,7 +167,7 @@ export function cutLine(agent: HomeAgent): string | null {
 }
 
 /** What the agent must know before it opens a skill in `list` whose script hides its code. Part
- * of each line that names such a skill, because a line can be copied on its own. */
+ * of each line that covers such a skill, because a line can be copied on its own. */
 function hiddenCodeNote(list: string[], hiddenCode: string[]): string {
   const hidden = list.filter((name) => hiddenCode.includes(name));
   if (hidden.length === 0) return "";
@@ -172,11 +179,14 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   const tasks: HomeTask[] = [];
   const chips: HomeCount[] = [];
   const { broken, warnings, updates, unused, hiddenCode } = counts;
+  const addTask = (id: HomeTask["id"], line: string, covers: string[]) =>
+    tasks.push({ id, line: line + hiddenCodeNote(covers, hiddenCode) });
   if (broken.length) {
-    tasks.push({
-      id: "broken",
-      line: `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.${hiddenCodeNote(broken, hiddenCode)}`,
-    });
+    addTask(
+      "broken",
+      `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.`,
+      broken,
+    );
     chips.push({
       id: "broken",
       count: broken.length,
@@ -186,10 +196,11 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
     });
   }
   if (warnings.length) {
-    tasks.push({
-      id: "warnings",
-      line: `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.${hiddenCodeNote(warnings, hiddenCode)}`,
-    });
+    addTask(
+      "warnings",
+      `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.`,
+      warnings,
+    );
     chips.push({
       id: "warnings",
       count: warnings.length,
@@ -199,10 +210,11 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
     });
   }
   if (updates.length) {
-    tasks.push({
-      id: "updates",
-      line: `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${names(updates)}.`,
-    });
+    addTask(
+      "updates",
+      `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${names(updates)}.`,
+      updates,
+    );
     chips.push({
       id: "updates",
       count: updates.length,
@@ -213,13 +225,14 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   }
   for (const agent of agents) {
     const line = cutLine(agent);
-    if (line) tasks.push({ id: `cut:${agent.id}`, line });
+    if (line) addTask(`cut:${agent.id}`, line, cutSkills(agent));
   }
   if (unused.length) {
-    tasks.push({
-      id: "unused",
-      line: `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
-    });
+    addTask(
+      "unused",
+      `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
+      unused,
+    );
     chips.push({
       id: "unused",
       count: unused.length,

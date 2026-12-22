@@ -272,9 +272,26 @@ pub fn left_behind_pairs(skill: &InstalledSkillDto) -> Vec<(&DeploymentDto, &Dep
 pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> SkillHealth {
     let live = live_copies(skill);
     let mut problems: Vec<HealthProblem> = Vec::new();
-    // A link and the folder it points to are one script, reported once. Two
-    // folders are two scripts to remove.
+    // Plugin copies count here even next to an own copy: an agent can run
+    // their scripts too. A link and the folder it points to are one script,
+    // reported once. Two folders are two scripts to remove.
     let mut hidden_in: BTreeSet<&Path> = BTreeSet::new();
+    for copy in &skill.deployments {
+        let Some(script) = &copy.hidden_code else {
+            continue;
+        };
+        if copy.root.kind != RootKind::Parked
+            && hidden_in.insert(copy.resolved_path.as_deref().unwrap_or(&copy.path))
+        {
+            problems.push(HealthProblem {
+                level: ProblemLevel::Warning,
+                code: ProblemCode::HiddenCode,
+                copy: Some(copy.id.clone()),
+                other_copy: None,
+                message: script.clone(),
+            });
+        }
+    }
     for copy in &live {
         if copy.symlink_is_broken {
             problems.push(HealthProblem {
@@ -300,17 +317,6 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
                     copy: Some(copy.id.clone()),
                     other_copy: None,
                     message: violation.clone(),
-                });
-            }
-        }
-        if let Some(script) = &copy.hidden_code {
-            if hidden_in.insert(copy.resolved_path.as_deref().unwrap_or(&copy.path)) {
-                problems.push(HealthProblem {
-                    level: ProblemLevel::Warning,
-                    code: ProblemCode::HiddenCode,
-                    copy: Some(copy.id.clone()),
-                    other_copy: None,
-                    message: script.clone(),
                 });
             }
         }
