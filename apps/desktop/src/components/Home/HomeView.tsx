@@ -94,8 +94,12 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
   const openSkill = useAppStore((s) => s.openSkill);
   const lastClosedSkill = useAppStore((s) => s.lastClosedSkillName);
   const kept = useClientIds();
+  const reading = Object.entries(snapshot?.history_status ?? {})
+    .filter(([id, status]) => status === "indexing" && (!kept || kept.includes(id)))
+    .map(([id]) => agentDisplayName(id));
+  // Read the agent lists on first paint and completion, not for each batch of uses.
   const { load, retry } = useHomeListing(
-    snapshot?.revision ?? 0,
+    reading.length ? -1 : (snapshot?.revision ?? 0),
     active && snapshot !== undefined && Boolean(kept?.length),
   );
   const { connected } = useMcpConnections();
@@ -159,6 +163,11 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
       incomplete.push(agentDisplayName(id));
     }
   }
+  const usageHeadline = incomplete.length
+    ? "Usage history is incomplete"
+    : reading.length
+      ? "Checking for unused skills…"
+      : null;
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);
@@ -182,9 +191,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
               needs={needs}
               tasks={tasks}
               counts={chips}
-              headline={
-                cutHeadline(agents) ?? (incomplete.length ? "Usage history is incomplete" : null)
-              }
+              headline={cutHeadline(agents) ?? usageHeadline}
               noServer={noServer}
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
@@ -207,6 +214,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
             )}
           </div>
           <HomeWeek
+            reading={reading}
             days={hasHistory ? days : null}
             used={used}
             agentLabels={setUp.map((row) => agentDisplayName(row.id))}

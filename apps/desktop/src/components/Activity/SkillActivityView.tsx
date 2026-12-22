@@ -64,12 +64,20 @@ export function SkillActivityView({
     );
   }
 
+  const reading = Object.values(snapshot.history_status ?? {}).includes("indexing");
+  const refreshing = usageRefreshing && !reading;
+  const progress = reading && (
+    <p role="status" className="text-small text-text-secondary">
+      Reading skill history…
+    </p>
+  );
   if (!hasAnyInvocations) {
     return (
-      <PageShell title="Activity" refreshing={usageRefreshing}>
+      <PageShell title="Activity" refreshing={refreshing}>
         <div className="flex flex-col gap-8">
           <ActivityScope />
-          {!usageRefreshing && (
+          {progress}
+          {!reading && !usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
               No skill uses recorded for installed skills in the last 30 days.
               {lens.agents.map(
@@ -91,7 +99,7 @@ export function SkillActivityView({
   return (
     <PageShell
       title="Activity"
-      refreshing={usageRefreshing}
+      refreshing={refreshing}
       actions={
         <ActivityFilters
           stats={stats}
@@ -106,8 +114,8 @@ export function SkillActivityView({
       }
     >
       <div
-        className={`@container flex flex-col gap-8 ${usageRefreshing ? "opacity-50" : ""}`}
-        aria-busy={usageRefreshing}
+        className={`@container flex flex-col gap-8 ${refreshing ? "opacity-50" : ""}`}
+        aria-busy={refreshing}
       >
         <ActivityScope />
         {/* One column: calendar, skills, then sources, so a picked day opens right under the
@@ -145,6 +153,7 @@ export function SkillActivityView({
             className="self-start @[52rem]:col-start-1 @[52rem]:row-start-2"
           />
         </div>
+        {progress}
         <SkillHistorySection />
       </div>
     </PageShell>

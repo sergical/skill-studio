@@ -331,3 +331,28 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
   await expect(rows.nth(0).getByRole("gridcell", { name: byClaude, exact: true })).toBeVisible();
   await expect(rows.nth(1).getByRole("gridcell", { name: byCursor, exact: true })).toBeVisible();
 });
+
+test("Home shows activity as it arrives and waits for history before offering unused skills", async ({
+  page,
+}) => {
+  const home = await openHome(page, "one-dominant");
+  const complete = await page.evaluate(() => window.__harness!.snapshot());
+  const pending = {
+    ...complete,
+    history_status: { "claude-code": "indexing" as const, codex: "indexing" as const },
+  };
+  await page.evaluate((snapshot) => window.__harness!.publish(snapshot), {
+    ...pending,
+    invocations: [],
+    agents_with_history: [],
+  });
+  const progress = home.getByRole("status", { name: "Activity progress" });
+  await expect(progress).toBeVisible();
+  await page.evaluate((snapshot) => window.__harness!.publish(snapshot), pending);
+  await expect(home.getByRole("region", { name: "Most used this week" })).toBeVisible();
+  await expect(progress).toBeVisible();
+  await expect(home.getByRole("button", { name: /unused$/ })).toHaveCount(0);
+  await page.evaluate((snapshot) => window.__harness!.publish(snapshot), complete);
+  await expect(progress).toHaveCount(0);
+  await expect(home.getByRole("button", { name: /unused$/ })).toBeVisible();
+});

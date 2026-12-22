@@ -319,10 +319,13 @@ pub struct SkillUseRefreshReport {
     /// `parsed_bytes < size` so a later refresh resumes and finishes
     /// draining the backlog.
     pub incomplete: bool,
+    /// A byte limit stopped this pass. Listing failures alone should not cause fast retries.
+    pub more_to_read: bool,
 }
 
 impl SkillUseRefreshReport {
     fn problem(&mut self, agent: &str, status: HistoryStatus, path: PathBuf, reason: String) {
+        self.more_to_read |= status == HistoryStatus::Indexing;
         self.history_status
             .entry(agent.to_owned())
             .and_modify(|old| *old = (*old).max(status))
@@ -365,6 +368,15 @@ fn log_session(file: &TranscriptFile<'_>, session: Option<&str>, legacy_sidechai
         }
         Some(session) => session.to_owned(),
     }
+}
+
+/// Only changed files enter the shared desktop read budget.
+struct PendingTranscript<'a> {
+    home: &'a Path,
+    source: &'a UseSource,
+    path: PathBuf,
+    meta: fs::Metadata,
+    modified: SystemTime,
 }
 
 /// How one [`UseSource`] reads its uses: an append-only transcript, resumed
@@ -1350,6 +1362,33 @@ impl SkillInvocationIndex {
             && !(self.files.is_empty() && self.databases.is_empty())
     }
 
+    /// A first frame may reuse the previous totals while file stamps are checked,
+    /// but never across a reader upgrade or a change of history location.
+    pub fn can_preview(&self, home: &Path, sources: &DiscoverySources) -> bool {
+        self.is_reusable()
+            && SOURCES
+                .iter()
+                .filter(|source| sources.is_enabled(source.harness))
+                .all(|source| match source.reader {
+                    UseReader::Transcripts { .. } => {
+                        let root = if source.harness == AgentId::CODEX {
+                            self.codex_home
+                                .clone()
+                                .unwrap_or_else(|| (source.root)(home))
+                        } else {
+                            (source.root)(home)
+                        };
+                        self.transcript_roots.get(source.harness) == Some(&root)
+                    }
+                    UseReader::Databases { list, .. } => {
+                        let paths = list(home);
+                        self.databases.iter().all(|(path, db)| {
+                            paths.contains(path) && db.reader_version == DATABASE_READER_VERSION
+                        })
+                    }
+                })
+    }
+
     /// A test-only index with small per-file/per-run budgets, so a backlog
     /// that spans multiple `refresh` passes can be exercised without
     /// generating megabytes of fixture data.
@@ -1536,6 +1575,7 @@ impl SkillInvocationIndex {
             self.files.clear();
         }
         let mut run_budget = self.run_budget;
+        let mut pending = Vec::new();
 
         let codex_home = self.codex_home.clone();
         for source in SOURCES {
@@ -1550,15 +1590,8 @@ impl SkillInvocationIndex {
                 continue;
             }
             match &source.reader {
-                UseReader::Transcripts { list, parse } => {
-                    self.refresh_transcripts(
-                        home,
-                        source,
-                        *list,
-                        *parse,
-                        &mut run_budget,
-                        &mut report,
-                    );
+                UseReader::Transcripts { list, .. } => {
+                    self.collect_transcripts(home, source, *list, &mut pending, &mut report);
                 }
                 UseReader::Databases { list, read } => {
                     self.refresh_databases(home, source, *list, *read, &mut report);
@@ -1566,6 +1599,12 @@ impl SkillInvocationIndex {
             }
         }
 
+        // Spend a limited pass on the most recent sessions across all agents.
+        // Headless callers read everything and need no sort.
+        if run_budget != u64::MAX {
+            pending.sort_by_key(|file| std::cmp::Reverse(file.modified));
+        }
+        self.refresh_transcripts(pending, &mut run_budget, &mut report);
         self.collect_diagnostics(home, sources, &mut report, since, harness);
         report
     }
@@ -1586,17 +1625,12 @@ impl SkillInvocationIndex {
         report
     }
 
-    /// One [`UseReader::Transcripts`] source's share of `refresh`: lists its
-    /// files, re-parses the ones that changed (resuming from their cached
-    /// byte offset), and drops files that left this source's history or
-    /// belong to a former root.
-    fn refresh_transcripts(
+    fn collect_transcripts<'a>(
         &mut self,
-        home: &Path,
-        source: &UseSource,
+        home: &'a Path,
+        source: &'a UseSource,
         list: fn(&Path) -> SourceListing,
-        parse: fn(&TranscriptFile, &str, &mut IndexedContext, &mut usize) -> Vec<SkillInvocation>,
-        run_budget: &mut u64,
+        pending: &mut Vec<PendingTranscript<'a>>,
         report: &mut SkillUseRefreshReport,
     ) {
         let owned_root = (source.root)(home);
@@ -1628,13 +1662,6 @@ impl SkillInvocationIndex {
 
         for path in listing.files {
             seen.insert(path.clone());
-            let log_root = source
-                .watch
-                .iter()
-                .map(|watch| (watch.dir)(home))
-                .find(|root| path.starts_with(root))
-                .unwrap_or_else(|| owned_root.clone());
-
             let Ok(meta) = fs::metadata(&path) else {
                 report.problem(
                     source.harness,
@@ -1677,6 +1704,73 @@ impl SkillInvocationIndex {
                 }
             }
 
+            if self.files.get(&path).is_some_and(|e| {
+                e.size == size
+                    && e.modified == modified
+                    && if is_zstd(&path) {
+                        e.compressed_complete
+                    } else {
+                        e.parsed_bytes >= size
+                    }
+            }) {
+                continue;
+            }
+            pending.push(PendingTranscript {
+                home,
+                source,
+                path,
+                meta,
+                modified,
+            });
+        }
+
+        let before = self.files.len();
+        self.files.retain(|path, entry| {
+            if entry.source_harness != source.harness || seen.contains(path) {
+                return true;
+            }
+            let Some(parent) = path.parent() else {
+                return true;
+            };
+            if listed_dirs.contains(parent) {
+                return false;
+            }
+            // The parent wasn't listed successfully this refresh, but its
+            // owning source ran: drop only if the parent directory itself
+            // is now gone, not on a merely transient read failure.
+            !matches!(
+                fs::symlink_metadata(parent),
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+            )
+        });
+        report.files_dropped += before - self.files.len();
+    }
+
+    fn refresh_transcripts(
+        &mut self,
+        pending: Vec<PendingTranscript<'_>>,
+        run_budget: &mut u64,
+        report: &mut SkillUseRefreshReport,
+    ) {
+        for PendingTranscript {
+            home,
+            source,
+            path,
+            meta,
+            modified,
+        } in pending
+        {
+            let UseReader::Transcripts { parse, .. } = source.reader else {
+                unreachable!("only transcript sources queue files")
+            };
+            let size = meta.len();
+            let log_root = source
+                .watch
+                .iter()
+                .map(|watch| (watch.dir)(home))
+                .find(|root| path.starts_with(root))
+                .unwrap_or_else(|| (source.root)(home));
+
             if is_zstd(&path) {
                 let file = TranscriptFile {
                     home,
@@ -1690,13 +1784,6 @@ impl SkillInvocationIndex {
 
             let (start_offset, mut uses, skip_to_newline, mut context) = match self.files.get(&path)
             {
-                Some(existing)
-                    if existing.size == size
-                        && existing.modified == modified
-                        && existing.parsed_bytes >= size =>
-                {
-                    continue;
-                }
                 Some(existing) if existing.size == size && existing.parsed_bytes >= size => {
                     // Same size, but the mtime moved: rewritten in place
                     // at exactly the old length. Reparse from scratch
@@ -1810,27 +1897,6 @@ impl SkillInvocationIndex {
                 },
             );
         }
-
-        let before = self.files.len();
-        self.files.retain(|path, entry| {
-            if entry.source_harness != source.harness || seen.contains(path) {
-                return true;
-            }
-            let Some(parent) = path.parent() else {
-                return true;
-            };
-            if listed_dirs.contains(parent) {
-                return false;
-            }
-            // The parent wasn't listed successfully this refresh, but its
-            // owning source ran: drop only if the parent directory itself
-            // is now gone, not on a merely transient read failure.
-            !matches!(
-                fs::symlink_metadata(parent),
-                Err(e) if e.kind() == io::ErrorKind::NotFound
-            )
-        });
-        report.files_dropped += before - self.files.len();
     }
 
     fn refresh_compressed(
@@ -2757,6 +2823,35 @@ mod tests {
         let stats = stats(&index, &known_skills, &sources);
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].skill, "write-tests");
+    }
+
+    #[test]
+    fn recent_history_appears_before_an_older_session_exhausts_the_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(CLAUDE_PROJECTS_ROOT).join("-my-project");
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("a.jsonl");
+        let new = dir.join("z.jsonl");
+        for (path, skill) in [(&old, "old"), (&new, "recent")] {
+            let line = skill_line(skill, "2026-08-01T12:00:00Z", "/proj");
+            fs::write(path, format!("{line}\n{}", "{}\n".repeat(100))).unwrap();
+        }
+        fs::File::open(old)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let mut index = SkillInvocationIndex::with_budgets(300, 300);
+        let sources = DiscoverySources::default();
+        assert!(index.refresh(home, &sources).incomplete);
+        let first: Vec<_> = index.all_uses().map(|u| u.skill.as_str()).collect();
+        assert_eq!(first, ["recent"]);
+        for _ in 0..5 {
+            if !index.refresh(home, &sources).incomplete {
+                break;
+            }
+        }
+        assert_eq!(index.all_uses().count(), 2);
     }
 
     #[test]

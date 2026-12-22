@@ -24,6 +24,7 @@ use notify_debouncer_mini::{new_debouncer_opt, Config as DebounceConfig, Debounc
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
+use skill_studio_core::skill_health::HistoryStatus;
 use skill_studio_core::skill_uses::{InvocationHeatmap, SkillInvocationStats, SkillUseFilter};
 use skill_studio_core::tracked_projects::{self, TrackedProjects};
 use skill_studio_host::park_event_times;
@@ -92,7 +93,7 @@ pub struct SkillSnapshot {
     pub agents_with_history: Option<BTreeSet<String>>,
     /// Per-agent history conditions, independent of the installed skill counts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub history_status: BTreeMap<String, skill_studio_core::skill_health::HistoryStatus>,
+    pub history_status: BTreeMap<String, HistoryStatus>,
     pub heatmap: InvocationHeatmap,
     pub scanned_at: String,
     /// The latest background update-check result - see `skill_update_check`.
@@ -147,6 +148,8 @@ pub struct SkillRefreshState {
     /// A Claude Code transcript changed; the next rebuild only needs to
     /// refresh the invocation index, not rescan skill directories.
     invocations_dirty: Arc<AtomicBool>,
+    /// First pass or a byte-limited read that made progress, independent of watcher traffic.
+    catching_up: Arc<AtomicBool>,
     invocation_index: Arc<Mutex<SkillInvocationIndex>>,
     /// The (UTC date, hour) of the last snapshot rebuild - full or
     /// invocations-only. The refresh loop compares this against the current
@@ -162,6 +165,14 @@ pub struct SkillRefreshState {
 }
 
 impl SkillRefreshState {
+    fn history_delay(&self) -> Duration {
+        if self.catching_up.load(Ordering::SeqCst) {
+            POLL_INTERVAL
+        } else {
+            INVOCATIONS_REBUILD_INTERVAL
+        }
+    }
+
     pub(crate) fn window_focused(&self) {
         if self
             .check_on_focus_after_sleep
@@ -230,6 +241,7 @@ impl SkillRefreshState {
             check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
             invocations_dirty: Arc::new(AtomicBool::new(false)),
+            catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
             cache_path: PathBuf::new(),
@@ -261,6 +273,7 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
         check_on_focus_after_sleep: Arc::default(),
         skills_dirty: Arc::new(AtomicBool::new(false)),
         invocations_dirty: Arc::new(AtomicBool::new(false)),
+        catching_up: Arc::default(),
         invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
         last_built_hour: Arc::new(Mutex::new(None)),
         cache_path,
@@ -874,7 +887,7 @@ fn rebuild_watched_snapshot_at(
         now,
         changed.is_none(),
         |previous| {
-            let (built, _) = build_snapshot_releasing(
+            let (mut built, _) = build_snapshot_releasing(
                 home,
                 None,
                 BuildPaths {
@@ -891,6 +904,28 @@ fn rebuild_watched_snapshot_at(
                 }),
                 || {},
             )?;
+            if previous.is_none() {
+                let sources = activity_sources_or_disabled(home);
+                built.history_status = skill_studio_host::discovery_harnesses()
+                    .filter(|id| sources.is_enabled(id) && skill_studio_host::has_usage_reader(id))
+                    .map(|id| (id.to_owned(), HistoryStatus::Indexing))
+                    .collect();
+                // Never wait for a history reader while holding the skill scan lock.
+                if let Ok(index) = state.invocation_index.try_lock() {
+                    if index.can_preview(home, &sources) {
+                        let known_skills = built.skills.iter().map(|s| s.name.clone()).collect();
+                        let filter = SkillUseFilter {
+                            known_skills: &known_skills,
+                            sources: &sources,
+                        };
+                        let (invocations, agents) = index.stats_with_history_at(now, &filter);
+                        built.invocations = invocations;
+                        built.agents_with_history = Some(agents);
+                        built.heatmap = index.heatmap_at(now, &filter);
+                    }
+                }
+                state.catching_up.store(true, Ordering::SeqCst);
+            }
             Ok(built)
         },
         publish,
@@ -1370,6 +1405,10 @@ pub(crate) fn rebuild_invocations_at(
     let heatmap = invocation_index.heatmap_at(now, &filter);
     drop(invocation_index);
 
+    state.catching_up.store(
+        report.more_to_read && report.bytes_read > 0,
+        Ordering::SeqCst,
+    );
     if report.incomplete {
         state.invocations_dirty.store(true, Ordering::SeqCst);
     }
@@ -1387,6 +1426,7 @@ pub(crate) fn rebuild_invocations_at(
             return persistence; // the snapshot was cleared between the two reads above
         };
         if snapshot.revision != revision {
+            state.catching_up.store(true, Ordering::SeqCst);
             state.invocations_dirty.store(true, Ordering::SeqCst);
             return persistence;
         }
@@ -1510,12 +1550,24 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     // Routed through `first_scan_then_sweep` so a test can pin both the
     // order and the thread without re-implementing this loop's scaffold.
     let mut watched_rebuild = WatchedRebuildGate::default();
+    let mut awaiting_activity = true;
+    let mut awaiting_history = true;
     let _ = in_background_span(&app, "snapshot_refresh.startup", || {
         first_scan_then_sweep(
             &mut || {
                 let started = Instant::now();
                 let result = rebuild_snapshot_now(&app, &state);
                 if let Ok(snapshot) = &result {
+                    let elapsed = launched.elapsed();
+                    crate::timing_log::record_launch_milestone(&app, "startup.skills", elapsed);
+                    if snapshot.invocations.iter().any(|row| row.last_30_days > 0) {
+                        crate::timing_log::record_launch_milestone(
+                            &app,
+                            "startup.activity",
+                            elapsed,
+                        );
+                        awaiting_activity = false;
+                    }
                     let agents: BTreeSet<_> = snapshot
                         .skills
                         .iter()
@@ -1524,7 +1576,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                         .map(|deployment| &deployment.agent)
                         .collect();
                     skill_studio_host::telemetry::record_desktop_startup(
-                        launched.elapsed(),
+                        elapsed,
                         snapshot.skills.len(),
                         agents.len(),
                         snapshot.projects.len(),
@@ -1656,8 +1708,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             has_snapshot,
             skills_dirty: skills_dirty || full_check,
             invocations_dirty,
-            invocations_due: now.duration_since(last_invocations_rebuild)
-                > INVOCATIONS_REBUILD_INTERVAL,
+            invocations_due: now.duration_since(last_invocations_rebuild) >= state.history_delay(),
             hour_stale: state.is_hour_stale(wall),
             retry_due: retry_not_before.is_none_or(|at| now >= at),
             watched_change_due: watched_rebuild.is_due(now),
@@ -1736,8 +1787,35 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                 .is_err()
             }
         };
-        last_invocations_rebuild = Instant::now();
-        retry_not_before = failed.then(|| last_invocations_rebuild + FAILED_REBUILD_RETRY);
+        let finished = Instant::now();
+        if matches!(
+            step,
+            RefreshStep::InvocationsOnly | RefreshStep::HourlyWindows
+        ) {
+            last_invocations_rebuild = finished;
+            if awaiting_history && !failed {
+                let elapsed = finished.duration_since(launched);
+                if awaiting_activity
+                    && state.snapshot.read().is_ok_and(|guard| {
+                        guard
+                            .as_ref()
+                            .is_some_and(|s| s.invocations.iter().any(|row| row.last_30_days > 0))
+                    })
+                {
+                    crate::timing_log::record_launch_milestone(&app, "startup.activity", elapsed);
+                    awaiting_activity = false;
+                }
+                if !state.catching_up.load(Ordering::SeqCst) {
+                    crate::timing_log::record_launch_milestone(
+                        &app,
+                        "startup.history_checked",
+                        elapsed,
+                    );
+                    awaiting_history = false;
+                }
+            }
+        }
+        retry_not_before = failed.then(|| finished + FAILED_REBUILD_RETRY);
     }
 }
 
@@ -1792,7 +1870,7 @@ struct RefreshTick {
     has_snapshot: bool,
     skills_dirty: bool,
     invocations_dirty: bool,
-    /// `INVOCATIONS_REBUILD_INTERVAL` has passed since the last rebuild.
+    /// The history reader can resume a partial pass or check for new writes.
     invocations_due: bool,
     hour_stale: bool,
     /// No failed rebuild is waiting out `FAILED_REBUILD_RETRY`.
@@ -5113,6 +5191,7 @@ mod tests {
             check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
             invocations_dirty: Arc::new(AtomicBool::new(false)),
+            catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
             cache_path: PathBuf::from("/dev/null"),
@@ -6221,7 +6300,11 @@ resolved_commit = "old"
             update_check_path: tmp.path().join("updates.json"),
             ..fixture_state()
         };
-        rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+        let initial = rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+        assert_eq!(
+            initial.history_status.get("claude-code"),
+            Some(&HistoryStatus::Indexing)
+        );
         let logs = home.join(".claude/projects/-project");
         fs::create_dir_all(&logs).unwrap();
         let read = json!({
@@ -6240,6 +6323,26 @@ resolved_commit = "old"
             Ok(())
         };
         rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        let restarted = SkillRefreshState {
+            invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::load_or_empty(
+                &state.cache_path,
+            ))),
+            ..fixture_state()
+        };
+        let warm = rebuild_snapshot_at(&home, &restarted, |_| Ok(())).unwrap();
+        assert_eq!(
+            warm.agents_with_history,
+            state
+                .snapshot
+                .read()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .agents_with_history
+        );
+        assert_eq!(warm.history_status, initial.history_status);
+        assert!(restarted.history_delay() < INVOCATIONS_REBUILD_INTERVAL);
+        assert_eq!(state.history_delay(), INVOCATIONS_REBUILD_INTERVAL);
         let changed = home.join(".claude/skills/idle/SKILL.md");
         fs::write(
             &changed,

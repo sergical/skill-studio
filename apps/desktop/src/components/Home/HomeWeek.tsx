@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { useRef } from "react";
-import { formatCount } from "@skill-studio/lib";
+import { formatCount, joinNames } from "@skill-studio/lib";
 import { Button, cn } from "@skill-studio/ui";
 import { PageSection } from "../Shell/PageSection";
 import { plural } from "./home-asks";
@@ -106,6 +106,7 @@ interface HomeWeekProps {
   /** The skills used most in `days`, most used first. */
   used: { name: string; uses: number }[];
   agentLabels: string[];
+  reading: string[];
   /** The skill whose page was just closed, when this list opened it; its row takes focus back. */
   returnTo: string | null;
   openActivity: () => void;
@@ -116,10 +117,21 @@ export function HomeWeek({
   days,
   used,
   agentLabels,
+  reading,
   returnTo,
   openActivity,
   openSkill,
 }: HomeWeekProps) {
+  const progress = reading.length > 0 && (
+    <p
+      role="status"
+      aria-label="Activity progress"
+      className="mt-1 text-small text-pretty text-text-secondary"
+    >
+      Reading {joinNames(reading)} history…
+    </p>
+  );
+  if (!days && progress) return <PageSection title="This week">{progress}</PageSection>;
   if (!days)
     return (
       <PageSection title="This week">
@@ -179,6 +191,7 @@ export function HomeWeek({
           </HomeTipScope>
         </section>
       )}
+      {progress}
     </PageSection>
   );
 }
