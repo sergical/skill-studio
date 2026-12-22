@@ -94,9 +94,13 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
   const openSkill = useAppStore((s) => s.openSkill);
   const lastClosedSkill = useAppStore((s) => s.lastClosedSkillName);
   const kept = useClientIds();
-  const reading = Object.entries(snapshot?.history_status ?? {})
-    .filter(([id, status]) => status === "indexing" && (!kept || kept.includes(id)))
-    .map(([id]) => agentDisplayName(id));
+  const keptSet = kept && new Set(kept);
+  const reading: string[] = [];
+  for (const [id, status] of Object.entries(snapshot?.history_status ?? {})) {
+    if (status === "indexing" && (!keptSet || keptSet.has(id))) {
+      reading.push(agentDisplayName(id));
+    }
+  }
   // Read the agent lists on first paint and completion, not for each batch of uses.
   const { load, retry } = useHomeListing(
     reading.length ? -1 : (snapshot?.revision ?? 0),
@@ -135,7 +139,6 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
       </PageShell>
     );
 
-  const keptSet = kept && new Set(kept);
   const listings = (load?.data?.listings ?? []).filter(
     (row) => row.scope.scope === "global" && (!keptSet || keptSet.has(row.harness)),
   );

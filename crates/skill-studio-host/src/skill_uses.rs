@@ -319,16 +319,22 @@ pub struct SkillUseRefreshReport {
     /// `parsed_bytes < size` so a later refresh resumes and finishes
     /// draining the backlog.
     pub incomplete: bool,
-    /// A byte limit stopped this pass. Listing failures alone should not cause fast retries.
-    pub more_to_read: bool,
 }
 
 impl SkillUseRefreshReport {
     fn problem(&mut self, agent: &str, status: HistoryStatus, path: PathBuf, reason: String) {
-        self.more_to_read |= status == HistoryStatus::Indexing;
+        // A gap must not make a partial pass look finished. Its diagnostics are
+        // collected again from the index when this agent reaches the end.
         self.history_status
             .entry(agent.to_owned())
-            .and_modify(|old| *old = (*old).max(status))
+            .and_modify(|old| {
+                *old = match (*old, status) {
+                    (HistoryStatus::Indexing, _) | (_, HistoryStatus::Indexing) => {
+                        HistoryStatus::Indexing
+                    }
+                    (prior, next) => prior.max(next),
+                };
+            })
             .or_insert(status);
         self.observations.push(UsageObservation { path, reason });
     }
@@ -2835,7 +2841,11 @@ mod tests {
         let new = dir.join("z.jsonl");
         for (path, skill) in [(&old, "old"), (&new, "recent")] {
             let line = skill_line(skill, "2026-08-01T12:00:00Z", "/proj");
-            fs::write(path, format!("{line}\n{}", "{}\n".repeat(100))).unwrap();
+            fs::write(
+                path,
+                format!("{{bad json}}\n{line}\n{}", "{}\n".repeat(100)),
+            )
+            .unwrap();
         }
         fs::File::open(old)
             .unwrap()
@@ -2843,7 +2853,11 @@ mod tests {
             .unwrap();
         let mut index = SkillInvocationIndex::with_budgets(300, 300);
         let sources = DiscoverySources::default();
-        assert!(index.refresh(home, &sources).incomplete);
+        let initial = index.refresh(home, &sources);
+        assert_eq!(
+            initial.history_status.get("claude-code"),
+            Some(&HistoryStatus::Indexing)
+        );
         let first: Vec<_> = index.all_uses().map(|u| u.skill.as_str()).collect();
         assert_eq!(first, ["recent"]);
         for _ in 0..5 {
@@ -2852,6 +2866,13 @@ mod tests {
             }
         }
         assert_eq!(index.all_uses().count(), 2);
+        assert_eq!(
+            index
+                .refresh(home, &sources)
+                .history_status
+                .get("claude-code"),
+            Some(&HistoryStatus::SkippedRecords)
+        );
     }
 
     #[test]

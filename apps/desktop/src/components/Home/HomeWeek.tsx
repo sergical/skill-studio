@@ -123,13 +123,9 @@ export function HomeWeek({
   openSkill,
 }: HomeWeekProps) {
   const progress = reading.length > 0 && (
-    <p
-      role="status"
-      aria-label="Activity progress"
-      className="mt-1 text-small text-pretty text-text-secondary"
-    >
-      Reading {joinNames(reading)} history…
-    </p>
+    <span role="status" aria-label="Activity progress" className="text-small text-text-secondary">
+      {days ? "Updating…" : `Reading ${joinNames(reading)} history…`}
+    </span>
   );
   if (!days && progress) return <PageSection title="This week">{progress}</PageSection>;
   if (!days)
@@ -144,7 +140,7 @@ export function HomeWeek({
   const total = days.total.reduce((a, b) => a + b, 0);
   const most = used[0]?.uses ?? 1;
   return (
-    <PageSection title="This week">
+    <PageSection title="This week" meta={progress}>
       {/* -mx-2 and px-2: the number sits on the title's left edge, the bars end on the right. The
           width is spelled out because a button does not stretch to its container, even as a
           block.
@@ -191,7 +187,6 @@ export function HomeWeek({
           </HomeTipScope>
         </section>
       )}
-      {progress}
     </PageSection>
   );
 }

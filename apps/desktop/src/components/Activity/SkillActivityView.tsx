@@ -66,17 +66,11 @@ export function SkillActivityView({
 
   const reading = Object.values(snapshot.history_status ?? {}).includes("indexing");
   const refreshing = usageRefreshing && !reading;
-  const progress = reading && (
-    <p role="status" className="text-small text-text-secondary">
-      Reading skill history…
-    </p>
-  );
   if (!hasAnyInvocations) {
     return (
       <PageShell title="Activity" refreshing={refreshing}>
         <div className="flex flex-col gap-8">
-          <ActivityScope />
-          {progress}
+          <ActivityScope reading={reading} />
           {!reading && !usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
               No skill uses recorded for installed skills in the last 30 days.
@@ -117,7 +111,7 @@ export function SkillActivityView({
         className={`@container flex flex-col gap-8 ${refreshing ? "opacity-50" : ""}`}
         aria-busy={refreshing}
       >
-        <ActivityScope />
+        <ActivityScope reading={reading} />
         {/* One column: calendar, skills, then sources, so a picked day opens right under the
             calendar. Two columns: calendar over sources on the left; the skills or the day span
             both rows on the right, and the `1fr` row takes any extra height. */}
@@ -153,7 +147,6 @@ export function SkillActivityView({
             className="self-start @[52rem]:col-start-1 @[52rem]:row-start-2"
           />
         </div>
-        {progress}
         <SkillHistorySection />
       </div>
     </PageShell>
@@ -162,7 +155,18 @@ export function SkillActivityView({
 
 /** What Activity reads, beside every result, so a user who has used only
  * skills an MCP server serves knows why they are missing. */
-function ActivityScope() {
+interface ActivityScopeProps {
+  reading: boolean;
+}
+
+function ActivityScope({ reading }: ActivityScopeProps) {
+  if (reading) {
+    return (
+      <p role="status" className="m-0 text-small text-text-secondary">
+        Reading skill history from agent sessions on this Mac…
+      </p>
+    );
+  }
   return (
     <p className="m-0 text-small text-text-tertiary">
       From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the skills

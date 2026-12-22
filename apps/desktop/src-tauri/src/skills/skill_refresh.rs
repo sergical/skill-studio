@@ -1406,7 +1406,11 @@ pub(crate) fn rebuild_invocations_at(
     drop(invocation_index);
 
     state.catching_up.store(
-        report.more_to_read && report.bytes_read > 0,
+        report.bytes_read > 0
+            && report
+                .history_status
+                .values()
+                .any(|status| *status == HistoryStatus::Indexing),
         Ordering::SeqCst,
     );
     if report.incomplete {
@@ -6312,7 +6316,37 @@ resolved_commit = "old"
             "message": {"content": [{"type": "tool_use", "name": "Read",
                 "input": {"file_path": home.join(".claude/skills/removed/SKILL.md")}}]}
         });
-        fs::write(logs.join("session.jsonl"), format!("{read}\n")).unwrap();
+        // The session exceeds one desktop file slice (16 MiB). Publish the use in the
+        // first slice and resume promptly, even if no more filesystem events arrive.
+        let filler = format!(
+            "{{\"type\":\"system\",\"text\":\"{}\"}}\n",
+            "x".repeat(1024 * 1024)
+        );
+        fs::write(
+            logs.join("session.jsonl"),
+            format!("{read}\n{}", filler.repeat(17)),
+        )
+        .unwrap();
+        state.invocations_dirty.store(false, Ordering::SeqCst);
+        rebuild_invocations_at(
+            &home,
+            &state,
+            || {},
+            |partial| {
+                assert_eq!(
+                    partial.history_status.get("claude-code"),
+                    Some(&HistoryStatus::Indexing)
+                );
+                assert_eq!(
+                    json!(partial.agents_with_history),
+                    fixture["history"]["agents_with_history"]
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(state.invocations_dirty.load(Ordering::SeqCst));
+        assert!(state.history_delay() < INVOCATIONS_REBUILD_INTERVAL);
 
         let mut published = Vec::new();
         let mut collect = |snapshot: &SkillSnapshot| {
