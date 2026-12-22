@@ -234,6 +234,7 @@ impl RootRef {
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(transparent)]
+#[schemars(description = "Opaque deployment id.")]
 pub struct DeploymentId(String);
 
 impl DeploymentId {

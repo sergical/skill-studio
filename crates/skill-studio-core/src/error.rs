@@ -162,6 +162,7 @@ struct BatchErrorDetails {
 /// Offered only for problems Skill Studio can repair, such as a misspelled
 /// skill name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(description = "A suggested tool call.")]
 pub struct FixCall {
     /// Tool to call, by its schema 2 name (`skills`, `skill`, `park`).
     pub tool: String,

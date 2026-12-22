@@ -371,7 +371,12 @@ impl SkillStudioServer {
                 &req.detail,
                 cancel,
                 |rt, ctx| {
-                    skill_studio_host::agent_reads::overview_answer(rt, ctx, cache.as_deref())
+                    skill_studio_host::agent_reads::overview_answer(
+                        rt,
+                        ctx,
+                        req.detail,
+                        cache.as_deref(),
+                    )
                 },
             )
         })

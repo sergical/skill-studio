@@ -36,6 +36,12 @@ use crate::view::ViewList;
 /// Candidates listed per job.
 pub const CANDIDATES_PER_JOB: usize = 10;
 
+/// Places, copies and dependents shown per candidate in a short answer.
+pub const SHOWN_PER_LIST: usize = 3;
+
+/// Blocks a park suggestion: some of the evidence was not read.
+const INCOMPLETE_EVIDENCE: &str = "incomplete_evidence";
+
 /// The local evidence `build_overview` counts before the host replaces it.
 pub const LOCAL_UPDATES_NOTE: &str =
     "Skills with an agent copy that missed the last library update.";
@@ -79,12 +85,13 @@ pub struct OverviewAnswer {
     pub counts: OverviewCounts,
     /// Skills that need the person: Broken, Warnings and Updates.
     pub needs_attention: NeedsAttention,
+    /// Skills an agent cannot load.
+    pub broken: CandidateGroup,
     /// Skills not used in the window that an agent with history reads.
+    /// `skills` holds only those nothing blocks; `blocked` counts the rest.
     pub unused: CandidateGroup,
     /// Skills an agent can read from two places at once.
     pub duplicate: CandidateGroup,
-    /// Skills an agent cannot load.
-    pub broken: CandidateGroup,
     /// Per agent, the skills its skill list shortens, lists by name only
     /// or leaves out because of its budget; agents that cut none are left
     /// out. `skill_lists` names them.
@@ -101,9 +108,9 @@ pub struct OverviewAnswer {
 
 impl AnswerPayload for OverviewAnswer {
     const LISTS: &'static [ViewList<'static>] = &[
+        ViewList::new("/broken/skills", &["/name"]),
         ViewList::new("/unused/skills", &["/name"]),
         ViewList::new("/duplicate/skills", &["/name"]),
-        ViewList::new("/broken/skills", &["/name"]),
     ];
 
     fn finish_page(body: &mut serde_json::Value) {
@@ -133,11 +140,17 @@ impl AnswerPayload for OverviewAnswer {
     }
 
     /// A call needs complete evidence: an answer read past a running change
-    /// may miss a dependent being written, so it offers none.
+    /// may miss a dependent being written, so every unused skill is blocked.
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
         self.notes.push(note);
         self.unused.call = None;
+        self.unused.skills.clear();
+        if self.unused.total > 0 {
+            self.unused
+                .blocked
+                .insert(INCOMPLETE_EVIDENCE.to_owned(), self.unused.total);
+        }
     }
 }
 
@@ -178,10 +191,14 @@ pub struct NeedsAttention {
 /// The candidates for one job and the call that acts on them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CandidateGroup {
-    /// Skills in this group; `skills` lists the first 10.
+    /// Skills in this group; `skills` lists up to 10.
     pub total: usize,
     /// The candidates, most worth acting on first.
     pub skills: Vec<Candidate>,
+    /// Unused skills with something against parking them, counted by reason.
+    /// A skill counts once per reason. The `skills` tool lists them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocked: BTreeMap<String, usize>,
     /// The call that acts on the listed candidates that nothing blocks.
     /// Show it to the person first.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -196,7 +213,8 @@ pub struct Candidate {
     pub name: String,
     /// Uses in the window.
     pub uses: u32,
-    /// Where the copies this is about are.
+    /// Where the copies this is about are. For a duplicate, one place per
+    /// entry of `copies`, in the same order.
     #[schemars(extend("x-untrusted" = true))]
     pub r#where: Vec<String>,
     /// Refs of the copies this is about, for a duplicate: the copies whose
@@ -210,10 +228,36 @@ pub struct Candidate {
     /// What would make the change surprising, such as `in_git_repo`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blockers: Vec<String>,
+    /// How many more `where`, `copies` and `dependents` there are than
+    /// shown. `skill` lists them all.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub left_out: BTreeMap<String, usize>,
     /// For a broken skill: what is wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "broken_code_schema")]
     pub why: Option<ProblemCode>,
+}
+
+impl OverviewAnswer {
+    /// Cuts each candidate's lists to [`SHOWN_PER_LIST`] and counts the
+    /// rest: a skill copied into many worktrees would fill the answer.
+    pub fn shorten_candidates(&mut self) {
+        for group in [&mut self.broken, &mut self.unused, &mut self.duplicate] {
+            for row in &mut group.skills {
+                for (name, list) in [
+                    ("where", &mut row.r#where),
+                    ("copies", &mut row.copies),
+                    ("dependents", &mut row.dependents),
+                ] {
+                    if list.len() > SHOWN_PER_LIST {
+                        row.left_out
+                            .insert(name.to_owned(), list.len() - SHOWN_PER_LIST);
+                        list.truncate(SHOWN_PER_LIST);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `why` holds only a Broken code, so its schema lists those codes alone,
@@ -308,7 +352,7 @@ pub fn build_overview(
             row.blockers.push("has_dependents".into());
         }
         if !evidence.complete {
-            row.blockers.push("incomplete_evidence".into());
+            row.blockers.push(INCOMPLETE_EVIDENCE.into());
         }
         if !inputs.live_scope {
             row.blockers.push("read_only_scope".into());
@@ -326,12 +370,7 @@ pub fn build_overview(
         }
         row
     });
-    let ready: Vec<_> = unused
-        .skills
-        .iter()
-        .filter(|row| row.blockers.is_empty())
-        .map(|row| &row.name)
-        .collect();
+    let ready: Vec<_> = unused.skills.iter().map(|row| &row.name).collect();
     if !ready.is_empty() {
         unused.call = Some(FixCall::new("park", serde_json::json!({ "skills": ready })));
     }
@@ -341,18 +380,25 @@ pub fn build_overview(
         .copied()
         .filter(|f| !f.duplicates.is_empty())
         .collect();
-    duplicate.sort_by_key(|f| (std::cmp::Reverse(f.uses), f.name().to_owned()));
-    let duplicate = candidate_group(&duplicate, |f| Candidate {
-        r#where: copy_labels(&names, &f.duplicates),
-        copies: f.duplicates.iter().map(|c| copy_ref(&c.id)).collect(),
-        blockers: f
+    let in_git = |f: &SkillFacts<'_>| f.duplicates.iter().any(|c| c.in_git_repo);
+    duplicate.sort_by_key(|f| (in_git(f), std::cmp::Reverse(f.uses), f.name().to_owned()));
+    let duplicate = candidate_group(&duplicate, |f| {
+        let mut copies: Vec<_> = f
             .duplicates
             .iter()
-            .any(|c| c.in_git_repo)
-            .then(|| "in_git_repo".to_owned())
-            .into_iter()
-            .collect(),
-        ..candidate(inputs, f)
+            .map(|c| (names.copy_label(c), copy_ref(&c.id)))
+            .collect();
+        copies.sort_unstable();
+        let (places, refs) = copies.into_iter().unzip();
+        Candidate {
+            r#where: places,
+            copies: refs,
+            blockers: in_git(f)
+                .then(|| "in_git_repo".to_owned())
+                .into_iter()
+                .collect(),
+            ..candidate(inputs, f)
+        }
     });
 
     let mut broken: Vec<&SkillFacts<'_>> = live.iter().copied().filter(|f| f.is_broken()).collect();
@@ -385,9 +431,9 @@ pub fn build_overview(
     OverviewAnswer {
         counts,
         needs_attention,
+        broken,
         unused,
         duplicate,
-        broken,
         skill_lists: BTreeMap::new(),
         partial,
         notes,
@@ -413,35 +459,32 @@ fn candidate(inputs: &AgentReadInputs<'_>, facts: &SkillFacts<'_>) -> Candidate 
             .map(str::to_owned)
             .collect(),
         blockers: Vec::new(),
+        left_out: BTreeMap::new(),
         why: None,
     }
 }
 
-/// A new pack can fill the whole list. Keep Park suggestions ahead of
-/// blocked rows, in Home order within each group.
+/// The first ten skills nothing blocks, in Home order. The others have no
+/// call to make, so they are counts per reason, not rows.
 fn unused_group(
     ranked: &[&SkillFacts<'_>],
     to_candidate: impl Fn(&SkillFacts<'_>) -> Candidate,
 ) -> CandidateGroup {
-    let mut skills = Vec::new();
-    let mut blocked = Vec::new();
+    let mut group = CandidateGroup {
+        total: ranked.len(),
+        ..CandidateGroup::default()
+    };
     for facts in ranked {
         let row = to_candidate(facts);
-        if row.blockers.is_empty() {
-            skills.push(row);
-            if skills.len() == CANDIDATES_PER_JOB {
-                break;
+        if row.blockers.is_empty() && group.skills.len() < CANDIDATES_PER_JOB {
+            group.skills.push(row);
+        } else {
+            for blocker in row.blockers {
+                *group.blocked.entry(blocker).or_default() += 1;
             }
-        } else if blocked.len() < CANDIDATES_PER_JOB {
-            blocked.push(row);
         }
     }
-    skills.extend(blocked.into_iter().take(CANDIDATES_PER_JOB - skills.len()));
-    CandidateGroup {
-        total: ranked.len(),
-        call: None,
-        skills,
-    }
+    group
 }
 
 /// The first ten candidates, with a count of the full group.
@@ -456,7 +499,7 @@ fn candidate_group(
         .collect();
     CandidateGroup {
         total: ranked.len(),
-        call: None,
         skills,
+        ..CandidateGroup::default()
     }
 }

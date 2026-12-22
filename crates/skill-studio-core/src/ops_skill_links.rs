@@ -21,8 +21,11 @@ use crate::ports::{FileKind, OpContext, Runtime, ScopeFs, ScopedReads};
 use crate::skill_links::{LinkEvidence, LinkStrength, LinkVocabulary, SkillLink, SkillText};
 
 const MAX_FILE_BYTES: u64 = 256 * 1024;
-const MAX_FILES: usize = 200;
-const MAX_DEPTH: usize = 4;
+/// Published skills hold over 200 Markdown files (`sentry-instrument`) and
+/// nest seven folders deep (`sites`). A folder over either bound is read in
+/// part, and one such skill blocks every park suggestion.
+const MAX_FILES: usize = 1000;
+const MAX_DEPTH: usize = 16;
 
 /// What to report.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -585,7 +588,7 @@ fn read_markdown(fs: &ScopedReads<'_>, root: &Path) -> Option<(Vec<(String, Stri
         };
         first = false;
         for entry in entries {
-            if entry.name.starts_with('.') || entry.name == "node_modules" {
+            if is_excluded(&entry.name, true) {
                 continue;
             }
             let path = dir.join(&entry.name);
@@ -603,6 +606,11 @@ fn read_markdown(fs: &ScopedReads<'_>, root: &Path) -> Option<(Vec<(String, Stri
                     complete = false;
                     continue;
                 };
+                // A skill's header can be managed anywhere. Any other link
+                // reads only what the folder walk itself would read.
+                if name != "SKILL.md" && in_excluded_folder(&target, root) {
+                    continue;
+                }
                 // A linked directory can contain Markdown or lead back to this folder.
                 // Keep the evidence incomplete without traversing another directory tree.
                 if kind == FileKind::Dir {
@@ -635,6 +643,28 @@ fn read_markdown(fs: &ScopedReads<'_>, root: &Path) -> Option<(Vec<(String, Stri
     }
     out.sort();
     Some((out, complete))
+}
+
+/// Folders whose text is not the skill's: vendored packages, and hidden
+/// folders inside the skill. A dotfiles folder outside it can hold its text.
+fn is_excluded(name: &str, inside_skill: bool) -> bool {
+    name == "node_modules" || (inside_skill && name.starts_with('.'))
+}
+
+/// `target`, a resolved link in the skill folder `root`, is in a folder the
+/// walk of `root` skips. The part of the path they share does not count.
+fn in_excluded_folder(target: &Path, root: &Path) -> bool {
+    let shared = target
+        .components()
+        .zip(root.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    target.components().skip(shared).any(|part| {
+        is_excluded(
+            &part.as_os_str().to_string_lossy(),
+            target.starts_with(root),
+        )
+    })
 }
 
 fn is_markdown(name: &str) -> bool {
