@@ -69,7 +69,7 @@
         "type": "string"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -168,7 +168,7 @@
         "type": "string"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },
@@ -1136,7 +1136,7 @@
         "type": "object"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "DeploymentMutability": {
@@ -2705,7 +2705,7 @@
         "type": "object"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -2832,7 +2832,7 @@
   "crates/skill-studio-core/schema/fix_skill_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "SkillName": {
@@ -2969,7 +2969,7 @@
   "crates/skill-studio-core/schema/fork_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "SkillName": {
@@ -3007,7 +3007,7 @@
   "crates/skill-studio-core/schema/frontmatter_repair_preview.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "Fingerprint": {
@@ -4109,7 +4109,7 @@
         "type": "object"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "DeploymentMutability": {
@@ -4688,7 +4688,7 @@
         "type": "string"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -4804,7 +4804,7 @@
   "crates/skill-studio-core/schema/invocation_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "InvocationPolicy": {
@@ -6726,7 +6726,7 @@
   "crates/skill-studio-core/schema/park_outcome.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -6780,7 +6780,7 @@
   "crates/skill-studio-core/schema/park_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },
@@ -7267,7 +7267,7 @@
   "crates/skill-studio-core/schema/remove_outcome.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -7320,7 +7320,7 @@
   "crates/skill-studio-core/schema/remove_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },
@@ -7341,7 +7341,7 @@
   "crates/skill-studio-core/schema/repair_apply_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "Fingerprint": {
@@ -7584,7 +7584,7 @@
   "crates/skill-studio-core/schema/repair_outcome.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -7642,7 +7642,7 @@
   "crates/skill-studio-core/schema/repair_preview_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },
@@ -8871,7 +8871,7 @@
         "type": "string"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -8962,7 +8962,7 @@
         "type": "string"
       },
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },
@@ -9048,7 +9048,7 @@
   "crates/skill-studio-core/schema/unpark_outcome.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       },
       "EventId": {
@@ -9084,7 +9084,7 @@
   "crates/skill-studio-core/schema/unpark_request.schema.json": {
     "$defs": {
       "DeploymentId": {
-        "description": "Opaque deployment id.\n\nInvariant: the string starts with `dep:v1/`. Its internal layout is a core\ndetail; adapters and the UI compare it as a string and never split it.",
+        "description": "Opaque deployment id.",
         "type": "string"
       }
     },

@@ -51,9 +51,6 @@ export type SkillName = string;
 export type InvocationPolicy = "both" | "user-only" | "model-only";
 /**
  * Opaque deployment id.
- *
- * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
- * detail; adapters and the UI compare it as a string and never split it.
  */
 export type DeploymentId = string;
 /**
@@ -195,9 +192,6 @@ export type FixApplied = {
   kind: "frontmatter_repair";
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -1151,9 +1145,6 @@ export interface SkillInvocationReport {
 export interface InvocationDeployment {
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -3012,9 +3003,6 @@ export interface ParkOutcome {
   already_parked?: boolean;
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -3159,9 +3147,6 @@ export interface UnparkOutcome {
   event_id: string;
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -3199,9 +3184,6 @@ export interface SplitOutcome {
   event_id: string;
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -3257,9 +3239,6 @@ export interface AgentOffOutcome {
   event_id: string;
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**
@@ -3371,9 +3350,6 @@ export interface RemoveOutcome {
   event_id: string;
   /**
    * Opaque deployment id.
-   *
-   * Invariant: the string starts with `dep:v1/`. Its internal layout is a core
-   * detail; adapters and the UI compare it as a string and never split it.
    */
   deployment_id: string;
   /**

@@ -65,8 +65,8 @@ impl<'a> ViewList<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ViewRequest {
-    /// Most rows to return from the main list; an MCP answer has fewer when it
-    /// reaches its size limit. `0` returns only `page` (totals and `counts`).
+    /// Most rows of the main list; an MCP answer also stops at its size
+    /// limit. `0` returns only `page` (totals and `counts`).
     pub limit: Option<usize>,
     /// Continue one list with its opaque `next_cursor`. Repeat the same scope
     /// and filters. If the cursor is invalid or the list changed, retry
