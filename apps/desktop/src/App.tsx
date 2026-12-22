@@ -72,10 +72,15 @@ function App() {
     snapshot,
     backgroundStatus,
     emittedSnapshotRevision,
-    isLoading,
+    isLoading: readingSnapshot,
     error: snapshotError,
     requestRescan,
   } = useSkillSnapshot();
+  // The first read can succeed with no snapshot. Keep the loader until the scan
+  // publishes a result. Automatic retries keep one inline error until recovery.
+  const scan = backgroundStatus?.tasks.find((task) => task.worker === "scan");
+  const loadError = snapshotError ?? (snapshot ? null : (scan?.last_error ?? null));
+  const isLoading = readingSnapshot || (!snapshot && !loadError);
   const usageRefreshing =
     backgroundStatus?.tasks.some(
       (task) => task.running && (task.worker === "scan" || task.worker === "invocations"),
@@ -125,7 +130,7 @@ function App() {
     setKnownSkillNames(new Set(snapshot.skills.map((skill) => skill.name)), defaultPaths);
   }, [snapshot, setKnownSkillNames]);
 
-  // This toast is the only place on screen that shows a failed load or refresh.
+  // Only failed requests need a toast. The worker can retry every five seconds.
   useEffect(() => {
     if (snapshotError == null) return;
     addToast({
@@ -179,6 +184,8 @@ function App() {
         <HomeView
           snapshot={snapshot}
           isLoading={isLoading}
+          error={loadError}
+          onRetry={() => void requestRescan().catch(() => {})}
           updateTask={backgroundStatus?.tasks.find((task) => task.worker === "update_check")}
           active={isShown}
         />
@@ -187,7 +194,7 @@ function App() {
       list = (
         <SkillsView
           isLoading={isLoading}
-          error={snapshotError}
+          error={loadError}
           onRetry={() => void requestRescan().catch(() => {})}
           snapshot={snapshot}
           onSelectSkill={onSelectSkill}
@@ -198,7 +205,7 @@ function App() {
       list = (
         <PluginSkillsView
           isLoading={isLoading}
-          error={snapshotError}
+          error={loadError}
           onRetry={() => void requestRescan().catch(() => {})}
           snapshot={snapshot}
           onSelectSkill={onSelectSkill}
@@ -209,7 +216,7 @@ function App() {
         <SkillActivityView
           isLoading={isLoading}
           usageRefreshing={usageRefreshing}
-          error={snapshotError}
+          error={loadError}
           onRetry={() => void requestRescan().catch(() => {})}
           snapshot={snapshot}
           onSelectSkill={onSelectSkill}

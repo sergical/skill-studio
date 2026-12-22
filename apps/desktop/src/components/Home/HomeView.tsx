@@ -19,6 +19,7 @@ import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
 import { useAppStore } from "../../store/appStore";
+import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScanState";
 import { PageShell } from "../Shell/PageShell";
 import { dailyUses, homeAgent, mostUsed } from "./home-agents";
 import { cutHeadline, homeAsks, homeCounts, homeNeeds, NEEDS_FILTER } from "./home-asks";
@@ -36,9 +37,8 @@ const NO_UPDATE_CHECK: SkillSnapshot["update_check"] = {
   upstream_ahead: [],
 };
 
-interface HomeViewProps {
+interface HomeViewProps extends FirstScanStateProps {
   snapshot: SkillSnapshot | undefined;
-  isLoading: boolean;
   updateTask?: BackgroundTaskStatus;
   /** Whether Home is the view on screen right now - `false` while it's kept mounted but hidden
    * behind an open skill's page, so it reads agents' skill lists only while shown. */
@@ -91,7 +91,14 @@ function HomeSkeleton() {
   );
 }
 
-export function HomeView({ snapshot, isLoading, updateTask, active }: HomeViewProps) {
+export function HomeView({
+  snapshot,
+  isLoading,
+  error,
+  onRetry,
+  updateTask,
+  active,
+}: HomeViewProps) {
   const updateCheck = useUpdateCheck(snapshot?.update_check ?? NO_UPDATE_CHECK, updateTask);
   const navigate = useAppStore((s) => s.setActiveView);
   const replaceFilter = useAppStore((s) => s.replaceSkillListFilter);
@@ -116,12 +123,10 @@ export function HomeView({ snapshot, isLoading, updateTask, active }: HomeViewPr
   const [openedFrom, setOpenedFrom] = useState<"needs" | "used">("needs");
 
   if (!snapshot) {
-    if (isLoading) return <HomeSkeleton />;
+    if (isLoading || !error) return <HomeSkeleton />;
     return (
       <PageShell title="Home">
-        <p className="flex h-full items-center justify-center text-pretty text-text-tertiary">
-          Couldn’t load your skills. Try syncing again.
-        </p>
+        <FirstScanState error={error} onRetry={onRetry} />
       </PageShell>
     );
   }

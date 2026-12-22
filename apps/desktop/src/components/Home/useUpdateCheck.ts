@@ -56,15 +56,17 @@ export function useUpdateCheck(
     result.kind === "failed" && result.finishedAt === (task?.last_finished_at ?? null)
       ? result.message
       : null;
-  const failure =
-    task?.last_error ??
-    clickError ??
-    (latest.gh_status !== "ok" ? (latest.message ?? "Could not check for updates") : null);
+  const workerError = task?.last_error ?? clickError;
+  const accountError =
+    latest.gh_status !== "ok" ? (latest.message ?? "Could not check for updates") : null;
+  const failure = [accountError, workerError].filter(Boolean).join(" ") || null;
+  // Only the current process knows about per-source failures on previous checks.
+  const confirmed = task?.last_finished_at || result.kind === "checked";
   return {
     caption: checking
       ? ""
       : latest.checked_at
-        ? `Checked ${formatRelativeTime(latest.checked_at)}`
+        ? `${confirmed ? "Checked" : "Last attempt"} ${formatRelativeTime(latest.checked_at)}`
         : "Not checked yet",
     checkError: checking ? null : failure,
     pending: checking,

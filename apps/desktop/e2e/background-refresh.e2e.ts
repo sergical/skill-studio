@@ -1,6 +1,6 @@
 // ============================================================================
-// background-refresh - A background refresh never moves the page; only a
-// failed one shows, on the sidebar's Sync button.
+// background-refresh - A background refresh never moves the page; a
+// failed refresh turns the sidebar’s Sync button into a warning.
 // ============================================================================
 
 import { expect, test } from "@playwright/test";

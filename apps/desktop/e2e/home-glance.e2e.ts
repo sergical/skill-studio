@@ -399,7 +399,12 @@ test("a partial background check explains the missing updates and clears on reco
   };
   await update(1, true, null);
   await expect(home.getByRole("button", { name: /Checking/ })).toBeDisabled();
+  const checking = page
+    .getByRole("navigation")
+    .getByRole("status", { name: "Checking for updates" });
+  await expect(checking).toBeVisible();
   await update(2, false, failure);
+  await expect(checking).toHaveCount(0);
   await page
     .getByRole("navigation")
     .getByRole("button", { name: /^Skills/ })
@@ -414,4 +419,32 @@ test("a partial background check explains the missing updates and clears on reco
   await update(4, false, null);
   await expect(warning).toHaveCount(0);
   await expect(home.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+});
+
+test("a failed first scan offers a single retry through background attempts", async ({ page }) => {
+  await page.goto("/?returning&await-scan");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("status", { name: "Scanning installed skills" })).toBeVisible();
+  for (const [revision, running] of [false, true, false].entries()) {
+    await page.evaluate(
+      ({ revision, running }) =>
+        window.__harness!.publishBackgroundStatus({
+          revision: revision + 1,
+          tasks: [
+            {
+              worker: "scan",
+              running,
+              last_error: "Skill folder unavailable",
+              last_started_at: null,
+              last_finished_at: null,
+            },
+          ],
+        }),
+      { revision, running },
+    );
+    await expect(main.getByRole("alert")).toContainText("Skill folder unavailable");
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(main.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });

@@ -240,8 +240,8 @@ interface SyncButtonProps {
 }
 
 /**
- * Manual rescan. Background refreshes never show here, so the app stays still while agents write
- * transcripts. Only a failed refresh does: the icon turns into a warning that opens the error.
+ * Manual rescan. Progress sits above this button. A failed local refresh turns
+ * the icon into a warning that opens the error.
  * One button serves both states, so focus stays on it when a retry starts or the error clears.
  */
 function SyncButton({ scannedAt, spinning, refreshError, onRefresh }: SyncButtonProps) {
