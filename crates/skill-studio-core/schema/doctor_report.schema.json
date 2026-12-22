@@ -328,7 +328,7 @@
       "type": "object",
       "properties": {
         "severity": {
-          "description": "Warning for a retained entry or external link; error for broken state.",
+          "description": "Error for broken state, warning for a retained entry or external link,\noff for a folder doctor did not check.",
           "$ref": "#/$defs/Severity",
           "default": "error"
         },

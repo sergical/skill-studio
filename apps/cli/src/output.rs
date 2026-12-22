@@ -5,7 +5,6 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 use skill_studio_core::answers::InvocationMismatches;
-use skill_studio_core::doctor::DoctorInvariant;
 use skill_studio_core::dto::{
     CommandHealth, ConflictReport, Diagnosis, DoctorReport, EventDto, FixApplied, FixSkillOutcome,
     FrontmatterRepairPreview, InstallHarnessResult, InstallOutcome, InstallPreferences, Inventory,
@@ -253,17 +252,6 @@ fn issue_kind_words(kind: IssueKind) -> &'static str {
     }
 }
 
-fn doctor_check_words(invariant: DoctorInvariant) -> &'static str {
-    match invariant {
-        DoctorInvariant::LinkResolvesInRoot => "link points outside its folder",
-        DoctorInvariant::RegistryEntryHasFolder => "registry entry has no folder",
-        DoctorInvariant::LockfileEntryHasFolder => "lock file entry has no folder",
-        DoctorInvariant::NoFolderInTwoStates => "folder is in two states at once",
-        DoctorInvariant::QuarantineWithinCap => "recovery folder is over its limit",
-        DoctorInvariant::JournalHasNoOpenPlan => "history has an unfinished change",
-    }
-}
-
 /// Prints `capabilities`'s table: one line per harness, one per tool.
 pub fn print_capabilities_table(envelope: &ResultEnvelope<Capabilities>) {
     let Some(caps) = &envelope.data else {
@@ -398,94 +386,13 @@ pub fn print_conflict_report_table(envelope: &ResultEnvelope<ConflictReport>) {
     }
 }
 
-/// Prints `doctor`'s table: every violation found, one line each, or a
-/// healthy-home confirmation naming how many skills were checked.
+/// Prints `doctor` for a person; see [`crate::doctor_text`].
 pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
-    let Some(report) = &envelope.data else {
-        return;
-    };
-    print_requirements(&report.requirements);
-    println!("{COVERS_ESTIMATE}");
-    for row in &report.listing_cost {
-        println!(
-            "{} {:?}: {} skills, ~{} tokens, limit {} [{}]{}",
-            row.harness,
-            row.scope,
-            row.listed_skills,
-            row.estimated_model_tokens
-                .unwrap_or(row.estimated_tokens_chars_div_4),
-            row.limit_tokens
-                .map_or_else(|| "no known limit".into(), |n| n.to_string()),
-            row.limit_source,
-            if row.uses_default_context_window {
-                " (default context window)"
-            } else {
-                ""
-            }
+    if let Some(report) = &envelope.data {
+        print!(
+            "{}",
+            crate::doctor_text::doctor_text(report, &envelope.scope.home)
         );
-        if let Some(source) = &row.context_window_source {
-            println!("Context window: {source}");
-        }
-        if let Some(note) = &row.coverage_note {
-            println!("{note}");
-        }
-        if let Some(warning) = &row.warning {
-            println!("warning: {warning}");
-        }
-        for skill in &row.top_skills {
-            println!(
-                "  {}: ~{} tokens",
-                skill.name,
-                skill
-                    .estimated_model_tokens
-                    .unwrap_or(skill.estimated_tokens_chars_div_4)
-            );
-        }
-    }
-    if report.violations.is_empty() && report.listing_cost.iter().all(|r| r.warning.is_none()) {
-        println!("No problems found ({} skills checked).", report.checked);
-        return;
-    }
-    for violation in &report.violations {
-        println!(
-            "{}: {}: {} ({})",
-            format!("{:?}", violation.severity).to_ascii_lowercase(),
-            doctor_check_words(violation.invariant),
-            violation.path.display(),
-            violation.detail
-        );
-    }
-}
-
-/// One line per requirement: what it is, whether it is met, and the fix
-/// when it is not.
-fn print_requirements(requirements: &[skill_studio_core::requirements::RequirementCheck]) {
-    use skill_studio_core::requirements::RequirementState;
-    for check in requirements {
-        let state = match check.state {
-            RequirementState::Ready => "ready",
-            RequirementState::Missing => "missing",
-            RequirementState::TooOld => "too old",
-            RequirementState::NotSignedIn => "not signed in",
-            RequirementState::Unreachable => "not reachable",
-            RequirementState::NotChecked => "not checked",
-        };
-        let version = check
-            .version
-            .as_deref()
-            .map_or_else(String::new, |version| format!(" {version}"));
-        let mut needed_for = check.needed_for.chars();
-        let needed_for = needed_for
-            .next()
-            .map(|first| first.to_lowercase().chain(needed_for).collect::<String>())
-            .unwrap_or_default();
-        println!("{}{version}: {state} (for {needed_for})", check.label);
-        if let Some(fix) = &check.fix {
-            println!("  {fix}");
-        }
-    }
-    if !requirements.is_empty() {
-        println!();
     }
 }
 

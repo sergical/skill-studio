@@ -616,7 +616,8 @@ pub struct DoctorRequest {
 /// the skill when it has one (see each `doctor::check_*` function).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DoctorViolation {
-    /// Warning for a retained entry or external link; error for broken state.
+    /// Error for broken state, warning for a retained entry or external link,
+    /// off for a folder doctor did not check.
     #[serde(default = "doctor_error_severity")]
     pub severity: Severity,
     /// Which invariant is violated.

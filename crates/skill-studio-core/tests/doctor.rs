@@ -726,10 +726,8 @@ fn doctor_retained_linked_roots_and_ancestors_report_problem_or_walk_external_tr
         rt.ports.clock = Arc::new(FakeClock::at(10_000_000_000));
         let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
         assert!(
-            report
-                .violations
-                .iter()
-                .any(|v| v.path == Path::new(linked) && v.detail.contains("linked ancestor")),
+            report.violations.iter().any(|v| v.path == Path::new(linked)
+                && v.severity == skill_studio_core::dto::Severity::Off),
             "{report:?}"
         );
         assert!(

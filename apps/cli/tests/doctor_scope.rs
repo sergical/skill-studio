@@ -44,10 +44,12 @@ fn doctor_cli_warns_for_external_links_and_errors_for_broken_links_or_reports_a_
         let output = run(true);
         let human = run(false);
         let human = String::from_utf8(human.stdout).unwrap();
+        // One entry names the severity, with the link below it from `~`.
         assert!(
             human
-                .lines()
-                .any(|line| line.starts_with(&format!("{expected}:"))),
+                .split("\n\n")
+                .any(|entry| entry.starts_with(&format!("{expected}:"))
+                    && entry.contains("~/.claude/skills/dev-skill")),
             "{human}"
         );
         let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -114,4 +116,109 @@ fn doctor_live_home_reports_old_orphan_fork_and_preserves_active_base_or_skips_d
             .any(|v| v["path"] == forks.join("active/base").to_str().unwrap()),
         "{envelope}"
     );
+}
+
+/// 61 places times 6 agents once printed 366 blocks, with the findings last.
+#[test]
+fn doctor_text_names_each_over_budget_agent_once_however_many_projects_it_covers() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let skill = home.join(".claude/skills/large");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        format!("---\nname: large\ndescription: {}\n---\n", "x".repeat(1000)),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"skillListingBudgetFraction":0.0001}"#,
+    )
+    .unwrap();
+    let run = |projects: usize| {
+        let mut command = test_home::command(cli_bin(), &home);
+        command.args(["doctor", "--fixture", home.to_str().unwrap()]);
+        for n in 0..projects {
+            let project = home.join(format!("src/app-{n}"));
+            std::fs::create_dir_all(&project).unwrap();
+            command.arg("--project").arg(project);
+        }
+        let output = command
+            .env("HOME", &home)
+            .env("CODEX_HOME", home.join(".codex"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let (one, many) = (run(1), run(12));
+    assert_eq!(one.lines().count(), many.lines().count(), "{many}");
+    let warnings: Vec<_> = many
+        .lines()
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{many}");
+    assert!(
+        warnings[0].contains("Claude Code") && warnings[0].contains("12 projects"),
+        "{many}"
+    );
+    assert!(!many.contains(home.to_str().unwrap()), "{many}");
+    // The finding and its next step come before the table.
+    let (findings, _) = many.split_once("Skill lists").unwrap();
+    assert!(findings.starts_with("1 thing needs attention."), "{many}");
+    // The command it prints for the list works as printed.
+    let (_, listing) = findings.split_once("skill-studio listing ").unwrap();
+    let args: Vec<String> = listing
+        .lines()
+        .next()
+        .unwrap()
+        .split(' ')
+        .map(|word| word.replace('~', home.to_str().unwrap()))
+        .collect();
+    let listed = test_home::command(cli_bin(), &home)
+        .arg("listing")
+        .args(["--fixture", home.to_str().unwrap()])
+        .args(&args)
+        .env("HOME", &home)
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{args:?}: {listed:?}");
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("src/app-"), "not the project's: {listed}");
+}
+
+#[test]
+fn doctor_text_puts_a_missing_tool_in_the_verdict_and_leaves_a_linked_project_folder_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("src/app");
+    std::fs::create_dir_all(home.join("shared-skills")).unwrap();
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    std::os::unix::fs::symlink(home.join("shared-skills"), project.join(".agents/skills")).unwrap();
+    let run = |scope: &str| {
+        let output = test_home::command(cli_bin(), &home)
+            .args(["doctor", scope, home.to_str().unwrap(), "--project"])
+            .arg(&project)
+            .env("HOME", &home)
+            // No Node.js, whatever this machine has.
+            .env("PATH", home.join("empty"))
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (status, live) = run("--home");
+    assert_eq!(status, Some(1), "{live}");
+    let (findings, _) = live.split_once("Tools").unwrap();
+    assert!(findings.contains("nodejs.org"), "{live}");
+    // A fixture probes no tools, so the linked folder is all there is to say.
+    let (status, fixture) = run("--fixture");
+    assert_eq!(status, Some(0), "{fixture}");
+    assert!(fixture.starts_with("No problems found."), "{fixture}");
 }

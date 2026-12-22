@@ -71,6 +71,16 @@ pub struct RequirementCheck {
     pub fix: Option<String>,
 }
 
+impl RequirementCheck {
+    /// The user has something to fix. A check that did not run says nothing.
+    pub fn is_unmet(&self) -> bool {
+        !matches!(
+            self.state,
+            RequirementState::Ready | RequirementState::NotChecked
+        )
+    }
+}
+
 /// Checks every requirement. Returns an empty list when the host has no
 /// tool lookup or process spawner, so a fixture runtime never probes the
 /// machine.
