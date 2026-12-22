@@ -14,7 +14,9 @@ use crate::error::{ErrorCode, ErrorEntry};
 use crate::ops::{OpStatus, Outcome, ResultEnvelope};
 
 /// Most bytes of the whole envelope; the cut lists share what the rest of
-/// the envelope leaves.
+/// the envelope leaves. 32 KB is about 8,000 tokens, so no agent shortens an
+/// answer again: Codex drops the middle of a tool answer over 10,000 tokens
+/// (4 bytes each), and Claude Code moves one over 50,000 characters to a file.
 pub const ANSWER_BYTES: usize = 32 * 1024;
 
 /// A pageable list and the stable fields that identify each row.
@@ -292,11 +294,10 @@ fn fit_answer(
             return Ok(Ok(()));
         }
         if budget == 0 {
-            // Schema 2 shortens the row that is left. The only field asked
-            // for is returned whole, and no list can make up for the rest
-            // of a document that is over the limit without its lists.
-            let kept =
-                fit.schema_2 || fit.exact_limit || view.fields.len() == 1 || rest > fit.bytes;
+            // Schema 2 shortens the row that is left, and no list can make
+            // up for the rest of a document that is over the limit without
+            // its lists.
+            let kept = fit.schema_2 || fit.exact_limit || rest > fit.bytes;
             return Ok(if kept {
                 Ok(())
             } else {
@@ -324,11 +325,12 @@ fn list_pointers<'a>(json: &Value, lists: &[ViewList<'a>]) -> Vec<(String, ViewL
     out
 }
 
-/// The row of `list` that holds the list a cursor names, such as 3 for
-/// `/skills/3/deployments`.
-fn row_around(target: &str, list: ViewList<'_>) -> Option<usize> {
+/// The row of `list` that holds the list or text a cursor names, and its
+/// field, such as 3 and `deployments` for `/skills/3/deployments`.
+fn row_around<'t>(target: &'t str, list: ViewList<'_>) -> Option<(usize, &'t str)> {
     let tail = target.strip_prefix(list.pointer)?.strip_prefix('/')?;
-    tail.split_once('/')?.0.parse().ok()
+    let (row, field) = tail.split_once('/')?;
+    Some((row.parse().ok()?, field))
 }
 
 /// Bytes of the envelope with every list in `lists` left empty.
@@ -375,7 +377,7 @@ fn apply(
         };
     };
     let (target, offset) = parse_cursor(view.cursor.as_deref(), main.pointer)?;
-    // A cursor names a list, or a list inside one row of a list.
+    // A cursor names a list, or a list or text inside one row of a list.
     let (list, inside) = lists
         .iter()
         .find(|list| list.pointer == target)
@@ -400,13 +402,14 @@ fn apply(
     budget -= reserved.iter().sum::<usize>();
 
     let slot = data.pointer_mut(list.pointer);
-    let (row, first) = if let Some(row) = inside {
+    let (row, first) = if let Some((row, field)) = inside {
         // Repeat the row around the continued list, without its lists.
         let row_view = ViewRequest {
             limit: Some(1),
             ..ViewRequest::default()
         };
-        let first = cut(slot, list, row, &row_view, &mut 0, FirstRow::Open, query)?;
+        let open = FirstRow::Open(Some(field));
+        let first = cut(slot, list, row, &row_view, &mut 0, open, query)?;
         let bytes = data.pointer(list.pointer).map(|row| row.to_string().len());
         budget = budget.saturating_sub(bytes.unwrap_or_default());
         (row, first)
@@ -414,7 +417,7 @@ fn apply(
         let too_large = if fit.schema_2 {
             FirstRow::Keep
         } else {
-            FirstRow::Open
+            FirstRow::Open(only_field(view))
         };
         let first = cut_asked(slot, list, offset, view, &mut budget, too_large, query, fit)?;
         (offset, first)
@@ -511,24 +514,40 @@ const OVERSIZED_ROW: &str =
 /// room for the rest of the answer.
 const CUT_TEXT_CHARS: usize = 500;
 
-/// Cuts each long text of `row`, a row of the list at `pointer`, outside its
-/// lists. The note names the row field that returns the text whole.
-fn cut_long_texts(row: &mut Value, pointer: &str) {
-    if let Value::Object(fields) = row {
-        for (field, value) in fields {
-            let how = format!(". To read it all, page {pointer} with fields {field} alone");
-            cut_texts_in(value, &how);
-        }
-    } else {
-        cut_texts_in(row, "");
+/// The field name when the caller asked for one field alone.
+fn only_field(view: &ViewRequest) -> Option<&str> {
+    match view.fields.as_slice() {
+        [field] => Some(field),
+        _ => None,
     }
 }
 
-fn cut_texts_in(value: &mut Value, how: &str) {
+/// Cuts each long text of `row`, a row of the list at `pointer`, outside its
+/// lists. The note names the row field that returns more of the text. A
+/// field that is already `alone` keeps as much as surely fits.
+fn cut_long_texts(row: &mut Value, pointer: &str, alone: bool, budget: usize) {
+    match row {
+        // JSON writes a character in at most 6 bytes.
+        _ if alone => cut_texts_in(row, CUT_TEXT_CHARS.max(budget / 8), ""),
+        Value::Object(fields) => {
+            for (field, value) in fields {
+                let how = format!(". To read more, page {pointer} with fields {field} alone");
+                cut_texts_in(value, CUT_TEXT_CHARS, &how);
+            }
+        }
+        _ => cut_texts_in(row, CUT_TEXT_CHARS, ""),
+    }
+}
+
+fn cut_texts_in(value: &mut Value, chars: usize, how: &str) {
     match value {
-        Value::Object(fields) => fields.values_mut().for_each(|v| cut_texts_in(v, how)),
+        Value::Object(fields) => {
+            for value in fields.values_mut() {
+                cut_texts_in(value, chars, how);
+            }
+        }
         Value::String(text) => {
-            if let Some((end, _)) = text.char_indices().nth(CUT_TEXT_CHARS) {
+            if let Some((end, _)) = text.char_indices().nth(chars) {
                 let bytes = text.len();
                 text.truncate(end);
                 let _ = write!(text, "… [cut from {bytes} bytes{how}]");
@@ -579,6 +598,7 @@ fn list_cursor_seed(query: &Sha256, list: ViewList<'_>, data: &Value) -> Result<
             })
             .collect(),
         Value::Object(map) => map.keys().cloned().map(Value::String).collect(),
+        Value::String(_) => vec![data.clone()],
         _ => return Err(INVALID_CURSOR.into()),
     };
     let mut keys = Value::Array(keys);
@@ -601,16 +621,17 @@ fn page_cursor(seed: &Sha256, pointer: &str, offset: usize) -> String {
 
 /// What to do with a first row that alone is over the budget.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FirstRow {
+enum FirstRow<'a> {
     /// Leave it for the answer that continues this list.
     Wait,
     /// Return it as it is.
     Keep,
     /// Return it with its long texts cut.
     CutTexts,
-    /// Take its lists out to page each on its own, then cut its long texts
-    /// if they still take over half the budget.
-    Open,
+    /// Take its lists, and the text of the named field, out to page each on
+    /// its own. Then cut its long texts if they still take over half the
+    /// budget.
+    Open(Option<&'a str>),
 }
 
 /// A list after [`cut`].
@@ -618,7 +639,7 @@ struct Cut {
     page: Page,
     /// Starts the cursors of the lists in `opened`.
     seed: Sha256,
-    /// The lists taken out of an [`FirstRow::Open`] row, shortest first.
+    /// What was taken out of an [`FirstRow::Open`] row, shortest first.
     opened: Vec<(String, Value)>,
 }
 
@@ -631,7 +652,7 @@ fn cut_asked(
     offset: usize,
     view: &ViewRequest,
     budget: &mut usize,
-    first_row: FirstRow,
+    first_row: FirstRow<'_>,
     query: &Sha256,
     fit: Fit,
 ) -> Result<Option<Cut>, String> {
@@ -650,10 +671,16 @@ fn cut(
     offset: usize,
     view: &ViewRequest,
     budget: &mut usize,
-    first_row: FirstRow,
+    first_row: FirstRow<'_>,
     query: &Sha256,
 ) -> Result<Option<Cut>, String> {
     let pointer = list.pointer;
+    let slot = match slot {
+        Some(Value::String(text)) => {
+            return cut_text(text, list, offset, view, budget, first_row, query).map(Some);
+        }
+        slot => slot,
+    };
     let Some(slot) = slot.filter(|slot| slot.is_array() || slot.is_object()) else {
         return if view.cursor.is_some() {
             Err(INVALID_CURSOR.into())
@@ -693,15 +720,13 @@ fn cut(
     let mut opened = Vec::new();
     if let Some((_, row)) = kept.first_mut() {
         if row.to_string().len() >= *budget {
-            if first_row == FirstRow::Open && !is_map {
-                opened = take_lists(row);
+            if let (FirstRow::Open(text), false) = (first_row, is_map) {
+                opened = take_lists(row, text);
             }
-            // The only field asked for stays whole.
-            if matches!(first_row, FirstRow::CutTexts | FirstRow::Open)
-                && view.fields.len() != 1
+            if matches!(first_row, FirstRow::CutTexts | FirstRow::Open(_))
                 && row.to_string().len() > *budget / 2
             {
-                cut_long_texts(row, pointer);
+                cut_long_texts(row, pointer, only_field(view).is_some(), *budget);
             }
         }
     }
@@ -734,15 +759,79 @@ fn cut(
     }))
 }
 
-/// Empties the lists among a row's own fields and returns them, shortest
-/// first, so that a long one cannot leave the others without room.
-fn take_lists(row: &mut Value) -> Vec<(String, Value)> {
+/// [`cut`] for a long text: `offset`, `total` and `returned` count characters.
+/// A `limit` is about rows, so only `0` applies here.
+fn cut_text(
+    text: &mut String,
+    list: ViewList<'_>,
+    offset: usize,
+    view: &ViewRequest,
+    budget: &mut usize,
+    first_row: FirstRow<'_>,
+    query: &Sha256,
+) -> Result<Cut, String> {
+    let whole = Value::String(std::mem::take(text));
+    let seed = list_cursor_seed(query, list, &whole)?;
+    let total = whole.as_str().map_or(0, |whole| whole.chars().count());
+    if let Some(cursor) = &view.cursor {
+        if offset >= total || *cursor != page_cursor(&seed, list.pointer, offset) {
+            return Err(INVALID_CURSOR.into());
+        }
+    }
+    let mut returned = 0;
+    if view.limit != Some(0) {
+        for char in whole.as_str().unwrap_or_default().chars().skip(offset) {
+            let bytes = json_bytes(char);
+            // The answer that continues a text always moves on.
+            if bytes > *budget && (returned > 0 || first_row == FirstRow::Wait) {
+                break;
+            }
+            *budget = budget.saturating_sub(bytes);
+            text.push(char);
+            returned += 1;
+        }
+    }
+    let next = offset + returned;
+    let page = Page {
+        list: list.pointer.to_owned(),
+        total,
+        returned,
+        next_cursor: (next < total).then(|| page_cursor(&seed, list.pointer, next)),
+        counts: None,
+        also: Vec::new(),
+    };
+    Ok(Cut {
+        page,
+        seed,
+        opened: Vec::new(),
+    })
+}
+
+/// Bytes `serde_json` writes for `char` inside a text.
+fn json_bytes(char: char) -> usize {
+    match char {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => char.len_utf8(),
+    }
+}
+
+/// Empties the lists among a row's own fields, and its field `text` when that
+/// holds one, and returns them, shortest first, so that a long one cannot
+/// leave the others without room.
+fn take_lists(row: &mut Value, text: Option<&str>) -> Vec<(String, Value)> {
     let mut lists: Vec<_> = row
         .as_object_mut()
         .into_iter()
         .flatten()
-        .filter(|(_, value)| value.as_array().is_some_and(|rows| !rows.is_empty()))
-        .map(|(name, value)| (name.clone(), std::mem::replace(value, Value::Array(vec![]))))
+        .filter_map(|(name, value)| {
+            let empty = match value {
+                Value::Array(rows) if !rows.is_empty() => Value::Array(vec![]),
+                Value::String(_) if text == Some(name.as_str()) => Value::String(String::new()),
+                _ => return None,
+            };
+            Some((name.clone(), std::mem::replace(value, empty)))
+        })
         .collect();
     lists.sort_by_cached_key(|(_, rows)| rows.to_string().len());
     lists

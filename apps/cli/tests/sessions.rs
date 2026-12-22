@@ -259,12 +259,16 @@ fn listing_and_sessions_answers_fit_and_their_nested_lists_page() {
                     .then_some(entry)
             }) {
                 args.extend(["--fields", "description_preview"]);
-                let (_, whole) = read(command, &args);
-                let list = whole["page"]["list"].as_str().unwrap();
-                let preview = &whole["data"].pointer(list).unwrap()[0]["description_preview"];
-                let text = |part: &str| preview[part].as_str().unwrap_or_default().len();
+                let (bytes, more) = read(command, &args);
+                assert!(bytes <= 32 * 1024, "{command} {args:?}: {bytes} bytes");
+                let list = more["page"]["list"].as_str().unwrap();
+                let preview = &more["data"].pointer(list).unwrap()[0]["description_preview"];
+                let bytes = |preview: &serde_json::Value| preview.to_string().len();
                 assert_eq!(entry["name"], "long");
-                assert!(text("shown") + text("remainder") >= long.len(), "{preview}");
+                assert!(
+                    bytes(preview) > 4 * bytes(&entry["description_preview"]),
+                    "{preview}"
+                );
                 notes_followed.set(notes_followed.get() + 1);
             }
         }
@@ -305,23 +309,25 @@ fn listing_and_sessions_answers_fit_and_their_nested_lists_page() {
     assert_eq!(page["returned"], page["total"], "{page}");
     assert!(page["total"].as_u64().unwrap() >= 200, "{page}");
 
-    // pi's rendered prompt is one text over the limit. It is whole only
-    // when it is the only field asked for.
+    // pi's rendered prompt is one text over the limit. Asked for alone, it
+    // comes in parts, and the parts give the whole text.
     let longest = |answers: &[serde_json::Value]| answers.iter().map(prompt_bytes).max().unwrap();
     assert!(longest(&listing) < 1_000);
     let cut = walk("listing", &["--fields", "harness,base_prompt_skills"]);
     assert!(longest(&cut) < 1_000);
-    let mut args = vec!["--fields".to_owned(), "base_prompt_skills".to_owned()];
-    loop {
-        let args_now: Vec<_> = args.iter().map(String::as_str).collect();
-        let (_, answer) = read("listing", &args_now);
-        if prompt_bytes(&answer["data"]) > 32 * 1024 {
-            break;
-        }
-        let next = answer["page"]["next_cursor"].as_str().unwrap().to_owned();
-        args.truncate(2);
-        args.extend(["--cursor".to_owned(), next]);
-    }
+    let parts = walk("listing", &["--fields", "base_prompt_skills"]);
+    let whole: String = parts
+        .iter()
+        .flat_map(|data| data["listings"].as_array().unwrap())
+        .filter_map(|row| row["base_prompt_skills"].as_str())
+        .collect();
+    assert!(whole.len() > 32 * 1024, "{} bytes", whole.len());
+    assert!(
+        whole.ends_with("</available_skills>\n</skills>"),
+        "{}",
+        &whole[whole.len() - 200..]
+    );
+    assert_eq!(whole.matches("<skill>").count(), 100);
 }
 
 /// Bytes of the longest rendered prompt in an answer's `data`.

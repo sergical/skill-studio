@@ -139,8 +139,9 @@ Pass that list's cursor to the same command. On continuation, `page`
 describes the nested list and `--limit`, `--fields`, and `--count-by` apply to
 its rows. The outer cursor, when present, continues with the next row. A
 text too long for the answer is cut, and its note names the field to ask
-for: `--fields <name>` with that field alone returns it whole, over 32 KB if
-it must be. `sessions` pages each agent's
+for. `--fields <name>` with that field alone starts paging the text the same
+way: `total` and `returned` count its characters, and the parts in order are
+the whole text. `sessions` pages each agent's
 recorded descriptions at `/agents/<n>/captured_descriptions`.
 
 These flags need `--json`. The MCP read tools take the same names
