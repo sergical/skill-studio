@@ -19,6 +19,7 @@ use skill_studio_core::dto::{Completeness, ScanRequest};
 use skill_studio_core::harness::{HarnessCatalog, RootRole, ScopeLevel};
 use skill_studio_core::identity::{MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE};
 use skill_studio_core::ops::{scan, scan_for_usage};
+use skill_studio_core::ops_skill_links::{skill_links, SkillLinksRequest};
 use skill_studio_core::ports::{
     DirEntryFacts, ExclusiveGuard, FileFacts, Ports, Runtime, ScopeFs, ScopedPath,
 };
@@ -518,6 +519,45 @@ fn two_skill_home(name: &str) -> PathBuf {
     std::os::unix::fs::symlink(dir.join("gone.md"), skills.join("linked/gone.md"))
         .expect("link to a missing file");
     dir.canonicalize().expect("canonicalize home")
+}
+
+/// Given a global skill that reads another by path, when links are resolved
+/// with 1 tracked project and with 6, then resolving them looks up the same
+/// number of paths: the copies are the same in every project. Fails if a
+/// path is looked up again for each agent in each project.
+#[test]
+fn link_path_lookups_do_not_grow_with_the_number_of_projects() {
+    let home = two_skill_home("skill-links-path-lookups");
+    let skills = home.join(".claude/skills");
+    std::fs::write(
+        skills.join("notes/SKILL.md"),
+        "---\nname: notes\ndescription: The notes skill.\n---\nRead `../linked/SKILL.md`.\n",
+    )
+    .expect("write a path link");
+    let projects: Vec<PathBuf> = (0..6).map(|n| PathBuf::from(format!("p{n}"))).collect();
+    for project in &projects {
+        std::fs::create_dir_all(home.join(project)).expect("create project");
+    }
+    let lookups = |projects: &[PathBuf]| {
+        let scope = scope_for(&home, projects);
+        let counted = |links: bool| {
+            let fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
+            let lease = Arc::new(FileLease::new(home.join(".leases")));
+            let ports = materialized_ports(fs.clone(), lease);
+            let rt = Runtime::new(&scope, ports).expect("runtime");
+            if links {
+                let report = skill_links(&rt, &ctx(), &SkillLinksRequest::default());
+                let report = report.expect("skill links");
+                assert_eq!(report.links.len(), 1, "{report:?}");
+                assert_eq!(report.scopes.len(), projects.len() + 1);
+            } else {
+                scan(&rt, &ctx(), &ScanRequest::default()).expect("scan");
+            }
+            CountingFs::get(&fs.canonicalize) + CountingFs::get(&fs.symlink_metadata)
+        };
+        counted(true) - counted(false)
+    };
+    assert_eq!(lookups(&projects[..1]), lookups(&projects));
 }
 
 /// Given a skill folder where one filesystem call fails once during a scan
