@@ -8,7 +8,12 @@
 // ============================================================================
 
 import { agentIdFromDeploymentLabel, isUnresolvedDeployment } from "./skill-coverage";
-import { editableDeployments, ownDeployments } from "./skill-plugin-partition";
+import {
+  editableDeployments,
+  isPluginOnly,
+  ownDeployments,
+  ownSkillsView,
+} from "./skill-plugin-partition";
 import { homeRelativePath } from "./skill-path-format";
 import { describeSpecViolations, isUnquotedColonYaml } from "./skill-violation-text";
 import type { Deployment, InstalledSkill } from "./skill-types";
@@ -384,4 +389,17 @@ export function collectDashboardIssues(skills: InstalledSkill[]): HealthIssue[] 
       HEALTH_ISSUE_KIND_ORDER.indexOf(a.kind) - HEALTH_ISSUE_KIND_ORDER.indexOf(b.kind);
     return orderDiff !== 0 ? orderDiff : a.skill.name.localeCompare(b.skill.name);
   });
+}
+
+/**
+ * The issues Home, Skills and the command palette count under Broken and Warnings: every issue
+ * of the user's own skills, and a script that hides its code in a plugin's skill too. A plugin's
+ * other problems are not the user's to fix, but a plugin that may be malicious is theirs to remove.
+ */
+export function attentionIssues(skills: InstalledSkill[]): HealthIssue[] {
+  const own = collectDashboardIssues(ownSkillsView(skills));
+  const fromPlugins = collectDashboardIssues(skills.filter(isPluginOnly)).filter(
+    (issue) => issue.kind === "hidden-code",
+  );
+  return [...fromPlugins, ...own];
 }

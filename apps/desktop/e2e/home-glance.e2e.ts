@@ -532,7 +532,7 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
     .click();
   await expect
     .poll(() => copiedText(page))
-    .toMatch(new RegExp(`how me what changed.*Do not run any script from ${name}`));
+    .toMatch(new RegExp(`^Use [^:]* to show me what changed.*Do not run any script from ${name}`));
 
   for (const count of [/^\d+ updates?$/, /^\d+ warnings?$/]) {
     await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();

@@ -16,9 +16,9 @@ import type { SortMode } from "../../lib/skill-list-sort";
 import { SkillListActiveFilters, SkillListFilterBar } from "./SkillListFilterBar";
 import { useProjectFolderActions } from "../../hooks/useProjectFolderActions";
 import { useClientIds } from "../../hooks/useClientRows";
-import { attentionBySkill, attentionCounts, collectDashboardIssues } from "@skill-studio/lib";
+import { attentionBySkill, attentionCounts, attentionIssues } from "@skill-studio/lib";
 import { applySkillListFilter, isProjectScope, skillForCoverageScope } from "@skill-studio/lib";
-import { ownSkillsView, ownSkillsWithPluginUpdates, usesIn30DaysBySkill } from "@skill-studio/lib";
+import { skillsPageRows, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 
@@ -73,14 +73,10 @@ export function SkillsView({
   ).filter((path) => !excludedProjectSet.has(path));
 
   const allSkills = snapshot?.skills ?? [];
-  // Plugin-shipped skills live in their own place (PluginSkillsView); this
-  // list is always the user's own skills.
-  const baseSkills = ownSkillsView(allSkills);
-  const issues = collectDashboardIssues(baseSkills);
-  // Home counts plugin-only skills with an update, so every Updates count here lists them too.
-  const withPluginUpdates = ownSkillsWithPluginUpdates(allSkills);
-  const listedSkills = withPluginUpdates;
-  const attention = attentionBySkill(withPluginUpdates, issues);
+  const issues = attentionIssues(allSkills);
+  // Home counts a plugin-only skill with an update or hidden code, so the list shows it too.
+  const listedSkills = skillsPageRows(allSkills);
+  const attention = attentionBySkill(listedSkills, issues);
   const allByName = new Map(allSkills.map((skill) => [skill.name, skill]));
   // The skill with its plugin copies: the row's agent icons, the agent filter and the coverage grid
   // all read it, so they agree on which agents read a skill.
@@ -90,7 +86,7 @@ export function SkillsView({
   const attentionTotals = attentionCounts(
     attention,
     applySkillListFilter(
-      withPluginUpdates,
+      listedSkills,
       { ...filter, attention: undefined },
       issues,
       snapshot,

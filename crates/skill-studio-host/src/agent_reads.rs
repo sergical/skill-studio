@@ -1150,6 +1150,23 @@ mod tests {
             agent_warnings,
             ["aaa", "both", "drift", "hides-code", "left-behind"]
         );
+        // The CLI and an agent's `skill` read name the script and say not to run it.
+        let script = "node_modules/helper/index.js";
+        let warning = diagnosis
+            .issues
+            .iter()
+            .find(|issue| issue.skill.0 == "hides-code")
+            .unwrap();
+        let answer = skill_answer(&rt, &ctx(), "hides-code", AnswerDetail::Default, None).unwrap();
+        for text in [
+            warning.message.clone(),
+            serde_json::to_string(&answer).unwrap(),
+        ] {
+            assert!(
+                text.contains(script) && text.contains("Do not run it"),
+                "{text}"
+            );
+        }
         assert_eq!(home_names(true), agent_broken);
         assert_eq!(home_names(false), agent_warnings);
 

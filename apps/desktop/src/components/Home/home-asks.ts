@@ -7,7 +7,7 @@
 
 import {
   attentionGroups,
-  collectDashboardIssues,
+  attentionIssues,
   formatCount,
   issueBrief,
   joinNames,
@@ -59,7 +59,7 @@ export function homeCounts(
   const own = ownSkillsView(snapshot.skills);
   // Each count opens Skills, which lists no parked skill, so none is counted here either.
   const live = own.filter((skill) => !skill.parked);
-  const liveIssues = collectDashboardIssues(own).filter((issue) => !issue.skill.parked);
+  const liveIssues = attentionIssues(snapshot.skills).filter((issue) => !issue.skill.parked);
   const { broken, warnings } = attentionGroups(liveIssues);
   // One skill with two broken links still counts once, as on Skills.
   const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];

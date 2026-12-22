@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applySkillListFilter,
+  attentionIssues,
   defaultSkillListFilter,
-  ownSkillsWithPluginUpdates,
+  skillsPageRows,
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
@@ -119,12 +120,47 @@ describe("homeCounts", () => {
     const skills = [broken("live-broken", false), broken("parked-broken", true)];
     const counts = homeCounts({ ...buildHarnessSnapshot(), skills }, undefined);
     const [chip] = homeAsks(counts, []).chips;
-    const listed = applySkillListFilter(ownSkillsWithPluginUpdates(skills), {
+    const listed = applySkillListFilter(skillsPageRows(skills), {
       ...defaultSkillListFilter(),
       ...chip.filter,
     });
     expect(chip).toMatchObject({ id: "broken", count: 1 });
     expect(listed.map((s) => s.name)).toEqual(["live-broken"]);
+  });
+
+  it("warns about a script that hides its code when only a plugin ships the skill, and Skills lists it", () => {
+    const copy = deployment({
+      agent: "Claude Code",
+      scope: "global",
+      path: "/h/.claude/plugins/cache/m/p/skills/flagged",
+      plugin: { harness: "Claude Code", id: "p@m", name: "p", marketplace: "m", version: "1" },
+    });
+    const flagged = skill({
+      name: "flagged",
+      deployments: [copy],
+      health: {
+        problems: [
+          {
+            level: "warning",
+            code: "hidden_code",
+            copy: copy.id,
+            other_copy: null,
+            message: "run.js",
+          },
+        ],
+        readers: [],
+      },
+    });
+    const counts = homeCounts({ ...buildHarnessSnapshot(), skills: [flagged] }, undefined);
+    const { chips, tasks } = homeAsks(counts, []);
+    expect(chips).toMatchObject([{ id: "warnings", count: 1 }]);
+    expect(tasks[0].line).toContain("Do not run any script from flagged");
+    const listed = applySkillListFilter(
+      skillsPageRows([flagged]),
+      { ...defaultSkillListFilter(), ...chips[0].filter },
+      attentionIssues([flagged]),
+    );
+    expect(listed.map((s) => s.name)).toEqual(["flagged"]);
   });
 
   it("puts a skill with an unquoted colon in its description under warnings, not broken", () => {
@@ -175,7 +211,7 @@ describe("homeNeeds", () => {
     const group = { broken: counts.broken, warning: counts.warnings, update: counts.updates };
     expect(counts.updates).toContain(inTwoCounts);
     for (const need of needs) expect(group[need.category]).toContain(need.name);
-    const listed = applySkillListFilter(ownSkillsWithPluginUpdates(snapshot.skills), {
+    const listed = applySkillListFilter(skillsPageRows(snapshot.skills), {
       ...defaultSkillListFilter(),
       ...NEEDS_FILTER,
     });
