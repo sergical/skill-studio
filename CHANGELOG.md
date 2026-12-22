@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Update checks no longer show plugin skills as unknown because other checks used up the plugin time limit. The limit now starts at the first plugin request.
 - `skill-studio links` resolves each skill path once instead of once for every agent in every project.
 - Remote pack checks (`skill-studio pack list --remote`, MCP `check_updates`) read four git sources at a time instead of one after another.
 - Update checks (`skill-studio outdated`, MCP `check_updates` and `overview`) ask GitHub about up to 30 skills of one repo at a time. They used to start `gh` once for each skill.

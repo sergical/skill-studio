@@ -151,7 +151,9 @@ struct GhUpdateLookup<'a> {
     binary: &'a std::path::Path,
     rt: &'a Runtime,
     ctx: &'a OpContext,
-    deadline: std::time::Instant,
+    /// When plugin release checks stop. The first one sets it, so other
+    /// lookups that run before it do not use up its time.
+    plugin_deadline: std::sync::OnceLock<std::time::Instant>,
     /// The first "not logged in" answer. Later lookups return it without running `gh`.
     signed_out: std::sync::OnceLock<String>,
 }
@@ -162,14 +164,15 @@ impl<'a> GhUpdateLookup<'a> {
             binary,
             rt,
             ctx,
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            plugin_deadline: std::sync::OnceLock::new(),
             signed_out: std::sync::OnceLock::new(),
         }
     }
 
     fn plugin_query(&self, path: &str, field: &str) -> Result<String, String> {
         let left = self
-            .deadline
+            .plugin_deadline
+            .get_or_init(|| std::time::Instant::now() + std::time::Duration::from_secs(30))
             .saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err("GitHub check timed out".into());
