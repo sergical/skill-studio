@@ -352,7 +352,99 @@ test("Home shows activity as it arrives and waits for history before offering un
   await expect(home.getByRole("region", { name: "Most used this week" })).toBeVisible();
   await expect(progress).toBeVisible();
   await expect(home.getByRole("button", { name: /unused$/ })).toHaveCount(0);
+  const sidebar = page.getByRole("navigation");
+  const indexing = sidebar.getByRole("status", { name: "Reading history" });
+  await sidebar.getByRole("button", { name: /^Skills/ }).click();
+  await expect(indexing).toBeVisible();
   await page.evaluate((snapshot) => window.__harness!.publish(snapshot), complete);
+  await expect(indexing).toHaveCount(0);
+  await sidebar.getByRole("button", { name: "Home" }).click();
   await expect(progress).toHaveCount(0);
   await expect(home.getByRole("button", { name: /unused$/ })).toBeVisible();
+});
+
+test("a returning user sees progress until the first scan arrives", async ({ page }) => {
+  await page.goto("/?returning&await-scan");
+  const progress = page
+    .getByRole("main")
+    .getByRole("status", { name: "Scanning installed skills" });
+  await expect(progress).toBeVisible();
+  await page.evaluate(() => window.__harness!.publish(window.__harness!.snapshot()));
+  await expect(page.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
+  await expect(progress).toHaveCount(0);
+});
+
+test("a partial background check explains the missing updates and clears on recovery", async ({
+  page,
+}) => {
+  const home = await openHome(page, "everything-wrong");
+  const failure = "GitHub requires organization sign-in for one repository.";
+  const update = async (revision: number, running: boolean, last_error: string | null) => {
+    await page.evaluate(
+      ({ revision, running, last_error }) =>
+        window.__harness!.publishBackgroundStatus({
+          revision,
+          tasks: [
+            {
+              worker: "update_check",
+              running,
+              last_error,
+              last_started_at: null,
+              last_finished_at: running ? null : new Date().toISOString(),
+            },
+          ],
+        }),
+      { revision, running, last_error },
+    );
+  };
+  await update(1, true, null);
+  await expect(home.getByRole("button", { name: /Checking/ })).toBeDisabled();
+  const checking = page
+    .getByRole("navigation")
+    .getByRole("status", { name: "Checking for updates" });
+  await expect(checking).toBeVisible();
+  await update(2, false, failure);
+  await expect(checking).toHaveCount(0);
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /^Skills/ })
+    .click();
+  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+  const warning = home.getByRole("button", { name: /Update check incomplete/ });
+  await warning.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText(failure);
+  await page.keyboard.press("Escape");
+  await expect(warning).toBeFocused();
+  await update(3, true, failure);
+  await update(4, false, null);
+  await expect(warning).toHaveCount(0);
+  await expect(home.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+});
+
+test("a failed first scan offers a single retry through background attempts", async ({ page }) => {
+  await page.goto("/?returning&await-scan");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("status", { name: "Scanning installed skills" })).toBeVisible();
+  for (const [revision, running] of [false, true, false].entries()) {
+    await page.evaluate(
+      ({ revision, running }) =>
+        window.__harness!.publishBackgroundStatus({
+          revision: revision + 1,
+          tasks: [
+            {
+              worker: "scan",
+              running,
+              last_error: "Skill folder unavailable",
+              last_started_at: null,
+              last_finished_at: null,
+            },
+          ],
+        }),
+      { revision, running },
+    );
+    await expect(main.getByRole("alert")).toContainText("Skill folder unavailable");
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(main.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });

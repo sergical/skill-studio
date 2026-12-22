@@ -72,14 +72,14 @@ function App() {
     snapshot,
     backgroundStatus,
     emittedSnapshotRevision,
-    isLoading,
+    firstScan,
     error: snapshotError,
     requestRescan,
   } = useSkillSnapshot();
   const usageRefreshing =
     backgroundStatus?.tasks.some(
       (task) => task.running && (task.worker === "scan" || task.worker === "invocations"),
-    ) ?? isLoading;
+    ) ?? firstScan.isLoading;
   const resolvedTheme = useAppStore((state) => state.resolvedTheme);
   const activeView = useAppStore((state) => state.activeView);
   const openSkill = useAppStore((state) => state.openSkill);
@@ -125,7 +125,7 @@ function App() {
     setKnownSkillNames(new Set(snapshot.skills.map((skill) => skill.name)), defaultPaths);
   }, [snapshot, setKnownSkillNames]);
 
-  // This toast is the only place on screen that shows a failed load or refresh.
+  // Only failed requests need a toast. The worker can retry every five seconds.
   useEffect(() => {
     if (snapshotError == null) return;
     addToast({
@@ -175,35 +175,30 @@ function App() {
     const isShown = skillView === null;
     let list: React.ReactNode;
     if (kind === "home") {
-      list = <HomeView snapshot={snapshot} isLoading={isLoading} active={isShown} />;
+      list = (
+        <HomeView
+          snapshot={snapshot}
+          {...firstScan}
+          updateTask={backgroundStatus?.tasks.find((task) => task.worker === "update_check")}
+          active={isShown}
+        />
+      );
     } else if (kind === "skills") {
       list = (
         <SkillsView
-          isLoading={isLoading}
-          error={snapshotError}
-          onRetry={() => void requestRescan().catch(() => {})}
+          {...firstScan}
           snapshot={snapshot}
           onSelectSkill={onSelectSkill}
           active={isShown}
         />
       );
     } else if (kind === "plugins") {
-      list = (
-        <PluginSkillsView
-          isLoading={isLoading}
-          error={snapshotError}
-          onRetry={() => void requestRescan().catch(() => {})}
-          snapshot={snapshot}
-          onSelectSkill={onSelectSkill}
-        />
-      );
+      list = <PluginSkillsView {...firstScan} snapshot={snapshot} onSelectSkill={onSelectSkill} />;
     } else {
       list = (
         <SkillActivityView
-          isLoading={isLoading}
+          {...firstScan}
           usageRefreshing={usageRefreshing}
-          error={snapshotError}
-          onRetry={() => void requestRescan().catch(() => {})}
           snapshot={snapshot}
           onSelectSkill={onSelectSkill}
         />

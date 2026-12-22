@@ -13,6 +13,7 @@ import {
   Boxes,
   Layers,
   LayoutDashboard,
+  LoaderCircle,
   Moon,
   PackageOpen,
   Plus,
@@ -31,6 +32,7 @@ import {
   rescanTooltip,
   sidebarAnchorView,
 } from "../../lib/sidebar-nav";
+import { useDelayElapsed } from "../../hooks/useDelayedCall";
 import { useNow } from "../../hooks/useNow";
 import { useAppStore } from "../../store/appStore";
 import { useWindowFullscreen } from "../../hooks/useWindowFullscreen";
@@ -238,8 +240,8 @@ interface SyncButtonProps {
 }
 
 /**
- * Manual rescan. Background refreshes never show here, so the app stays still while agents write
- * transcripts. Only a failed refresh does: the icon turns into a warning that opens the error.
+ * Manual rescan. Progress sits above this button. A failed local refresh turns
+ * the icon into a warning that opens the error.
  * One button serves both states, so focus stays on it when a retry starts or the error clears.
  */
 function SyncButton({ scannedAt, spinning, refreshError, onRefresh }: SyncButtonProps) {
@@ -285,7 +287,7 @@ function SyncButton({ scannedAt, spinning, refreshError, onRefresh }: SyncButton
           {showError ? (
             <AlertTriangle size={13} className="text-warning" />
           ) : (
-            <RefreshCw size={13} className={spinning ? "animate-spin" : ""} />
+            <RefreshCw size={13} className={spinning ? "motion-safe:animate-spin" : ""} />
           )}
           <span className="whitespace-nowrap">Sync</span>
         </PopoverTrigger>
@@ -320,6 +322,23 @@ function SyncButton({ scannedAt, spinning, refreshError, onRefresh }: SyncButton
         </Button>
       </PopoverContent>
     </Popover>
+  );
+}
+
+// Ignore the frequent, short file checks. History catch-up spans multiple batches,
+// so use the published history state between runs as well as the worker status.
+function BackgroundProgress({ label, immediate }: { label: string; immediate: boolean }) {
+  const visible = useDelayElapsed(immediate ? 0 : 500);
+  if (!visible) return null;
+  return (
+    <span
+      role="status"
+      aria-label={label}
+      className="flex items-center gap-2 px-4 pb-1 text-small text-text-secondary"
+    >
+      <LoaderCircle size={14} className="motion-safe:animate-spin" aria-hidden />
+      {label}…
+    </span>
   );
 }
 
@@ -419,6 +438,18 @@ export function Sidebar({
   const inParked = skillListFilter.scope === "parked";
   const skillsActive = anchorView.kind === "skills" && !inParked;
 
+  const indexing = Object.values(snapshot?.history_status ?? {}).includes("indexing");
+  const running = backgroundStatus?.tasks.filter((task) => task.running);
+  const progress = indexing
+    ? "Reading history"
+    : running?.some((task) => task.worker === "update_check")
+      ? "Checking for updates"
+      : running?.some((task) => task.worker === "scan")
+        ? "Scanning skills"
+        : running?.some((task) => task.worker === "invocations")
+          ? "Refreshing activity"
+          : null;
+
   const { spinning, handleRefresh } = useSidebarRescan(
     snapshot?.revision,
     emittedSnapshotRevision,
@@ -488,6 +519,9 @@ export function Sidebar({
         />
       </div>
 
+      <div className="h-6 shrink-0">
+        {progress && <BackgroundProgress key={progress} label={progress} immediate={indexing} />}
+      </div>
       <SidebarFooter
         anchorView={anchorView}
         scannedAt={snapshot?.scanned_at}

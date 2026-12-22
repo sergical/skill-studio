@@ -6,7 +6,7 @@
 
 import { startTransition, useActionState } from "react";
 import { formatRelativeTime } from "@skill-studio/lib";
-import type { SkillSnapshot } from "@skill-studio/lib";
+import type { BackgroundTaskStatus, SkillSnapshot } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 
 type UpdateCheckSummary = SkillSnapshot["update_check"];
@@ -14,26 +14,31 @@ type UpdateCheckSummary = SkillSnapshot["update_check"];
 type CheckResult =
   | { kind: "initial" }
   | { kind: "checked"; summary: UpdateCheckSummary }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; finishedAt: string | null };
 
 export interface UpdateCheck {
   caption: string;
-  /** True when `caption` reports a failure, from the last check or from "Check for updates". */
-  failed: boolean;
-  /** The error of the last "Check for updates" click, announced once. */
+  /** Details stay available if the last background or manual check failed. */
   checkError: string | null;
   pending: boolean;
   check: () => void;
 }
 
-export function useUpdateCheck(summary: UpdateCheckSummary): UpdateCheck {
+export function useUpdateCheck(
+  summary: UpdateCheckSummary,
+  task?: BackgroundTaskStatus,
+): UpdateCheck {
   const checkSkillUpdates = useAppStore((state) => state.checkSkillUpdates);
   const [result, run, pending] = useActionState<CheckResult>(
     async () => {
       try {
         return { kind: "checked", summary: await checkSkillUpdates() };
       } catch (error) {
-        return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+        return {
+          kind: "failed",
+          finishedAt: task?.last_finished_at ?? null,
+          message: error instanceof Error ? error.message : String(error),
+        };
       }
     },
     { kind: "initial" },
@@ -44,17 +49,30 @@ export function useUpdateCheck(summary: UpdateCheckSummary): UpdateCheck {
     (!summary.checked_at || (resultAt !== null && resultAt >= summary.checked_at))
       ? result.summary
       : summary;
-  const checkError = result.kind === "failed" ? result.message : null;
+  // Both manual and automatic checks use the same worker. Its error includes source
+  // failures even when the saved summary has a fresh timestamp and GitHub is signed in.
+  const checking = pending || !!task?.running;
+  const clickError =
+    result.kind === "failed" && result.finishedAt === (task?.last_finished_at ?? null)
+      ? result.message
+      : null;
+  const workerError = task?.last_error ?? clickError;
+  const accountError =
+    latest.gh_status !== "ok" ? (latest.message ?? "Could not check for updates") : null;
   const failure =
-    checkError ??
-    (latest.gh_status !== "ok" ? (latest.message ?? "Could not check for updates") : null);
+    accountError && workerError && !workerError.includes(accountError)
+      ? [accountError, workerError].join("\n")
+      : (workerError ?? accountError);
+  // Only the current process knows about per-source failures on previous checks.
+  const confirmed = task?.last_finished_at || result.kind === "checked";
   return {
-    caption:
-      failure ??
-      (latest.checked_at ? `Checked ${formatRelativeTime(latest.checked_at)}` : "Not checked yet"),
-    failed: failure !== null,
-    checkError,
-    pending,
+    caption: checking
+      ? ""
+      : latest.checked_at
+        ? `${confirmed ? "Checked" : "Last attempt"} ${formatRelativeTime(latest.checked_at)}`
+        : "Not checked yet",
+    checkError: checking ? null : failure,
+    pending: checking,
     check: () => startTransition(run),
   };
 }

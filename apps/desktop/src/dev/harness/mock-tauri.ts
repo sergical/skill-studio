@@ -1065,6 +1065,7 @@ export function installMockTauri(
         case "plugin:window|is_fullscreen":
           return new URLSearchParams(location.search).has("fullscreen");
         case "get_skill_snapshot":
+          if (new URLSearchParams(location.search).has("await-scan")) return null;
           return currentSnapshot;
         case "get_installed_skills":
           return currentSnapshot.skills;
