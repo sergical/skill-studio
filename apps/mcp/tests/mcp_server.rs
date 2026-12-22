@@ -393,6 +393,72 @@ fn snapshot_tree(dir: &Path) -> Option<Vec<PathBuf>> {
     Some(out)
 }
 
+/// Each agent session runs its own server. After an update the desktop cache
+/// is from an older version until the app runs again, so without a saved copy
+/// every session parsed the whole history again (23 to 56 seconds for a real
+/// user). The second server must start from what the first one saved.
+#[tokio::test]
+async fn a_second_server_reuses_the_history_the_first_one_parsed() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let skill = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: gamma\ndescription: Gamma\n---\nBody.\n",
+    )
+    .unwrap();
+    let sessions = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    let used = serde_json::json!({
+        "type": "assistant", "sessionId": "s1", "timestamp": at, "cwd": "/work",
+        "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "gamma"}}]}
+    });
+    std::fs::write(sessions.join("s1.jsonl"), format!("{used}\n")).unwrap();
+    let data = home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".local/share"
+    });
+    let desktop = skill_studio_host::desktop_usage_cache_path(&data);
+    std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+    let from_older_app = br#"{"reader_version":1,"files":{}}"#;
+    std::fs::write(&desktop, from_older_app).unwrap();
+    let saved = skill_studio_host::cli_usage_cache_path(&desktop);
+
+    let env = [("HOME", home.to_str().unwrap())];
+    let uses = || async {
+        let (client, _) = connect(&env).await;
+        let answer = client
+            .call_tool(CallToolRequestParams::new("library"))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        client.cancel().await.ok();
+        answer["data"]["rows"][0]["uses"].clone()
+    };
+
+    let first = uses().await;
+    assert_eq!(first, 1);
+    let epoch = std::time::SystemTime::UNIX_EPOCH;
+    std::fs::File::options()
+        .write(true)
+        .open(&saved)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(epoch))
+        .unwrap();
+
+    // A server that parsed again would save again.
+    assert_eq!(uses().await, first);
+    assert_eq!(
+        std::fs::metadata(&saved).unwrap().modified().unwrap(),
+        epoch
+    );
+    assert_eq!(std::fs::read(&desktop).unwrap(), from_older_app);
+}
+
 /// The same hazard the CLI's `--home` flag has: `SKILL_STUDIO_HOME` must
 /// derive its own history root from itself, never from the real machine's
 /// ambient XDG data root. Scope resolution follows the scope (the

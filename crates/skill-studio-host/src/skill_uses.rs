@@ -1343,6 +1343,13 @@ impl SkillInvocationIndex {
         self.codex_home = Some(root);
     }
 
+    /// Whether this holds history that a refresh can build on. A refresh
+    /// drops everything another reader version wrote.
+    pub(crate) fn is_reusable(&self) -> bool {
+        self.reader_version == USAGE_READER_VERSION
+            && !(self.files.is_empty() && self.databases.is_empty())
+    }
+
     /// A test-only index with small per-file/per-run budgets, so a backlog
     /// that spans multiple `refresh` passes can be exercised without
     /// generating megabytes of fixture data.
@@ -1658,6 +1665,16 @@ impl SkillInvocationIndex {
                     .is_some_and(|entry| !entry.context.codex_transcript)
             {
                 self.files.remove(&path);
+            }
+
+            // A Cursor use has its file's modification time, so an append moves
+            // the cached uses too. Caches from 0.5.2 and earlier kept the old time.
+            if source.harness == AgentId::CURSOR {
+                if let Some(entry) = self.files.get_mut(&path) {
+                    for use_ in &mut entry.uses {
+                        use_.at = DateTime::<Utc>::from(modified);
+                    }
+                }
             }
 
             if is_zstd(&path) {
@@ -3921,6 +3938,45 @@ mod tests {
             assert_eq!(stats.len(), 1);
             assert_eq!(stats[0].last_30_days, 1);
             assert!(stats[0].by_project_30_days.is_empty());
+        }
+
+        #[test]
+        fn a_resumed_session_gives_the_same_uses_from_the_cache_as_from_a_fresh_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path();
+            let session = home
+                .join(CURSOR_PROJECTS_ROOT)
+                .join("p/agent-transcripts/s1");
+            let foo = read_line("/x/skills/foo/SKILL.md");
+            let path = write_transcript(&session, "s1.jsonl", std::slice::from_ref(&foo));
+            let yesterday = SystemTime::now() - std::time::Duration::from_hours(26);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(yesterday)
+                .unwrap();
+            let sources = DiscoverySources::default();
+            let mut cached = SkillInvocationIndex::default();
+            cached.refresh(home, &sources);
+
+            write_transcript(&session, "s1.jsonl", &[foo, r#"{"role":"user"}"#.into()]);
+            cached.refresh(home, &sources);
+            let mut fresh = SkillInvocationIndex::default();
+            fresh.refresh(home, &sources);
+
+            let times = |index: &SkillInvocationIndex| {
+                index.all_uses().map(|use_| use_.at).collect::<Vec<_>>()
+            };
+            assert_eq!(times(&fresh).len(), 1);
+            assert_eq!(times(&cached), times(&fresh));
+
+            // As 0.5.2 saved it.
+            for use_ in cached.files.values_mut().flat_map(|entry| &mut entry.uses) {
+                use_.at = DateTime::<Utc>::from(yesterday);
+            }
+            cached.refresh(home, &sources);
+            assert_eq!(times(&cached), times(&fresh));
         }
 
         #[test]

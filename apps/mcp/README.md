@@ -1,8 +1,9 @@
 # skill-studio-mcp
 
 The local MCP server uses stdio. Each call builds a fresh core runtime and
-resolves its scope again. The server keeps no conversation state. It keeps
-a shared skill usage index in memory and loads it on the first usage call.
+resolves its scope again. The server keeps no conversation state. Reads that
+count uses save the parsed session history to `cli-skill-uses.json`, so the
+next call, in this server or another, parses only what changed.
 
 ## Tools
 

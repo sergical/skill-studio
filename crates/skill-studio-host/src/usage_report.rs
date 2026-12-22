@@ -4,10 +4,9 @@
 //! last [`HISTORY_DAYS`] days: older history is not counted.
 //!
 //! The desktop app owns the use cache (`skill-uses.json` in its app data
-//! folder). This module only ever reads it: it seeds an in-memory
-//! [`SkillInvocationIndex`] from the cache so a refresh re-reads only what
-//! changed since the app last ran, and never saves the result back. The CLI
-//! can save a separate caller-owned cache after it finishes the read.
+//! folder). This module only ever reads it. [`SkillUsage::open`] starts from
+//! the CLI and MCP cache beside it, or from this one when there is none, so a
+//! refresh re-reads only what changed, and saves each refresh to the first.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -127,6 +126,8 @@ impl Outcome for UsageReport {
 pub struct SkillUsage {
     index: SkillInvocationIndex,
     loaded_index: SkillInvocationIndex,
+    /// Where each refresh is saved: the CLI and MCP cache, never the desktop one.
+    save_to: Option<PathBuf>,
 }
 
 /// Optional exact matches over recorded history. Paths use lexical path equality.
@@ -311,6 +312,38 @@ impl SkillUsage {
         Self {
             loaded_index: index.clone(),
             index,
+            save_to: None,
+        }
+    }
+
+    /// Starts from the CLI and MCP cache beside `desktop_cache`, or from
+    /// `desktop_cache` when this version cannot read the first, and saves each
+    /// refresh to the first, so the next read in any process parses only what
+    /// changed. The desktop app reads less history, so its cache is the second
+    /// choice even when it is newer. Without a `desktop_cache` (another home)
+    /// this neither loads nor saves.
+    pub fn open(desktop_cache: Option<&Path>) -> Self {
+        let Some(desktop) = desktop_cache else {
+            return Self::default();
+        };
+        let own = cli_usage_cache_path(desktop);
+        let index = [own.as_path(), desktop]
+            .into_iter()
+            .map(SkillInvocationIndex::load_read_only)
+            .find(SkillInvocationIndex::is_reusable)
+            .unwrap_or_default();
+        Self {
+            loaded_index: index.clone(),
+            index,
+            save_to: Some(own),
+        }
+    }
+
+    /// The report is right without the cache, so a failed save only costs
+    /// the next read its time.
+    fn save_refresh(&self) {
+        if let Some(Err(error)) = self.save_to.as_deref().map(|path| self.save_cache(path)) {
+            eprintln!("Could not save usage cache: {error}");
         }
     }
 
@@ -429,6 +462,7 @@ impl SkillUsage {
         let refresh = self
             .index
             .refresh_all(home, &sources, cutoff, harness.as_deref());
+        self.save_refresh();
 
         let mut observations = refresh.observations;
         if inventory.completeness == Completeness::Partial {
@@ -636,7 +670,7 @@ fn installed_name<'a>(recorded: &'a str, installed: &BTreeSet<String>) -> Option
         .filter(|base| installed.contains(*base))
 }
 
-/// Reads history without saving a cache, then builds the shared core library table.
+/// Reads history, then builds the shared core library table.
 pub fn library_report(
     rt: &skill_studio_core::ports::Runtime,
     ctx: &skill_studio_core::ports::OpContext,
@@ -659,7 +693,7 @@ pub fn library_report(
         ..request.clone()
     };
     let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
-    let report = SkillUsage::load_read_only(cache).history_for_scope(
+    let report = SkillUsage::open(cache).history_for_scope(
         &rt.scope,
         &inventory,
         days,

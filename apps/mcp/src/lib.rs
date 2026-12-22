@@ -12,9 +12,9 @@
 //! One tool per [`Operation`]. Every call builds a fresh `RuntimeScope` and
 //! `Ports`, re-reads disk, runs one core operation, and drops everything:
 //! no sessions, no subscriptions (decision D13). The one thing kept between
-//! calls is `skill_usage`'s in-memory use index, which only saves re-reading
-//! unchanged session history; it never changes an answer, so restarting the
-//! process between two calls must still give identical results. Input
+//! calls is a file with the parsed session history, which only saves
+//! re-reading what did not change; it never changes an answer, so restarting
+//! the process between two calls must still give identical results. Input
 //! schemas are the core's request DTOs' `schemars` output directly, not
 //! redeclared types. A core
 //! error is never a panic and never a bare string: it comes back as a tool
@@ -28,7 +28,7 @@ mod agent_tools;
 pub mod scope;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -95,15 +95,13 @@ fn dev_tools_enabled() -> bool {
     std::env::var("SKILL_STUDIO_MCP_DEV_TOOLS").is_ok_and(|value| value == "1")
 }
 
-/// The server. Holds the tool table and the use index behind
-/// `skill_usage`, which every clone shares and which loads on its first
-/// call. No `Runtime` is kept: each call builds its own.
+/// The server. Holds the tool table. No `Runtime` is kept: each call builds
+/// its own.
 #[derive(Clone)]
 pub struct SkillStudioServer {
     tool_router: ToolRouter<Self>,
     active_calls: Arc<tokio::sync::RwLock<()>>,
     stopping: Arc<AtomicBool>,
-    usage: Arc<Mutex<Option<SkillUsage>>>,
 }
 
 impl Default for SkillStudioServer {
@@ -112,7 +110,6 @@ impl Default for SkillStudioServer {
             tool_router: Self::published_tool_router(),
             active_calls: Arc::default(),
             stopping: Arc::default(),
-            usage: Arc::default(),
         }
     }
 }
@@ -1079,10 +1076,7 @@ impl SkillStudioServer {
                     CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
                 })?;
                 let inventory = ops::scan_for_usage(rt, ctx)?;
-                let mut usage = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
-                let usage = usage.get_or_insert_with(|| {
-                    SkillUsage::load_read_only(scope::desktop_usage_cache().as_deref())
-                });
+                let mut usage = SkillUsage::open(scope::desktop_usage_cache().as_deref());
                 Ok(usage.report_for_runtime(rt, &inventory, days, now, &filter))
             },
         )

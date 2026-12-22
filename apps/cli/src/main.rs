@@ -2841,9 +2841,6 @@ fn run_usage(
         };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let cache = scope.desktop_usage_cache();
-    let cli_cache = cache
-        .as_ref()
-        .map(|path| skill_studio_host::cli_usage_cache_path(path));
     let clock = rt.ports.clock.as_ref();
     let started = std::time::Duration::ZERO;
     let mut steps = vec![skill_studio_core::timing::step(
@@ -2866,12 +2863,7 @@ fn run_usage(
                 scan_start,
             ));
             let step_start = clock.monotonic();
-            let mut usage = skill_studio_host::SkillUsage::load_read_only(
-                cli_cache
-                    .as_deref()
-                    .filter(|path| path.exists())
-                    .or(cache.as_deref()),
-            );
+            let mut usage = skill_studio_host::SkillUsage::open(cache.as_deref());
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "usage_cache_load",
@@ -2882,17 +2874,6 @@ fn run_usage(
             steps.push(skill_studio_core::timing::step(
                 clock,
                 "history_refresh_and_tally",
-                step_start,
-            ));
-            let step_start = clock.monotonic();
-            if let Some(path) = cli_cache {
-                if let Err(error) = usage.save_cache(&path) {
-                    eprintln!("Could not save usage cache: {error}");
-                }
-            }
-            steps.push(skill_studio_core::timing::step(
-                clock,
-                "usage_cache_save",
                 step_start,
             ));
             report
@@ -2933,10 +2914,6 @@ fn run_usage_compare(
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let cache = scope.desktop_usage_cache();
-    let cli_cache = cache
-        .as_ref()
-        .map(|path| skill_studio_host::cli_usage_cache_path(path))
-        .filter(|path| path.exists());
     let agent = |id: Option<String>| id.map(|id| AgentId::parse_harness(&id)).transpose();
     let (used_by, not_used_by, skill) = filters;
     let result = agent(used_by).and_then(|used_by| {
@@ -2952,7 +2929,7 @@ fn run_usage_compare(
             &rt,
             &ctx,
             &request,
-            cli_cache.as_deref().or(cache.as_deref()),
+            cache.as_deref(),
         )?;
         Ok((request, answer))
     });
