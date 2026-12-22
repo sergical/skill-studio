@@ -63,17 +63,12 @@ export function useUsageCompare(skillState: string) {
     const changed = lastState.current !== skillState;
     lastState.current = skillState;
     const { usageCompare } = useAppStore.getState();
-    const fresh =
-      usageCompare?.data &&
-      !usageCompare.error &&
-      Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
+    const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
     if (!changed && (fresh || usageCompare?.refreshing)) return;
     requestUsageComparison();
   }, [skillState]);
 
-  const report = useAppStore((state) => state.usageCompare);
-  // A refresh failure keeps old data in the cache. Never recommend a change from it.
-  return report?.error ? { ...report, data: undefined } : report;
+  return useAppStore((state) => state.usageCompare);
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */

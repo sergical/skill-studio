@@ -150,7 +150,7 @@ export function UsageReview({
                   ref={rowRef(skill.name)}
                   tabIndex={tabIndexFor(skill.name)}
                   onClick={() => onOpen(skill)}
-                  className="grid min-h-14 [content-visibility:auto] [contain-intrinsic-block-size:auto_56px] cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_16px] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
+                  className="grid min-h-14 [content-visibility:auto] [contain-intrinsic-block-size:auto_40px] cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_16px] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
                 >
                   <div
                     role="gridcell"
