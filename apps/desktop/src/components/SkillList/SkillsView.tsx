@@ -169,7 +169,8 @@ export function SkillsView({
         />
       ) : review?.active && listedSkills.length > 0 ? (
         <UsageReview
-          key={JSON.stringify([group, sort, filter])}
+          key={group}
+          resetKey={JSON.stringify([sort, filter])}
           group={group}
           onAll={() => setGroup("all")}
           onList={() => {

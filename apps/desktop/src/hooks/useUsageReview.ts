@@ -1,3 +1,4 @@
+import { unusedSkills } from "@skill-studio/lib";
 import type { SkillCompare, SkillSnapshot } from "@skill-studio/lib";
 import { useUsageCompare } from "./useStoreReports";
 
@@ -21,7 +22,7 @@ export function inReview(group: ReviewGroup, answer: SkillCompare | undefined) {
 
 // Home and Skills must invalidate the same cached comparison after a change to readers,
 // files, activity or history coverage, even when the change happened on another page.
-export function useUsageReview(snapshot: SkillSnapshot, active: boolean) {
+export function useUsageReview(snapshot: SkillSnapshot, active: boolean, agents?: string[]) {
   const indexing = Object.values(snapshot.history_status ?? {}).includes("indexing");
   const key =
     active && !indexing
@@ -39,16 +40,24 @@ export function useUsageReview(snapshot: SkillSnapshot, active: boolean) {
         ])
       : null;
   const report = useUsageCompare(key, true);
-  const pending = !report || report.refreshing || indexing;
-  const data = pending ? undefined : report.data;
+  const refreshing = !report || report.refreshing || indexing;
+  const data = indexing ? undefined : report?.data;
+  const pending = refreshing && !data;
   const partial = snapshot.scan_partial || data?.partial;
   const answers = new Map<string, SkillCompare>();
   for (const { skill, compare } of data?.rows ?? []) {
-    // Keep positive evidence like a clipped description when another read failed.
-    if (skill && compare && !(partial && compare.advice === "park")) answers.set(skill, compare);
+    if (skill && compare) answers.set(skill, compare);
+  }
+  // A filter on the list must never restore Park when the comparison missed a skill.
+  const missing =
+    data &&
+    unusedSkills(snapshot.skills, snapshot, agents).some((s) => !s.parked && !answers.has(s.name));
+  if (partial || missing) {
+    for (const [name, answer] of answers) if (answer.advice === "park") answers.delete(name);
   }
   const warning =
     report?.error ||
-    (partial && (data?.notes?.[0] || "Some skill folders or history could not be read."));
-  return { answers, pending, warning };
+    (partial && (data?.notes?.[0] || "Some skill folders or history could not be read.")) ||
+    (missing && "Some skills are missing from the comparison.");
+  return { answers, pending, refreshing, warning };
 }

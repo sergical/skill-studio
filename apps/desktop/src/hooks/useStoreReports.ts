@@ -72,7 +72,9 @@ export function useUsageCompare(skillState: string | null, review = false) {
   }, [skillState, review]);
 
   const report = useAppStore((state) => state.usageCompare);
-  return review && skillState !== null && reviewEvidence !== skillState ? undefined : report;
+  return review && skillState !== null && reviewEvidence !== skillState && report
+    ? { ...report, refreshing: true }
+    : report;
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */

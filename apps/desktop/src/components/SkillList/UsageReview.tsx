@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, ChevronDown, List } from "lucide-react";
 import { agentDisplayName, formatCount, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillCompare, SkillSnapshot } from "@skill-studio/lib";
-import { Button, Input, Popover, PopoverTrigger, PopoverContent } from "@skill-studio/ui";
+import { Button, Popover, PopoverTrigger, PopoverContent } from "@skill-studio/ui";
 import { useRowCursor, useRowCursorWindowEntry } from "../../hooks/useRowCursor";
 import { inReview, useUsageReview } from "../../hooks/useUsageReview";
 import type { ReviewGroup } from "../../hooks/useUsageReview";
@@ -13,11 +13,13 @@ import { requestUsageComparison } from "../../hooks/useStoreReports";
 import { adviceLabel } from "../../lib/skill-advice";
 import type { SortMode } from "../../lib/skill-list-sort";
 
+import { SkillSearch } from "./SkillListFilterBar";
 import { SkillListEmptyState } from "./SkillListEmptyState";
 import { sortRows } from "./skill-row-format";
 
 interface UsageReviewProps {
   group: ReviewGroup;
+  resetKey: string;
   onAll: () => void;
   onList: () => void;
   skills: InstalledSkill[];
@@ -65,6 +67,7 @@ function usedBy(compare: SkillCompare) {
 /** Home's filter picks the rows. Only the all-agent comparison supplies the advice. */
 export function UsageReview({
   group,
+  resetKey,
   onAll,
   onList,
   skills,
@@ -76,8 +79,17 @@ export function UsageReview({
   onOpen,
   onClearFilters,
 }: UsageReviewProps) {
-  const { answers: byName, pending: loading, warning } = useUsageReview(snapshot, active);
-  const [page, setPage] = useState(0);
+  const {
+    answers: byName,
+    pending: loading,
+    refreshing,
+    warning,
+  } = useUsageReview(snapshot, active, agents);
+  // Filtering resets the page without remounting the grid and restoring focus to a row.
+  const [position, setPosition] = useState({ resetKey, page: 0 });
+  const setPage = (page: number) => setPosition({ resetKey, page });
+  const page = position.page;
+  if (position.resetKey !== resetKey) setPage(0);
   const [search, setSearch] = useState("");
   const [working, setWorking] = useState(false);
   const scoped = group !== "all";
@@ -94,19 +106,21 @@ export function UsageReview({
     return advice ? priority[advice] : Infinity;
   };
   sorted.sort((a, b) => rank(a) - rank(b));
-  const groups = new Map<string, InstalledSkill[]>();
-  for (const skill of sorted.slice(start, start + PAGE_SIZE)) {
+  const groups = new Map<string, { total: number; members: InstalledSkill[] }>();
+  for (const [index, skill] of sorted.entries()) {
     const compare = byName.get(skill.name);
     const label = loading
       ? "Checking all agents…"
       : compare
         ? adviceLabel(compare)
         : "Advice unavailable";
-    const members = groups.get(label) ?? [];
-    members.push(skill);
-    groups.set(label, members);
+    const section = groups.get(label) ?? { total: 0, members: [] };
+    section.total++;
+    if (index >= start && index < start + PAGE_SIZE) section.members.push(skill);
+    groups.set(label, section);
   }
-  const rows = [...groups.values()].flat();
+  const visible = [...groups].filter(([, group]) => group.members.length);
+  const rows = visible.flatMap(([, group]) => group.members);
   const open = (key: string) => {
     const skill = rows.find((s) => s.name === key);
     if (skill) onOpen(skill);
@@ -123,7 +137,7 @@ export function UsageReview({
   const paused = warning || missing || (!skills.length && incomplete);
   const count = matching.length;
   async function park(s: InstalledSkill) {
-    if (loading || working || byName.get(s.name)?.advice !== "park") return;
+    if (refreshing || working || byName.get(s.name)?.advice !== "park") return;
     setWorking(true);
     try {
       const toast = await parkForEveryAgent(s);
@@ -159,10 +173,10 @@ export function UsageReview({
         <Button
           size="xs"
           variant="ghost"
-          disabled={loading || working}
+          disabled={refreshing || working}
           onClick={requestUsageComparison}
         >
-          {loading ? "Checking…" : paused ? "Try again" : "Refresh advice"}
+          {refreshing ? "Checking…" : paused ? "Try again" : "Refresh advice"}
         </Button>
       </div>
       {!loading && paused && (
@@ -185,13 +199,12 @@ export function UsageReview({
         <div className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
           {scoped && (
             <>
-              <Input
+              <SkillSearch
                 className="max-w-60"
-                aria-label="Filter skills"
                 placeholder="Find a skill…"
                 value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
+                onChange={(query) => {
+                  setSearch(query);
                   setPage(0);
                 }}
               />
@@ -241,7 +254,7 @@ export function UsageReview({
         ref={containerRef}
         role="grid"
         aria-label="Skills"
-        aria-busy={loading}
+        aria-busy={refreshing}
         className="flex flex-col gap-5"
         onKeyDown={(e) => {
           if (!(e.target instanceof Element && e.target.closest("button"))) onGridKeyDown(e);
@@ -249,17 +262,17 @@ export function UsageReview({
         onFocus={followRow}
         onPointerDown={followRow}
       >
-        {[...groups].map(([label, group]) => (
+        {visible.map(([label, { total, members }]) => (
           <div key={label} role="rowgroup" aria-label={label}>
             <div role="row" className="flex h-7 items-center rounded-sm bg-bg-secondary px-3">
               <div role="columnheader" className="text-small font-medium text-text-secondary">
                 {label}
                 <span className="ml-2 font-normal text-text-tertiary tabular-nums">
-                  {formatCount(group.length)}
+                  {formatCount(total)}
                 </span>
               </div>
             </div>
-            {group.map((skill) => {
+            {members.map((skill) => {
               const compare = byName.get(skill.name);
               const activity = compare && usedBy(compare);
               return (
@@ -303,7 +316,7 @@ export function UsageReview({
                       <ReviewAction
                         skill={skill}
                         compare={compare}
-                        busy={working}
+                        busy={working || (refreshing && compare.advice === "park")}
                         onPark={() => park(skill)}
                         onOpen={() => onOpen(skill)}
                       />

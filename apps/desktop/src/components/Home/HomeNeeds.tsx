@@ -242,7 +242,6 @@ export function HomeNeeds({
     >
       {(!unused || mixed) && (
         <>
-          {" "}
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
             {counts.length > 0 ? (
               // -mx-2 and each count's px-2 put the first number on the card's text edge.
@@ -367,7 +366,7 @@ export function HomeNeeds({
           options={
             !mixed && (
               <MenuControl
-                trigger={<Ellipsis size={16} />}
+                trigger={copied === "all" ? <Check size={16} /> : <Ellipsis size={16} />}
                 triggerClassName="grid size-8 place-items-center rounded-md border border-border bg-bg-tertiary hover:bg-bg-hover"
                 triggerAriaLabel="Agent options"
                 align="end"

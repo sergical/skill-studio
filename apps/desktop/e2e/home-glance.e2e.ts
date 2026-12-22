@@ -555,6 +555,30 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
 });
 
+test("a large review shows the group total and searches beyond the current page", async ({
+  page,
+}) => {
+  const home = await openHome(page, "codex-only");
+  await home.getByRole("button", { name: /43 with limited evidence/ }).click();
+  const grid = page.getByRole("grid", { name: "Skills" });
+  const first = await grid.getByRole("gridcell").first().getAttribute("aria-label");
+  if (!first) throw new Error("Missing skill name");
+  const skill = grid.getByRole("gridcell", { name: first, exact: true });
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(skill).toHaveCount(0);
+  await expect(grid.getByRole("columnheader")).toContainText("43");
+  await page.keyboard.press("/");
+  await expect(page.getByRole("textbox", { name: "Filter skills" })).toBeFocused();
+  await page.keyboard.insertText(first);
+  await expect(skill).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /^Skills/ })
+    .click();
+  await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  await expect(page.getByRole("gridcell", { name: "code-review", exact: true })).toBeVisible();
+});
+
 test("parking from a review requires confirmation and updates Home", async ({ page }) => {
   const home = await openHome(page, "unused-pile");
   await home.getByRole("button", { name: /1 worth parking/ }).click();
@@ -562,6 +586,24 @@ test("parking from a review requires confirmation and updates Home", async ({ pa
   await park.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await park.click();
+  // An unrelated use arriving in the background must not dismiss the confirmation.
+  await page.evaluate(() => {
+    const harness = window.__harness!;
+    const snapshot = harness.snapshot();
+    const invocations = snapshot.invocations.map((stat, i) =>
+      i
+        ? stat
+        : {
+            ...stat,
+            last_30_days: stat.last_30_days + 1,
+            by_harness_30_days: {
+              ...stat.by_harness_30_days,
+              "claude-code": (stat.by_harness_30_days["claude-code"] ?? 0) + 1,
+            },
+          },
+    );
+    return harness.publish({ ...snapshot, invocations });
+  });
   await page.getByRole("button", { name: "Park skill", exact: true }).click();
   await expect(park).toHaveCount(0);
   await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();

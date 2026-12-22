@@ -31,7 +31,7 @@ export function HomeUsage({
   check,
   preview,
 }: HomeUsageProps) {
-  const { answers, pending, warning } = useUsageReview(snapshot, active);
+  const { answers, pending, warning } = useUsageReview(snapshot, active, agents);
   const rows = (group: ReviewGroup) => names.filter((n) => inReview(group, answers.get(n)));
   const actions = rows("action").length;
   const keep = rows("keep");

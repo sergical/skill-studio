@@ -71,6 +71,40 @@ const MENU_RADIO_ITEM_CLASS =
 const SEGMENTED_TRIGGER_CLASS =
   "inline-flex h-(--control-height) max-w-48 items-center gap-1 whitespace-nowrap @max-[44rem]:max-w-28 rounded-r-sm border-y border-r border-border bg-transparent px-3 text-body text-text-tertiary transition-colors duration-150 hover:bg-bg-hover hover:text-text-secondary aria-expanded:bg-bg-tertiary aria-expanded:text-text-primary";
 
+interface SkillSearchProps {
+  value: string;
+  onChange: (query: string) => void;
+  placeholder: string;
+  className: string;
+}
+
+export function SkillSearch({ value, onChange, placeholder, className }: SkillSearchProps) {
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchFocusRequest = useAppStore((state) => state.skillSearchFocusRequest);
+  useEffect(() => {
+    if (searchFocusRequest > 0) searchInputRef.current?.focus();
+  }, [searchFocusRequest]);
+
+  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      onChange("");
+      searchInputRef.current?.blur();
+    }
+  }
+
+  return (
+    <Input
+      ref={searchInputRef}
+      className={className}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={handleSearchKeyDown}
+      placeholder={placeholder}
+      aria-label="Filter skills"
+    />
+  );
+}
+
 interface SkillListFilterBarProps {
   filter: SkillListFilter;
   onChange: (filter: SkillListFilter) => void;
@@ -207,19 +241,6 @@ export function SkillListFilterBar({
   }
 
   const selectedProject = isProjectScope(filter.scope) ? filter.scope.project : undefined;
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchFocusRequest = useAppStore((state) => state.skillSearchFocusRequest);
-  useEffect(() => {
-    if (searchFocusRequest > 0) searchInputRef.current?.focus();
-  }, [searchFocusRequest]);
-
-  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape") {
-      onChange({ ...filter, query: "" });
-      searchInputRef.current?.blur();
-    }
-  }
-
   return (
     // At the narrowest window (900px) the search box shrinks, the project name truncates and the
     // count is read only by screen readers, so Sort and the view toggles stay on screen.
@@ -227,14 +248,11 @@ export function SkillListFilterBar({
       <div className="flex min-w-0 items-center gap-2">
         <div className="relative flex w-48 min-w-20 items-center text-text-tertiary">
           <Search size={12} className="pointer-events-none absolute left-2.5" />
-          <Input
-            ref={searchInputRef}
+          <SkillSearch
             className="h-(--control-height) w-full pr-2 pl-7"
             value={filter.query}
-            onChange={(e) => onChange({ ...filter, query: e.target.value })}
-            onKeyDown={handleSearchKeyDown}
+            onChange={(query) => onChange({ ...filter, query })}
             placeholder={review ? "Filter…" : "Filter skills…"}
-            aria-label="Filter skills"
           />
         </div>
 

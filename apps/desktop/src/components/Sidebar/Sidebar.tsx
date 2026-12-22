@@ -124,7 +124,8 @@ function SidebarNavItems({
         className={itemClass(skillsActive)}
         aria-current={skillsActive ? "page" : undefined}
         onClick={() => {
-          if (inParked) replaceSkillListFilter({});
+          if (inParked || (anchorView.kind === "skills" && anchorView.review))
+            replaceSkillListFilter({});
           setActiveView({ kind: "skills" });
         }}
       >
