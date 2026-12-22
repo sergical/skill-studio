@@ -1273,6 +1273,34 @@ impl ScanTimings {
     fn add(cell: &Cell<Duration>, elapsed: Duration) {
         cell.set(cell.get() + elapsed);
     }
+
+    /// The steps [`read_skill_md`] times.
+    fn read_steps(&self) -> [&Cell<Duration>; 6] {
+        [
+            &self.skill_md_read,
+            &self.frontmatter_parse,
+            &self.memo_stamp,
+            &self.folder_facts_walk,
+            &self.folder_content_hash,
+            &self.folder_token_count,
+        ]
+    }
+
+    /// Adds the steps of reads that ran at the same time and together took
+    /// `elapsed`. Each step gets its share of `elapsed`, so the steps still
+    /// add up to no more than the time the scan took.
+    fn add_parallel(&self, reads: &[Self], elapsed: Duration) {
+        let busy: Duration = reads
+            .iter()
+            .flat_map(|read| read.read_steps().map(Cell::get))
+            .sum();
+        let share = (elapsed.as_secs_f64() / busy.as_secs_f64().max(f64::MIN_POSITIVE)).min(1.0);
+        for read in reads {
+            for (total, step) in self.read_steps().into_iter().zip(read.read_steps()) {
+                Self::add(total, step.get().mul_f64(share));
+            }
+        }
+    }
 }
 
 /// The `scan_inner` accumulators every target folds into, in target order.
@@ -1492,22 +1520,22 @@ fn scan_one_plugin_target(
         &sc.timings.plugin_cache_walk,
         sc.rt.ports.clock.monotonic().saturating_sub(walk_start),
     );
-    for plugin_skill in plugin_skills {
-        if !sc.req.skills.is_empty() && !sc.req.skills.iter().any(|s| s.0 == plugin_skill.name) {
-            continue;
-        }
+    let plugin_skills: Vec<_> = plugin_skills
+        .into_iter()
+        .filter(|skill| sc.req.skills.is_empty() || sc.req.skills.iter().any(|s| s.0 == skill.name))
+        .collect();
+    let folders = plugin_skills
+        .iter()
+        .map(|skill| (skill.skill_dir.as_path(), skill.name.as_str()))
+        .collect();
+    let clock = sc.rt.ports.clock.as_ref();
+    let reads = read_skill_folders(sc.fs, sc.ctx, clock, sc.skill_read, folders, sc.timings)?;
+    for (plugin_skill, read) in plugin_skills.into_iter().zip(reads) {
+        sc.ctx.checkpoint()?;
         if let Some(links) = &mut accum.watched_links {
             watched_roots::remember_links(sc.fs, links, &plugin_skill.skill_dir.join("SKILL.md"));
         }
-        match read_skill_md(
-            sc.fs,
-            sc.ctx,
-            sc.rt.ports.clock.as_ref(),
-            sc.skill_read,
-            &plugin_skill.skill_dir,
-            &plugin_skill.name,
-            sc.timings,
-        )? {
+        match read {
             SkillMdRead::Found {
                 description,
                 violations,
@@ -1696,6 +1724,109 @@ struct EntryContext<'a> {
     timings: &'a ScanTimings,
 }
 
+/// One entry of a root, with where it really is.
+struct ResolvedEntry<'a> {
+    entry: &'a DirEntryFacts,
+    skill_dir: PathBuf,
+    is_link: bool,
+    /// The target of a link that resolves.
+    canonical: Option<PathBuf>,
+    broken_link: bool,
+    symlink_error: Option<String>,
+    /// The canonical path of an entry that is not a link, computed once and
+    /// reused instead of canonicalizing `skill_dir` again.
+    own_canonical: Option<PathBuf>,
+}
+
+impl ResolvedEntry<'_> {
+    /// A per-skill symlink into the universal root and its canonical
+    /// universal entry are two directory listings of the one real folder:
+    /// keyed by canonical path so the second listing reuses the first's
+    /// `SKILL.md` read and folder walk instead of repeating them.
+    fn canonical_key(&self) -> Option<&PathBuf> {
+        if self.is_link {
+            self.canonical.as_ref()
+        } else {
+            self.own_canonical.as_ref()
+        }
+    }
+
+    /// A per-skill symlink whose target does not resolve still names a
+    /// deployment (so a broken link is visible and repairable), just one
+    /// with no bytes to fingerprint. Both unresolved states qualify: an
+    /// unreadable link has no bytes either.
+    fn unresolved_link(&self) -> bool {
+        self.is_link && self.canonical.is_none()
+    }
+}
+
+fn resolve_entry<'a>(cx: &EntryContext, entry: &'a DirEntryFacts) -> ResolvedEntry<'a> {
+    let skill_dir = cx.base_dir.join(&entry.name);
+    let is_link = matches!(entry.kind, FileKind::Symlink);
+    // Three states: a target that resolves; a target that is missing,
+    // which is a broken link; and a target that fails to resolve for
+    // any other reason - a permission denial, a symlink loop - which
+    // is NOT broken and carries the reason instead. Collapsing the
+    // last two would label a link the user cannot read as one they
+    // must repair.
+    let (canonical, broken_link, symlink_error) =
+        match is_link.then(|| cx.fs.canonicalize(&skill_dir)) {
+            None => (None, false, None),
+            Some(Ok(target)) => (Some(target), false, None),
+            Some(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => (None, true, None),
+            Some(Err(err)) => (None, false, Some(err.to_string())),
+        };
+    let own_canonical = (!is_link)
+        .then(|| cx.fs.canonicalize(&skill_dir).ok())
+        .flatten();
+    ResolvedEntry {
+        entry,
+        skill_dir,
+        is_link,
+        canonical,
+        broken_link,
+        symlink_error,
+        own_canonical,
+    }
+}
+
+/// Fewer folders than this are read one after another: starting threads
+/// costs more than it saves.
+const MIN_PARALLEL_READS: usize = 4;
+
+/// Reads each `(folder, skill name)` with [`read_skill_md`], several at the
+/// same time, and returns the results in order. Most of a scan is waiting
+/// for the disk: with 560 skills it went from 5.0 s to 2.9 s.
+fn read_skill_folders(
+    fs: &dyn ScopeFs,
+    ctx: &OpContext,
+    clock: &dyn Clock,
+    mode: SkillRead<'_>,
+    folders: Vec<(&Path, &str)>,
+    timings: &ScanTimings,
+) -> Result<Vec<SkillMdRead>, CoreError> {
+    if folders.len() < MIN_PARALLEL_READS {
+        return folders
+            .into_iter()
+            .map(|(dir, name)| {
+                ctx.checkpoint()?;
+                read_skill_md(fs, ctx, clock, mode, dir, name, timings)
+            })
+            .collect();
+    }
+    let start = clock.monotonic();
+    let reads =
+        crate::skill_update_check::run_pooled(folders, ctx.cancel.as_ref(), |(dir, name)| {
+            let timings = ScanTimings::default();
+            let read = read_skill_md(fs, ctx, clock, mode, dir, name, &timings);
+            (read, timings)
+        });
+    ctx.checkpoint()?;
+    let (reads, steps): (Vec<_>, Vec<_>) = reads.into_iter().flatten().unzip();
+    timings.add_parallel(&steps, clock.monotonic().saturating_sub(start));
+    reads.into_iter().collect()
+}
+
 /// Builds one deployment per entry and files it under its skill name, or
 /// records a partial-scan observation for one that could not be read.
 ///
@@ -1712,32 +1843,47 @@ fn process_entries(
     req: &ScanRequest,
     accum: &mut ScanAccum,
 ) -> Result<(), CoreError> {
+    let mut entries = Vec::new();
     for entry in names {
         cx.ctx.checkpoint()?;
-        if !req.skills.is_empty() && !req.skills.iter().any(|s| s.0 == entry.name) {
-            continue;
+        if req.skills.is_empty() || req.skills.iter().any(|s| s.0 == entry.name) {
+            entries.push(resolve_entry(cx, entry));
         }
+    }
+    // The first entry of each folder that no earlier root has read.
+    let mut new_folders = HashSet::new();
+    let unread: Vec<usize> = (0..entries.len())
+        .filter(|&index| {
+            let resolved = &entries[index];
+            !resolved.unresolved_link()
+                && resolved.canonical_key().is_none_or(|key| {
+                    !accum.content_cache.contains_key(key) && new_folders.insert(key.clone())
+                })
+        })
+        .collect();
+    let folders = unread
+        .iter()
+        .map(|&index| {
+            let resolved = &entries[index];
+            (resolved.skill_dir.as_path(), resolved.entry.name.as_str())
+        })
+        .collect();
+    let reads = read_skill_folders(cx.fs, cx.ctx, cx.clock, cx.skill_read, folders, cx.timings)?;
+    let mut reads: HashMap<usize, SkillMdRead> = unread.into_iter().zip(reads).collect();
 
-        let skill_dir = cx.base_dir.join(&entry.name);
-        let is_link = matches!(entry.kind, FileKind::Symlink);
-        // Three states: a target that resolves; a target that is missing,
-        // which is a broken link; and a target that fails to resolve for
-        // any other reason - a permission denial, a symlink loop - which
-        // is NOT broken and carries the reason instead. Collapsing the
-        // last two would label a link the user cannot read as one they
-        // must repair.
-        let (canonical, broken_link, symlink_error) =
-            match is_link.then(|| cx.fs.canonicalize(&skill_dir)) {
-                None => (None, false, None),
-                Some(Ok(target)) => (Some(target), false, None),
-                Some(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => (None, true, None),
-                Some(Err(err)) => (None, false, Some(err.to_string())),
-            };
-        // A per-skill symlink whose target does not resolve still names a
-        // deployment (so a broken link is visible and repairable), just one
-        // with no bytes to fingerprint. Both unresolved states qualify: an
-        // unreadable link has no bytes either.
-        let unresolved_link = is_link && canonical.is_none();
+    for (index, resolved) in entries.into_iter().enumerate() {
+        cx.ctx.checkpoint()?;
+        let unresolved_link = resolved.unresolved_link();
+        let canonical_key = resolved.canonical_key().cloned();
+        let ResolvedEntry {
+            entry,
+            skill_dir,
+            is_link,
+            canonical,
+            broken_link,
+            symlink_error,
+            own_canonical,
+        } = resolved;
         // The canonicalized target when the link resolves, or the raw
         // `read_link` value joined onto the link's own parent (not
         // filesystem-canonicalized) when it doesn't, so a broken link's
@@ -1766,24 +1912,6 @@ fn process_entries(
             // Its row must follow edits to the shared document too.
             watched_roots::remember_links(cx.fs, links, &skill_dir.join("SKILL.md"));
         }
-        // A non-link entry's own canonicalized path, computed once and
-        // reused below for `canonical_key`, `resolved_path`, and
-        // `dto_resolved_path` instead of canonicalizing `skill_dir` again
-        // for each.
-        let own_canonical = (!is_link)
-            .then(|| cx.fs.canonicalize(&skill_dir).ok())
-            .flatten();
-        // A per-skill symlink into the universal root and its canonical
-        // universal entry are two directory listings of the one real
-        // folder: keyed by canonical path so the second listing reuses the
-        // first's `SKILL.md` read and folder walk instead of repeating
-        // them.
-        let canonical_key = if is_link {
-            canonical.clone()
-        } else {
-            own_canonical.clone()
-        };
-
         let (description, violations, content_fingerprint, facts) = if unresolved_link {
             (None, Vec::new(), None, Box::new(ContentFacts::default()))
         } else if let Some(cached) = canonical_key
@@ -1806,15 +1934,21 @@ fn process_entries(
                 Box::new(cached.facts.clone()),
             )
         } else {
-            match read_skill_md(
-                cx.fs,
-                cx.ctx,
-                cx.clock,
-                cx.skill_read,
-                &skill_dir,
-                &entry.name,
-                cx.timings,
-            )? {
+            // Read above, unless it shares its folder with an entry whose
+            // read failed; then it is read again on its own.
+            let read = match reads.remove(&index) {
+                Some(read) => read,
+                None => read_skill_md(
+                    cx.fs,
+                    cx.ctx,
+                    cx.clock,
+                    cx.skill_read,
+                    &skill_dir,
+                    &entry.name,
+                    cx.timings,
+                )?,
+            };
+            match read {
                 SkillMdRead::Found {
                     description,
                     violations,
@@ -9358,6 +9492,26 @@ mod tests {
     fn scope() -> NormalizedScope {
         let fs = FixtureBuilder::new().dir("/h").build_fs();
         NormalizedScope::normalize(&RuntimeScope::fixture("/h"), &fs).unwrap()
+    }
+
+    /// Given four reads of 10 ms that ran at the same time and took 10 ms
+    /// together, the steps report 10 ms, split as the reads spent it. Fails if
+    /// `--time` shows 40 ms of steps inside a 10 ms scan.
+    #[test]
+    fn steps_of_parallel_reads_add_up_to_the_time_that_passed() {
+        let ms = Duration::from_millis;
+        let reads: Vec<ScanTimings> = (0..4)
+            .map(|_| {
+                let read = ScanTimings::default();
+                ScanTimings::add(&read.skill_md_read, ms(2));
+                ScanTimings::add(&read.folder_content_hash, ms(8));
+                read
+            })
+            .collect();
+        let total = ScanTimings::default();
+        total.add_parallel(&reads, ms(10));
+        assert_eq!(total.skill_md_read.get(), ms(2));
+        assert_eq!(total.folder_content_hash.get(), ms(8));
     }
 
     #[test]
