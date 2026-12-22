@@ -107,7 +107,7 @@ interface UseSkillSnapshotResult {
   backgroundStatus: BackgroundStatus | undefined;
   /** Latest backend revision received through `skills://snapshot`, excluding the initial read. */
   emittedSnapshotRevision: number | undefined;
-  isLoading: boolean;
+  firstScan: { isLoading: boolean; error: string | null; onRetry: () => void };
   error: string | null;
   /** Loads the list again. After a failed first load it runs the subscription again; once
    *  subscribed it waits for the rebuild and reports any failure. */
@@ -227,5 +227,14 @@ export function useSkillSnapshot(): UseSkillSnapshotResult {
     });
   }
 
-  return { snapshot, backgroundStatus, emittedSnapshotRevision, isLoading, error, requestRescan };
+  // The first read can succeed with no snapshot. Keep the loader until the scan
+  // publishes a result. Automatic retries keep one inline error until recovery.
+  const scan = backgroundStatus?.tasks.find((task) => task.worker === "scan");
+  const loadError = error ?? (snapshot ? null : (scan?.last_error ?? null));
+  const firstScan = {
+    isLoading: isLoading || (!snapshot && !loadError),
+    error: loadError,
+    onRetry: () => void requestRescan().catch(() => {}),
+  };
+  return { snapshot, backgroundStatus, emittedSnapshotRevision, firstScan, error, requestRescan };
 }
