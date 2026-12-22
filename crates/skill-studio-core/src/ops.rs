@@ -215,9 +215,6 @@ pub trait Outcome {
     /// Empty for a result without lists.
     const LISTS: &'static [ViewList<'static>] = &[];
 
-    /// List inside a primary row to page when that row exceeds the byte cap.
-    const NESTED_LIST: Option<ViewList<'static>> = None;
-
     /// Status of this value.
     fn status(&self) -> OpStatus {
         OpStatus::Ok
@@ -290,12 +287,15 @@ impl Outcome for crate::extras::ExtrasReport {
 }
 impl Outcome for crate::listing_visibility::ListingReport {
     const LISTS: &'static [ViewList<'static>] =
-        &[ViewList::new("/listings", &["/harness", "/scope"])];
+        &[ViewList::new("/listings", &["/harness", "/scope"])
+            .with_nested("/entries", &["/name", "/path"])];
 }
 impl Outcome for crate::skill_sessions::SkillSessionsReport {
     const LISTS: &'static [ViewList<'static>] = &[
         ViewList::new("/skills", &["/harness", "/name"]),
-        ViewList::new("/sessions", &["/harness", "/transcript", "/id"]),
+        ViewList::new("/sessions", &["/harness", "/transcript", "/id"])
+            .with_nested("/entries", &["/skill", "/locator"]),
+        ViewList::new("/agents/*/captured_descriptions", &[]),
     ];
 }
 impl Outcome for Capabilities {}

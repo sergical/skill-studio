@@ -408,12 +408,21 @@ skill and deployment for diagnosis, and invariant and path for doctor.
 Repeated diagnostics with the same key are tracked by their occurrence
 in the list.
 
-Pack results name a nested list of installed skills. If a pack cannot fit
-on its own, the pager emits a page for that list in `page.also`. The nested
-cursor uses the pack keys and the ordered scope and name of each skill. It
-resumes into the first returned pack row, so the page pointer addresses the
-returned data. Outer and nested continuations advance independently and both
-honor the 32 KB budget.
+Every list keeps to the 32 KB budget of the answer. Over MCP an explicit
+limit is a maximum number of rows, so an answer can hold fewer and a cursor
+for the rest. The CLI returns every row that `--limit` asks for, for scripts;
+its other lists keep to the budget. A cursor continues only its own list. The other lists return their
+totals, without rows or cursors: the answer that gave the cursor also gave
+theirs. Following every cursor therefore ends and returns each row once.
+
+When one row cannot fit on its own, each list inside it pages like any other
+list, with its cursor in `page.also`. A result can name the keys of such a
+list, as packs, listings and sessions do; otherwise its cursor covers the
+whole content of the nested rows. The nested cursor also uses the keys of the
+outer list. It resumes into the first returned row, so the page pointer
+addresses the returned data. Long texts in such a row are cut with a note
+that names the row field to ask for. Only an answer for one field can exceed
+the budget. A row that still does not fit returns `invalid_request`.
 
 ### 8.2 MCP tools
 

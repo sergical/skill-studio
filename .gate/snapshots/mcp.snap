@@ -285,7 +285,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -364,7 +364,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -403,7 +403,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -648,7 +648,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -728,7 +728,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -814,7 +814,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1033,7 +1033,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1113,7 +1113,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1317,7 +1317,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1424,7 +1424,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1693,7 +1693,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1875,7 +1875,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -2125,7 +2125,7 @@
           "type": "boolean"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -2237,7 +2237,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -2309,7 +2309,7 @@
           ]
         },
         "limit": {
-          "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
+          "description": "Most rows to return from the main list; an MCP answer has fewer when it\nreaches its size limit. `0` returns only `page` (totals and `counts`).",
           "format": "uint",
           "minimum": 0,
           "type": [

@@ -161,9 +161,12 @@ fn gather_agent_read_data(
                 links = report.links;
                 if !report.unreadable.is_empty() {
                     partial = true;
-                    notes.push(
-                        "Some skill folders could not be read for dependency links.".to_owned(),
-                    );
+                    let named: Vec<_> = report.unreadable.iter().take(5).cloned().collect();
+                    notes.push(format!(
+                        "Dependency links could not be read in full for this many skills: {}, such as {}.",
+                        report.unreadable.len(),
+                        named.join(", ")
+                    ));
                 }
             }
             Err(error) => {
@@ -175,6 +178,8 @@ fn gather_agent_read_data(
             }
         }
     }
+    // One gap blocks every suggestion on purpose. The unread text can name
+    // any skill, so no skill is known to be free of that dependent.
     let park_evidence_complete = inventory.completeness != Completeness::Partial && links_complete;
     let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
         Ok(dates) => dates,
@@ -205,14 +210,20 @@ fn gather_agent_read_data(
     })
 }
 
-/// The `overview` answer over the last 30 days.
+/// The `overview` answer over the last 30 days. The default detail shows a
+/// few places per candidate and counts the rest.
 pub fn overview_answer(
     rt: &Runtime,
     ctx: &OpContext,
+    detail: AnswerDetail,
     cache: Option<&Path>,
 ) -> Result<OverviewAnswer, CoreError> {
     let now = rt.ports.clock.now();
-    overview_with_age(rt, ctx, cache, &|copies| days_here(copies, now))
+    let mut answer = overview_with_age(rt, ctx, cache, &|copies| days_here(copies, now))?;
+    if detail == AnswerDetail::Default {
+        answer.shorten_candidates();
+    }
+    Ok(answer)
 }
 
 fn overview_with_age(
@@ -525,6 +536,25 @@ mod tests {
         let managed = home.home.join("managed-header.md");
         fs::rename(&header, &managed).unwrap();
         link(&managed, &header);
+        // Published skills are this deep and this large. Reading them in
+        // part would block every park suggestion.
+        let deep = home.home.join(".agents/skills/needs-idle/a/b/c/d/e/f/g");
+        fs::create_dir_all(&deep).unwrap();
+        for page in 0..240 {
+            fs::write(deep.join(format!("{page}.md")), "Reference.").unwrap();
+        }
+        // A vendored package's text is not the skill's, linked or not.
+        let vendor = home.home.join(".agents/skills/drift/node_modules/pkg");
+        fs::create_dir_all(&vendor).unwrap();
+        fs::write(
+            vendor.join("guide.md"),
+            "Read ../needs-idle/SKILL.md first.",
+        )
+        .unwrap();
+        link(
+            &vendor.join("guide.md"),
+            &home.home.join(".agents/skills/drift/vendor.md"),
+        );
         let rt = runtime(&home);
         let answer = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
 
@@ -547,15 +577,23 @@ mod tests {
             skill_studio_core::agent::overview::LOCAL_UPDATES_NOTE
         );
 
-        assert_eq!(names(&answer.unused), ["needs-idle", "drift", "idle"]);
-        let idle = &answer.unused.skills[2];
-        assert_eq!(idle.dependents, ["needs-idle"]);
-        assert_eq!(idle.blockers, ["has_dependents"]);
-        assert_eq!(answer.unused.skills[1].blockers, ["ambiguous_target"]);
-        assert_eq!(idle.r#where, ["global", "global/claude-code"]);
+        assert_eq!(names(&answer.unused), ["needs-idle"]);
+        assert_eq!(
+            answer.unused.blocked,
+            BTreeMap::from([("ambiguous_target".into(), 1), ("has_dependents".into(), 1)])
+        );
+        assert_eq!(
+            answer.unused.skills[0].r#where,
+            ["global", "global/claude-code"]
+        );
         let call = answer.unused.call.as_ref().unwrap();
         assert_eq!(call.tool, "park");
         assert_eq!(call.args["skills"], serde_json::json!(["needs-idle"]));
+        // A change was running: no unused skill is known to be safe to park.
+        let mut busy = answer.clone();
+        skill_studio_core::agent::AnswerPayload::mark_partial(&mut busy, "Busy.".into());
+        assert!(busy.unused.skills.is_empty() && busy.unused.call.is_none());
+        assert_eq!(busy.unused.blocked["incomplete_evidence"], 3);
 
         assert_eq!(names(&answer.duplicate), ["used", "drift"]);
         assert_eq!(answer.duplicate.skills[0].r#where, ["global/codex"]);
@@ -606,12 +644,103 @@ mod tests {
         })
         .unwrap();
         assert_eq!(answer.unused.total, 13);
-        assert_eq!(answer.unused.skills.len(), 10);
-        assert!(names(&answer.unused).contains(&"needs-idle"));
+        assert_eq!(names(&answer.unused), ["needs-idle"]);
+        assert_eq!(answer.unused.blocked["not_recommended"], 10);
         assert_eq!(
             answer.unused.call.unwrap().args["skills"],
             serde_json::json!(["needs-idle"])
         );
+    }
+
+    /// Flow: an agent calls `overview` on a home where every job has more
+    /// than ten skills, and skills are copied into a repo's worktrees.
+    /// Expectation: 4 KB with rows for each job, few places per row, and a
+    /// `call` for exactly the unused rows shown. A failure means one job
+    /// hides the others, as on the real home this was measured on.
+    #[test]
+    fn overview_shows_every_job_when_skills_are_copied_into_worktrees() {
+        let mut home = home(true);
+        let library = home.home.join(".agents/skills");
+        let claude = home.home.join(".claude/skills");
+        // The parent folders sort the paths in another order than the names.
+        home.projects = (0..12)
+            .map(|i| {
+                home.home
+                    .join(format!("worktrees/{}/t3-11eeec2d-{i}", 99 - i))
+            })
+            .collect();
+        for i in 0..12 {
+            write_skill(
+                &claude,
+                &format!("unused-homepage-takeover-for-the-autumn-marketing-campaign-{i}"),
+                "Body.",
+            );
+            fs::create_dir_all(claude.join(format!(
+                "broken-homepage-takeover-for-the-autumn-marketing-campaign-{i}"
+            )))
+            .unwrap();
+            fs::write(
+                claude.join(format!(
+                    "broken-homepage-takeover-for-the-autumn-marketing-campaign-{i}/SKILL.md"
+                )),
+                "---\nname: broken\n---\nBody.\n",
+            )
+            .unwrap();
+            let copied = format!("copied-homepage-takeover-for-the-autumn-marketing-campaign-{i}");
+            write_skill(&library, &copied, "Body.");
+            for project in &home.projects {
+                write_skill(&project.join(".codex/skills"), &copied, "Body.");
+            }
+        }
+        let rt = runtime(&home);
+        let mut overview = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
+        overview.shorten_candidates();
+        // Each ref names the copy at the place shown beside it.
+        let row = overview
+            .duplicate
+            .skills
+            .iter()
+            .find(|row| row.name.starts_with("copied-"))
+            .unwrap();
+        let skill = skill_answer(&rt, &ctx(), &row.name, AnswerDetail::Full, None).unwrap();
+        for (place, copy) in row.r#where.iter().zip(&row.copies) {
+            let found = skill.copies.iter().find(|c| c.r#ref == *copy).unwrap();
+            assert_eq!(found.r#where, *place, "{row:?}");
+        }
+        let answer = skill_studio_core::agent::agent_answer::agent_answer(
+            Ok(overview),
+            &skill_studio_core::view::ViewRequest::default(),
+            AnswerDetail::Default,
+            &(),
+            &skill_studio_core::agent::AnswerMeta {
+                correlation_id: "test".into(),
+                scope: skill_studio_core::agent::agent_answer::AnswerScope::of(
+                    &runtime(&home).scope.effective(),
+                ),
+            },
+        )
+        .structured;
+        assert!(answer.to_string().len() <= 4096, "{answer}");
+        let rows = |job: &str| answer[job]["skills"].as_array().unwrap().clone();
+        for job in ["broken", "unused", "duplicate"] {
+            assert!(!rows(job).is_empty(), "{job}: {answer}");
+        }
+        let shown: Vec<_> = rows("unused")
+            .iter()
+            .map(|row| row["name"].clone())
+            .collect();
+        assert_eq!(
+            answer["unused"]["call"]["args"]["skills"],
+            serde_json::json!(shown)
+        );
+        let duplicates = rows("duplicate");
+        let copied = duplicates
+            .iter()
+            .find(|row| row["name"].as_str().unwrap().starts_with("copied-"))
+            .unwrap();
+        let places = copied["where"].as_array().unwrap().len();
+        let left_out = copied["left_out"]["where"].as_u64().unwrap();
+        assert!(places <= 3 && left_out >= 9, "{copied}");
     }
 
     #[test]
@@ -828,7 +957,7 @@ mod tests {
     fn with_no_readable_history_no_skill_is_unused() {
         let home = home(false);
         let rt = runtime(&home);
-        let answer = overview_answer(&rt, &ctx(), None).unwrap();
+        let answer = overview_answer(&rt, &ctx(), AnswerDetail::Default, None).unwrap();
         assert_eq!(answer.counts.unused, 0);
         assert_eq!(answer.counts.no_history, answer.counts.skills);
         assert!(answer.unused.skills.is_empty() && answer.unused.call.is_none());
@@ -1133,7 +1262,10 @@ mod tests {
         // The `overview` answer fits the `why` schema that `tools/list`
         // publishes: each broken skill's code is listed, and other
         // candidates leave `why` out.
-        let overview = serde_json::to_value(overview_answer(&rt, &ctx(), None).unwrap()).unwrap();
+        let overview = serde_json::to_value(
+            overview_answer(&rt, &ctx(), AnswerDetail::Default, None).unwrap(),
+        )
+        .unwrap();
         let schema = serde_json::to_value(schemars::schema_for!(OverviewAnswer)).unwrap();
         let candidate = &schema["$defs"]["Candidate"];
         assert!(

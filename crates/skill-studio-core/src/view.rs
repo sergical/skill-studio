@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 use crate::error::{ErrorCode, ErrorEntry};
 use crate::ops::{OpStatus, Outcome, ResultEnvelope};
 
-/// Bytes of the whole envelope when the caller sets no `limit`; the cut
-/// lists share what the rest of the envelope leaves.
+/// Most bytes of the whole envelope; the cut lists share what the rest of
+/// the envelope leaves.
 pub const ANSWER_BYTES: usize = 32 * 1024;
 
 /// A pageable list and the stable fields that identify each row.
@@ -22,16 +22,32 @@ pub const ANSWER_BYTES: usize = 32 * 1024;
 pub struct ViewList<'a> {
     pointer: &'a str,
     key_fields: &'static [&'static str],
+    nested: Option<(&'static str, &'static [&'static str])>,
 }
 
 impl<'a> ViewList<'a> {
     /// `pointer` locates the list in data. Key fields are JSON pointers
     /// within an array row. Leave them empty for scalar arrays or keyed maps.
+    /// `/rows/*/field` is the `field` list of every row, each its own list.
     pub const fn new(pointer: &'a str, key_fields: &'static [&'static str]) -> Self {
         Self {
             pointer,
             key_fields,
+            nested: None,
         }
+    }
+
+    /// Names the key fields of a list inside each row. When a row alone is
+    /// over the byte cap, its lists page on their own; the cursor of a list
+    /// not named here expires when anything in that list changes.
+    #[must_use]
+    pub const fn with_nested(
+        mut self,
+        pointer: &'static str,
+        key_fields: &'static [&'static str],
+    ) -> Self {
+        self.nested = Some((pointer, key_fields));
+        self
     }
 
     /// The JSON pointer that locates the list.
@@ -49,8 +65,8 @@ impl<'a> ViewList<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ViewRequest {
-    /// Rows to return from the main list. `0` returns only `page` (totals
-    /// and `counts`). Without it, rows until the answer is 32 KB.
+    /// Most rows to return from the main list; an MCP answer has fewer when it
+    /// reaches its size limit. `0` returns only `page` (totals and `counts`).
     pub limit: Option<usize>,
     /// Continue one list with its opaque `next_cursor`. Repeat the same scope
     /// and filters. If the cursor is invalid or the list changed, retry
@@ -103,6 +119,10 @@ pub struct Rendered {
 ///
 /// `request` is the parsed operation input, excluding view controls.
 /// An invalid view replaces the result with an `invalid_request` error.
+///
+/// A `limit` above 0 returns that many rows even over the answer budget: a
+/// script that asks for 1,000 rows gets them. [`render_document`] keeps every
+/// answer within the budget, for an agent's context.
 pub fn render<T: Outcome + Serialize>(
     envelope: &ResultEnvelope<T>,
     view: &ViewRequest,
@@ -119,18 +139,33 @@ pub fn render<T: Outcome + Serialize>(
             serde_json::to_value(&envelope.scope.projects)?,
         );
     }
-    render_document::<T>(json, envelope.exit_status(), view, request, timings)
+    let fit = Fit {
+        exact_limit: view.limit.is_some_and(|limit| limit > 0),
+        ..Fit::ENVELOPE
+    };
+    render_fit::<T>(json, envelope.exit_status(), view, request, timings, fit)
 }
 
 /// [`render`] for an envelope already serialized inside a larger document,
 /// such as the MCP's labeled answer. Every field of `json` counts toward the
 /// answer budget.
 pub fn render_document<T: Outcome>(
+    json: Value,
+    exit_status: i32,
+    view: &ViewRequest,
+    request: &impl Serialize,
+    timings: bool,
+) -> Result<Rendered, serde_json::Error> {
+    render_fit::<T>(json, exit_status, view, request, timings, Fit::ENVELOPE)
+}
+
+fn render_fit<T: Outcome>(
     mut json: Value,
     mut exit_status: i32,
     view: &ViewRequest,
     request: &impl Serialize,
     timings: bool,
+    fit: Fit,
 ) -> Result<Rendered, serde_json::Error> {
     if !timings {
         if let Value::Object(doc) = &mut json {
@@ -145,7 +180,7 @@ pub fn render_document<T: Outcome>(
     if let Some(scope) = json.get_mut("scope").and_then(Value::as_object_mut) {
         scope.remove("projects");
     }
-    if let Err(message) = fit_answer(&mut json, T::LISTS, T::NESTED_LIST, view, &query, None)? {
+    if let Err(message) = fit_answer(&mut json, T::LISTS, view, &query, fit)? {
         if let Value::Object(doc) = &mut json {
             let error = ErrorEntry {
                 busy: None,
@@ -182,8 +217,13 @@ pub fn fit_agent_payload(
     seed.sort_all_objects();
     let query = Sha256::new_with_prefix(seed.to_string());
     let mut doc = serde_json::json!({ "data": std::mem::take(payload) });
-    let fitted = fit_answer(&mut doc, lists, None, view, &query, Some(budget))
-        .map_err(|error| error.to_string())?;
+    let fit = Fit {
+        bytes: budget,
+        schema_2: true,
+        exact_limit: false,
+    };
+    let fitted =
+        fit_answer(&mut doc, lists, view, &query, fit).map_err(|error| error.to_string())?;
     let Value::Object(mut doc) = doc else {
         return Ok(None);
     };
@@ -192,17 +232,40 @@ pub fn fit_agent_payload(
     Ok(doc.remove("page"))
 }
 
+/// How large an answer may be.
+#[derive(Clone, Copy)]
+struct Fit {
+    bytes: usize,
+    /// A schema 2 answer: its lists share the first page, and its caller
+    /// shortens a row that is too large.
+    schema_2: bool,
+    /// The list a `limit` applies to returns that many rows, over `bytes` if
+    /// it must. The other lists still keep to `bytes`.
+    exact_limit: bool,
+}
+
+impl Fit {
+    const ENVELOPE: Self = Self {
+        bytes: ANSWER_BYTES,
+        schema_2: false,
+        exact_limit: false,
+    };
+}
+
 /// Applies `view` to the lists of the envelope `json` and adds its `page`.
-/// Rows go until the whole document, `page` included, is `budget` bytes.
+/// Rows go until the whole document, `page` included, is `fit.bytes` long.
 fn fit_answer(
     json: &mut Value,
     lists: &[ViewList<'_>],
-    nested_list: Option<ViewList<'static>>,
     view: &ViewRequest,
     query: &Sha256,
-    strict_budget: Option<usize>,
+    fit: Fit,
 ) -> serde_json::Result<Result<(), String>> {
-    let budget_bytes = strict_budget.unwrap_or(ANSWER_BYTES);
+    let pointers = list_pointers(json, lists);
+    let lists: &[ViewList<'_>] = &pointers
+        .iter()
+        .map(|(pointer, list)| ViewList { pointer, ..*list })
+        .collect::<Vec<_>>();
     let rest = bytes_without_lists(json, lists);
     let Value::Object(doc) = json else {
         return Ok(Ok(()));
@@ -210,20 +273,10 @@ fn fit_answer(
     let Some(data) = doc.get("data").filter(|data| !data.is_null()).cloned() else {
         return Ok(Ok(()));
     };
-    let mut budget = budget_bytes.saturating_sub(rest);
+    let mut budget = fit.bytes.saturating_sub(rest);
     loop {
         let mut viewed = data.clone();
-        let page = match apply(
-            &mut viewed,
-            lists,
-            nested_list,
-            view,
-            RowBudget {
-                remaining: budget,
-                bound_explicit_limits: strict_budget.is_some(),
-            },
-            query,
-        ) {
+        let page = match apply(&mut viewed, lists, view, budget, fit, query) {
             Ok(page) => page,
             Err(message) => return Ok(Err(message)),
         };
@@ -234,19 +287,48 @@ fn fit_answer(
         };
         let over = serde_json::to_string(&*doc)?
             .len()
-            .saturating_sub(budget_bytes);
+            .saturating_sub(fit.bytes);
         if over == 0 {
             return Ok(Ok(()));
         }
         if budget == 0 {
-            return Ok(if nested_list.is_some() {
-                Err(OVERSIZED_ROW.into())
-            } else {
+            // Schema 2 shortens the row that is left. The only field asked
+            // for is returned whole, and no list can make up for the rest
+            // of a document that is over the limit without its lists.
+            let kept =
+                fit.schema_2 || fit.exact_limit || view.fields.len() == 1 || rest > fit.bytes;
+            return Ok(if kept {
                 Ok(())
+            } else {
+                Err(OVERSIZED_ROW.into())
             });
         }
         budget = budget.saturating_sub(over);
     }
+}
+
+/// Each list with its pointer, `/rows/*/field` once per row.
+fn list_pointers<'a>(json: &Value, lists: &[ViewList<'a>]) -> Vec<(String, ViewList<'a>)> {
+    let mut out = Vec::new();
+    for list in lists {
+        let Some((rows, field)) = list.pointer.split_once("/*") else {
+            out.push((list.pointer.to_owned(), *list));
+            continue;
+        };
+        let count = json
+            .pointer(&format!("/data{rows}"))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        out.extend((0..count).map(|row| (format!("{rows}/{row}{field}"), *list)));
+    }
+    out
+}
+
+/// The row of `list` that holds the list a cursor names, such as 3 for
+/// `/skills/3/deployments`.
+fn row_around(target: &str, list: ViewList<'_>) -> Option<usize> {
+    let tail = target.strip_prefix(list.pointer)?.strip_prefix('/')?;
+    tail.split_once('/')?.0.parse().ok()
 }
 
 /// Bytes of the envelope with every list in `lists` left empty.
@@ -268,19 +350,19 @@ fn bytes_without_lists(json: &mut Value, lists: &[ViewList<'_>]) -> usize {
     bytes
 }
 
-/// Schema 1 historically lets a caller's explicit limit exceed the byte budget.
-#[derive(Clone, Copy)]
-struct RowBudget {
-    remaining: usize,
-    bound_explicit_limits: bool,
-}
-
+/// Cuts every list to what fits in `budget`: the list a cursor names or the
+/// main list, then the lists inside its first row when that row alone is too
+/// large, then the other lists. A continued list only reports the totals of
+/// the others: the answer that gave its cursor also gave theirs.
+///
+/// A schema 2 answer shares its first page among its lists, and its caller
+/// shortens a row that is too large.
 fn apply(
     data: &mut Value,
     lists: &[ViewList<'_>],
-    nested_list: Option<ViewList<'static>>,
     view: &ViewRequest,
-    mut budget: RowBudget,
+    mut budget: usize,
+    fit: Fit,
     query: &Sha256,
 ) -> Result<Option<Page>, String> {
     let Some(&main) = lists.first() else {
@@ -293,163 +375,166 @@ fn apply(
         };
     };
     let (target, offset) = parse_cursor(view.cursor.as_deref(), main.pointer)?;
-    if let Some(field) = nested_list {
-        if target == main.pointer {
-            let oversized = view.limit != Some(0)
-                && data
-                    .pointer(main.pointer)
-                    .and_then(|rows| rows.get(offset))
-                    .is_some_and(|row| {
-                        let mut row = row.clone();
-                        project_row(&mut row, &view.fields);
-                        row.to_string().len() + 1 > budget.remaining
-                    });
-            if oversized {
-                let nested = NestedListPage {
-                    parent: main,
-                    field,
-                    row: offset,
-                };
-                return nested.render(data, view, budget, query, None).map(Some);
-            }
-        } else if let Some(row) = target
-            .strip_prefix(main.pointer)
-            .and_then(|tail| tail.strip_prefix('/'))
-            .and_then(|tail| tail.strip_suffix(field.pointer))
-            .and_then(|index| index.parse().ok())
-        {
-            let nested = NestedListPage {
-                parent: main,
-                field,
-                row,
-            };
-            return nested
-                .render(data, view, budget, query, Some(offset))
-                .map(Some);
-        }
-    }
-    let list = lists
+    // A cursor names a list, or a list inside one row of a list.
+    let (list, inside) = lists
         .iter()
         .find(|list| list.pointer == target)
+        .map(|list| (*list, None))
+        .or_else(|| {
+            lists
+                .iter()
+                .find_map(|list| Some((*list, Some(row_around(target, *list)?))))
+        })
         .ok_or(INVALID_CURSOR)?;
-    let min_rows = usize::from(nested_list.is_none() || target != main.pointer);
-    let Some(mut page) = cut(
-        data.pointer_mut(target),
-        *list,
-        offset,
-        view,
-        &mut budget,
-        min_rows,
-        query,
-    )?
-    else {
+    // Keep an equal share for each later list, or its size when smaller, so
+    // a long first list cannot leave the others without a row.
+    let share = budget / lists.len();
+    let reserve = |data: &Value, other: &ViewList<'_>| {
+        if !fit.schema_2 || view.cursor.is_some() || other.pointer == list.pointer {
+            return 0;
+        }
+        data.pointer(other.pointer)
+            .map_or(0, |rows| rows.to_string().len().min(share))
+    };
+    let reserved: Vec<usize> = lists.iter().map(|other| reserve(data, other)).collect();
+    budget -= reserved.iter().sum::<usize>();
+
+    let slot = data.pointer_mut(list.pointer);
+    let (row, first) = if let Some(row) = inside {
+        // Repeat the row around the continued list, without its lists.
+        let row_view = ViewRequest {
+            limit: Some(1),
+            ..ViewRequest::default()
+        };
+        let first = cut(slot, list, row, &row_view, &mut 0, FirstRow::Open, query)?;
+        let bytes = data.pointer(list.pointer).map(|row| row.to_string().len());
+        budget = budget.saturating_sub(bytes.unwrap_or_default());
+        (row, first)
+    } else {
+        let too_large = if fit.schema_2 {
+            FirstRow::Keep
+        } else {
+            FirstRow::Open
+        };
+        let first = cut_asked(slot, list, offset, view, &mut budget, too_large, query, fit)?;
+        (offset, first)
+    };
+    let Some(first) = first else {
         return Ok(None);
     };
-    let other_view = ViewRequest {
-        limit: (view.limit == Some(0) || view.cursor.is_some()).then_some(0),
-        ..ViewRequest::default()
-    };
-    for list in lists.iter().filter(|list| list.pointer != target) {
-        let other = cut(
-            data.pointer_mut(list.pointer),
-            *list,
-            0,
-            &other_view,
-            &mut budget,
-            0,
-            query,
-        )?;
-        if let Some(other) = other {
-            if other.returned < other.total {
-                page.also.push(other);
+    let mut page = inside.is_none().then_some(first.page);
+
+    let opened: Vec<_> = first
+        .opened
+        .into_iter()
+        .map(|(name, rows)| {
+            let slot = format!("{}/0/{name}", list.pointer);
+            let key_fields = nested_key_fields(list, &name, &rows);
+            if let Some(empty) = data.pointer_mut(&slot) {
+                *empty = rows;
             }
+            (slot, format!("{}/{row}/{name}", list.pointer), key_fields)
+        })
+        .collect();
+    // Each later list: where it is, its cursor's list and seed, its reserved
+    // bytes, and whether an earlier answer already gave its cursor.
+    let opened = opened.iter().map(|(slot, pointer, keys)| {
+        let list = ViewList::new(pointer, keys);
+        (slot.as_str(), list, &first.seed, 0, inside.is_some())
+    });
+    let others = lists
+        .iter()
+        .zip(&reserved)
+        .filter(|(other, _)| other.pointer != list.pointer)
+        .map(|(other, reserved)| {
+            let given = view.cursor.is_some();
+            (other.pointer, *other, query, *reserved, given)
+        });
+
+    let mut also = Vec::new();
+    for (slot, other, seed, reserved, given) in opened.chain(others) {
+        budget += reserved;
+        let slot_rows = data.pointer_mut(slot);
+        if other.pointer == target {
+            let cut_texts = FirstRow::CutTexts;
+            page = cut_asked(
+                slot_rows,
+                other,
+                offset,
+                view,
+                &mut budget,
+                cut_texts,
+                seed,
+                fit,
+            )?
+            .map(|cut| Page {
+                list: slot.to_owned(),
+                ..cut.page
+            });
+            continue;
+        }
+        let other_view = ViewRequest {
+            limit: (given || view.limit == Some(0)).then_some(0),
+            ..ViewRequest::default()
+        };
+        let wait = FirstRow::Wait;
+        let cut = cut(slot_rows, other, 0, &other_view, &mut budget, wait, seed)?;
+        if let Some(cut) = cut.filter(|cut| cut.page.returned < cut.page.total) {
+            also.push(Page {
+                list: slot.to_owned(),
+                next_cursor: cut.page.next_cursor.filter(|_| !given),
+                ..cut.page
+            });
         }
     }
+    let mut page = page.ok_or(INVALID_CURSOR)?;
+    page.also = also;
     let cut_any = page.returned < page.total || !page.also.is_empty();
     Ok((cut_any || view.is_set()).then_some(page))
 }
 
-const OVERSIZED_ROW: &str =
-    "Pack answer exceeds 32 KB. Request fewer fields or omit count_by, then try again.";
-
-struct NestedListPage<'a> {
-    parent: ViewList<'a>,
-    field: ViewList<'static>,
-    row: usize,
+/// The key fields of the list `name` inside a row of `list`: the declared
+/// ones, else the whole row, whose JSON pointer is empty.
+fn nested_key_fields(list: ViewList<'_>, name: &str, rows: &Value) -> &'static [&'static str] {
+    let is_scalar = |row: &Value| !row.is_object() && !row.is_array();
+    match list.nested {
+        Some((field, key_fields)) if field[1..] == *name => key_fields,
+        _ if rows.as_array().is_some_and(|r| r.iter().all(is_scalar)) => &[],
+        _ => &[""],
+    }
 }
 
-impl NestedListPage<'_> {
-    fn render(
-        &self,
-        data: &mut Value,
-        view: &ViewRequest,
-        mut budget: RowBudget,
-        query: &Sha256,
-        continuation: Option<usize>,
-    ) -> Result<Page, String> {
-        let parent = data
-            .pointer_mut(self.parent.pointer)
-            .ok_or(INVALID_CURSOR)?;
-        let seed = list_cursor_seed(query, self.parent, parent)?;
-        let mut parent_view = if continuation.is_some() {
-            ViewRequest::default()
-        } else {
-            view.clone()
-        };
-        parent_view.limit = Some(1);
-        let mut parent_page = cut(
-            Some(&mut *parent),
-            self.parent,
-            self.row,
-            &parent_view,
-            &mut budget,
-            1,
-            query,
-        )?
-        .ok_or(INVALID_CURSOR)?;
-        let row = parent.get_mut(0).ok_or(INVALID_CURSOR)?;
+const OVERSIZED_ROW: &str =
+    "One row exceeds 32 KB. Request fewer fields or omit count_by, then try again.";
 
-        // Count the pack metadata before fitting any of its skill rows.
-        let missing_list = if continuation.is_some() {
-            INVALID_CURSOR
-        } else {
-            OVERSIZED_ROW
-        };
-        let mut rows = std::mem::replace(
-            row.pointer_mut(self.field.pointer)
-                .filter(|list| list.is_array())
-                .ok_or(missing_list)?,
-            Value::Array(Vec::new()),
-        );
-        budget.remaining = budget.remaining.saturating_sub(row.to_string().len() + 1);
+/// Characters kept of each text in a row whose own fields leave too little
+/// room for the rest of the answer.
+const CUT_TEXT_CHARS: usize = 500;
 
-        let target = format!("{}/{}{}", self.parent.pointer, self.row, self.field.pointer);
-        let default_view = ViewRequest::default();
-        let nested_view = if continuation.is_some() {
-            view
-        } else {
-            &default_view
-        };
-        let mut page = cut(
-            Some(&mut rows),
-            ViewList::new(&target, self.field.key_fields),
-            continuation.unwrap_or_default(),
-            nested_view,
-            &mut budget,
-            0,
-            &seed,
-        )?
-        .ok_or(missing_list)?;
-        if page.returned == 0 && page.next_cursor.is_some() && nested_view.limit != Some(0) {
-            return Err(OVERSIZED_ROW.into());
+/// Cuts each long text of `row`, a row of the list at `pointer`, outside its
+/// lists. The note names the row field that returns the text whole.
+fn cut_long_texts(row: &mut Value, pointer: &str) {
+    if let Value::Object(fields) = row {
+        for (field, value) in fields {
+            let how = format!(". To read it all, page {pointer} with fields {field} alone");
+            cut_texts_in(value, &how);
         }
-        *row.pointer_mut(self.field.pointer).ok_or(missing_list)? = rows;
-        page.list = format!("{}/0{}", self.parent.pointer, self.field.pointer);
-        if continuation.is_some() {
-            return Ok(page);
+    } else {
+        cut_texts_in(row, "");
+    }
+}
+
+fn cut_texts_in(value: &mut Value, how: &str) {
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(|v| cut_texts_in(v, how)),
+        Value::String(text) => {
+            if let Some((end, _)) = text.char_indices().nth(CUT_TEXT_CHARS) {
+                let bytes = text.len();
+                text.truncate(end);
+                let _ = write!(text, "… [cut from {bytes} bytes{how}]");
+            }
         }
-        parent_page.also.push(page);
-        Ok(parent_page)
+        _ => {}
     }
 }
 
@@ -514,15 +599,60 @@ fn page_cursor(seed: &Sha256, pointer: &str, offset: usize) -> String {
     cursor
 }
 
+/// What to do with a first row that alone is over the budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstRow {
+    /// Leave it for the answer that continues this list.
+    Wait,
+    /// Return it as it is.
+    Keep,
+    /// Return it with its long texts cut.
+    CutTexts,
+    /// Take its lists out to page each on its own, then cut its long texts
+    /// if they still take over half the budget.
+    Open,
+}
+
+/// A list after [`cut`].
+struct Cut {
+    page: Page,
+    /// Starts the cursors of the lists in `opened`.
+    seed: Sha256,
+    /// The lists taken out of an [`FirstRow::Open`] row, shortest first.
+    opened: Vec<(String, Value)>,
+}
+
+/// [`cut`] for the list the caller's view applies to. With an exact limit
+/// the rows are not cut to the budget, only taken from it.
+#[allow(clippy::too_many_arguments)] // `cut`'s own arguments, and `fit`.
+fn cut_asked(
+    slot: Option<&mut Value>,
+    list: ViewList<'_>,
+    offset: usize,
+    view: &ViewRequest,
+    budget: &mut usize,
+    first_row: FirstRow,
+    query: &Sha256,
+    fit: Fit,
+) -> Result<Option<Cut>, String> {
+    if !fit.exact_limit {
+        return cut(slot, list, offset, view, budget, first_row, query);
+    }
+    let mut unlimited = usize::MAX;
+    let rows = cut(slot, list, offset, view, &mut unlimited, first_row, query)?;
+    *budget = budget.saturating_sub(usize::MAX - unlimited);
+    Ok(rows)
+}
+
 fn cut(
     slot: Option<&mut Value>,
     list: ViewList<'_>,
     offset: usize,
     view: &ViewRequest,
-    budget: &mut RowBudget,
-    min_rows: usize,
+    budget: &mut usize,
+    first_row: FirstRow,
     query: &Sha256,
-) -> Result<Option<Page>, String> {
+) -> Result<Option<Cut>, String> {
     let pointer = list.pointer;
     let Some(slot) = slot.filter(|slot| slot.is_array() || slot.is_object()) else {
         return if view.cursor.is_some() {
@@ -560,12 +690,25 @@ fn cut(
     if let Some(limit) = view.limit {
         kept.truncate(limit);
     }
-    // A zero minimum lets the caller split an oversized primary row.
-    let returned = if view.limit.is_none() || min_rows == 0 || budget.bound_explicit_limits {
-        fit(&kept, &mut budget.remaining, min_rows)
-    } else {
-        kept.len()
-    };
+    let mut opened = Vec::new();
+    if let Some((_, row)) = kept.first_mut() {
+        if row.to_string().len() >= *budget {
+            if first_row == FirstRow::Open && !is_map {
+                opened = take_lists(row);
+            }
+            // The only field asked for stays whole.
+            if matches!(first_row, FirstRow::CutTexts | FirstRow::Open)
+                && view.fields.len() != 1
+                && row.to_string().len() > *budget / 2
+            {
+                cut_long_texts(row, pointer);
+            }
+        }
+    }
+    if !opened.is_empty() {
+        kept.truncate(1);
+    }
+    let returned = fit(&kept, budget, usize::from(first_row != FirstRow::Wait));
     kept.truncate(returned);
     let next = offset.saturating_add(returned);
     *slot = if is_map {
@@ -577,14 +720,32 @@ fn cut(
     } else {
         Value::Array(kept.into_iter().map(|(_, row)| row).collect())
     };
-    Ok(Some(Page {
-        list: pointer.to_owned(),
-        total,
-        returned,
-        next_cursor: (next < total).then(|| page_cursor(&cursor_seed, pointer, next)),
-        counts,
-        also: Vec::new(),
+    Ok(Some(Cut {
+        page: Page {
+            list: pointer.to_owned(),
+            total,
+            returned,
+            next_cursor: (next < total).then(|| page_cursor(&cursor_seed, pointer, next)),
+            counts,
+            also: Vec::new(),
+        },
+        seed: cursor_seed,
+        opened,
     }))
+}
+
+/// Empties the lists among a row's own fields and returns them, shortest
+/// first, so that a long one cannot leave the others without room.
+fn take_lists(row: &mut Value) -> Vec<(String, Value)> {
+    let mut lists: Vec<_> = row
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+        .filter(|(_, value)| value.as_array().is_some_and(|rows| !rows.is_empty()))
+        .map(|(name, value)| (name.clone(), std::mem::replace(value, Value::Array(vec![]))))
+        .collect();
+    lists.sort_by_cached_key(|(_, rows)| rows.to_string().len());
+    lists
 }
 
 /// Rows that fit in `budget`, and at least `min`; takes their bytes from it.
@@ -666,17 +827,7 @@ mod tests {
         view: &ViewRequest,
         budget: usize,
     ) -> Result<Option<Page>, String> {
-        super::apply(
-            data,
-            lists,
-            None,
-            view,
-            super::RowBudget {
-                remaining: budget,
-                bound_explicit_limits: false,
-            },
-            &Sha256::new(),
-        )
+        super::apply(data, lists, view, budget, Fit::ENVELOPE, &Sha256::new())
     }
 
     fn fit_answer(
@@ -684,7 +835,7 @@ mod tests {
         lists: &[ViewList<'_>],
         view: &ViewRequest,
     ) -> serde_json::Result<Result<(), String>> {
-        super::fit_answer(json, lists, None, view, &Sha256::new(), None)
+        super::fit_answer(json, lists, view, &Sha256::new(), Fit::ENVELOPE)
     }
 
     fn rows(n: usize) -> Value {
@@ -872,8 +1023,7 @@ mod tests {
         assert_eq!(next.list, "/unused");
         assert_eq!(data["unused"][0], format!("s{}", unused.returned));
         assert_eq!(data["rows"], json!([]));
-        assert_eq!(next.also[0].returned, 0);
-        assert!(next.also[0].next_cursor.is_some());
+        assert_eq!((next.also[0].total, next.also[0].returned), (2_000, 0));
 
         let mut data = rows(2_000);
         let main = apply(
@@ -886,8 +1036,7 @@ mod tests {
         .unwrap();
         assert_eq!(data["rows"][0]["name"], format!("s{}", first.returned));
         assert_eq!(data["unused"], json!([]));
-        assert_eq!(main.also[0].returned, 0);
-        assert!(main.also[0].next_cursor.is_some());
+        assert_eq!((main.also[0].total, main.also[0].returned), (2_000, 0));
     }
 
     #[test]

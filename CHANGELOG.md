@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Changed
+
+- MCP `overview` shows candidates for every job in its 4 KB: broken skills first, then the unused skills an agent can park now, then duplicates. Unused skills that something blocks are counts per reason. Long lists of places show 3 and a count.
+
 ### Fixed
 
 - Update checks no longer show plugin skills as unknown because other checks used up the plugin time limit. The limit now starts at the first plugin request.
@@ -13,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Remote pack checks (`skill-studio pack list --remote`, MCP `check_updates`) read four git sources at a time instead of one after another.
 - Update checks (`skill-studio outdated`, MCP `check_updates` and `overview`) ask GitHub about up to 30 skills of one repo at a time. They used to start `gh` once for each skill.
 - Undo works after you park or unpark skills from a row or the selection bar. It failed with "The scan found no copy with ID…". It now reverses exactly that change, for every skill it moved.
+- MCP `skill_sessions` and `listing`, and `skill-studio sessions --json` and `listing --json`, keep to 32 KB. One row could answer with over 270 KB. The long lists inside a row now page with their own cursor. This holds for every paged CLI and MCP answer: a row too large for one answer pages the lists inside it, and a text too long for it is cut with a note that names the field to ask for. MCP `limit` is a maximum and no longer goes over 32 KB; the CLI's `--limit` still returns every row you ask for. A cursor returns only its own list, so following every cursor ends.
+- MCP `overview` can suggest skills to park on a home with very large or deeply nested skill folders. Skill Studio read only part of such a folder, and one of them blocked every suggestion.
+- MCP `overview` lists no unused skills while another change runs, and the places of a duplicate match its copies one to one. A link into a skill's `node_modules` is not a dependency.
 
 ## v0.5.3
 
