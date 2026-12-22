@@ -62,9 +62,12 @@ function fixtureSkill(name: string, fields: Partial<Deployment> = {}): Installed
 
 function fakeApi(overrides: Partial<BatchApi> = {}): BatchApi {
   return {
-    parkSkills: vi.fn(async (targets) => targets.map(() => ({ error: null }))),
-    unparkSkills: vi.fn(async (targets) => targets.map(() => ({ error: null }))),
-    setSkillsInvocation: vi.fn(async (targets) => targets.map(() => ({ error: null }))),
+    parkSkills: vi.fn(async (targets) => targets.map(() => ({ error: null, event_id: null }))),
+    unparkSkills: vi.fn(async (targets) => targets.map(() => ({ error: null, event_id: null }))),
+    setSkillsInvocation: vi.fn(async (targets) =>
+      targets.map(() => ({ error: null, event_id: null })),
+    ),
+    restoreSkillEvents: vi.fn(async (ids) => ids.map(() => ({ error: null, event_id: null }))),
     forkBeforeInvocationEdit: vi.fn(async () => {}),
     ...overrides,
   };
@@ -98,7 +101,10 @@ describe("runBatchAction", () => {
     const skills = [fixtureSkill("ok"), fixtureSkill("refused"), parked];
     const plan = planBulkAction(skills, { kind: "park" });
     const api = fakeApi({
-      parkSkills: vi.fn(async () => [{ error: null }, { error: "Folder is busy" }]),
+      parkSkills: vi.fn(async () => [
+        { error: null, event_id: null },
+        { error: "Folder is busy", event_id: null },
+      ]),
     });
 
     const result = await runBatchAction({ kind: "park" }, plan.applicable, api);
@@ -129,8 +135,8 @@ describe("runBatchAction", () => {
     const skills = ["a", "b"].map((name) => fixtureSkill(name));
     const api = fakeApi({
       setSkillsInvocation: vi.fn(async () => [
-        { error: "Invocation target is stale" },
-        { error: null },
+        { error: "Invocation target is stale", event_id: null },
+        { error: null, event_id: null },
       ]),
     });
 

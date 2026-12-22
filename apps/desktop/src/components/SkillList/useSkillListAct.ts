@@ -104,18 +104,19 @@ export async function actInPlace(
 
 type ParkVerb = "Park" | "Unpark";
 
-/** Parks or unparks one skill and toasts the result, with an Undo that runs the reverse. */
+/** Parks or unparks one skill and toasts the result, with an Undo of that exact change. */
 async function parkWithUndo(
   verb: ParkVerb,
   skill: InstalledSkill,
   addToast: (toast: Omit<Toast, "id">) => string,
 ): Promise<boolean> {
   const target = lifecycleTargetForPark(skill);
-  const { parkSkill, unparkSkill } = useAppStore.getState();
-  const run = (v: ParkVerb) => (v === "Park" ? parkSkill(target) : unparkSkill(target));
+  const { parkSkill, unparkSkill, restoreSkillEvent } = useAppStore.getState();
   const reverse: ParkVerb = verb === "Park" ? "Unpark" : "Park";
+  let eventId: string | null | undefined;
   try {
-    await run(verb);
+    const outcome = await (verb === "Park" ? parkSkill(target) : unparkSkill(target));
+    eventId = outcome.event_id;
   } catch (err) {
     addToast({
       type: "error",
@@ -124,15 +125,24 @@ async function parkWithUndo(
     });
     return false;
   }
-  addToast({
+  const toast: Omit<Toast, "id"> = {
     type: "success",
     title: `${pastTenseOf(verb)} ${skill.name}`,
+  };
+  // A copy that was already parked wrote no event, so there is nothing to undo.
+  if (!eventId) {
+    addToast(toast);
+    return true;
+  }
+  const undoneEvent = eventId;
+  addToast({
+    ...toast,
     action: {
       label: "Undo",
       onClick: () => {
         void actInPlace([skill.name], pastTenseOf(reverse) ?? reverse, async () => {
           try {
-            await run(reverse);
+            await restoreSkillEvent(undoneEvent, false);
           } catch (err) {
             addToast({
               type: "error",

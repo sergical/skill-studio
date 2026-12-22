@@ -52,6 +52,7 @@ import type {
   PackReport,
   PackUpdateRequest,
   ParkCheck,
+  ParkOutcome,
   GithubSkillListing,
   InstalledSkill,
   HarnessReport,
@@ -76,6 +77,7 @@ import type {
   AgentOffOutcome,
   AgentOnOutcome,
   TrackedProjects,
+  UnparkOutcome,
   UpdateAllOutcome,
   UpdateAllProgress,
   UpdateOutcome,
@@ -743,7 +745,7 @@ export async function packExport(request: PackExportRequest): Promise<PackExport
  * where it came from, and Unpark returns it there. Refused for a plugin copy,
  * a link, or a copy that is already parked.
  */
-export async function parkSkill(target: LifecycleTarget): Promise<void> {
+export async function parkSkill(target: LifecycleTarget): Promise<ParkOutcome> {
   return callCommand("park_skill", { target });
 }
 
@@ -760,7 +762,7 @@ export async function parkCheck(target: LifecycleTarget): Promise<ParkCheck> {
  * Reverse `parkSkill` for the selected parked copy: it returns to the folder
  * it was parked from, and is refused when a copy already sits there.
  */
-export async function unparkSkill(target: LifecycleTarget): Promise<void> {
+export async function unparkSkill(target: LifecycleTarget): Promise<UnparkOutcome> {
   return callCommand("unpark_skill", { target });
 }
 
@@ -958,6 +960,14 @@ export async function listSkillEvents(limit?: number, skill?: string): Promise<S
 /** `false` when the change was already undone and nothing moved. */
 export async function restoreSkillEvent(eventId: string, force: boolean): Promise<boolean> {
   return callCommand("restore_skill_event", { eventId, force });
+}
+
+/**
+ * Undoes many park or unpark events in one call, for a toast's Undo. One result
+ * per event, in order: `error` is `null` when it was undone.
+ */
+export async function restoreSkillEvents(eventIds: string[]): Promise<BulkTargetResult[]> {
+  return callCommand("restore_skill_events", { eventIds });
 }
 
 /**

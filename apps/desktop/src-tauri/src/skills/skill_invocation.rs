@@ -180,7 +180,7 @@ fn apply_invocation_targets(
     let results = BulkTargetResult::collect(targets, |target| {
         write_invocation_target(snapshot, &target.name, &target.path, policy)?;
         written.push(target.name.clone());
-        Ok(())
+        Ok(None)
     });
     if !written.is_empty() {
         if let Err(error) = reconcile(written) {

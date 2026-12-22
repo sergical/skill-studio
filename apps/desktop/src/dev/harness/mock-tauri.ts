@@ -26,6 +26,7 @@ import type {
   AgentOnOutcome,
   AgentOffRefusal,
   BackgroundStatus,
+  BulkTargetResult,
   Deployment,
   DisabledBy,
   DiscoverySourceSetting,
@@ -879,6 +880,31 @@ export function installMockTauri(
     return event;
   }
 
+  /** The skill whose copy a park or unpark names. As the core, refuses an id that no copy has: a
+   * move gives the copy a new id. */
+  function copyToMove(
+    target: { deployment_id?: string | null; owner_id?: string | null },
+    park: boolean,
+  ): InstalledSkill {
+    const id = target.deployment_id;
+    const item = id
+      ? currentSnapshot.skills.find((each) =>
+          each.deployments.some((d) => d.id === id && (d.scope === "parked") !== park),
+        )
+      : currentSnapshot.skills.find((each) => each.name === skillNameForTarget(target));
+    if (!item) throw new Error(`The scan found no copy with ID ${id ?? target.owner_id}.`);
+    return item;
+  }
+
+  /** One target's result in a batch, with the event its move wrote. */
+  function moveResult(move: () => SkillEvent): BulkTargetResult {
+    try {
+      return { error: null, event_id: move().id };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error), event_id: null };
+    }
+  }
+
   /** Resolves a `LifecycleTarget`-shaped payload (`deployment_id` or `owner_id`) to the skill it
    * names - every deployment/owner id this fixture mints ends in `/<name>`. */
   function skillNameForTarget(target: {
@@ -1608,10 +1634,9 @@ export function installMockTauri(
           const { deployment_id, owner_id } = z
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
-          const name = skillNameForTarget({ deployment_id, owner_id });
-          const item = currentSnapshot.skills.find((each) => each.name === name);
-          if (item) await moveCopies(name, true, targetIdsOf(item, deployment_id));
-          return undefined;
+          const item = copyToMove({ deployment_id, owner_id }, true);
+          const event = await moveCopies(item.name, true, targetIdsOf(item, deployment_id));
+          return { event_id: event.id };
         }
         case "park_check":
           return { git_tracked: false };
@@ -1643,10 +1668,9 @@ export function installMockTauri(
           const { deployment_id, owner_id } = z
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
-          const name = skillNameForTarget({ deployment_id, owner_id });
-          const item = currentSnapshot.skills.find((each) => each.name === name);
-          if (item) await moveCopies(name, false, targetIdsOf(item, deployment_id));
-          return undefined;
+          const item = copyToMove({ deployment_id, owner_id }, false);
+          const event = await moveCopies(item.name, false, targetIdsOf(item, deployment_id));
+          return { event_id: event.id };
         }
 
         case "split_skill_targets": {
@@ -1791,7 +1815,7 @@ export function installMockTauri(
               ),
             }));
           }
-          return targets.map(() => ({ error: null }));
+          return targets.map(() => ({ error: null, event_id: null }));
         }
         case "skill_local_edits": {
           // Only a Global skills.sh copy can be compared with what was installed, as in
@@ -1821,17 +1845,32 @@ export function installMockTauri(
             .parse(payload.targets);
           // The core answers a batch with one refreshed list, so the harness publishes once. A
           // publish per target rebuilds the whole 1,500-copy snapshot each time and blocks the page.
-          let moved = false;
-          for (const target of targets) {
-            const name = skillNameForTarget(target);
-            // react-doctor-disable-next-line react-doctor/js-index-maps -- each move changes the snapshot, so an index built before the loop is stale
-            const item = currentSnapshot.skills.find((each) => each.name === name);
-            if (!item) continue;
-            moveCopiesInMemory(name, parked, targetIdsOf(item, target.deployment_id));
-            moved = true;
-          }
-          if (moved) await publish(currentSnapshot);
-          return targets.map(() => ({ error: null }));
+          const results = targets.map((target) =>
+            moveResult(() => {
+              const item = copyToMove(target, parked);
+              return moveCopiesInMemory(item.name, parked, targetIdsOf(item, target.deployment_id));
+            }),
+          );
+          if (results.some((result) => result.error === null)) await publish(currentSnapshot);
+          return results;
+        }
+        case "restore_skill_events": {
+          const results = z
+            .array(z.string())
+            .parse(payload.eventIds)
+            .map((id) =>
+              moveResult(() => {
+                const event = events.find((each) => each.id === id);
+                if (!event?.restorable) throw new Error(`harness: event ${id} cannot be restored`);
+                return moveCopiesInMemory(
+                  event.skill,
+                  event.kind === "unpark",
+                  movedCopies.get(id) ?? new Set(),
+                );
+              }),
+            );
+          if (results.some((result) => result.error === null)) await publish(currentSnapshot);
+          return results;
         }
         case "make_skill_independent_copy":
         case "materialize_harness_root":

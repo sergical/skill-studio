@@ -475,6 +475,7 @@ pub fn run() {
             // Event store: History and per-harness materialize disable
             skills::event_commands::list_skill_events,
             skills::event_commands::restore_skill_event,
+            skills::event_commands::restore_skill_events,
             skills::event_commands::materialize_harness_root,
             skills::event_commands::materialize_harness_root_then_disable,
             skills::event_commands::make_skill_independent_copy,

@@ -13,16 +13,34 @@ import { forkBeforeInvocationEdit } from "../SkillDetail/skill-location-actions"
 import { invocationFilesForSkill } from "../SkillDetail/skill-location-status";
 import type { BulkAction, BulkRunResult } from "./skill-bulk-actions";
 
+/** A skill a park or unpark moved, with the Activity event that an Undo reverses. */
+export interface UndoableMove {
+  skill: InstalledSkill;
+  eventId: string;
+}
+
+export interface BatchRunResult extends BulkRunResult {
+  undoable: UndoableMove[];
+}
+
 export interface BatchApi {
   parkSkills: SkillCommands["parkSkills"];
   unparkSkills: SkillCommands["unparkSkills"];
   setSkillsInvocation: SkillCommands["setSkillsInvocation"];
+  restoreSkillEvents: SkillCommands["restoreSkillEvents"];
   forkBeforeInvocationEdit: typeof forkBeforeInvocationEdit;
 }
 
 function storeBatchApi(): BatchApi {
-  const { parkSkills, unparkSkills, setSkillsInvocation } = useAppStore.getState();
-  return { parkSkills, unparkSkills, setSkillsInvocation, forkBeforeInvocationEdit };
+  const { parkSkills, unparkSkills, setSkillsInvocation, restoreSkillEvents } =
+    useAppStore.getState();
+  return {
+    parkSkills,
+    unparkSkills,
+    setSkillsInvocation,
+    restoreSkillEvents,
+    forkBeforeInvocationEdit,
+  };
 }
 
 /**
@@ -35,14 +53,16 @@ function bulkBatchResult(
   owners: InstalledSkill[],
   results: BulkTargetResult[],
   earlyFailures: Map<InstalledSkill, string>,
-): BulkRunResult {
+): BatchRunResult {
   const errors = new Map(earlyFailures);
+  const undoable: UndoableMove[] = [];
   for (const [index, owner] of owners.entries()) {
     const result = results[index];
     const error = result ? result.error : "The batch returned no result for this skill.";
     if (error !== null && !errors.has(owner)) errors.set(owner, error);
+    if (result?.event_id) undoable.push({ skill: owner, eventId: result.event_id });
   }
-  const outcome: BulkRunResult = { succeeded: [], failed: [] };
+  const outcome: BatchRunResult = { succeeded: [], failed: [], undoable };
   for (const skill of skills) {
     const error = errors.get(skill);
     if (error === undefined) outcome.succeeded.push(skill);
@@ -55,7 +75,7 @@ async function runInvocationBatch(
   skills: InstalledSkill[],
   policy: Extract<BulkAction, { kind: "invocation" }>["policy"],
   api: BatchApi,
-): Promise<BulkRunResult> {
+): Promise<BatchRunResult> {
   const targets: InvocationTarget[] = [];
   const owners: InstalledSkill[] = [];
   const earlyFailures = new Map<InstalledSkill, string>();
@@ -84,10 +104,23 @@ export async function runBatchAction(
   action: Extract<BulkAction, { kind: "park" | "unpark" | "invocation" }>,
   skills: InstalledSkill[],
   api: BatchApi = storeBatchApi(),
-): Promise<BulkRunResult> {
+): Promise<BatchRunResult> {
   if (action.kind === "invocation") return runInvocationBatch(skills, action.policy, api);
   const targets = skills.map((skill) => lifecycleTargetForPark(skill));
   const results =
     action.kind === "park" ? await api.parkSkills(targets) : await api.unparkSkills(targets);
+  return bulkBatchResult(skills, skills, results, new Map());
+}
+
+/**
+ * Reverses exactly what one park or unpark did, by its Activity events. A
+ * moved copy has a new id, so the reverse action cannot find it by its old one.
+ */
+export async function undoMoves(
+  moves: UndoableMove[],
+  api: Pick<BatchApi, "restoreSkillEvents"> = storeBatchApi(),
+): Promise<BulkRunResult> {
+  const skills = moves.map((move) => move.skill);
+  const results = await api.restoreSkillEvents(moves.map((move) => move.eventId));
   return bulkBatchResult(skills, skills, results, new Map());
 }
