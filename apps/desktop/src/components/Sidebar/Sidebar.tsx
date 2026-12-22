@@ -427,7 +427,6 @@ export function Sidebar({
   const setTheme = useAppStore((state) => state.setTheme);
   const setCommandPaletteOpen = useAppStore((state) => state.setCommandPaletteOpen);
 
-  // The rows the Skills page lists: the user's own skills plus the plugin-only skills that need them.
   const listed = skillsPageRows(snapshot?.skills ?? []);
   const parkedCount = listed.filter((s) => s.parked).length;
   const skillsCount = listed.length - parkedCount;

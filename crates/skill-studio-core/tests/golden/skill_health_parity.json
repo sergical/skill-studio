@@ -8,7 +8,8 @@
     "both",
     "drift",
     "hides-code",
-    "left-behind"
+    "left-behind",
+    "plugin-hides-code"
   ],
   "skills": [
     {
@@ -238,6 +239,28 @@
           "grok-build",
           "opencode",
           "pi"
+        ]
+      }
+    },
+    {
+      "name": "plugin-hides-code",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/per-harness/plugin-hides-code/-/%24HOME%2F.claude%2Fplugins%2Fcache%2Fmarket%2Ftools%2F1.0.0%2Fskills%2Fplugin-hides-code",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "warning",
+            "code": "hidden_code",
+            "copy": "dep:v1/global/claude-code/per-harness/plugin-hides-code/-/%24HOME%2F.claude%2Fplugins%2Fcache%2Fmarket%2Ftools%2F1.0.0%2Fskills%2Fplugin-hides-code",
+            "message": "node_modules/helper/index.js"
+          }
+        ],
+        "readers": [
+          "claude-code"
         ]
       }
     }

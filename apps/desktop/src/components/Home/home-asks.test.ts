@@ -9,6 +9,7 @@ import type { InstalledSkill, SkillInvocationStats } from "@skill-studio/lib";
 import headerDiagnosis from "../../../../../crates/skill-studio-core/tests/golden/malformed_frontmatter.diagnosis.json";
 import healthParity from "../../../../../crates/skill-studio-core/tests/golden/skill_health_parity.json";
 import { buildHarnessSnapshot, deployment, skill } from "../../dev/harness/skill-fixture";
+import type { HomeAgent } from "./home-agents";
 import { homeAsks, homeCounts, homeNeeds, NEEDS_FILTER } from "./home-asks";
 
 // Claude Code reads only its own folder, so its history covers these skills.
@@ -152,15 +153,36 @@ describe("homeCounts", () => {
       },
     });
     const counts = homeCounts({ ...buildHarnessSnapshot(), skills: [flagged] }, undefined);
-    const { chips, tasks } = homeAsks(counts, []);
+    const claude: HomeAgent = {
+      id: "claude-code",
+      label: "Claude Code",
+      sees: 1,
+      seesUnit: "in skill list",
+      noEstimate: false,
+      shortened: ["p:flagged"],
+      nameOnly: [],
+      notListed: [],
+      uses: null,
+    };
+    const { chips, tasks } = homeAsks(counts, [claude]);
     expect(chips).toMatchObject([{ id: "warnings", count: 1 }]);
-    expect(tasks[0].line).toContain("Do not run any script from flagged");
+    expect(tasks.map((task) => task.id)).toEqual(["warnings", "cut:claude-code"]);
+    for (const task of tasks) expect(task.line).toMatch(/Do not run any script from (p:)?flagged/);
     const listed = applySkillListFilter(
       skillsPageRows([flagged]),
       { ...defaultSkillListFilter(), ...chips[0].filter },
       attentionIssues([flagged]),
     );
     expect(listed.map((s) => s.name)).toEqual(["flagged"]);
+    // Home never offers a plugin's skill as unused, so that filter leaves it out too.
+    const history = { invocations: [], agents_with_history: ["claude-code"], history_status: {} };
+    const unused = applySkillListFilter(
+      skillsPageRows([{ ...flagged, health: { ...flagged.health, readers: ["claude-code"] } }]),
+      { ...defaultSkillListFilter(), usage: "unused-30d" },
+      [],
+      history,
+    );
+    expect(unused).toEqual([]);
   });
 
   it("puts a skill with an unquoted colon in its description under warnings, not broken", () => {
