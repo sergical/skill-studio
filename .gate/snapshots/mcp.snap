@@ -1,7 +1,6 @@
 [
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "destination": {
           "default": "universal",
@@ -36,7 +35,6 @@
                 "type": "array"
               },
               "mode": {
-                "default": null,
                 "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
                 "format": "uint32",
                 "minimum": 0,
@@ -151,7 +149,6 @@
           "x-untrusted": true
         },
         "source": {
-          "default": null,
           "description": "Installer source or Copy origin. Omit for inline files.",
           "type": [
             "string",
@@ -164,7 +161,6 @@
           "type": "boolean"
         },
         "trust_identity": {
-          "default": null,
           "description": "The source's normalized repository identity, for the trust check\n(`None` for a source the policy never gates, like a local path).",
           "type": [
             "string",
@@ -183,11 +179,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
-          "default": null,
           "description": "Continue the rows with the `next` of their `page`.",
           "type": [
             "string",
@@ -219,7 +213,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return; `0` returns only the counts.",
           "format": "uint",
           "minimum": 0,
@@ -235,7 +228,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "copy_status": {
           "anyOf": [
@@ -268,11 +260,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep only the agent copies with this copy status."
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -280,7 +270,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -296,7 +285,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -321,7 +309,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Restrict to the global shared library folder."
         },
         "skills": {
@@ -335,7 +322,6 @@
           "type": "array"
         },
         "source": {
-          "default": null,
           "description": "Restrict to this owner/repo, plugin@marketplace, or manual.",
           "type": [
             "string",
@@ -354,10 +340,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -365,7 +349,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -381,7 +364,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -397,10 +379,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -408,7 +388,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -424,7 +403,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -445,11 +423,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
-          "default": null,
           "description": "Only this agent (`claude-code`, `codex`, ...).",
           "type": [
             "string",
@@ -457,7 +433,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue the rows with the `next` of their `page`.",
           "type": [
             "string",
@@ -489,7 +464,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return; `0` returns only the counts.",
           "format": "uint",
           "minimum": 0,
@@ -505,7 +479,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "all": {
@@ -549,7 +522,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "deployment_id": {
           "anyOf": [
@@ -561,7 +533,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Exact deployment selected when the user opened the action."
         },
         "skill": {
@@ -579,11 +550,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
-          "default": null,
           "description": "Continue with the `next` of the last `page`: the changes older than\nthe last one shown.",
           "type": [
             "string",
@@ -607,7 +576,6 @@
           ]
         },
         "limit": {
-          "default": null,
           "description": "Changes to return, at most 100. Without it, changes until the\nanswer is 4 KB (32 KB with `detail: \"full\"`).",
           "format": "uint",
           "minimum": 0,
@@ -617,7 +585,6 @@
           ]
         },
         "since": {
-          "default": null,
           "description": "Start, RFC 3339 or a date. Default 7 days ago.",
           "type": [
             "string",
@@ -625,7 +592,6 @@
           ]
         },
         "skill": {
-          "default": null,
           "description": "Only changes to this skill.",
           "type": [
             "string",
@@ -633,7 +599,6 @@
           ]
         },
         "until": {
-          "default": null,
           "description": "End, not included. Default now.",
           "type": [
             "string",
@@ -647,10 +612,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -658,7 +621,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -686,7 +648,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -743,10 +704,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -754,7 +713,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -770,7 +728,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -786,7 +743,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "all": {
           "default": false,
@@ -824,11 +780,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep rows with this agent copy status."
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -836,7 +790,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -844,7 +797,6 @@
           ]
         },
         "days": {
-          "default": null,
           "description": "Rolling window in days, 30 at most; defaults to 30.",
           "format": "uint32",
           "minimum": 0,
@@ -862,7 +814,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -897,7 +848,6 @@
           "type": "object"
         },
         "project_path": {
-          "default": null,
           "description": "Also include this project's skills, like the CLI `--project` flag.",
           "type": [
             "string",
@@ -905,7 +855,6 @@
           ]
         },
         "since": {
-          "default": null,
           "description": "Inclusive start (YYYY-MM-DD or RFC 3339), 30 days ago at the earliest.",
           "type": [
             "string",
@@ -941,11 +890,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Sort by name (default) or uses descending."
         },
         "source": {
-          "default": null,
           "description": "Restrict to owner/repo, plugin@marketplace, or manual.",
           "type": [
             "string",
@@ -953,7 +900,6 @@
           ]
         },
         "top": {
-          "default": null,
           "description": "Keep the N most used skills.",
           "format": "uint",
           "minimum": 0,
@@ -963,7 +909,6 @@
           ]
         },
         "until": {
-          "default": null,
           "description": "Exclusive end (YYYY-MM-DD or RFC 3339).",
           "type": [
             "string",
@@ -977,7 +922,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "after": {
           "anyOf": [
@@ -989,7 +933,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Pagination cursor: return only rows older than this event. Pass the\nlast id of the previous page. Ids are ULIDs, so \"older\" is \"sorts\nbefore\"."
         },
         "check_drift": {
@@ -1015,7 +958,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Restrict to one skill."
         }
       },
@@ -1025,7 +967,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "claude_budget_fraction": {
           "description": "Predict Claude Code at this `skillListingBudgetFraction` (0 to 1).",
@@ -1062,7 +1003,6 @@
           ]
         },
         "codex_transcript": {
-          "default": null,
           "description": "Compare Codex with this session rollout (`.codex/sessions/**/rollout-*.jsonl`)\ninstead of the newest one. Its listing also decides which plugins\nCodex loaded and the alias order.",
           "type": [
             "string",
@@ -1071,7 +1011,6 @@
           "x-untrusted": true
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1079,7 +1018,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1095,7 +1033,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -1119,7 +1056,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "copy_status": {
           "anyOf": [
@@ -1152,11 +1088,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep only the agent copies with this copy status."
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1164,7 +1098,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1180,7 +1113,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -1205,7 +1137,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Restrict to the global shared library folder."
         },
         "skills": {
@@ -1219,7 +1150,6 @@
           "type": "array"
         },
         "source": {
-          "default": null,
           "description": "Restrict to this owner/repo, plugin@marketplace, or manual.",
           "type": [
             "string",
@@ -1238,11 +1168,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
-          "default": null,
           "description": "Continue a cut candidate list with the `next` of its `page`.",
           "type": [
             "string",
@@ -1272,7 +1200,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "dry_run": {
           "default": false,
@@ -1289,7 +1216,6 @@
           "type": "array"
         },
         "project_path": {
-          "default": null,
           "description": "Install into this tracked project. Absent: the home.",
           "type": [
             "string",
@@ -1297,7 +1223,6 @@
           ]
         },
         "ref_pin": {
-          "default": null,
           "description": "Branch, tag, or commit to pin the pack to.",
           "type": [
             "string",
@@ -1326,7 +1251,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "dir": {
           "description": "Absolute folder to create the pack in. It must not exist yet, or be\nan empty folder.",
@@ -1338,7 +1262,6 @@
           "type": "boolean"
         },
         "project_path": {
-          "default": null,
           "description": "Take each skill's copy from this project, as the other pack ops\ntake `project_path`. Absent: the home.",
           "type": [
             "string",
@@ -1353,7 +1276,6 @@
           "type": "array"
         },
         "source": {
-          "default": null,
           "description": "Where the pack will live, as `owner/repo` or a git URL, for the\nREADME's install lines. Absent: the lines say `<owner>/<repo>`.",
           "type": [
             "string",
@@ -1371,10 +1293,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1382,7 +1302,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1398,7 +1317,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -1408,7 +1326,6 @@
           ]
         },
         "project_path": {
-          "default": null,
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
@@ -1427,7 +1344,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "dry_run": {
           "default": false,
@@ -1435,7 +1351,6 @@
           "type": "boolean"
         },
         "project_path": {
-          "default": null,
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
@@ -1456,7 +1371,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "agents": {
           "default": [],
@@ -1486,10 +1400,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1497,7 +1409,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1513,7 +1424,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -1523,7 +1433,6 @@
           ]
         },
         "project_path": {
-          "default": null,
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
@@ -1549,7 +1458,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "dry_run": {
           "default": false,
@@ -1557,7 +1465,6 @@
           "type": "boolean"
         },
         "project_path": {
-          "default": null,
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
@@ -1591,7 +1498,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "all": {
           "default": false,
@@ -1604,7 +1510,6 @@
           "type": "boolean"
         },
         "project_path": {
-          "default": null,
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
@@ -1612,7 +1517,6 @@
           ]
         },
         "source": {
-          "default": null,
           "description": "Pack source as `pack_list` reports it.",
           "type": [
             "string",
@@ -1626,11 +1530,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
-          "default": null,
           "description": "Continue the packs with the `next` of their `page`.",
           "type": [
             "string",
@@ -1662,7 +1564,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Packs to return; `0` returns only the count.",
           "format": "uint",
           "minimum": 0,
@@ -1672,7 +1573,6 @@
           ]
         },
         "source": {
-          "default": null,
           "description": "Only the pack with this source, as `packs` lists it.",
           "type": [
             "string",
@@ -1686,7 +1586,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "detail": {
@@ -1727,7 +1626,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "deployment_id": {
           "anyOf": [
@@ -1739,7 +1637,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Exact deployment selected when the user opened the action."
         },
         "skill": {
@@ -1757,7 +1654,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "plan_id": {
           "description": "ID from `recovery list`.",
@@ -1773,10 +1669,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1784,7 +1678,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1800,7 +1693,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -1816,7 +1708,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "deployment_id": {
           "description": "The deployment to remove. Must resolve to a universal, canonical\ndeployment whose owner kind is mutable (`Copy`, `Fork`, `Dotagents`,\nor `SkillsSh`) - see [`crate::identity::LifecycleOwnerKind::is_mutable`].",
@@ -1832,7 +1723,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "correlation_id": {
@@ -1863,7 +1753,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "event_id": {
           "description": "Event to revert.",
@@ -1884,7 +1773,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "skill": {
@@ -1901,7 +1789,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {},
       "type": "object"
@@ -1910,7 +1797,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "date": {
@@ -1932,7 +1818,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "copy_status": {
           "anyOf": [
@@ -1965,11 +1850,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep only the agent copies with this copy status."
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -1977,7 +1860,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -1993,7 +1875,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -2018,7 +1899,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Restrict to the global shared library folder."
         },
         "skills": {
@@ -2032,7 +1912,6 @@
           "type": "array"
         },
         "source": {
-          "default": null,
           "description": "Restrict to this owner/repo, plugin@marketplace, or manual.",
           "type": [
             "string",
@@ -2051,7 +1930,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2115,7 +1993,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "date": {
@@ -2161,11 +2038,9 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "cursor": {
-          "default": null,
           "description": "Continue the copies with the `next` of the `page`.",
           "type": [
             "string",
@@ -2189,7 +2064,6 @@
           ]
         },
         "limit": {
-          "default": null,
           "description": "Copies to return. Without it, copies until the answer is 4 KB.",
           "format": "uint",
           "minimum": 0,
@@ -2210,7 +2084,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "agent": {
           "anyOf": [
@@ -2222,11 +2095,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Only this agent's view."
         },
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -2234,7 +2105,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -2255,7 +2125,6 @@
           "type": "boolean"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -2270,7 +2139,6 @@
           "type": "boolean"
         },
         "skill": {
-          "default": null,
           "description": "Only links from or to this skill.",
           "type": [
             "string",
@@ -2284,7 +2152,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2297,11 +2164,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Only this agent's list (`claude-code`, `codex`, ...)."
         },
         "cursor": {
-          "default": null,
           "description": "Continue the skill rows with the `next` of their `page`.",
           "type": [
             "string",
@@ -2333,7 +2198,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Skill rows to return; `0` returns only the counts.",
           "format": "uint",
           "minimum": 0,
@@ -2349,10 +2213,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -2360,7 +2222,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -2376,7 +2237,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -2409,10 +2269,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "count_by": {
-          "default": null,
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
           "type": [
             "string",
@@ -2420,7 +2278,6 @@
           ]
         },
         "cursor": {
-          "default": null,
           "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
           "type": [
             "string",
@@ -2428,7 +2285,6 @@
           ]
         },
         "days": {
-          "default": null,
           "description": "How many days back to count uses, 30 at most. Default 30.",
           "format": "uint32",
           "minimum": 0,
@@ -2446,7 +2302,6 @@
           "type": "array"
         },
         "harness": {
-          "default": null,
           "description": "Keep uses from this harness id only.",
           "type": [
             "string",
@@ -2454,7 +2309,6 @@
           ]
         },
         "limit": {
-          "default": null,
           "description": "Rows to return from the main list. `0` returns only `page` (totals\nand `counts`). Without it, rows until the answer is 32 KB.",
           "format": "uint",
           "minimum": 0,
@@ -2464,7 +2318,6 @@
           ]
         },
         "project": {
-          "default": null,
           "description": "Keep uses with this recorded project path only.",
           "type": [
             "string",
@@ -2472,7 +2325,6 @@
           ]
         },
         "since": {
-          "default": null,
           "description": "Count uses from this date (YYYY-MM-DD or RFC 3339) instead of `days`,\n30 days ago at the earliest.",
           "type": [
             "string",
@@ -2480,7 +2332,6 @@
           ]
         },
         "top": {
-          "default": null,
           "description": "Keep only the N most used skills.",
           "format": "uint",
           "minimum": 0,
@@ -2490,7 +2341,6 @@
           ]
         },
         "until": {
-          "default": null,
           "description": "Count uses before this date (YYYY-MM-DD or RFC 3339).",
           "type": [
             "string",
@@ -2504,7 +2354,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2517,11 +2366,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep skills this agent loads (`claude-code`, `codex`, ...)."
         },
         "cursor": {
-          "default": null,
           "description": "Continue the list with the `next` of its `page`. Repeat the same\nfilters.",
           "type": [
             "string",
@@ -2553,7 +2400,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return; `0` returns only `count`. Without it, rows until\nthe answer is 4 KB (32 KB with `detail: \"full\"`).",
           "format": "uint",
           "minimum": 0,
@@ -2583,11 +2429,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep skills read in this mode, by `agent` when given, else by any\nagent."
         },
         "query": {
-          "default": null,
           "description": "Keep skills whose name or description contains this text, any case.",
           "type": [
             "string",
@@ -2615,11 +2459,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "`uses` (default) or `name`."
         },
         "source": {
-          "default": null,
           "description": "Keep skills from this source: owner/repo, or `manual`.",
           "type": [
             "string",
@@ -2692,11 +2534,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Keep skills with this status."
         },
         "unused": {
-          "default": null,
           "description": "Keep skills not used in this many days (1 to 30) that an agent with\nreadable history reads.",
           "format": "uint32",
           "minimum": 0,
@@ -2712,7 +2552,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "detail": {
@@ -2753,7 +2592,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2799,7 +2637,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2845,7 +2682,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "detail": {
@@ -2888,7 +2724,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "deployment_id": {
           "anyOf": [
@@ -2900,7 +2735,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Exact deployment selected when the user opened the action."
         },
         "skill": {
@@ -2918,7 +2752,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "detail": {
@@ -2959,10 +2792,8 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "expected_folders": {
-          "default": null,
           "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
           "items": {
             "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
@@ -3004,7 +2835,6 @@
                 "type": "array"
               },
               "mode": {
-                "default": null,
                 "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
                 "format": "uint32",
                 "minimum": 0,
@@ -3047,7 +2877,6 @@
           ]
         },
         "ref_pin": {
-          "default": null,
           "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto that entry's `ref` before running `dotagents install`.",
           "type": [
             "string",
@@ -3097,7 +2926,6 @@
           "x-untrusted": true
         },
         "source": {
-          "default": null,
           "description": "`Dotagents` only: must be present, but no longer reaches the CLI -\nthe update runs `dotagents install`, which reads the source from the\nscope's `agents.toml` entry (see `ops_update`'s module doc).",
           "type": [
             "string",
@@ -3116,7 +2944,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "requests": {
           "description": "One request per skill to refresh, each its own journal entry; at most 100.",
@@ -3124,7 +2951,6 @@
             "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
             "properties": {
               "expected_folders": {
-                "default": null,
                 "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
                 "items": {
                   "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
@@ -3166,7 +2992,6 @@
                       "type": "array"
                     },
                     "mode": {
-                      "default": null,
                       "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
                       "format": "uint32",
                       "minimum": 0,
@@ -3209,7 +3034,6 @@
                 ]
               },
               "ref_pin": {
-                "default": null,
                 "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto that entry's `ref` before running `dotagents install`.",
                 "type": [
                   "string",
@@ -3259,7 +3083,6 @@
                 "x-untrusted": true
               },
               "source": {
-                "default": null,
                 "description": "`Dotagents` only: must be present, but no longer reaches the CLI -\nthe update runs `dotagents install`, which reads the source from the\nscope's `agents.toml` entry (see `ops_update`'s module doc).",
                 "type": [
                   "string",
@@ -3286,7 +3109,6 @@
   },
   {
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -3299,7 +3121,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Only uses by this agent (`claude-code`, `codex`, ...)."
         },
         "by": {
@@ -3329,7 +3150,6 @@
           "type": "boolean"
         },
         "cursor": {
-          "default": null,
           "description": "Continue the rows with the `next` of their `page`.",
           "type": [
             "string",
@@ -3337,7 +3157,6 @@
           ]
         },
         "days": {
-          "default": null,
           "description": "Days back from now, 1 to 30. Default 30.",
           "format": "uint32",
           "minimum": 0,
@@ -3371,7 +3190,6 @@
           "type": "array"
         },
         "limit": {
-          "default": null,
           "description": "Rows to return; `0` returns only the totals.",
           "format": "uint",
           "minimum": 0,
@@ -3390,11 +3208,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "With `compare` and this agent: skills it did not use."
         },
         "project": {
-          "default": null,
           "description": "Only uses in this project folder.",
           "type": [
             "string",
@@ -3407,7 +3223,6 @@
           "type": "boolean"
         },
         "since": {
-          "default": null,
           "description": "Start of the window, RFC 3339 or a date. Replaces `days`.",
           "type": [
             "string",
@@ -3415,7 +3230,6 @@
           ]
         },
         "skill": {
-          "default": null,
           "description": "Only this skill.",
           "type": [
             "string",
@@ -3423,7 +3237,6 @@
           ]
         },
         "until": {
-          "default": null,
           "description": "End of the window, not included. Default now.",
           "type": [
             "string",
