@@ -298,23 +298,26 @@ function specCondition(violations: string[], deployment: Deployment): Condition 
 
 /** Scripts of this copy that unpack hidden text and run it as code. */
 function hiddenCodeConditions(skill: InstalledSkill, deployment: Deployment): Condition[] {
-  return hiddenCodeScripts(skill)
-    .filter(({ copy }) => copy === deployment.id)
-    .map(({ script }) => ({
-      level: "warning",
-      status: "Hidden code",
-      phrase: "script that hides its code",
-      plural: "scripts that hide their code",
-      what: `${script} ${HIDDEN_CODE_WHAT}`,
-      fix: HIDDEN_CODE_FIX,
-      headline: true,
-      menu: [
-        {
-          label: "Reveal in Finder",
-          action: { kind: "reveal", path: deployment.path, label: "the copy" },
-        },
-      ],
-    }));
+  return hiddenCodeScripts(skill).flatMap(({ script, copy }) => {
+    if (copy !== deployment.id) return [];
+    return [
+      {
+        level: "warning",
+        status: "Hidden code",
+        phrase: "script that hides its code",
+        plural: "scripts that hide their code",
+        what: `${script} ${HIDDEN_CODE_WHAT}`,
+        fix: HIDDEN_CODE_FIX,
+        headline: true,
+        menu: [
+          {
+            label: "Reveal in Finder",
+            action: { kind: "reveal", path: deployment.path, label: "the copy" },
+          },
+        ],
+      },
+    ];
+  });
 }
 
 /** Hidden by the agent's own setting. The row's switch turns it back on (`turnOnActionFor`). */
