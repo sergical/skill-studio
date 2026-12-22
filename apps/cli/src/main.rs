@@ -39,8 +39,10 @@ macro_rules! eprintln {
 }
 
 mod doctor_text;
+mod findings_text;
 mod output;
 mod scope;
+mod text;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -199,17 +201,19 @@ enum Command {
         #[arg(long, hide = true)]
         timings: bool,
         #[command(flatten)]
-        view: ViewArgs,
+        view: TextViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Find skills that have different copies in different places.
     Conflicts {
+        /// Only this skill, with the copies of each version.
+        skill: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        view: ViewArgs,
+        view: TextViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -515,7 +519,7 @@ enum Command {
         #[arg(long = "skill")]
         skills: Vec<String>,
         #[command(flatten)]
-        view: ViewArgs,
+        view: TextViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -566,7 +570,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        view: ViewArgs,
+        view: TextViewArgs,
         #[arg(long)]
         json: bool,
     },
@@ -1060,6 +1064,34 @@ struct ViewArgs {
     count_by: Option<String>,
 }
 
+/// [`ViewArgs`] for a command whose text output also honors `--limit`.
+#[derive(clap::Args)]
+struct TextViewArgs {
+    /// Print at most N rows of each list; 0 prints only the totals.
+    #[arg(long, value_name = "N")]
+    limit: Option<usize>,
+    /// Continue with an opaque `next_cursor`. Repeat the same scope and filters.
+    #[arg(long, requires = "json")]
+    cursor: Option<String>,
+    /// Keep only these row fields, comma-separated.
+    #[arg(long, value_delimiter = ',', requires = "json")]
+    fields: Vec<String>,
+    /// Count all rows by this field, in page.counts.
+    #[arg(long, value_name = "FIELD", requires = "json")]
+    count_by: Option<String>,
+}
+
+impl From<TextViewArgs> for ViewRequest {
+    fn from(args: TextViewArgs) -> Self {
+        Self {
+            limit: args.limit,
+            cursor: args.cursor,
+            fields: args.fields,
+            count_by: args.count_by,
+        }
+    }
+}
+
 impl From<ViewArgs> for ViewRequest {
     fn from(args: ViewArgs) -> Self {
         Self {
@@ -1384,9 +1416,12 @@ fn dispatch(cli: Cli) -> ExitCode {
             project_path,
             json,
         } => run_install_preferences(&scope, project_path, json, time),
-        Command::Conflicts { scope, view, json } => {
-            run_diagnose_conflict(&scope, &view.into(), json, time)
-        }
+        Command::Conflicts {
+            skill,
+            scope,
+            view,
+            json,
+        } => run_diagnose_conflict(&scope, skill.as_deref(), &view.into(), json, time),
         Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
         Command::Extras { scope, view, json } => run_extras(&scope, &view.into(), json, time),
         Command::Links {
@@ -1838,14 +1873,11 @@ fn run_diagnose(
     };
     let result = ops::diagnose(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Diagnose, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &req,
-        json,
-        time,
-        output::print_diagnose_table,
-    )
+    finish_view(&envelope, view, &req, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |diagnosis, view| {
+            findings_text::diagnose_text(diagnosis, &req.skills, view)
+        });
+    })
 }
 
 fn run_capabilities(
@@ -2209,6 +2241,7 @@ fn run_install_preferences(
 
 fn run_diagnose_conflict(
     scope: &ScopeArgs,
+    skill: Option<&str>,
     view: &ViewRequest,
     json: bool,
     time: bool,
@@ -2222,21 +2255,20 @@ fn run_diagnose_conflict(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = ops::diagnose_conflict(
-        &rt,
-        &ctx,
-        &skill_studio_core::dto::DiagnoseConflictRequest::default(),
-    );
+    let req = skill_studio_core::dto::DiagnoseConflictRequest {
+        skills: skill
+            .map(|name| SkillName(name.to_owned()))
+            .into_iter()
+            .collect(),
+    };
+    let result = ops::diagnose_conflict(&rt, &ctx, &req);
     let envelope =
         ResultEnvelope::from_result(Operation::DiagnoseConflict, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &(),
-        json,
-        time,
-        output::print_conflict_report_table,
-    )
+    finish_view(&envelope, view, &req, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |report, view| {
+            findings_text::conflicts_text(report, skill, view)
+        });
+    })
 }
 
 fn run_doctor(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
@@ -2960,10 +2992,7 @@ fn run_outdated(
     json: bool,
     time: bool,
 ) -> ExitCode {
-    let rt = match build_runtime_write::<
-        std::collections::BTreeMap<String, skill_studio_core::skill_update_check::OutdatedRecord>,
-    >(scope, Operation::Outdated, json)
-    {
+    let rt = match build_runtime_write::<ops::OutdatedReport>(scope, Operation::Outdated, json) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
@@ -2976,16 +3005,13 @@ fn run_outdated(
         timings: false,
         ..Default::default()
     };
-    let result = skill_studio_host::check_for_updates(&rt, &ctx, &req).map(|report| report.records);
+    let result = skill_studio_host::check_for_updates(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &req,
-        json,
-        time,
-        output::print_outdated_table,
-    )
+    finish_view(&envelope, view, &req, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |report, view| {
+            findings_text::outdated_text(&report.records, view)
+        });
+    })
 }
 
 /// Prunes the global quarantine cap, via `ops::sweep_quarantine`. Global
@@ -3550,14 +3576,11 @@ fn run_links(
             skill_studio_core::ops_skill_links::skill_links(&rt, &ctx, &request)
         });
     let envelope = ResultEnvelope::from_result(Operation::SkillLinks, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &request,
-        json,
-        time,
-        output::print_links_table,
-    )
+    finish_view(&envelope, view, &request, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |report, view| {
+            findings_text::links_text(report, &request, view)
+        });
+    })
 }
 
 fn run_skill_sessions(

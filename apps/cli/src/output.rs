@@ -8,16 +8,17 @@ use skill_studio_core::answers::InvocationMismatches;
 use skill_studio_core::dto::{
     CommandHealth, ConflictReport, Diagnosis, DoctorReport, EventDto, FixApplied, FixSkillOutcome,
     FrontmatterRepairPreview, InstallHarnessResult, InstallOutcome, InstallPreferences, Inventory,
-    IssueKind, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, ScanRequest, Severity,
-    UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
+    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, ScanRequest, UnparkOutcome,
+    UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::harness::{Capabilities, HarnessReport};
 use skill_studio_core::identity::AgentId;
 use skill_studio_core::ops::{Outcome, ResultEnvelope};
-use skill_studio_core::skill_update_check::{Currency, OutdatedRecord};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_host::{SkillUsageRow, UsageReport};
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::text::{Style, View};
 
 /// The status a shell shows for a process that SIGPIPE ended: 128 + 13.
 const CLOSED_PIPE_EXIT_STATUS: i32 = 141;
@@ -102,6 +103,23 @@ pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {
         eprintln!(
             "If this message doesn't tell you how to fix the call, report it with skill-studio feedback."
         );
+    }
+}
+
+/// Prints a command's answer for a person: `text` builds it from the data.
+pub(super) fn print_data<T: Serialize>(
+    envelope: &ResultEnvelope<T>,
+    limit: Option<usize>,
+    text: impl FnOnce(&T, &View<'_>) -> String,
+) {
+    if let Some(data) = &envelope.data {
+        let view = View {
+            limit,
+            home: &envelope.scope.home,
+            style: Style::stdout(),
+            partial: envelope.status == skill_studio_core::ops::OpStatus::Partial,
+        };
+        print!("{}", text(data, &view));
     }
 }
 
@@ -202,54 +220,6 @@ pub fn print_invocation_mismatches(envelope: &ResultEnvelope<InvocationMismatche
             names(&skill.manual),
             names(&skill.auto)
         );
-    }
-}
-
-/// Prints `diagnose`'s table: the inventory, then one line per issue.
-pub fn print_diagnose_table(envelope: &ResultEnvelope<Diagnosis>) {
-    let Some(diagnosis) = &envelope.data else {
-        return;
-    };
-    print_inventory(&diagnosis.inventory);
-    if diagnosis.issues.is_empty() {
-        println!("No issues.");
-        return;
-    }
-    println!("Issues:");
-    for issue in &diagnosis.issues {
-        println!(
-            "  [{}] {}, {}: {}",
-            severity_word(issue.severity),
-            issue_kind_words(issue.kind),
-            issue.skill.0,
-            issue.message
-        );
-    }
-}
-
-fn severity_word(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Off => "note",
-        Severity::Warning => "warning",
-        Severity::Error => "error",
-    }
-}
-
-fn issue_kind_words(kind: IssueKind) -> &'static str {
-    match kind {
-        IssueKind::BrokenLink => "broken link",
-        IssueKind::UnreadableLink => "link cannot be read",
-        IssueKind::SpecViolation => "does not follow the skill format",
-        IssueKind::RepairableFrontmatter => "header can be fixed",
-        IssueKind::Drift => "copies differ",
-        IssueKind::Duplicate => "installed twice",
-        IssueKind::Parked => "parked",
-        IssueKind::Disabled => "turned off",
-        IssueKind::RootUnreadable => "folder not read in time",
-        IssueKind::ParkedCopyLeftBehind => "parked copy left behind",
-        IssueKind::LinkedRoot => "agent reads a linked folder",
-        IssueKind::NoFolder => "folder missing",
-        IssueKind::HiddenCode => "script hides its code",
     }
 }
 
@@ -363,27 +333,6 @@ pub fn print_fix_outcome_table(envelope: &ResultEnvelope<FixSkillOutcome>) {
     }
     if outcome.applied.is_empty() && outcome.unrepaired.is_empty() && outcome.conflicts.is_empty() {
         println!("{} had nothing to fix", outcome.skill.0);
-    }
-}
-
-/// Prints `conflicts`'s table: one line per differing copy pair, naming
-/// both paths.
-pub fn print_conflict_report_table(envelope: &ResultEnvelope<ConflictReport>) {
-    let Some(report) = &envelope.data else {
-        return;
-    };
-    if report.conflicts.is_empty() {
-        println!("no conflicts");
-        return;
-    }
-    for conflict in &report.conflicts {
-        println!(
-            "{}: {} vs {} ({})",
-            conflict.skill.0,
-            conflict.path_a.display(),
-            conflict.path_b.display(),
-            conflict.message
-        );
     }
 }
 
@@ -853,31 +802,6 @@ pub fn print_unpark_outcome_table(envelope: &ResultEnvelope<UnparkOutcome>) {
     );
 }
 
-/// Prints `outdated`'s table: one `NAME CURRENCY LATEST_SHA` row per skill,
-/// sorted by name (`outdated`'s result is already a `BTreeMap`, so this is
-/// free). `LATEST_SHA` is the first 7 characters of `latest_commit` - a
-/// dotagents commit SHA or a skills.sh tree SHA - or `-` when the check
-/// never resolved one.
-pub fn print_outdated_table(envelope: &ResultEnvelope<BTreeMap<String, OutdatedRecord>>) {
-    let Some(outcome) = &envelope.data else {
-        return;
-    };
-    for (name, record) in outcome {
-        let label = match record.currency {
-            Currency::UpToDate => "up_to_date",
-            Currency::UpdateAvailable => "update_available",
-            Currency::NotTracked => "not_tracked",
-            Currency::Unknown => "unknown",
-            Currency::MissingOnDisk => "missing_on_disk",
-        };
-        let latest_sha = record
-            .latest_commit
-            .as_deref()
-            .map_or("-".to_string(), |sha| sha.chars().take(7).collect());
-        println!("{name}\t{label}\t{latest_sha}");
-    }
-}
-
 /// Prints `sweep_quarantine`'s table: it has no outcome payload, so a
 /// success just confirms the sweep ran; errors already went to stderr via
 /// `print_errors`.
@@ -1114,7 +1038,7 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         }),
         (
             "outdated_result",
-            || schemars::schema_for!(BTreeMap<String, OutdatedRecord>),
+            || schemars::schema_for!(BTreeMap<String, skill_studio_core::skill_update_check::OutdatedRecord>),
         ),
         ("sweep_quarantine_request", || {
             schemars::schema_for!(skill_studio_core::dto::SweepQuarantineRequest)
@@ -1134,77 +1058,6 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         println!("wrote {}", path.display());
     }
     ExitCode::SUCCESS
-}
-
-/// Prints declaration names and paths. No configuration values are available here.
-pub fn print_links_table(
-    envelope: &ResultEnvelope<skill_studio_core::ops_skill_links::SkillLinksReport>,
-) {
-    use skill_studio_core::ops_skill_links::LinkState;
-    use skill_studio_core::skill_links::LinkStrength;
-    let Some(report) = &envelope.data else {
-        return;
-    };
-    for link in &report.links {
-        let strength = match link.strength {
-            LinkStrength::Needs => "needs",
-            LinkStrength::HandsOff => "runs",
-            LinkStrength::Mentions => "mentions",
-            LinkStrength::Lists => "lists",
-        };
-        let agents: Vec<String> = link
-            .agents
-            .iter()
-            .map(|a| {
-                let state = match a.state {
-                    LinkState::Ok => "ok",
-                    LinkState::Missing => "missing",
-                    LinkState::Renamed => "renamed",
-                    LinkState::Off => "off",
-                    LinkState::Elsewhere => "elsewhere",
-                    LinkState::NotKnown => "not known",
-                };
-                match &a.scope {
-                    skill_studio_core::identity::RootScope::Global => {
-                        format!("{} {state}", a.agent)
-                    }
-                    skill_studio_core::identity::RootScope::Project(p) => {
-                        format!("{} in {} {state}", a.agent, p.0.display())
-                    }
-                }
-            })
-            .collect();
-        println!(
-            "{} {strength} {}  [{}]  {}:{}  {}",
-            link.from,
-            link.to,
-            agents.join(", "),
-            link.evidence.file,
-            link.evidence.line,
-            link.evidence.text
-        );
-    }
-    for reference in &report.unverified {
-        println!(
-            "{} contains “{}” (unmatched text)  {}:{}  {}",
-            reference.from,
-            reference.to,
-            reference.evidence.file,
-            reference.evidence.line,
-            reference.evidence.text
-        );
-    }
-    if !report.not_known.is_empty() {
-        println!(
-            "Links not known (folder unreadable): {}",
-            report.not_known.join(", ")
-        );
-    }
-    println!(
-        "{} links, {} broken for some agent",
-        report.links.len(),
-        report.broken
-    );
 }
 
 pub fn print_extras_table(envelope: &ResultEnvelope<skill_studio_core::extras::ExtrasReport>) {

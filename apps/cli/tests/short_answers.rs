@@ -8,6 +8,7 @@
 mod headless;
 
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 fn write_skill(dir: &Path, name: &str, body: &str) {
@@ -677,5 +678,137 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
             totals.push(first["total"].clone());
         }
         assert_eq!(totals[0], totals[1], "{command}");
+    }
+}
+
+/// What a person sees: `args` without `--json`, on `home`.
+fn text(home: &Path, args: &[&str]) -> String {
+    let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
+        .args(args)
+        .args(["--home", home.to_str().unwrap()])
+        .env("HOME", home)
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Runs the command at the end of `line` as printed, in a shell whose own
+/// home is empty: a command that lost `--home` finds nothing.
+fn run_printed(home: &Path, line: &str) -> String {
+    let empty = tempfile::tempdir().unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_skill-studio"));
+    let at = line.find("skill-studio ").unwrap();
+    let output = headless::test_home::command("/bin/sh", home)
+        .args(["-c", &line[at..]])
+        .env("PATH", bin.parent().unwrap())
+        .env("HOME", empty.path())
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Flow: `diagnose` on a home where 12 skills have no description and the
+/// script of a 13th hides its code, then the command it prints for the rest,
+/// then the one it prints for one skill.
+/// Expectation: the verdict is on the first line, the list stops at ten, the
+/// printed command shows all 12, and the last one names the script.
+/// Failure means the finding is lost under 2,807 lines again, or the printed
+/// command does not give the rest.
+#[test]
+fn diagnose_text_leads_with_the_verdict_and_its_command_prints_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let names: Vec<String> = (10..22).map(|n| format!("skill-{n}")).collect();
+    for name in &names {
+        let skill = home.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), format!("---\nname: {name}\n---\n")).unwrap();
+    }
+    write_skill(&home.join(".claude/skills"), "unsafe", "Run run.js.");
+    let script = "eval(require('zlib').inflateSync(Buffer.from(data)).toString());\n";
+    std::fs::write(home.join(".claude/skills/unsafe/run.js"), script).unwrap();
+    let shown = |text: &str| names.iter().filter(|name| text.contains(*name)).count();
+
+    let first = text(&home, &["diagnose"]);
+    assert!(
+        first.lines().next().unwrap().contains("12 skills"),
+        "{first}"
+    );
+    assert_eq!(shown(&first), 10, "{first}");
+
+    let rest = first.lines().find(|line| line.contains("--limit")).unwrap();
+    let all = run_printed(&home, rest);
+    assert_eq!(shown(&all), 12, "{all}");
+
+    let next = first.lines().find(|line| line.contains("--skill")).unwrap();
+    let one = run_printed(&home, next);
+    assert!(one.contains("~/.claude/skills/unsafe/run.js"), "{one}");
+}
+
+/// Flow: `conflicts` on a home where one skill has four copies in two
+/// versions, then `conflicts <skill>`.
+/// Expectation: one row with 2 versions and 4 copies, then every copy under
+/// its own version.
+/// Failure means a person must read the four differing pairs to learn that.
+#[test]
+fn conflicts_text_groups_the_copies_of_a_skill_by_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    for (root, body) in [
+        (".claude/skills", "Old."),
+        (".codex/skills", "New."),
+        (".cursor/skills", "New."),
+        (".pi/agent/skills", "New."),
+    ] {
+        write_skill(&home.join(root), "split", body);
+        write_skill(&home.join(root), "same", "Body.");
+    }
+    let list = text(&home, &["conflicts"]);
+    let rows: Vec<Vec<&str>> = list
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert!(rows.contains(&vec!["split", "2", "4"]), "{list}");
+    assert!(!list.contains("same"), "{list}");
+
+    let one = text(&home, &["conflicts", "split"]);
+    let versions: Vec<BTreeSet<&str>> = one
+        .split("\n\n")
+        .map(|block| {
+            block
+                .lines()
+                .filter_map(|line| line.trim().strip_suffix("/split"))
+                .collect()
+        })
+        .filter(|roots: &BTreeSet<&str>| !roots.is_empty())
+        .collect();
+    let new = BTreeSet::from(["~/.codex/skills", "~/.cursor/skills", "~/.pi/agent/skills"]);
+    assert!(versions.contains(&new), "{one}");
+    assert!(
+        versions.contains(&BTreeSet::from(["~/.claude/skills"])),
+        "{one}"
+    );
+}
+
+/// Flow: `conflicts`, `outdated` and `links` when the scan cannot read every
+/// folder.
+/// Expectation: exit 4, the status `diagnose` and `scan` give a partial answer.
+/// Failure means "nothing found" passes for a clean result.
+#[test]
+fn a_partial_scan_is_not_a_clean_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    write_skill(&home.join(".claude/skills"), "solo", "Body.");
+    for command in ["conflicts", "outdated", "links"] {
+        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+            .args([command, "--scan-budget-ms", "0", "--home"])
+            .arg(&home)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4), "{command}");
+        let verdict = String::from_utf8(output.stdout).unwrap();
+        assert!(verdict.contains(" read"), "{command}: {verdict}");
     }
 }

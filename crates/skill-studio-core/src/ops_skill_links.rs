@@ -106,6 +106,9 @@ pub struct SkillLinksReport {
     /// Skills whose folder could not be read: their links are not known,
     /// which is not the same as having none.
     pub not_known: Vec<String>,
+    /// Whether every folder was read. A skill in a folder that was not read
+    /// has no links here.
+    pub completeness: Completeness,
 }
 
 /// Reads every installed skill's Markdown, finds its links, and resolves
@@ -421,6 +424,12 @@ fn skill_links_in_inventory(
     let mut report = SkillLinksReport {
         scopes,
         indexes: indexes.into_iter().collect(),
+        // A skill that was not read can hold a link this report misses.
+        completeness: if not_known.is_empty() {
+            inventory.completeness
+        } else {
+            Completeness::Partial
+        },
         not_known: not_known.into_iter().collect(),
         ..SkillLinksReport::default()
     };

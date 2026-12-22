@@ -671,7 +671,7 @@ fn skills_sh_currency(
                 return OutdatedRecord::unknown_with_error(
                     None,
                     format!(
-                        "{} tracks this skill, but project-scope skills.sh currency is not checked yet",
+                        "{} tracks this skill, but updates for skills.sh installs in a project are not checked yet",
                         project_lock.display()
                     ),
                 );

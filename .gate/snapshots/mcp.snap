@@ -371,6 +371,16 @@
             "integer",
             "null"
           ]
+        },
+        "skills": {
+          "default": [],
+          "description": "Only these skills; empty means all.",
+          "items": {
+            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "type": "array"
         }
       },
       "type": "object"

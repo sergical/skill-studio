@@ -96,8 +96,10 @@ run that sends prints one line on stderr. Other values of
 
 `--json` prints the `ResultEnvelope` as one compact JSON document with a
 trailing newline, and exits with `envelope.exit_status()`. Without
-`--json`, it prints a short human table (skills, deployments, issues) and
-uses the same exit status. `--json` never prompts and never colors.
+`--json`, it prints text for a person or an agent and uses the same exit
+status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
+[CLI output](../../docs/cli-output.md): the counts first, then ten rows, then
+the command that prints the rest. `--json` never prompts and never colors.
 
 ### Bounded answers
 

@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - MCP `overview` shows candidates for every job in its 4 KB: broken skills first, then the unused skills an agent can park now, then duplicates. Unused skills that something blocks are counts per reason. Long lists of places show 3 and a count.
 - `skill-studio doctor` starts with what needs attention and names each problem once, with its next step. It used to print a block for every agent in every project. `--json` keeps those rows.
+- `diagnose`, `conflicts`, `outdated` and `links` print a short answer: the counts, then what needs you in ten rows, then the command for the rest. `--limit` now works in text too.
+- `conflicts`, `outdated` and `links` exit 4 with status `partial` when a skill folder could not be read, as `scan` and `diagnose` do. They used to report a clean result. In JSON, the `conflicts` and `links` answers have a new `completeness` field.
+- `conflicts <skill>` shows one skill, with the copies that have the same content in one group.
 
 ### Fixed
 

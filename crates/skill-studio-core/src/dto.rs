@@ -591,18 +591,24 @@ pub struct FixSkillOutcome {
     pub conflicts: Vec<ConflictSummary>,
 }
 
-/// Request for `diagnose_conflict`. Empty: a conflict is a relationship
+/// Request for `diagnose_conflict`: a conflict is a relationship
 /// between two deployments of one skill, found by scanning the whole
 /// inventory rather than named one deployment at a time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
-pub struct DiagnoseConflictRequest {}
+pub struct DiagnoseConflictRequest {
+    /// Only these skills; empty means all.
+    pub skills: Vec<SkillName>,
+}
 
 /// Result of `diagnose_conflict`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConflictReport {
     /// Every conflict found. Read-only: nothing is written.
     pub conflicts: Vec<ConflictSummary>,
+    /// Whether every folder was read. A skill in a folder that was not read
+    /// has no row.
+    pub completeness: Completeness,
 }
 
 /// Request for `doctor`. A doctor pass always runs over the whole scope the
