@@ -1454,7 +1454,7 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
             .unwrap()
             .clone(),
     );
-    assert!(client.call_tool(params).await.is_err());
+    assert_eq!(client.call_tool(params).await.unwrap().is_error, Some(true));
     assert!(complete_folder_tree(&home) == before, "restore_event ran");
 
     client.cancel().await.ok();
@@ -3846,6 +3846,75 @@ async fn call_tool_result(
         .call_tool(params)
         .await
         .unwrap_or_else(|e| panic!("call_tool({tool}) should reach the tool: {e}"))
+}
+
+/// Flow: an agent guesses an argument name.
+/// A failure means a tool ignored an argument and did more than it was
+/// asked, such as removing a whole source when the call named one skill.
+#[tokio::test]
+async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
+    let (_home_dir, home) = live_home();
+    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap())]).await;
+    let before = complete_folder_tree(&home);
+    for tool in client.list_all_tools().await.unwrap() {
+        let params = CallToolRequestParams::new(tool.name.clone()).with_arguments(
+            serde_json::json!({"only": ["gamma"]})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let error = schema_2_answer(&client.call_tool(params).await.unwrap());
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("does not take `only`"),
+            "{}: {error}",
+            tool.name
+        );
+        assert!(error["error"].get("fix").is_none(), "{error}");
+    }
+    // The same inside a batch: this one would have updated for real.
+    let request = serde_json::json!(
+        {"skill": "gamma", "method": "copy", "scope": {"scope": "global"}, "dry_run": true}
+    );
+    let nested = serde_json::json!({"requests": [request]});
+    let error = schema_2_answer(&call_tool_result(&client, "update_all", nested).await);
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("does not take `dry_run` in `requests`"),
+        "{error}"
+    );
+    assert!(complete_folder_tree(&home) == before, "a refused call ran");
+
+    // The skill under another tool's name for it: the suggested call works.
+    let guessed = call_tool_result(&client, "skill", serde_json::json!({"skill": "gamma"})).await;
+    let fix = schema_2_answer(&guessed)["error"]["fix"].clone();
+    let fixed = call_tool(&client, fix["tool"].as_str().unwrap(), fix["args"].clone()).await;
+    assert_eq!(fixed["name"], "gamma", "{fixed}");
+
+    for (tool, arguments, named) in [
+        (
+            "skills",
+            serde_json::json!({"cursor": null, "limit": "ten"}),
+            "`limit`",
+        ),
+        (
+            "update_all",
+            serde_json::json!({"requests": [{
+                "skill": "gamma",
+                "method": "copy",
+                "scope": {"scope": "global"},
+                "files": [{"relative_path": "SKILL.md", "contents": "text"}],
+            }]}),
+            "`requests[0].files[0].contents`",
+        ),
+        ("remove", serde_json::json!({}), "`deployment_id`"),
+        ("skill", serde_json::json!({}), "`name`"),
+    ] {
+        let error = schema_2_answer(&call_tool_result(&client, tool, arguments).await);
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains(named), "{error}");
+    }
+    client.cancel().await.ok();
 }
 
 /// The answer of a schema 2 tool: checks the shape every answer shares

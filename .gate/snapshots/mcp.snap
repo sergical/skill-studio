@@ -2073,11 +2073,13 @@
           ]
         },
         "name": {
-          "default": "",
           "description": "Skill name, or the `ref` or full id of one of its copies.",
           "type": "string"
         }
       },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "name": "skill"

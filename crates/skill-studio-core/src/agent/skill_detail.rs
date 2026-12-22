@@ -28,12 +28,13 @@ pub const RECENT_CHANGES: usize = 3;
 
 /// Input of `skill`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct SkillRequest {
     /// Skill name, or the `ref` or full id of one of its copies.
     pub name: String,
     /// `full` adds each copy's full id and path and raises the size limit
     /// from 4 KB to 32 KB.
+    #[serde(default)]
     pub detail: AnswerDetail,
     /// Copies to return. Without it, copies until the answer is 4 KB.
     pub limit: Option<usize>,
