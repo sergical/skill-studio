@@ -3872,6 +3872,17 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
         );
         assert!(error["error"].get("fix").is_none(), "{error}");
     }
+    // The same inside a batch: this one would have updated for real.
+    let request = serde_json::json!(
+        {"skill": "gamma", "method": "copy", "scope": {"scope": "global"}, "dry_run": true}
+    );
+    let nested = serde_json::json!({"requests": [request]});
+    let error = schema_2_answer(&call_tool_result(&client, "update_all", nested).await);
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("does not take `dry_run` in `requests`"),
+        "{error}"
+    );
     assert!(complete_folder_tree(&home) == before, "a refused call ran");
 
     // The skill under another tool's name for it: the suggested call works.
@@ -3881,7 +3892,11 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
     assert_eq!(fixed["name"], "gamma", "{fixed}");
 
     for (tool, arguments, named) in [
-        ("skills", serde_json::json!({"limit": "ten"}), "`limit`"),
+        (
+            "skills",
+            serde_json::json!({"cursor": null, "limit": "ten"}),
+            "`limit`",
+        ),
         ("remove", serde_json::json!({}), "`deployment_id`"),
         ("skill", serde_json::json!({}), "`name`"),
     ] {

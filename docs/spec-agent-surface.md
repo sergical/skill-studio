@@ -41,7 +41,8 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   the whole call (rules 5 and 6). `undo` also takes any `history` handle.
   A call that changed nothing and failed answers as an error.
 - **Wrong arguments:** every tool, schema 1 too, refuses an argument it does
-  not take before it runs (`apps/mcp/src/arguments.rs`). The error names the
+  not take, also inside a nested one, before it runs
+  (`apps/mcp/src/arguments.rs`). The error names the
   arguments it takes. It has a `fix` only when the call named its skill
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
