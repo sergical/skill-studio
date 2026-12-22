@@ -1593,7 +1593,8 @@ export interface HealthProblem {
     | "copies_differ"
     | "parked_copy_left_behind"
     | "linked_root"
-    | "no_folder";
+    | "no_folder"
+    | "hidden_code";
   /**
    * The copy it is about.
    */

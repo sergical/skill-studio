@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::AnswerPayload;
 use crate::agent::copy_ref::copy_ref;
 use crate::agent::skill_facts::{
-    own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts,
-    SkillStatus, UsageState,
+    flagged_plugin_facts, own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode,
+    ProblemLevel, SkillFacts, SkillStatus, UsageState,
 };
 use crate::agent::usage_compare::{compare_skill, CompareEvidence, UsageAdvice};
 use crate::agent::where_label::ProjectNames;
@@ -330,7 +330,9 @@ pub fn build_overview(
     let with = |status: SkillStatus| live.iter().filter(|f| f.statuses.contains(&status)).count();
     let needs_attention = NeedsAttention {
         broken: with(SkillStatus::Broken),
-        warnings: with(SkillStatus::Warning) + inputs.inventory.lock_only.len(),
+        warnings: with(SkillStatus::Warning)
+            + flagged_plugin_facts(inputs).len()
+            + inputs.inventory.lock_only.len(),
         updates: with(SkillStatus::Update),
         updates_from: LOCAL_UPDATES_NOTE.to_owned(),
     };

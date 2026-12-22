@@ -13,6 +13,7 @@ import {
   copiesThatDiffer,
   describeSpecViolations,
   headerProblemMessages,
+  hiddenCodeScripts,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
 import type {
@@ -42,6 +43,7 @@ const ISSUE_ROW_LABEL = {
   duplicate: "Copies differ",
   "linked-root": "Linked root",
   "lock-only": "Lock entry only",
+  "hidden-code": "Hidden code",
 } as const satisfies Record<HealthIssueKind, string>;
 
 export interface RowState {
@@ -61,11 +63,14 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
   return `Parked · ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
 }
 
-/** The one thing this row most needs to say, in ladder order: blocking spec
+/** The one thing this row most needs to say, in ladder order: a script that hides its code (the
+ * one problem about safety), then blocking spec
  * violation, then an unquoted colon in the YAML (most agents still load it, Fix quotes it),
  * then the folder rollup, then an update or parked.
  * `null` when the skill is unremarkable. */
 export function rowState(skill: InstalledSkill): RowState | null {
+  const hidden = hiddenCodeRowState(skill);
+  if (hidden) return hidden;
   const blocking = headerProblemMessages(skill, "broken");
   if (blocking.length > 0) {
     return {
@@ -158,6 +163,21 @@ export function rowNote(state: RowState | null): string | undefined {
     case "issue":
       return state.label;
   }
+}
+
+/** The hidden-code rung on its own, so the Updates group shows it too: an update must not be the
+ * only thing the row offers for a skill that may be malicious. */
+export function hiddenCodeRowState(skill: InstalledSkill): RowState | null {
+  const [hidden] = hiddenCodeScripts(skill);
+  if (!hidden) return null;
+  return {
+    kind: "violation",
+    level: "warning",
+    label: ISSUE_ROW_LABEL["hidden-code"],
+    detail: `Do not run ${hidden.script}: it hides its code`,
+    // What to do depends on where the skill came from, which its page shows.
+    action: null,
+  };
 }
 
 /** The "Update available" rung on its own, so the Updates group can show it without running the

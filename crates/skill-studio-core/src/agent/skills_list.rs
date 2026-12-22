@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::skill_facts::{
-    own_skill_facts, AgentReadInputs, SkillFacts, SkillStatus, UsageState,
+    flagged_plugin_facts, own_skill_facts, AgentReadInputs, SkillFacts, SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::identity::AgentId;
@@ -159,7 +159,10 @@ pub fn build_skills_list(
     notes: Vec<String>,
 ) -> SkillsAnswer {
     let names = ProjectNames::for_inventory(inputs.inventory);
-    let facts = own_skill_facts(inputs);
+    let mut facts = own_skill_facts(inputs);
+    if request.status == Some(SkillStatus::Warning) {
+        facts.extend(flagged_plugin_facts(inputs));
+    }
     let query = request.query.as_deref().map(str::to_lowercase);
     let uses = |facts: &SkillFacts<'_>| {
         request.agent.as_ref().map_or(facts.uses, |agent| {

@@ -18,6 +18,9 @@ import {
   parseYamlFrontmatterError,
   proposeFrontmatterQuoteRepair,
   specViolationSeverity,
+  hiddenCodeScripts,
+  HIDDEN_CODE_FIX,
+  HIDDEN_CODE_WHAT,
 } from "@skill-studio/lib";
 import type {
   Deployment,
@@ -107,6 +110,7 @@ export function InstalledSkillHeader({
     ),
   ];
   const nonBlockingCount = nonBlockingNotes.length;
+  const hiddenScripts = [...new Set(hiddenCodeScripts(skill).map(({ script }) => script))];
   // A broken link is what puts the skill under Broken on Home and Skills; say so at the top.
   const brokenLinks = own.filter((d) => d.symlink_is_broken);
   // The red violation line names only the deployment whose SKILL.md the page
@@ -252,6 +256,14 @@ export function InstalledSkillHeader({
         </div>
       )}
 
+      {hiddenScripts.map((script) => (
+        <p key={script} className="m-0 flex items-start gap-2 text-small text-warning">
+          <AlertTriangle size={13} className="mt-1 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {script} {HIDDEN_CODE_WHAT} {HIDDEN_CODE_FIX}
+          </span>
+        </p>
+      ))}
       {brokenLinks.map((d) => (
         <p key={d.id} className="m-0 flex items-center gap-2 text-small text-error">
           <AlertTriangle size={13} aria-hidden="true" />

@@ -16,6 +16,9 @@ import {
   copiesThatDiffer,
   deploymentLinkKind,
   leftBehindPairs,
+  hiddenCodeScripts,
+  HIDDEN_CODE_FIX,
+  HIDDEN_CODE_WHAT,
   homeRelativePath,
   isBlockingSpecViolation,
   specViolationSeverity,
@@ -291,6 +294,30 @@ function specCondition(violations: string[], deployment: Deployment): Condition 
         fix,
         menu: [menu[0]],
       };
+}
+
+/** Scripts of this copy that unpack hidden text and run it as code. */
+function hiddenCodeConditions(skill: InstalledSkill, deployment: Deployment): Condition[] {
+  return hiddenCodeScripts(skill).flatMap(({ script, copy }) => {
+    if (copy !== deployment.id) return [];
+    return [
+      {
+        level: "warning",
+        status: "Hidden code",
+        phrase: "script that hides its code",
+        plural: "scripts that hide their code",
+        what: `${script} ${HIDDEN_CODE_WHAT}`,
+        fix: HIDDEN_CODE_FIX,
+        headline: true,
+        menu: [
+          {
+            label: "Reveal in Finder",
+            action: { kind: "reveal", path: deployment.path, label: "the copy" },
+          },
+        ],
+      },
+    ];
+  });
 }
 
 /** Hidden by the agent's own setting. The row's switch turns it back on (`turnOnActionFor`). */
@@ -614,7 +641,10 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
 
     const shared: LocationRow | null = sharedDeployment
       ? (() => {
-          const conditions = sharedConditions(sharedDeployment, ctx);
+          const conditions = [
+            ...hiddenCodeConditions(skill, sharedDeployment),
+            ...sharedConditions(sharedDeployment, ctx),
+          ];
           return {
             kind: "shared",
             harness: "shared",
@@ -634,7 +664,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
 
     const restDeployments = deployments.filter((d) => d !== sharedDeployment);
     const rows: LiveLocationRow[] = restDeployments.map((d) => {
-      const conditions = deploymentConditions(d, ctx);
+      const conditions = [...hiddenCodeConditions(skill, d), ...deploymentConditions(d, ctx)];
       // A harness whose whole skills dir links to the shared root reads the
       // folder like any per-skill link.
       const readsFolder = d.is_symlink || d.shared_via_whole_dir_link;

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- Skill Studio warns about a skill with a script that unpacks hidden text and runs it as code, as the malicious skills on skills.sh did in December 2026. The app, `skill-studio diagnose` and MCP name the script. No warning does not mean a skill is safe.
+
 ### Changed
 
 - MCP `overview` shows candidates for every job in its 4 KB: broken skills first, then the unused skills an agent can park now, then duplicates. Unused skills that something blocks are counts per reason. Long lists of places show 3 and a count.

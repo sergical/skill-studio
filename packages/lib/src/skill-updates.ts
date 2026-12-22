@@ -5,7 +5,8 @@
 // "Updates" section and the skill page.
 // ============================================================================
 
-import { ownDeployments, ownSkillsView } from "./skill-plugin-partition";
+import { hiddenCodeScripts } from "./skill-health";
+import { isPluginOnly, ownSkillsView } from "./skill-plugin-partition";
 import type { InstalledSkill, SkillSnapshot } from "./skill-types";
 
 /** Whether the background update check found a newer commit upstream for `skill`. */
@@ -19,13 +20,13 @@ export function skillsWithUpdates(snapshot: SkillSnapshot): InstalledSkill[] {
 }
 
 /**
- * The Skills list's base rows for the "updates available" filter: the user's
- * own skills plus plugin-only skills with an update, so the list shows every
- * skill `skillsWithUpdates` counted on Home.
+ * The rows the Skills page can list: the user's own skills, plus plugin-only
+ * skills that have an update or a script that hides its code. So the list
+ * shows every skill Home counts (`skillsWithUpdates`, `attentionIssues`).
  */
-export function ownSkillsWithPluginUpdates(skills: InstalledSkill[]): InstalledSkill[] {
+export function skillsPageRows(skills: InstalledSkill[]): InstalledSkill[] {
   const pluginOnly = skills.filter(
-    (skill) => hasUpdate(skill) && ownDeployments(skill).length === 0,
+    (skill) => isPluginOnly(skill) && (hasUpdate(skill) || hiddenCodeScripts(skill).length > 0),
   );
   return [...ownSkillsView(skills), ...pluginOnly];
 }

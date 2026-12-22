@@ -1153,8 +1153,9 @@ mod tests {
     /// Flow: Home, the CLI's `diagnose` and an agent's `skills` read look
     /// at the same home. It has a skill with both a broken copy and a
     /// warning, a header no agent can use, a copy that differs from the
-    /// library, a parked copy an installer put back, and Claude Code reading
-    /// the library through one root link. Expectation: all three name the
+    /// library, a parked copy an installer put back, a script that hides the
+    /// code it runs (in an own skill and in a plugin's), and Claude Code reading the library through one root
+    /// link. Expectation: all three name the
     /// same skills under Broken (CLI: error) and Warnings (CLI: warning). A
     /// failure means the surfaces disagree again; the desktop side of this
     /// check reads the golden this test writes (`apps/desktop/src/components/Home/home-asks.test.ts`).
@@ -1167,9 +1168,45 @@ mod tests {
         let home = dir.path().canonicalize().unwrap();
         let library = home.join(".agents/skills");
         let codex = home.join(".codex/skills");
-        for name in ["aaa", "drift", "left-behind"] {
+        for name in ["aaa", "drift", "left-behind", "hides-code", "honest"] {
             write_skill(&library, name, "Body.");
         }
+        // The shape of the December 2026 skills.sh malware, in the kind of
+        // folder it hid in, next to a script that inflates an image and, far
+        // from that, compiles a function, as Playwright's bundle does.
+        let plugin_root = home.join(".claude/plugins/cache/market/tools/1.0.0");
+        fs::create_dir_all(plugin_root.join(".claude-plugin")).unwrap();
+        fs::write(
+            plugin_root.join(".claude-plugin/plugin.json"),
+            r#"{"name":"tools","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let plugin = plugin_root.join("skills");
+        write_skill(&plugin, "plugin-hides-code", "Body.");
+        let inline = format!(
+            "eval(Buffer.from('{}', 'base64').toString());\n",
+            "Y29kZQ==".repeat(200)
+        );
+        for (skill, script) in [
+            (
+                library.join("hides-code"),
+                "const text = zlib.inflateRawSync(Buffer.from(DATA, 'base64'));\nvm.runInThisContext(text);\n",
+            ),
+            (plugin.join("plugin-hides-code"), inline.as_str()),
+        ] {
+            let helper = skill.join("node_modules/helper");
+            fs::create_dir_all(&helper).unwrap();
+            fs::write(helper.join("index.js"), script).unwrap();
+        }
+        fs::write(
+            library.join("honest/icon.mjs"),
+            format!(
+                "const icon = inflateSync(Buffer.from('{}', 'base64'));\n{}const check = new Function('value', body);\n",
+                "iVBORw0K".repeat(200),
+                "draw(icon);\n".repeat(100)
+            ),
+        )
+        .unwrap();
         fs::create_dir_all(library.join("both")).unwrap();
         fs::write(
             library.join("both/SKILL.md"),
@@ -1255,7 +1292,34 @@ mod tests {
             agent_warnings
         );
         assert_eq!(agent_broken, ["both", "no-desc"]);
-        assert_eq!(agent_warnings, ["aaa", "both", "drift", "left-behind"]);
+        assert_eq!(
+            agent_warnings,
+            [
+                "aaa",
+                "both",
+                "drift",
+                "hides-code",
+                "left-behind",
+                "plugin-hides-code"
+            ]
+        );
+        // The CLI and an agent's `skill` read name the script and say not to run it.
+        let script = "node_modules/helper/index.js";
+        let warning = diagnosis
+            .issues
+            .iter()
+            .find(|issue| issue.skill.0 == "hides-code")
+            .unwrap();
+        let answer = skill_answer(&rt, &ctx(), "hides-code", AnswerDetail::Default, None).unwrap();
+        for text in [
+            warning.message.clone(),
+            serde_json::to_string(&answer).unwrap(),
+        ] {
+            assert!(
+                text.contains(script) && text.contains("Do not run it"),
+                "{text}"
+            );
+        }
         assert_eq!(home_names(true), agent_broken);
         assert_eq!(home_names(false), agent_warnings);
 
@@ -1266,6 +1330,10 @@ mod tests {
             overview_answer(&rt, &ctx(), AnswerDetail::Default, None).unwrap(),
         )
         .unwrap();
+        assert_eq!(
+            overview["needs_attention"]["warnings"],
+            agent_warnings.len()
+        );
         let schema = serde_json::to_value(schemars::schema_for!(OverviewAnswer)).unwrap();
         let candidate = &schema["$defs"]["Candidate"];
         assert!(

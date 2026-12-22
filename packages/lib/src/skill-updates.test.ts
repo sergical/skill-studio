@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { describe, expect, it } from "vitest";
-import { ownSkillsWithPluginUpdates, skillsWithUpdates } from "./skill-updates";
+import { skillsPageRows, skillsWithUpdates } from "./skill-updates";
 import type { Deployment, InstalledSkill, SkillSnapshot } from "./skill-types";
 
 function fixtureSkill(overrides: Partial<InstalledSkill> = {}): InstalledSkill {
@@ -59,7 +59,7 @@ describe("skillsWithUpdates", () => {
   });
 });
 
-describe("ownSkillsWithPluginUpdates", () => {
+describe("skillsPageRows", () => {
   it("lists_a_plugin_only_skill_with_an_update_or_home_counts_a_row_the_list_drops", () => {
     // SAFETY: test fixture; only the fields the code under test reads are filled in.
     const plugin = { plugin: { name: "p" } } as Deployment;
@@ -74,7 +74,7 @@ describe("ownSkillsWithPluginUpdates", () => {
     const ownUpdate = fixtureSkill({ name: "mine", has_update: true, deployments: [own] });
     const skills = [pluginOnlyUpdate, pluginOnlyCurrent, ownUpdate];
 
-    const listed = ownSkillsWithPluginUpdates(skills).map((skill) => skill.name);
+    const listed = skillsPageRows(skills).map((skill) => skill.name);
 
     expect(listed.sort()).toEqual(["mine", "plugin-only"]);
     expect(listed.length).toBe(skillsWithUpdates(fixtureSnapshot(skills)).length);

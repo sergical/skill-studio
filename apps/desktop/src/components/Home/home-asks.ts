@@ -7,7 +7,7 @@
 
 import {
   attentionGroups,
-  collectDashboardIssues,
+  attentionIssues,
   formatCount,
   issueBrief,
   joinNames,
@@ -41,6 +41,8 @@ export interface HomeCounts {
   warnings: string[];
   updates: string[];
   unused: string[];
+  /** Skills, also in `broken` or `warnings`, with a script that hides the code it runs. */
+  hiddenCode: string[];
   /** What is wrong with a broken, warnings or updates skill, by name: its most serious issue in
    * a few words, or that an update is available. */
   why: Record<string, IssueBrief>;
@@ -57,19 +59,23 @@ export function homeCounts(
   const own = ownSkillsView(snapshot.skills);
   // Each count opens Skills, which lists no parked skill, so none is counted here either.
   const live = own.filter((skill) => !skill.parked);
-  const liveIssues = collectDashboardIssues(own).filter((issue) => !issue.skill.parked);
+  const liveIssues = attentionIssues(snapshot.skills).filter((issue) => !issue.skill.parked);
   const { broken, warnings } = attentionGroups(liveIssues);
   // One skill with two broken links still counts once, as on Skills.
   const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
   const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
   const why: Record<string, IssueBrief> = {};
-  for (const issue of [...broken, ...warnings]) why[issue.skill.name] ??= issueBrief(issue);
+  // Safety first: a skill can be broken for one agent and still run hidden code in another.
+  const hidden = warnings.filter((issue) => issue.kind === "hidden-code");
+  for (const issue of [...hidden, ...broken, ...warnings])
+    why[issue.skill.name] ??= issueBrief(issue);
   for (const skill of updates) why[skill.name] ??= updateBrief();
   return {
     broken: skillNames(broken),
     warnings: skillNames(warnings),
     updates: updates.map((skill) => skill.name),
     unused: unusedSkills(live, snapshot, agents).map((skill) => skill.name),
+    hiddenCode: skillNames(hidden),
     why,
   };
 }
@@ -86,8 +92,9 @@ export interface HomeNeed {
 /** The Skills filter that lists every skill `homeNeeds` names. */
 export const NEEDS_FILTER: Partial<SkillListFilter> = { attention: "any" };
 
-/** The skills behind the broken, warnings and updates counts, in that order, each once. Built
- * from the counts' own names, so a count and its rows cannot disagree. */
+/** The skills behind the broken, warnings and updates counts, in that order, each once. Skills
+ * whose script hides its code come before all others, because Home shows only the first rows.
+ * Built from the counts' own names, so a count and its rows cannot disagree. */
 export function homeNeeds(counts: HomeCounts): HomeNeed[] {
   const groups: [AttentionCategory, string[]][] = [
     ["broken", counts.broken],
@@ -95,13 +102,15 @@ export function homeNeeds(counts: HomeCounts): HomeNeed[] {
     ["update", counts.updates],
   ];
   const seen = new Set<string>();
-  return groups.flatMap(([category, list]) =>
+  const needs = groups.flatMap(([category, list]) =>
     list.flatMap((name) => {
       if (seen.has(name)) return [];
       seen.add(name);
       return [{ category, name, why: counts.why[name] ?? { text: "", more: [] } }];
     }),
   );
+  const hidden = (need: HomeNeed) => counts.hiddenCode.includes(need.name);
+  return [...needs.filter(hidden), ...needs.filter((need) => !hidden(need))];
 }
 
 export interface HomeTask {
@@ -142,27 +151,48 @@ export function cutHeadline(agents: HomeAgent[]): string | null {
 const REVIEW =
   "Compare usage across all agents in Skill Studio. Only suggest skills marked Park and wait for my approval.";
 
+/** The skills an agent's list cuts. Omitted skills lead, so the ten-name preview cannot crowd
+ * them out. */
+const cutSkills = (agent: HomeAgent) => [
+  ...(agent.notListed ?? []),
+  ...(agent.nameOnly ?? []),
+  ...(agent.shortened ?? []),
+];
+
 export function cutLine(agent: HomeAgent): string | null {
   const parts = cutParts(agent);
   if (!parts) return null;
-  // Lead with omitted skills so the ten-name preview cannot crowd them out.
-  const cut = [...(agent.notListed ?? []), ...(agent.nameOnly ?? []), ...(agent.shortened ?? [])];
+  const cut = cutSkills(agent);
   if (!agent.nameOnly?.length && !agent.notListed?.length) {
     return `Check what ${agent.label} sees. It ${parts}: ${names(cut)}. Suggest how to make the important details visible and wait for my approval.`;
   }
   return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. ${REVIEW}`;
 }
 
+/** What the agent must know before it opens a skill in `list` whose script hides its code. Part
+ * of each line that covers such a skill, because a line can be copied on its own. */
+function hiddenCodeNote(list: string[], hiddenCode: string[]): string {
+  // An agent's skill list calls a plugin's skill `plugin:skill`.
+  const hidden = list.filter((name) =>
+    hiddenCode.some((h) => name === h || name.endsWith(`:${h}`)),
+  );
+  if (hidden.length === 0) return "";
+  return ` Do not run any script from ${hidden.join(", ")}: a script there hides the code it runs, as malicious skills do. Read it as text only, tell me where the skill came from, and ask before you change it.`;
+}
+
 /** The prompt lines and the counts, most harmful first. */
 export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   const tasks: HomeTask[] = [];
   const chips: HomeCount[] = [];
-  const { broken, warnings, updates, unused } = counts;
+  const { broken, warnings, updates, unused, hiddenCode } = counts;
+  const addTask = (id: HomeTask["id"], line: string, covers: string[]) =>
+    tasks.push({ id, line: line + hiddenCodeNote(covers, hiddenCode) });
   if (broken.length) {
-    tasks.push({
-      id: "broken",
-      line: `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.`,
-    });
+    addTask(
+      "broken",
+      `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.`,
+      broken,
+    );
     chips.push({
       id: "broken",
       count: broken.length,
@@ -172,10 +202,11 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
     });
   }
   if (warnings.length) {
-    tasks.push({
-      id: "warnings",
-      line: `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.`,
-    });
+    addTask(
+      "warnings",
+      `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.`,
+      warnings,
+    );
     chips.push({
       id: "warnings",
       count: warnings.length,
@@ -185,10 +216,11 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
     });
   }
   if (updates.length) {
-    tasks.push({
-      id: "updates",
-      line: `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${names(updates)}.`,
-    });
+    addTask(
+      "updates",
+      `Show me what changed in the ${plural(updates.length, "skill")} with updates, then update the ones I approve: ${names(updates)}.`,
+      updates,
+    );
     chips.push({
       id: "updates",
       count: updates.length,
@@ -199,13 +231,14 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   }
   for (const agent of agents) {
     const line = cutLine(agent);
-    if (line) tasks.push({ id: `cut:${agent.id}`, line });
+    if (line) addTask(`cut:${agent.id}`, line, cutSkills(agent));
   }
   if (unused.length) {
-    tasks.push({
-      id: "unused",
-      line: `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
-    });
+    addTask(
+      "unused",
+      `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
+      unused,
+    );
     chips.push({
       id: "unused",
       count: unused.length,

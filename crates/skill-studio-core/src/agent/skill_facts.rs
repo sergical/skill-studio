@@ -232,6 +232,22 @@ pub fn own_skill_facts<'a>(inputs: &AgentReadInputs<'a>) -> Vec<SkillFacts<'a>> 
         .collect()
 }
 
+/// Facts for skills that only plugins ship and whose script hides the code it
+/// runs. A plugin's other problems are not the person's to fix, but this
+/// warning is about safety, so the Warnings count and list include it.
+pub fn flagged_plugin_facts<'a>(inputs: &AgentReadInputs<'a>) -> Vec<SkillFacts<'a>> {
+    inputs
+        .inventory
+        .skills
+        .iter()
+        .filter(|skill| {
+            !skill.deployments.iter().any(is_own_copy)
+                && skill.deployments.iter().any(|c| c.hidden_code.is_some())
+        })
+        .map(|skill| one_skill_facts(inputs, skill))
+        .collect()
+}
+
 /// Facts for one skill, a plugin's included.
 pub fn one_skill_facts<'a>(
     inputs: &AgentReadInputs<'a>,
@@ -265,6 +281,11 @@ pub(crate) fn problem_message(problem: &HealthProblem) -> String {
             problem.message
         ),
         ProblemCode::NoFolder => NO_FOLDER.to_owned(),
+        ProblemCode::HiddenCode => format!(
+            "{} {}",
+            problem.message,
+            crate::skill_health::HIDDEN_CODE_ADVICE
+        ),
         ProblemCode::NoDescription | ProblemCode::UnreadableHeader | ProblemCode::HeaderWarning => {
             problem.message.clone()
         }

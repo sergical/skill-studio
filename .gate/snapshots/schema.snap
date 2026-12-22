@@ -972,6 +972,13 @@
             "description": "True when the SKILL.md matches the getsentry/skillet spec pattern.",
             "type": "boolean"
           },
+          "hidden_code": {
+            "description": "The first script in the folder that unpacks hidden text and runs it\nas code, relative to the folder. `None` means no such script was\nfound, not that the skill is safe.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "$ref": "#/$defs/DeploymentId",
             "description": "Opaque id."
@@ -1397,6 +1404,11 @@
           {
             "const": "no_folder",
             "description": "A lock file lists the skill, but no folder of it was found.",
+            "type": "string"
+          },
+          {
+            "const": "hidden_code",
+            "description": "A script in the skill unpacks hidden text and runs it as code.",
             "type": "string"
           }
         ]
@@ -3944,6 +3956,13 @@
           "has_spec": {
             "description": "True when the SKILL.md matches the getsentry/skillet spec pattern.",
             "type": "boolean"
+          },
+          "hidden_code": {
+            "description": "The first script in the folder that unpacks hidden text and runs it\nas code, relative to the folder. `None` means no such script was\nfound, not that the skill is safe.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "$ref": "#/$defs/DeploymentId",

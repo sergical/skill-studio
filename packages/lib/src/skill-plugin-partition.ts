@@ -35,6 +35,11 @@ export function pluginDeployments(skill: InstalledSkill): Deployment[] {
   return skill.deployments.filter((d) => Boolean(d.plugin));
 }
 
+/** Whether only plugins ship `skill`: it has copies, and none is the user's own. */
+export function isPluginOnly(skill: InstalledSkill): boolean {
+  return skill.deployments.length > 0 && ownDeployments(skill).length === 0;
+}
+
 /**
  * Every skill with at least one non-plugin deployment, or none at all (a lock entry with no
  * folder, which the core counts under Warnings), each cloned with
@@ -46,7 +51,7 @@ export function pluginDeployments(skill: InstalledSkill): Deployment[] {
  */
 export function ownSkillsView(skills: InstalledSkill[]): InstalledSkill[] {
   return skills
-    .filter((skill) => skill.deployments.length === 0 || ownDeployments(skill).length > 0)
+    .filter((skill) => !isPluginOnly(skill))
     .map((skill) => {
       const deployments = ownDeployments(skill);
       return {

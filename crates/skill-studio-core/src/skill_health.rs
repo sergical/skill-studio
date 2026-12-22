@@ -8,7 +8,8 @@
 //! - Warning: agents load the skill, but it needs a look. A header problem
 //!   agents disagree about, a copy whose content differs from the library
 //!   copy, a parked copy left next to a live one, an agent that reads the
-//!   Universal folder through a root link, or a lock entry with no folder.
+//!   Universal folder through a root link, a script that hides the code it
+//!   runs, or a lock entry with no folder.
 //! - Unused: no use in the window, and an agent that loads a copy has
 //!   readable history. With no such agent the answer is `no_history`.
 //!
@@ -58,7 +59,14 @@ pub enum ProblemCode {
     LinkedRoot,
     /// A lock file lists the skill, but no folder of it was found.
     NoFolder,
+    /// A script in the skill unpacks hidden text and runs it as code, the
+    /// way malicious skills on skills.sh did. `message` is the script.
+    HiddenCode,
 }
+
+/// What to say after the path of a script flagged [`ProblemCode::HiddenCode`].
+/// It tells an agent not to run the script, since agents read this too.
+pub(crate) const HIDDEN_CODE_ADVICE: &str = "unpacks hidden text and runs it as code, as malicious skills do. Do not run it. Check where the skill came from, or remove the skill.";
 
 impl ProblemCode {
     /// The codes of Broken problems: the ones that stop an agent loading
@@ -264,6 +272,26 @@ pub fn left_behind_pairs(skill: &InstalledSkillDto) -> Vec<(&DeploymentDto, &Dep
 pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> SkillHealth {
     let live = live_copies(skill);
     let mut problems: Vec<HealthProblem> = Vec::new();
+    // Plugin copies count here even next to an own copy: an agent can run
+    // their scripts too. A link and the folder it points to are one script,
+    // reported once. Two folders are two scripts to remove.
+    let mut hidden_in: BTreeSet<&Path> = BTreeSet::new();
+    for copy in &skill.deployments {
+        let Some(script) = &copy.hidden_code else {
+            continue;
+        };
+        if copy.root.kind != RootKind::Parked
+            && hidden_in.insert(copy.resolved_path.as_deref().unwrap_or(&copy.path))
+        {
+            problems.push(HealthProblem {
+                level: ProblemLevel::Warning,
+                code: ProblemCode::HiddenCode,
+                copy: Some(copy.id.clone()),
+                other_copy: None,
+                message: script.clone(),
+            });
+        }
+    }
     for copy in &live {
         if copy.symlink_is_broken {
             problems.push(HealthProblem {

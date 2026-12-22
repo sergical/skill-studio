@@ -25,10 +25,10 @@ import {
 import {
   applySkillListFilter,
   attentionBySkill,
-  collectDashboardIssues,
+  attentionIssues,
   defaultSkillListFilter,
   ownSkillsView,
-  ownSkillsWithPluginUpdates,
+  skillsPageRows,
   pluginSkillsView,
 } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
@@ -211,9 +211,9 @@ export function usePaletteItems(
 
   // The same categories, skills and order as the Skills page's Needs attention filter (its own
   // grouping at its default sort), so a count here matches the one there.
-  const issues = collectDashboardIssues(own);
-  const withPluginUpdates = ownSkillsWithPluginUpdates(allSkills);
-  const attention = attentionBySkill(withPluginUpdates, issues);
+  const issues = attentionIssues(allSkills);
+  const listed = skillsPageRows(allSkills);
+  const attention = attentionBySkill(listed, issues);
   const groupOf = (skill: InstalledSkill) => rowGroup(skill, attention.get(skill.name));
   const groupLabel = (skill: InstalledSkill) => {
     const group = groupOf(skill);
@@ -224,11 +224,7 @@ export function usePaletteItems(
     return state && <RowGlyph state={state} size={14} />;
   };
   const needsAttention = groupSkillRows(
-    applySkillListFilter(
-      withPluginUpdates,
-      { ...defaultSkillListFilter(), attention: "any" },
-      issues,
-    ),
+    applySkillListFilter(listed, { ...defaultSkillListFilter(), attention: "any" }, issues),
     "name",
     new Map(),
     attention,

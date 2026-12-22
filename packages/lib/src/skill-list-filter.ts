@@ -13,7 +13,7 @@ import type { AttentionFilter } from "./skill-attention";
 import type { HealthIssueKind } from "./skill-health";
 import { agentsCoveredByDeployment, collectDashboardIssues } from "./skill-health";
 import { agentIdFromDeploymentLabel, skillReadByAgent } from "./skill-coverage";
-import { pluginDeployments } from "./skill-plugin-partition";
+import { isPluginOnly, pluginDeployments } from "./skill-plugin-partition";
 import type { AgentId, Deployment, InstalledSkill, SkillSourceKind } from "./skill-types";
 
 /** Which own skills `applySkillListFilter` considers before the other fields narrow it further. */
@@ -173,6 +173,9 @@ export function applySkillListFilter(
     if (usage) {
       const want = filter.usage === "used-30d" ? "used" : "unused";
       if (usage(skill) !== want) return false;
+      // "Unused" suggests parking, and a plugin's skill cannot be parked, so Home's count
+      // (`unusedSkills`) and this filter leave it out.
+      if (want === "unused" && isPluginOnly(skill)) return false;
     }
     if (filter.usedBy && !uses(skill, filter.usedBy)) return false;
     if (filter.notUsedBy && uses(skill, filter.notUsedBy)) return false;
