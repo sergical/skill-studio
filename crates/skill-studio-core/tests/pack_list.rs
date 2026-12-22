@@ -20,6 +20,34 @@ use skill_studio_core::{ops, ErrorCode};
 const SKILL: &[u8] = b"---\nname: s\ndescription: A test skill.\n---\nBody.\n";
 const WRONG_TREE: &str = "0000000000000000000000000000000000000000";
 
+/// Fails each fetch with the URL it was asked for, and only once a second
+/// fetch is running, so packs checked one after another never answer.
+#[derive(Default)]
+struct TwoAtOnceRemote {
+    entered: std::sync::Mutex<usize>,
+    ready: std::sync::Condvar,
+}
+
+impl PackRemote for TwoAtOnceRemote {
+    fn fetch(
+        &self,
+        url: &str,
+        _: Option<&str>,
+        _: &dyn CancelToken,
+    ) -> Result<RemotePack, RemoteError> {
+        let mut entered = self.entered.lock().unwrap();
+        *entered += 1;
+        self.ready.notify_all();
+        let wait = std::time::Duration::from_secs(10);
+        let (entered, _) = self
+            .ready
+            .wait_timeout_while(entered, wait, |count| *count < 2)
+            .unwrap();
+        assert!(*entered >= 2, "packs were asked for one at a time");
+        Err(RemoteError::Failed(url.to_string()))
+    }
+}
+
 struct PanicRemote;
 
 impl PackRemote for PanicRemote {
@@ -190,6 +218,41 @@ fn pack_list_shows_a_plugin_cache_with_the_agent_update_command_or_hides_plugins
         "{:?}",
         plugin.update_commands
     );
+}
+
+/// Given several packs with git sources, when a remote check runs, then two
+/// sources are asked for at the same time, and each pack keeps its place in
+/// the list and its own source's answer.
+#[test]
+fn a_remote_check_asks_several_sources_at_once_and_keeps_each_answer_with_its_pack() {
+    let local = list(None);
+    let request = PackListRequest {
+        project_path: None,
+        remote: true,
+    };
+    let checked = ops::pack_list(
+        &runtime(),
+        &ctx(),
+        &request,
+        Some(&TwoAtOnceRemote::default()),
+    )
+    .unwrap();
+    let sources =
+        |report: &PackReport| -> Vec<_> { report.packs.iter().map(|p| p.source.clone()).collect() };
+    assert_eq!(sources(&checked), sources(&local));
+    for (source, url) in [
+        ("dot/pack", "https://gitlab.example.com/dot/pack.git"),
+        (
+            "team/private",
+            "https://user:sample-token@git.example.com/team/skills.git?key=test",
+        ),
+    ] {
+        let reason = url.to_string();
+        assert_eq!(
+            pack(&checked, source).remote,
+            RemoteState::Failed { reason }
+        );
+    }
 }
 
 #[test]

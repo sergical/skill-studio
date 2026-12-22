@@ -404,7 +404,8 @@ impl RemoteError {
 }
 
 /// Reads one git source. The host runs git with the user's credentials.
-pub trait PackRemote {
+/// A pack check asks for several sources at the same time.
+pub trait PackRemote: Sync {
     /// Newest commit of `git_ref` (default branch when absent) and its skills.
     fn fetch(
         &self,
@@ -554,29 +555,34 @@ pub(crate) fn build(
         }
     }
     let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
-    let mut packs = Vec::new();
-    for (key, entries) in grouped.into_values() {
-        ctx.checkpoint()?;
-        let install_command = if include_commands {
-            install_command(
+    // With `remote`, each pack is a git fetch and a clone: most of the check.
+    let packs = crate::skill_update_check::run_pooled(
+        grouped.into_values().collect(),
+        |(key, entries): (PackKey, Vec<Entry>)| {
+            ctx.checkpoint()?;
+            let install_command = if include_commands {
+                install_command(
+                    &fs,
+                    &key,
+                    entries.iter().find_map(|e| e.git_url.as_deref()),
+                    &entries,
+                )
+            } else {
+                None
+            };
+            Ok(pack(
                 &fs,
-                &key,
-                entries.iter().find_map(|e| e.git_url.as_deref()),
-                &entries,
-            )
-        } else {
-            None
-        };
-        packs.push(pack(
-            &fs,
-            key,
-            entries,
-            install_command,
-            &records,
-            remote,
-            ctx.cancel.as_ref(),
-        ));
-    }
+                key,
+                entries,
+                install_command,
+                &records,
+                remote,
+                ctx.cancel.as_ref(),
+            ))
+        },
+    )
+    .into_iter()
+    .collect::<Result<Vec<_>, CoreError>>()?;
     let summary = report_summary(&packs, remote.is_some());
     let completeness = inventory.completeness;
     Ok((
