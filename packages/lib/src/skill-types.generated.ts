@@ -2598,6 +2598,11 @@ export interface PackStep {
    * Relative paths the local fork owner must resolve after pulling.
    */
   conflicts?: string[];
+  /**
+   * The change that an update recorded and that left this skill as it was.
+   * One `dotagents install` can still have changed other skills.
+   */
+  unchanged_by?: EventId | null;
 }
 /**
  * Input for `pack_export`.

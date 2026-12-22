@@ -2,11 +2,27 @@
 //! `RuntimeScope` and a lease root. The core never reads `HOME` or calls
 //! `dirs`; this module is where that happens.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+use clap::builder::{PathBufValueParser, TypedValueParser};
 use clap::Args;
 use skill_studio_core::scope::ProjectSelection;
 use skill_studio_core::RuntimeScope;
+
+/// Reads a project folder flag as a full path. Writes refuse a relative path,
+/// and the history keeps the path for an undo that may run in another folder.
+pub fn project_folder() -> impl TypedValueParser<Value = PathBuf> {
+    PathBufValueParser::new().map(full_path)
+}
+
+/// `path` from the root of the disk, so that it works from any folder.
+pub fn full_path(path: PathBuf) -> PathBuf {
+    let full = std::path::absolute(&path).unwrap_or(path);
+    if full.components().any(|part| part == Component::ParentDir) {
+        return full.canonicalize().unwrap_or(full);
+    }
+    full
+}
 
 #[derive(Args)]
 pub struct ScopeArgs {
@@ -18,7 +34,7 @@ pub struct ScopeArgs {
     home: Option<PathBuf>,
     /// Project folder to include. Repeat for more than one. Without it,
     /// Skill Studio finds your projects for you.
-    #[arg(long = "project")]
+    #[arg(long = "project", value_parser = project_folder())]
     projects: Vec<PathBuf>,
     /// Shared-lease wait budget for this call, in milliseconds. Hidden: only
     /// the test suite sets this, to force a fast `scope_busy` on a read.

@@ -2503,7 +2503,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .await;
     assert_eq!(
         undone["changed"],
-        serde_json::json!([{"skill": "manual-only", "undid": "invocation_change"}])
+        serde_json::json!([{"skill": "manual-only", "where": "global", "undid": "invocation_change"}])
     );
     assert_eq!(std::fs::read_to_string(&manual).unwrap(), before);
 

@@ -604,7 +604,7 @@ export function installMockTauri(
     const label = deploymentLabelFromAgentId(agent);
     if (shared.owner_kind === "dotagents") {
       return {
-        reason: `dotagents manages this skill, and \`dotagents install\` would undo a change for ${label} only. Use "Off everywhere" instead.`,
+        reason: `dotagents manages this skill, and \`dotagents install\` would undo a change for ${label} only. Turn it off for every agent instead.`,
         off_everywhere: true,
       };
     }
@@ -626,7 +626,7 @@ export function installMockTauri(
     if (alsoReads.length > 0) {
       const folders = alsoReads.map(deploymentLabelFromAgentId);
       return {
-        reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Use "Off everywhere" instead.`,
+        reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Turn it off for every agent instead.`,
         off_everywhere: true,
       };
     }

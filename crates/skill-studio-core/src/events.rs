@@ -330,6 +330,20 @@ pub struct EventRecord {
 }
 
 impl EventRecord {
+    /// The batch this row belongs to, when one command parked or unparked
+    /// several skills.
+    #[must_use]
+    pub fn batch(&self) -> Option<EventId> {
+        let id = self.payload.get("batch")?.as_str()?;
+        Some(EventId(id.to_owned()))
+    }
+
+    /// Finished, and not undone.
+    #[must_use]
+    pub fn in_effect(&self) -> bool {
+        self.status == EventStatus::Done && self.reverted_by.is_none()
+    }
+
     /// Typed kind, when known.
     pub fn kind(&self) -> Option<EventKind> {
         EventKind::parse(&self.kind)
@@ -1245,6 +1259,9 @@ pub(crate) fn parse_restore_remove_links(inverse: &serde_json::Value) -> Vec<(Pa
 /// (an `Err` entry): it never equals a live fingerprint, so
 /// undo needs `force`.
 pub(crate) const UNREADABLE_FINGERPRINT: &str = "unknown";
+
+/// The inverse's list of other skills whose folders the change wrote.
+pub(crate) const ALSO_CHANGED: &str = "also_changed";
 
 /// Adds a `"secondary_post"` array to a `restore_backup` inverse: every
 /// extra path the same event backed up beside `path` (an update's config,

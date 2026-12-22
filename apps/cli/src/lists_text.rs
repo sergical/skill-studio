@@ -12,11 +12,12 @@ use skill_studio_core::dto::{
     Completeness, DriftState, EventDto, Inventory, Observation, RestoreCapability,
 };
 use skill_studio_core::extras::ExtrasReport;
-use skill_studio_core::identity::{LifecycleOwnerKind, RootScope};
+use skill_studio_core::identity::{EventId, LifecycleOwnerKind, RootScope};
 use skill_studio_core::library::{LibraryCopyStatus, LibraryReport, LibraryRequest, LibraryRow};
 use skill_studio_core::listing_visibility::{
     HarnessListing, ListingEntry, ListingEvidence, ListingReport, ListingState,
 };
+use skill_studio_core::ops::UndoEffect;
 use skill_studio_core::ops_invocation::{
     CopyOff, InvocationDeployment, InvocationMode, InvocationReport, SkillInvocationReport,
 };
@@ -27,8 +28,8 @@ use skill_studio_core::usage_window::UsageWindow;
 use skill_studio_host::{SkillUsageRow, UsageReport};
 
 use crate::text::{
-    agent_name, all_rows, command, command_keeping, counted, fold_home, grouped, joined, more,
-    shell_word, table, View, MAY_MISS,
+    agent_name, all_rows, also_undoes, command, command_keeping, counted, fold_home, grouped,
+    joined, more, shell_word, table, undo_command, View, MAY_MISS,
 };
 
 /// The flag that chooses which days a use counts in. `usage --compare` does
@@ -1014,8 +1015,10 @@ pub(super) fn extras_text(report: &ExtrasReport, view: &View<'_>) -> String {
 /// `events` holds one more than the list shows when there are older ones.
 /// `after` says the list starts below a change the user named, and `drift`
 /// that they asked which files changed since.
+/// `effects` says what each undo changes.
 pub(super) fn events_text(
     events: &[EventDto],
+    effects: &BTreeMap<EventId, UndoEffect>,
     after: bool,
     drift: bool,
     view: &View<'_>,
@@ -1035,6 +1038,18 @@ pub(super) fn events_text(
         (false, true) => format!("The last {}, newest first.", counted(shown, "change")),
         (false, false) => format!("{}, newest first.", counted(shown, "change")),
     };
+    let also = |event: &EventDto| {
+        let skills = effects
+            .get(&event.id)
+            .filter(|_| event.restore == RestoreCapability::Yes)
+            .map_or(&[][..], |effect| &effect.also);
+        also_undoes(
+            &skills
+                .iter()
+                .map(|skill| skill.0.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
     let mut rows = vec![["When (UTC)", "Change", "Skill", "Undo with"].map(str::to_owned)];
     rows.extend(events.iter().map(|event| {
         let agent = event.harness.as_ref().map_or_else(String::new, |agent| {
@@ -1050,6 +1065,10 @@ pub(super) fn events_text(
             RestoreCapability::BackupExpired { .. } => "too old to undo".to_owned(),
             RestoreCapability::NotCompleted { status } => status.clone(),
             RestoreCapability::NoInverse | RestoreCapability::UnknownKind => "-".to_owned(),
+        };
+        let undo = match also(event) {
+            also if also.is_empty() => undo,
+            also => format!("{undo}  {also}"),
         };
         [
             event.ts.format("%Y-%m-%d %H:%M").to_string(),
@@ -1074,18 +1093,28 @@ pub(super) fn events_text(
         })
     };
     out.push('\n');
-    if let Some(event) = undo(false) {
+    for (drifted, what, force) in [
+        (false, "Undo a change", ""),
+        (true, "Undo one and lose what changed since", " --force"),
+    ] {
+        let Some(event) = undo(drifted) else {
+            continue;
+        };
+        let also = match also(event) {
+            also if also.is_empty() => also,
+            also => format!(" ({also})"),
+        };
         let _ = writeln!(
             out,
-            "Undo a change: {}",
-            command(&format!("restore --event-id {}", event.id.0))
-        );
-    }
-    if let Some(event) = undo(true) {
-        let _ = writeln!(
-            out,
-            "Undo one and lose what changed since: {}",
-            command(&format!("restore --event-id {} --force", event.id.0))
+            "{what}{also}: {}",
+            undo_command(
+                &event.id.0,
+                force,
+                effects
+                    .get(&event.id)
+                    .iter()
+                    .flat_map(|effect| &effect.projects)
+            )
         );
     }
     if has_older {
@@ -1271,7 +1300,7 @@ pub(super) fn invocation_text(
     asked: Option<&str>,
     view: &View<'_>,
 ) -> String {
-    let mut out = match asked {
+    match asked {
         Some(name) if report.skills.is_empty() => {
             let missing = if view.partial {
                 "was not found in the folders that could be read"
@@ -1287,15 +1316,7 @@ pub(super) fn invocation_text(
             .collect::<Vec<_>>()
             .join("\n"),
         None => modes_text(report.skills.iter().collect(), view),
-    };
-    for id in &report.event_ids {
-        let _ = writeln!(
-            out,
-            "Undo: {}",
-            command(&format!("restore --event-id {}", id.0))
-        );
     }
-    out
 }
 
 /// `invocation --mismatches`: the same rows, only where agents disagree.

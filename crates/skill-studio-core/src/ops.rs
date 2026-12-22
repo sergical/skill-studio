@@ -8,7 +8,7 @@ mod watched_roots;
 pub use watched_roots::WatchedRoots;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -6205,13 +6205,20 @@ fn restore_rows(
                     .iter()
                     .map(|(_, skill)| skill.0.as_str())
                     .collect();
+                // An earlier undo may have moved some of them back already.
+                let undone: Vec<EventId> = outcomes
+                    .into_iter()
+                    .filter(|outcome| !outcome.already_restored)
+                    .map(|outcome| outcome.restore_event_id)
+                    .collect();
                 error.message = format!(
-                    "Undid {index} of the {} skills that change moved, then stopped: {} Not undone: {}.",
+                    "Undid {} of the {} skills that change moved, then stopped: {}. Not undone: {}.",
+                    undone.len(),
                     rows.len(),
-                    error.message,
+                    error.message.trim_end_matches('.'),
                     left.join(", ")
                 );
-                return Err(error);
+                return Err(error.with_completed_events(undone));
             }
         }
     }
@@ -6233,14 +6240,118 @@ fn restore_rows(
     Ok(answer)
 }
 
+/// What Undo of one change also changes, beyond the skill the change names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UndoEffect {
+    /// Shared by the changes that one Undo reverses together.
+    pub batch: Option<EventId>,
+    /// The other skills that Undo changes back: `rewritten`, and the rest of
+    /// `batch`.
+    pub also: Vec<SkillName>,
+    /// The other skills whose folders the change itself wrote.
+    pub rewritten: Vec<SkillName>,
+    /// The projects of all these skills.
+    pub projects: BTreeSet<PathBuf>,
+    /// The skill folder, for a change of one copy of a skill.
+    pub copy: Option<PathBuf>,
+}
+
+/// What Undo of each of `events` changes, or changed when it is undone.
+pub fn undo_effects<'a>(
+    rt: &Runtime,
+    events: impl IntoIterator<Item = &'a EventId>,
+) -> Result<BTreeMap<EventId, UndoEffect>, CoreError> {
+    let mut found = BTreeMap::new();
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(found);
+    };
+    let mut batches: BTreeMap<EventId, Vec<crate::events::EventRecord>> = BTreeMap::new();
+    for id in events {
+        let Some(row) = store.get(id)? else {
+            continue;
+        };
+        let rewritten = rewritten(store.as_ref(), &row)?;
+        let mut effect = UndoEffect {
+            batch: row.batch(),
+            also: rewritten.clone(),
+            rewritten,
+            projects: row.project_path.iter().cloned().collect(),
+            copy: [
+                crate::events::EventKind::InvocationChange,
+                crate::events::EventKind::RepairSkillFrontmatter,
+            ]
+            .iter()
+            .any(|kind| row.kind == kind.as_str())
+            .then(|| {
+                let file = row.inverse.as_ref()?.get("path")?.as_str()?;
+                let folder = Path::new(file).parent()?;
+                // `agents/openai.yaml` sits one folder below the skill.
+                let folder = if folder.ends_with("agents") {
+                    folder.parent()?
+                } else {
+                    folder
+                };
+                Some(folder.to_path_buf())
+            })
+            .flatten(),
+        };
+        if let Some(batch) = &effect.batch {
+            if !batches.contains_key(batch) {
+                let mut rows = Vec::new();
+                for row in store.batch(batch)? {
+                    let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
+                    if undo == crate::dto::RestoreCapability::Yes {
+                        rows.push(row);
+                    }
+                }
+                batches.insert(batch.clone(), rows);
+            }
+            for other in batches[batch].iter().filter(|other| other.id != row.id) {
+                effect.also.push(other.skill.clone());
+                effect.projects.extend(other.project_path.clone());
+            }
+        }
+        found.insert(id.clone(), effect);
+    }
+    Ok(found)
+}
+
+/// The other skills whose folders `row` wrote in one `dotagents install`. An
+/// undo writes the same folders as the change it reversed.
+fn rewritten(
+    store: &dyn crate::ports::HistoryStore,
+    row: &crate::events::EventRecord,
+) -> Result<Vec<SkillName>, CoreError> {
+    let mut row = row.clone();
+    // Each undo targets an older row, so this ends.
+    while let Some(target) = row.payload["target_event"].as_str() {
+        match store.get(&EventId(target.to_owned()))? {
+            Some(older) if older.id < row.id => row = older,
+            _ => break,
+        }
+    }
+    let names = row
+        .inverse
+        .as_ref()
+        .and_then(|inverse| inverse.get(crate::events::ALSO_CHANGED)?.as_array());
+    Ok(names
+        .into_iter()
+        .flatten()
+        .filter_map(|name| Some(SkillName(name.as_str()?.to_owned())))
+        .collect())
+}
+
 /// The changes of the park or unpark batch that recorded `event_id`, newest
 /// first, that finished and are not undone yet; `None` when `event_id` was
-/// not part of a batch.
+/// not part of a batch. Any change of the batch finds all of them.
 fn batch_rows(
     rt: &Runtime,
     event_id: &EventId,
 ) -> Result<Option<Vec<(EventId, SkillName)>>, CoreError> {
-    const PAGE: u32 = 500;
     let Some(store) = rt
         .ports
         .history
@@ -6248,46 +6359,16 @@ fn batch_rows(
     else {
         return Ok(None);
     };
-    let batch_of = |row: &crate::events::EventRecord| {
-        row.payload
-            .get("batch")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    };
-    let Some(newest) = store.get(event_id)? else {
+    let Some(batch) = store.get(event_id)?.and_then(|row| row.batch()) else {
         return Ok(None);
     };
-    let Some(batch) = batch_of(&newest) else {
-        return Ok(None);
-    };
-    let in_effect = |row: &crate::events::EventRecord| {
-        row.status == crate::events::EventStatus::Done && row.reverted_by.is_none()
-    };
-    let mut rows = Vec::new();
-    if in_effect(&newest) {
-        rows.push((newest.id.clone(), newest.skill.clone()));
-    }
-    let mut after = Some(event_id.clone());
-    loop {
-        let page = store.list(&crate::events::EventFilter {
-            skill: None,
-            limit: PAGE,
-            after: after.clone(),
-        })?;
-        for row in &page {
-            // The batch id sorts before every row the batch recorded.
-            if row.id.0 <= batch {
-                return Ok(Some(rows));
-            }
-            if batch_of(row).as_deref() == Some(batch.as_str()) && in_effect(row) {
-                rows.push((row.id.clone(), row.skill.clone()));
-            }
-        }
-        if (page.len() as u32) < PAGE {
-            return Ok(Some(rows));
-        }
-        after = page.last().map(|row| row.id.clone());
-    }
+    let rows = store.batch(&batch)?;
+    Ok(Some(
+        rows.into_iter()
+            .filter(crate::events::EventRecord::in_effect)
+            .map(|row| (row.id, row.skill))
+            .collect(),
+    ))
 }
 
 /// Follows `target_event` links through `Restore` rows. An old restore of a

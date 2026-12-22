@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `conflicts <skill>` shows one skill, with the copies that have the same content in one group.
 - `scan`, `library`, `usage`, `usage --compare`, `listing`, `sessions`, `extras`, `events`, `invocation` and `pack list` print short answers too: totals first, one row per skill, agent or pack, and ten rows of each list. Name one skill to see its copies: `scan --skill <name>` for folders and ids, `library --skill <name>` for each agent's copy, `invocation <name>` for who picks it. `events` prints ten changes and the command for older ones.
 - `invocation`, `listing`, `sessions`, `pack list` and `pack show` exit 4 with status `partial` when a skill folder could not be read. `extras` does when it could not read a settings file.
+- Every command that changes something ends with the command that undoes exactly that change. `undo` takes that change's ID; without one it still undoes your last change. For several skills parked or unparked together, the ID of any one of them undoes all of them.
+- `pack update` (MCP `pack_update`) reports a skill whose files did not change as `skipped`, with the recorded change in `unchanged_by`. It used to report it as `done`.
+- Errors start with `error:` and no longer print a correlation ID, except for an internal error.
+- `turn-off --check` answers in words and prints the command that does it. Use `--json` for the old output.
 
 ### Fixed
 
@@ -34,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - MCP `skill_sessions` and `listing`, and `skill-studio sessions --json` and `listing --json`, keep to 32 KB. One row could answer with over 270 KB. The long lists inside a row now page with their own cursor. This holds for every paged CLI and MCP answer: a row too large for one answer pages the lists inside it, and a text too long for it is cut with a note that names the field to ask for. That field, asked for alone, comes in parts of at most 32 KB. MCP `limit` is a maximum and no longer goes over 32 KB; the CLI's `--limit` still returns every row you ask for. A cursor returns only its own list, so following every cursor ends.
 - MCP `overview` can suggest skills to park on a home with very large or deeply nested skill folders. Skill Studio read only part of such a folder, and one of them blocked every suggestion.
 - MCP `overview` lists no unused skills while another change runs, and the places of a duplicate match its copies one to one. A link into a skill's `node_modules` is not a dependency.
+- `--project .` and other relative project folders work. Changes such as `park alpha --project .` were refused.
 - `skill-studio doctor` no longer reports a linked project folder as a recovery folder over its limit. It is a note now, and does not change the exit status.
 
 ## v0.5.3

@@ -4,9 +4,11 @@
 
 use std::fmt::Write;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use skill_studio_core::harness::CatalogAgent;
+
+use crate::scope::full_path;
 
 /// Rows a list prints when the user gives no `--limit`.
 const DEFAULT_ROWS: usize = 10;
@@ -71,6 +73,10 @@ impl View<'_> {
         )
     }
 }
+
+/// Every code [`Style`] writes.
+pub(crate) const COLOR_CODES: [&str; 5] =
+    ["\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[1;31m", "\x1b[1;33m"];
 
 /// Color for stdout, or none: a pipe, `NO_COLOR` and `TERM=dumb` get plain
 /// text, and `CLICOLOR_FORCE` keeps color in a pipe.
@@ -239,8 +245,44 @@ pub(crate) fn command_keeping(args: &str, flags: &[&str]) -> String {
     format!("{} {args}{kept}", program())
 }
 
-/// The flags of `ScopeArgs` that choose what is read, and `also`, as the
-/// user gave them. Every one takes a value.
+/// The command that undoes `event_id`. `projects` are the ones it writes to,
+/// which it needs when the user did not name them.
+pub(crate) fn undo_command<'a>(
+    event_id: &str,
+    flags: &str,
+    projects: impl IntoIterator<Item = &'a PathBuf>,
+) -> String {
+    let mut out = command(&format!("undo {event_id}{flags}"));
+    for project in projects {
+        let flag = format!(" --project {}", shell_word(&project.display().to_string()));
+        if !out.contains(&flag) {
+            out.push_str(&flag);
+        }
+    }
+    out
+}
+
+/// What an undo changes beyond the skills the line already names.
+pub(crate) fn also_undoes(skills: &[String]) -> String {
+    match skills {
+        [] => String::new(),
+        [_] | [_, _] | [_, _, _] => format!("also undoes {}", joined(skills)),
+        many => format!("also undoes {} more skills", many.len()),
+    }
+}
+
+/// The command the user ran, with `flag` added.
+pub(crate) fn rerun_with(flag: &str) -> String {
+    let words: Vec<String> = std::env::args()
+        .skip(1)
+        .map(|arg| shell_word(&arg))
+        .collect();
+    format!("{} {} {flag}", program(), words.join(" "))
+}
+
+/// The flags of `ScopeArgs` that choose what is read, with full paths, and
+/// `also` as the user gave them. Every one takes a value. `add --project-path` names a
+/// project that other commands take as `--project`.
 fn given_flags(args: impl Iterator<Item = String>, also: &[&str]) -> String {
     let mut flags = String::new();
     let mut args = args;
@@ -249,10 +291,16 @@ fn given_flags(args: impl Iterator<Item = String>, also: &[&str]) -> String {
             Some((flag, value)) => (flag.to_owned(), Some(value.to_owned())),
             None => (arg, None),
         };
-        if ["--home", "--project", "--fixture"].contains(&flag.as_str())
-            || also.contains(&flag.as_str())
-        {
-            if let Some(value) = value.or_else(|| args.next()) {
+        let flag = match flag.as_str() {
+            "--project-path" => "--project".to_owned(),
+            _ => flag,
+        };
+        let folder = ["--home", "--project", "--fixture"].contains(&flag.as_str());
+        if folder || also.contains(&flag.as_str()) {
+            if let Some(mut value) = value.or_else(|| args.next()) {
+                if folder {
+                    value = full_path(value.into()).display().to_string();
+                }
                 let _ = write!(flags, " {flag} {}", shell_word(&value));
             }
         }

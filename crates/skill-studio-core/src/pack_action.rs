@@ -160,6 +160,10 @@ pub struct PackStep {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
+    /// The change that an update recorded and that left this skill as it was.
+    /// One `dotagents install` can still have changed other skills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchanged_by: Option<EventId>,
 }
 
 /// Result of `pack_add`, `pack_update`, and `pack_remove`.
@@ -225,6 +229,7 @@ pub fn pack_add(
                     skill.name.0 == name && skill.deployments.iter().any(|d| d.root.scope == scope)
                 });
                 PackStep {
+                    unchanged_by: None,
                     conflicts: Vec::new(),
                     source: req.source.clone(),
                     state: planned_or_skipped(
@@ -672,6 +677,7 @@ fn planned_or_skipped(skip: Option<String>) -> PackStepState {
 fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<String>) -> PackStep {
     PackStep {
         conflicts: Vec::new(),
+        unchanged_by: None,
         source: pack.source.clone(),
         skill: skill.name.clone(),
         scope: skill.scope.clone(),
@@ -798,7 +804,14 @@ fn update_by_scope(
             ctx,
             &requests,
             |index, result| {
-                steps[indexes[index]].state = match result {
+                let step = &mut steps[indexes[index]];
+                step.state = match result {
+                    Ok(done) if done.tree_hash_before == done.tree_hash_after => {
+                        step.unchanged_by = Some(done.event_id.clone());
+                        PackStepState::Skipped {
+                            reason: "already up to date".to_string(),
+                        }
+                    }
                     Ok(done) => PackStepState::Done {
                         event_id: done.event_id.clone(),
                     },

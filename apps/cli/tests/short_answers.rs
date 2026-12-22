@@ -6,6 +6,7 @@
 
 #[path = "support/headless.rs"]
 mod headless;
+use headless::run_printed;
 
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -687,22 +688,6 @@ fn text(home: &Path, args: &[&str]) -> String {
         .args(args)
         .args(["--home", home.to_str().unwrap()])
         .env("HOME", home)
-        .env("SKILL_STUDIO_TELEMETRY", "0")
-        .output()
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap()
-}
-
-/// Runs the command at the end of `line` as printed, in a shell whose own
-/// home is empty: a command that lost `--home` finds nothing.
-fn run_printed(home: &Path, line: &str) -> String {
-    let empty = tempfile::tempdir().unwrap();
-    let bin = Path::new(env!("CARGO_BIN_EXE_skill-studio"));
-    let at = line.find("skill-studio ").unwrap();
-    let output = headless::test_home::command("/bin/sh", home)
-        .args(["-c", &line[at..]])
-        .env("PATH", bin.parent().unwrap())
-        .env("HOME", empty.path())
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .output()
         .unwrap();

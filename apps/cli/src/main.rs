@@ -42,6 +42,7 @@ mod doctor_text;
 mod findings_text;
 mod lists_text;
 mod output;
+mod receipts_text;
 mod scope;
 mod text;
 
@@ -428,8 +429,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Reverse your last change.
+    /// Reverse your last change, or the change you name.
+    ///
+    /// When one command parked or unparked several skills, this reverses all
+    /// of them. To reverse one of them, use restore.
     Undo {
+        /// Change to reverse, as printed by the command that made it and by
+        /// events. Leave it out for your last change.
+        #[arg(value_name = "CHANGE")]
+        event_id: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
         /// Reverse it even if the files changed after it.
@@ -498,7 +506,7 @@ enum Command {
         /// Install into this project instead of for your user account.
         // Not `--project`: `ScopeArgs` already flattens a repeatable
         // `--project` for discovery.
-        #[arg(long)]
+        #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Folder name for the skill. Needed for skills-sh and dotagents: it
         /// is the skill's name in the repo. For copy, the default is the
@@ -536,7 +544,7 @@ enum Command {
         #[arg(long, value_parser = ["copy", "dotagents", "skills-sh"])]
         method: String,
         /// Project the skill is in. Leave it out for your global skills.
-        #[arg(long)]
+        #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// For copy: the folder to read the new files from.
         #[arg(long)]
@@ -732,7 +740,7 @@ enum Command {
         /// Project whose preference to read; omit for the scope home's.
         /// Named `--project-path` for the same reason `add`'s flag is:
         /// `ScopeArgs` already flattens a repeatable `--project`.
-        #[arg(long)]
+        #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         #[arg(long)]
         json: bool,
@@ -1022,7 +1030,7 @@ struct PackWriteArgs {
     #[command(flatten)]
     scope: ScopeArgs,
     /// Only this project. For add: install into this project.
-    #[arg(long)]
+    #[arg(long, value_parser = scope::project_folder())]
     project_path: Option<PathBuf>,
     /// Print the plan and change nothing.
     #[arg(long)]
@@ -1036,7 +1044,7 @@ struct PackArgs {
     #[command(flatten)]
     scope: ScopeArgs,
     /// Only this project.
-    #[arg(long)]
+    #[arg(long, value_parser = scope::project_folder())]
     project_path: Option<PathBuf>,
     /// Ask each git source for its newest commit and skills.
     #[arg(long)]
@@ -1242,7 +1250,12 @@ fn dispatch(cli: Cli) -> ExitCode {
             force,
             json,
         } => run_restore(&scope, event_id, force, json, time),
-        Command::Undo { scope, force, json } => run_undo(&scope, force, json, time),
+        Command::Undo {
+            event_id,
+            scope,
+            force,
+            json,
+        } => run_undo(&scope, event_id, force, json, time),
         Command::Review { action } => run_review(action, time),
         Command::Library {
             all,
@@ -1292,7 +1305,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                 time,
                 Operation::Unfork,
                 skill_studio_core::ops_fork::unfork,
-                output::print_unfork,
+                receipts_text::unforked,
             ),
             Some(ForkCommand::Pull(args)) => run_fork_job(
                 args.skill,
@@ -1301,7 +1314,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                 time,
                 Operation::PullUpstream,
                 skill_studio_core::ops_fork::pull_upstream,
-                output::print_pull_upstream,
+                receipts_text::pulled,
             ),
             None => match skill {
                 Some(skill) => run_fork_job(
@@ -1311,7 +1324,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                     time,
                     Operation::Fork,
                     skill_studio_host::fork,
-                    output::print_fork,
+                    receipts_text::forked,
                 ),
                 None => unreachable!("clap requires a skill name or a fork action"),
             },
@@ -1976,7 +1989,7 @@ fn run_apply_repair(scope: &ScopeArgs, preview_json: &PathBuf, json: bool, time:
                 &ctx,
                 Err(err),
             );
-            return finish(&envelope, json, time, output::print_repair_outcome_table);
+            return finish_change(&rt, &ctx, &envelope, json, time, receipts_text::repaired);
         }
     };
     let req = RepairApplyRequest {
@@ -1986,7 +1999,7 @@ fn run_apply_repair(scope: &ScopeArgs, preview_json: &PathBuf, json: bool, time:
     let result = ops::apply_frontmatter_repair(&rt, &ctx, &req);
     let envelope =
         ResultEnvelope::from_result(Operation::ApplyFrontmatterRepair, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_repair_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::repaired)
 }
 
 /// `add`'s own flags, bundled so `run_add` stays under clippy's
@@ -2079,14 +2092,13 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
             skill_studio_core::ErrorCode::InvalidRequest,
             "--name is required for --method dotagents or skills-sh: it is the skill slug the repo publishes",
         );
-        return early_error(
+        return early_error::<skill_studio_core::dto::InstallOutcome>(
             Operation::Install,
             &rt.scope,
             &ctx,
             err,
             json,
             time,
-            output::print_install_outcome_table,
         );
     }
     let name = args.name.clone().unwrap_or_else(|| {
@@ -2102,14 +2114,13 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
     {
         Ok(harnesses) => harnesses,
         Err(err) => {
-            return early_error(
+            return early_error::<skill_studio_core::dto::InstallOutcome>(
                 Operation::Install,
                 &rt.scope,
                 &ctx,
                 err,
                 json,
                 time,
-                output::print_install_outcome_table,
             )
         }
     };
@@ -2123,14 +2134,13 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
             Ok(source_files) => source_files,
             Err(e) => {
                 let err = skill_studio_core::CoreError::io(&args.source, e);
-                return early_error(
+                return early_error::<skill_studio_core::dto::InstallOutcome>(
                     Operation::Install,
                     &rt.scope,
                     &ctx,
                     err,
                     json,
                     time,
-                    output::print_install_outcome_table,
                 );
             }
         }
@@ -2160,7 +2170,7 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
     };
     let result = ops::install(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Install, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_install_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed)
 }
 
 fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
@@ -2179,7 +2189,7 @@ fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
     };
     let result = ops::fix_skill(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::FixSkill, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_fix_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::fixed)
 }
 
 /// Reads one scope's saved install preference, via
@@ -2376,14 +2386,8 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         (InstallMethod::Copy, Some(dir)) => match read_install_files(dir) {
             Ok(files) => files,
             Err(err) => {
-                return early_error(
-                    operation,
-                    &rt.scope,
-                    &ctx,
-                    err,
-                    json,
-                    time,
-                    output::print_update_all_outcome_table,
+                return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
+                    operation, &rt.scope, &ctx, err, json, time,
                 )
             }
         },
@@ -2392,14 +2396,8 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
                 skill_studio_core::ErrorCode::InvalidRequest,
                 "update --method copy needs --source-dir",
             );
-            return early_error(
-                operation,
-                &rt.scope,
-                &ctx,
-                err,
-                json,
-                time,
-                output::print_update_all_outcome_table,
+            return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
+                operation, &rt.scope, &ctx, err, json, time,
             );
         }
         _ => Vec::new(),
@@ -2423,16 +2421,15 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
     if requests.len() == 1 {
         let result = ops::update(&rt, &ctx, &requests[0]);
         let envelope = ResultEnvelope::from_result(Operation::Update, &rt.scope, &ctx, result);
-        return finish(&envelope, json, time, output::print_update_outcome_table);
+        return finish_change(&rt, &ctx, &envelope, json, time, |done, view| {
+            receipts_text::updated(done, view)
+        });
     }
     let outcome = ops::update_all(&rt, &ctx, &requests, |_, _| {});
     let envelope = ResultEnvelope::from_result(Operation::UpdateAll, &rt.scope, &ctx, outcome);
-    finish(
-        &envelope,
-        json,
-        time,
-        output::print_update_all_outcome_table,
-    )
+    finish_change(&rt, &ctx, &envelope, json, time, |done, _| {
+        receipts_text::updated_all(done)
+    })
 }
 
 /// Changes `events` prints as text when the user gives no `--limit`.
@@ -2476,7 +2473,9 @@ fn run_events(
     let envelope = ResultEnvelope::from_result(Operation::ListEvents, &rt.scope, &ctx, result);
     finish(&envelope, json, time, |envelope| {
         output::print_data(envelope, usize::try_from(rows).ok(), |data, view| {
-            lists_text::events_text(data, is_older, check_drift, view)
+            let ids = data.iter().map(|event| &event.id);
+            let effects = ops::undo_effects(&rt, ids).unwrap_or_default();
+            lists_text::events_text(data, &effects, is_older, check_drift, view)
         });
     })
 }
@@ -2503,13 +2502,19 @@ fn run_restore(
     };
     let result = ops::restore_event(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_restore_outcome_table)
+    finish_restore(&rt, &ctx, &envelope, json, time)
 }
 
-/// Reverses the last user change, and the rest of its park or unpark when
+/// Reverses the change `event_id` names, or else the last user change, and the rest of its park or unpark when
 /// that change parked or turned on several skills. Automatic rows and already-reverted rows
 /// do not select an older change over a newer user action without an inverse.
-fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode {
+fn run_undo(
+    scope: &ScopeArgs,
+    event_id: Option<String>,
+    force: bool,
+    json: bool,
+    time: bool,
+) -> ExitCode {
     let rt = match build_runtime_write::<skill_studio_core::dto::RestoreOutcome>(
         scope,
         Operation::RestoreEvent,
@@ -2519,9 +2524,15 @@ fn run_undo(scope: &ScopeArgs, force: bool, json: bool, time: bool) -> ExitCode 
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = ops::restore_event_and_batch(&rt, &ctx, || latest_undo_request(&rt, &ctx, force));
+    let result = ops::restore_event_and_batch(&rt, &ctx, || match event_id {
+        Some(id) => Ok(RestoreRequest {
+            event_id: EventId(id),
+            force,
+        }),
+        None => latest_undo_request(&rt, &ctx, force),
+    });
     let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_restore_outcome_table)
+    finish_restore(&rt, &ctx, &envelope, json, time)
 }
 
 fn latest_undo_request(
@@ -2698,7 +2709,7 @@ fn run_remove(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
         Ok(skill_studio_core::dto::RemoveRequest { deployment_id })
     });
     let envelope = ResultEnvelope::from_result(Operation::Remove, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_remove_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::removed)
 }
 
 fn run_park_targets(scope: &ScopeArgs, target: &BatchTargets, json: bool, time: bool) -> ExitCode {
@@ -2737,11 +2748,13 @@ fn run_park_targets(scope: &ScopeArgs, target: &BatchTargets, json: bool, time: 
         }
     }
     let envelope = ResultEnvelope::from_result(Operation::Park, &rt.scope, &ctx, result);
-    finish(
+    finish_change(
+        &rt,
+        &ctx,
         &envelope,
         json,
         time,
-        output::print_batch_park_outcome_table,
+        receipts_text::parked_batch,
     )
 }
 
@@ -2765,7 +2778,7 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
         }
     }
     let envelope = ResultEnvelope::from_result(Operation::Park, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_park_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::parked)
 }
 
 /// Splits a Universal deployment into per-harness copies, via `ops::split`.
@@ -2797,7 +2810,7 @@ fn run_split(
     });
     let result = parsed.and_then(|req| ops::split(&rt, &ctx, &req));
     let envelope = ResultEnvelope::from_result(Operation::Split, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_split_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::split)
 }
 
 fn run_unpark_targets(
@@ -2834,11 +2847,13 @@ fn run_unpark_targets(
         },
     );
     let envelope = ResultEnvelope::from_result(Operation::Unpark, &rt.scope, &ctx, result);
-    finish(
+    finish_change(
+        &rt,
+        &ctx,
         &envelope,
         json,
         time,
-        output::print_batch_unpark_outcome_table,
+        receipts_text::unparked_batch,
     )
 }
 
@@ -2858,7 +2873,7 @@ fn run_unpark(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
         Ok(UnparkRequest { deployment_id })
     });
     let envelope = ResultEnvelope::from_result(Operation::Unpark, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_unpark_outcome_table)
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::unparked)
 }
 
 /// Counts each skill's uses over the last `days` days, via
@@ -3026,7 +3041,11 @@ fn run_sweep_quarantine(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = ops::sweep_quarantine(&rt, &ctx, &RootScope::Global);
     let envelope = ResultEnvelope::from_result(Operation::SweepQuarantine, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_sweep_quarantine_table)
+    finish(&envelope, json, time, |envelope| {
+        if envelope.data.is_some() {
+            println!("Cleaned up the recovery folder. This cannot be undone.");
+        }
+    })
 }
 
 /// One `timing.jsonl` line, as written by the desktop's `timing_log`
@@ -3388,6 +3407,131 @@ fn finish_view<T: serde::Serialize + ops::Outcome>(
     exit_code(status)
 }
 
+/// [`finish`] for a command that changes something: prints its receipt, and
+/// the undo command of each change that history can undo.
+fn finish_change<T: serde::Serialize + ops::Outcome>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    envelope: &ResultEnvelope<T>,
+    json: bool,
+    time: bool,
+    receipt: impl FnOnce(&T, &text::View<'_>) -> receipts_text::Receipt,
+) -> ExitCode {
+    finish(envelope, json, time, |envelope| {
+        print_receipt(rt, ctx, envelope, receipt);
+    })
+}
+
+/// [`finish_change`] for an undo. Its answer names the skill of the change;
+/// history also names the others that a `dotagents install` wrote.
+fn finish_restore(
+    rt: &Runtime,
+    ctx: &OpContext,
+    envelope: &ResultEnvelope<skill_studio_core::dto::RestoreOutcome>,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    finish_change(rt, ctx, envelope, json, time, |outcome, view| {
+        let undone = &outcome.reverted_event_id;
+        let effect = ops::undo_effects(rt, [undone]).unwrap_or_default();
+        let also = effect
+            .get(undone)
+            .map_or(&[][..], |effect| &effect.rewritten);
+        receipts_text::restored(outcome, also, view)
+    })
+}
+
+/// The receipt of a finished change. After an error that stopped a change
+/// part way there is no data, only the events of what was written.
+fn print_receipt<T: serde::Serialize>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    envelope: &ResultEnvelope<T>,
+    receipt: impl FnOnce(&T, &text::View<'_>) -> receipts_text::Receipt,
+) {
+    if envelope.data.is_none() && !envelope.event_ids.is_empty() {
+        let receipt = receipts_text::stopped(&envelope.event_ids);
+        let view = output::view(envelope, None);
+        print!("{}", receipt_with_undo(rt, ctx, &receipt, &view));
+    }
+    output::print_data(envelope, None, |data, view| {
+        receipt_with_undo(rt, ctx, &receipt(data, view), view)
+    });
+}
+
+/// A receipt, and the undo command of each of its changes that history can
+/// undo.
+fn receipt_with_undo(
+    rt: &Runtime,
+    ctx: &OpContext,
+    receipt: &receipts_text::Receipt,
+    view: &text::View<'_>,
+) -> String {
+    // The changes are the newest rows, except for a cleanup row or another
+    // program's change after them.
+    let changed = |id: &EventId| receipt.changes.iter().any(|(_, other)| other == id);
+    let unchanged = receipt.unchanged.iter().filter(|(_, id)| !changed(id));
+    let changes: Vec<_> = receipt.changes.iter().chain(unchanged).collect();
+    let recent = if changes.is_empty() {
+        Vec::new()
+    } else {
+        let request = ListEventsRequest {
+            limit: changes.len() as u32 + ops::DEFAULT_EVENT_LIMIT,
+            ..Default::default()
+        };
+        ops::list_events(rt, ctx, &request).unwrap_or_default()
+    };
+    let ids = changes.iter().map(|(_, id)| id);
+    let mut effects = ops::undo_effects(rt, ids).unwrap_or_default();
+    let mut batches = std::collections::BTreeSet::new();
+    let mut installed = Vec::new();
+    let undoable: Vec<_> = changes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (named, id))| {
+            let event = recent.iter().find(|event| {
+                event.id == *id && event.restore == skill_studio_core::dto::RestoreCapability::Yes
+            })?;
+            let effect = effects.remove(id).unwrap_or_default();
+            let also = effect.also.into_iter().map(|skill| skill.0);
+            let also: Vec<String> = also.filter(|skill| !named.contains(skill)).collect();
+            let command = text::undo_command(&id.0, "", &effect.projects);
+            if index >= receipt.changes.len() {
+                if also.is_empty() {
+                    return None;
+                }
+                let what = text::joined(&also);
+                installed.push(format!("The same install changed {what}.\n"));
+                return Some(receipts_text::Undoable {
+                    what,
+                    also: Vec::new(),
+                    command,
+                });
+            }
+            // One undo reverses all changes of a batch.
+            if effect.batch.is_some_and(|batch| !batches.insert(batch)) {
+                return None;
+            }
+            let what = match (named.as_slice(), &effect.copy) {
+                ([], Some(copy)) => text::fold_home(&copy.display().to_string(), view.home),
+                ([], None) => event.skill.0.clone(),
+                (named, _) => text::joined(named),
+            };
+            Some(receipts_text::Undoable {
+                what,
+                also,
+                command,
+            })
+        })
+        .collect();
+    format!(
+        "{}{}{}",
+        receipt.text,
+        installed.concat(),
+        receipts_text::undo_text(receipt, &undoable)
+    )
+}
+
 /// A `run_*` command's early exit for a client-side validation failure
 /// (a bad flag combination, an unreadable `--source-dir`) caught before the
 /// op itself ever runs: wraps `err` in the same `ResultEnvelope` shape a
@@ -3400,10 +3544,9 @@ fn early_error<T: serde::Serialize + ops::Outcome>(
     err: skill_studio_core::CoreError,
     json: bool,
     time: bool,
-    print_table: impl FnOnce(&ResultEnvelope<T>),
 ) -> ExitCode {
     let envelope = ResultEnvelope::<T>::from_result(operation, scope, ctx, Err(err));
-    finish(&envelope, json, time, print_table)
+    finish(&envelope, json, time, |_| {})
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3450,10 +3593,17 @@ fn run_turn_off(
             request().and_then(|req| ops_agent_off::turn_off_check(&rt, &ctx, &req))
         });
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-        return finish(&envelope, json, time, |e| {
-            if let Some(data) = &e.data {
-                println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
-            }
+        return finish(&envelope, json, time, |envelope| {
+            output::print_data(envelope, None, |check, view| {
+                let name = target.skill.as_deref().unwrap_or("this skill");
+                let picked = match (&target.skill, &target.id) {
+                    (_, Some(id)) => format!("--id {}", text::shell_word(id)),
+                    (Some(skill), None) => text::shell_word(skill),
+                    (None, None) => String::new(),
+                };
+                let run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
+                receipts_text::turn_off_check(check, name, &picked, agent, &run, view)
+            });
         });
     }
     let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
@@ -3470,26 +3620,7 @@ fn run_turn_off(
         Ok(req)
     });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, |e| {
-        if let Some(data) = &e.data {
-            match (&data.settings_file, &data.update_note) {
-                (Some(file), _) => println!(
-                    "Turned {} off for {} in {}. Turn it back on with `turn-on {} --agent {}`.",
-                    data.skill,
-                    data.agent,
-                    file.display(),
-                    data.skill,
-                    data.agent
-                ),
-                (None, note) => println!(
-                    "Parked {} for {}. {}",
-                    data.skill,
-                    data.agent,
-                    note.as_deref().unwrap_or_default()
-                ),
-            }
-        }
-    })
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::turned_off)
 }
 
 fn run_turn_on(
@@ -3514,21 +3645,7 @@ fn run_turn_on(
             })
         });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, |e| {
-        if let Some(data) = &e.data {
-            let already = if data.event_id.is_none() {
-                "already "
-            } else {
-                ""
-            };
-            println!(
-                "{} is {already}on for {}. Its setting is in {}.",
-                data.skill,
-                data.agent,
-                data.settings_file.display()
-            );
-        }
-    })
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::turned_on)
 }
 
 fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
@@ -3664,6 +3781,11 @@ fn run_invocation(
     let result = invocation(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Invocation, &rt.scope, &ctx, result);
     finish_view(&envelope, view, &req, json, time, |envelope| {
+        if let Some(policy) = policy {
+            return print_receipt(&rt, &ctx, envelope, |data, view| {
+                receipts_text::invocation_set(data, policy, view)
+            });
+        }
         output::print_data(envelope, view.limit, |data, view| {
             let asked = req.skill.as_ref().map(|skill| skill.0.as_str());
             lists_text::invocation_text(data, asked, view)
@@ -3707,7 +3829,7 @@ fn run_fork_job<T: ops::Outcome + serde::Serialize>(
         &OpContext,
         &skill_studio_core::ops_fork::ForkRequest,
     ) -> Result<T, skill_studio_core::error::CoreError>,
-    print: impl FnOnce(&ResultEnvelope<T>),
+    receipt: impl FnOnce(&T, &text::View<'_>) -> receipts_text::Receipt,
 ) -> ExitCode {
     let rt = match build_runtime_write::<T>(scope, operation, json) {
         Ok(rt) => rt,
@@ -3720,7 +3842,7 @@ fn run_fork_job<T: ops::Outcome + serde::Serialize>(
     };
     let result = run(&rt, &ctx, &request);
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, print)
+    finish_change(&rt, &ctx, &envelope, json, time, receipt)
 }
 
 fn run_pack(action: PackCommand, time: bool) -> ExitCode {
@@ -3919,7 +4041,14 @@ fn run_pack_action(action: PackCommand, time: bool) -> ExitCode {
         }
     };
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_pack_action)
+    finish_change(
+        &rt,
+        &ctx,
+        &envelope,
+        json,
+        time,
+        receipts_text::pack_changed,
+    )
 }
 
 fn run_pack_export(
@@ -3959,7 +4088,9 @@ fn run_pack_export(
         },
     );
     let envelope = ResultEnvelope::from_result(Operation::PackExport, &rt.scope, &ctx, result);
-    finish(&envelope, args.json, time, output::print_pack_export)
+    finish(&envelope, args.json, time, |envelope| {
+        output::print_data(envelope, None, receipts_text::pack_export_text);
+    })
 }
 
 fn run_recovery(action: RecoveryCommand, time: bool) -> ExitCode {
@@ -3977,14 +4108,9 @@ fn run_recovery(action: RecoveryCommand, time: bool) -> ExitCode {
             let result = ops::recovery_list(&rt, &ctx);
             let envelope =
                 ResultEnvelope::from_result(Operation::RecoveryList, &rt.scope, &ctx, result);
-            finish_view(
-                &envelope,
-                &view.into(),
-                &(),
-                json,
-                time,
-                output::print_recovery,
-            )
+            finish_view(&envelope, &view.into(), &(), json, time, |envelope| {
+                output::print_data(envelope, None, receipts_text::recovery_text);
+            })
         }
         RecoveryCommand::Drop {
             plan_id,
@@ -4005,7 +4131,10 @@ fn run_recovery(action: RecoveryCommand, time: bool) -> ExitCode {
             let result = ops::recovery_drop(&rt, &ctx, &req);
             let envelope =
                 ResultEnvelope::from_result(Operation::RecoveryDrop, &rt.scope, &ctx, result);
-            finish(&envelope, json, time, output::print_recovery_drop)
+            finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
+                let left = ops::recovery_list(&rt, &ctx).ok();
+                receipts_text::recovery_dropped(outcome, left.as_ref(), view)
+            })
         }
     }
 }
@@ -4032,7 +4161,7 @@ fn run_review(action: ReviewCommand, time: bool) -> ExitCode {
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let result = ops::review(&rt, &ctx, &req);
         let envelope = ResultEnvelope::from_result(Operation::Review, &rt.scope, &ctx, result);
-        finish(&envelope, json, time, output::print_review)
+        finish_change(&rt, &ctx, &envelope, json, time, receipts_text::reviewed)
     } else {
         let rt = match build_runtime::<ReviewDueReport>(&scope, Operation::ReviewDue, json) {
             Ok(rt) => rt,
@@ -4042,7 +4171,9 @@ fn run_review(action: ReviewCommand, time: bool) -> ExitCode {
         let result =
             skill_studio_host::review_due_report(&rt, &ctx, scope.desktop_usage_cache().as_deref());
         let envelope = ResultEnvelope::from_result(Operation::ReviewDue, &rt.scope, &ctx, result);
-        finish(&envelope, json, time, output::print_review_due)
+        finish(&envelope, json, time, |envelope| {
+            output::print_data(envelope, None, receipts_text::review_due_text);
+        })
     }
 }
 

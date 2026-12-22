@@ -364,6 +364,7 @@ fn record_dotagents_side_effects(
     universal_root: &Path,
     secondary: &[PathBuf],
     folders_before: &[String],
+    changed: impl Fn(&PathBuf, &Option<crate::identity::Fingerprint>) -> bool,
 ) -> Result<(), CoreError> {
     let secondary_post = secondary
         .iter()
@@ -378,10 +379,20 @@ fn record_dotagents_side_effects(
         let fingerprint = fingerprint_path(fs, &folder);
         created.push((folder, fingerprint));
     }
-    let patch = crate::events::with_created_paths(
+    let rewritten = secondary_post
+        .iter()
+        .filter(|(folder, after)| after.as_ref().map_or(true, |after| changed(folder, after)));
+    let also_changed: Vec<_> = rewritten
+        .chain(&created)
+        .filter_map(|(folder, _)| folder.file_name()?.to_str())
+        .collect();
+    let mut patch = crate::events::with_created_paths(
         crate::events::with_secondary_post(serde_json::json!({}), &secondary_post),
         &created,
     );
+    if !also_changed.is_empty() {
+        patch[crate::events::ALSO_CHANGED] = also_changed.into();
+    }
     session.store.patch_inverse(&session.guard, id, patch)
 }
 
@@ -1159,6 +1170,8 @@ struct PreparedUpdate {
     dotagents: Option<DotagentsPlan>,
     /// The other skill folders a `Dotagents` install rewrites.
     siblings: Vec<PathBuf>,
+    /// The fingerprint of each of `backup_targets` before the write.
+    backed_up: BTreeMap<PathBuf, Option<crate::identity::Fingerprint>>,
 }
 
 /// Checks `req` under the held lease and records its journal row - the
@@ -1317,6 +1330,11 @@ fn prepare_update(
         copy_registry,
         dotagents,
         siblings,
+        backed_up: manifest
+            .entries
+            .into_iter()
+            .map(|entry| (entry.original, entry.fingerprint))
+            .collect(),
     })
 }
 
@@ -1340,6 +1358,8 @@ fn finish_update(
         backup_targets,
         folders_before,
         dotagents,
+        siblings,
+        backed_up,
         ..
     } = prepared;
     let registry_undo = match written {
@@ -1371,6 +1391,7 @@ fn finish_update(
             &universal_root,
             &backup_targets[1..],
             &folders_before,
+            |folder, after| siblings.contains(folder) && backed_up.get(folder) != Some(after),
         );
     }
     let tree_hash_after = crate::tree_hash::tree_hash(fs, &destination);

@@ -1257,6 +1257,22 @@ impl HistoryStore for SqliteHistoryStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
     }
 
+    fn batch(&self, batch: &EventId) -> Result<Vec<EventRecord>, CoreError> {
+        // The old desktop store never recorded a batch.
+        if self.original_only {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT * FROM events WHERE id > ?1 AND json_valid(payload)
+                 AND json_extract(payload, '$.batch') = ?1 ORDER BY ts DESC, rowid DESC",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt.query_map([&batch.0], row_from).map_err(sql_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
+    }
+
     fn get(&self, id: &EventId) -> Result<Option<EventRecord>, CoreError> {
         let shared = self
             .conn
