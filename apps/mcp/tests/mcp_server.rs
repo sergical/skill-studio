@@ -4615,7 +4615,7 @@ async fn send_feedback_is_listed_when_telemetry_can_send_and_refuses_filler() {
     client.cancel().await.ok();
 }
 
-/// Flow: a valid `send_feedback` against a loopback Sentry that answers 200.
+/// Flow: toggle telemetry while an agent has `send_feedback` cached, then send to a loopback Sentry.
 /// Expectation: the tool returns a feedback id and the receiver gets one POST.
 /// A failure means the MCP path panics on Tokio or never delivers. Delivery
 /// awaits on the blocking pool so a worker stays free for other MCP traffic.
@@ -4688,11 +4688,8 @@ async fn send_feedback_delivers_a_valid_report_over_loopback() {
 
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".agents")).unwrap();
-    std::fs::write(
-        home.path().join(".agents/skill-studio.json"),
-        r#"{"telemetry_enabled":true}"#,
-    )
-    .unwrap();
+    let settings = home.path().join(".agents/skill-studio.json");
+    std::fs::write(&settings, r#"{"telemetry_enabled":true}"#).unwrap();
     let dsn = format!("http://public@127.0.0.1:{port}/1");
     let (client, _) = connect(&[
         ("HOME", home.path().to_str().unwrap()),
@@ -4700,17 +4697,21 @@ async fn send_feedback_delivers_a_valid_report_over_loopback() {
         ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
     ])
     .await;
-    let result = call_tool_result(
-        &client,
-        "send_feedback",
-        serde_json::json!({
-            "task": "Scanning my skills",
-            "kind": "broken",
-            "impact": "blocked",
-            "description": "Scan returned nothing and I expected the skill list.",
-        }),
-    )
-    .await;
+    let report = serde_json::json!({
+        "task": "Scanning my skills",
+        "kind": "broken",
+        "impact": "blocked",
+        "description": "Scan returned nothing and I expected the skill list.",
+    });
+    std::fs::write(&settings, r#"{"telemetry_enabled":false}"#).unwrap();
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(!tools.iter().any(|tool| tool.name == "send_feedback"));
+    let refused = call_tool_result(&client, "send_feedback", report.clone()).await;
+    assert_eq!(refused.is_error, Some(true));
+
+    // The receiver takes only the first POST. Its id must belong to the allowed call.
+    std::fs::write(&settings, r#"{"telemetry_enabled":true}"#).unwrap();
+    let result = call_tool_result(&client, "send_feedback", report).await;
     assert_ne!(
         result.is_error,
         Some(true),

@@ -647,7 +647,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn crash reports and anonymized traces on or off.
+    /// Control crash reports, anonymized traces and agent feedback.
     Telemetry {
         #[command(subcommand)]
         action: TelemetryCommand,
@@ -844,11 +844,11 @@ struct BatchTargets {
 
 #[derive(clap::Subcommand)]
 enum TelemetryCommand {
-    /// Send crash reports and anonymized traces.
+    /// Allow crash reports, anonymized traces and agent feedback.
     On,
-    /// Stop sending crash reports and traces.
+    /// Block crash reports, traces and agent feedback.
     Off,
-    /// Say whether crash reports and traces are sent.
+    /// Show whether telemetry and agent feedback are enabled.
     Status,
 }
 
