@@ -1,5 +1,5 @@
 //! Estimated model-visible skill listing cost, before budget reduction.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -158,10 +158,10 @@ fn codex_settings(
     Ok(layers)
 }
 
-fn manual_only(rt: &Runtime, deployment: &DeploymentDto, harness: &str) -> Result<bool, CoreError> {
-    let fm = deployment.frontmatter.as_ref();
+/// Manual-only for an agent that keeps the switch in `SKILL.md`.
+fn manual_only_in_frontmatter(deployment: &DeploymentDto, harness: &str) -> bool {
     match harness {
-        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => Ok(match fm {
+        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => match &deployment.frontmatter {
             Some(f) => f.disable_model_invocation == Some(true),
             // YAML that does not parse strictly (a duplicate key) still
             // carries the field; Claude Code honors it.
@@ -169,26 +169,27 @@ fn manual_only(rt: &Runtime, deployment: &DeploymentDto, harness: &str) -> Resul
                 .frontmatter_fields
                 .get("disable-model-invocation")
                 .is_some_and(|v| v.trim() == "true"),
-        }),
-        AgentId::OPEN_CODE => Ok(crate::ops_invocation::opencode_manual_only(deployment)),
-        AgentId::CODEX => {
-            let path = deployment.path.join("agents/openai.yaml");
-            let Some(bytes) = read(rt, &path)? else {
-                return Ok(false);
-            };
-            let value: serde_json::Value = crate::yaml::from_str(&String::from_utf8_lossy(&bytes))
-                .map_err(|_| {
-                    CoreError::new(ErrorCode::InvalidRequest, "Invalid skill invocation policy")
-                        .at(&path)
-                })?;
-            Ok(value
-                .get("policy")
-                .and_then(|p| p.get("allow_implicit_invocation"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(false))
-        }
-        _ => Ok(false),
+        },
+        AgentId::OPEN_CODE => crate::ops_invocation::opencode_manual_only(deployment),
+        _ => false,
     }
+}
+
+/// Codex keeps the switch in a file of its own.
+fn codex_manual_only(rt: &Runtime, skill_dir: &Path) -> Result<bool, CoreError> {
+    let path = skill_dir.join("agents/openai.yaml");
+    let Some(bytes) = read(rt, &path)? else {
+        return Ok(false);
+    };
+    let value: serde_json::Value = crate::yaml::from_str(&String::from_utf8_lossy(&bytes))
+        .map_err(|_| {
+            CoreError::new(ErrorCode::InvalidRequest, "Invalid skill invocation policy").at(&path)
+        })?;
+    Ok(value
+        .get("policy")
+        .and_then(|p| p.get("allow_implicit_invocation"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(false))
 }
 
 /// Claude Code settings that shape the skill listing, merged from user,
@@ -560,10 +561,81 @@ pub(crate) struct ListedSkill {
     pub claude_manual: bool,
 }
 
+/// What the listing reads from disk for each deployment. No answer depends on
+/// the session scope, and a global skill is in every project's listing, so
+/// one caller that lists many scopes reads each deployment once. A failed
+/// read is not kept: the next scope tries again.
+#[derive(Default)]
+pub(crate) struct DeploymentReads {
+    canonical: HashMap<PathBuf, String>,
+    codex_frontmatter: HashMap<PathBuf, Option<(String, String)>>,
+    codex_manual: HashMap<PathBuf, bool>,
+}
+
+impl DeploymentReads {
+    fn canonical(&mut self, rt: &Runtime, path: &Path) -> String {
+        if let Some(known) = self.canonical.get(path) {
+            return known.clone();
+        }
+        let Ok(resolved) = rt.ports.fs.canonicalize(path) else {
+            return path.to_string_lossy().into_owned();
+        };
+        let canonical = resolved.to_string_lossy().into_owned();
+        self.canonical.insert(path.to_path_buf(), canonical.clone());
+        canonical
+    }
+
+    /// Codex reads the file its own way; see [`codex_frontmatter`].
+    fn codex_frontmatter(&mut self, rt: &Runtime, path: &Path) -> Option<(String, String)> {
+        if let Some(known) = self.codex_frontmatter.get(path) {
+            return known.clone();
+        }
+        let bytes = read(rt, &path.join("SKILL.md")).ok()??;
+        let folder = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let parsed = codex_frontmatter(&String::from_utf8_lossy(&bytes), &folder);
+        self.codex_frontmatter
+            .insert(path.to_path_buf(), parsed.clone());
+        parsed
+    }
+
+    fn manual_only(
+        &mut self,
+        rt: &Runtime,
+        deployment: &DeploymentDto,
+        harness: &str,
+    ) -> Result<bool, CoreError> {
+        if harness != AgentId::CODEX {
+            return Ok(manual_only_in_frontmatter(deployment, harness));
+        }
+        if let Some(known) = self.codex_manual.get(&deployment.path) {
+            return Ok(*known);
+        }
+        let manual = codex_manual_only(rt, &deployment.path)?;
+        self.codex_manual.insert(deployment.path.clone(), manual);
+        Ok(manual)
+    }
+}
+
 /// Every deployment `facts` reads in `scope`, keyed by the harness's
 /// identity rule. Hidden skills stay in the map with a reason, so callers
 /// that only count listed skills filter on `hidden.is_none()`.
 pub(crate) fn listed_skills(
+    rt: &Runtime,
+    inventory: &Inventory,
+    facts: &crate::harness::HarnessFacts,
+    scope: &RootScope,
+    claude: Option<&ClaudeListingSettings>,
+) -> Result<BTreeMap<String, ListedSkill>, CoreError> {
+    let reads = &mut DeploymentReads::default();
+    listed_skills_reusing(reads, rt, inventory, facts, scope, claude)
+}
+
+/// [`listed_skills`] for a caller that lists many scopes.
+pub(crate) fn listed_skills_reusing(
+    reads: &mut DeploymentReads,
     rt: &Runtime,
     inventory: &Inventory,
     facts: &crate::harness::HarnessFacts,
@@ -584,24 +656,8 @@ pub(crate) fn listed_skills(
                 if !visible && deployment.root.kind != RootKind::Parked {
                     continue;
                 }
-                // Codex reads the file its own way; see `codex_frontmatter`.
-                let codex = if harness == AgentId::CODEX {
-                    Some(
-                        read(rt, &deployment.path.join("SKILL.md"))
-                            .ok()
-                            .flatten()
-                            .and_then(|b| {
-                                let folder = deployment
-                                    .path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                                codex_frontmatter(&String::from_utf8_lossy(&b), &folder)
-                            }),
-                    )
-                } else {
-                    None
-                };
+                let codex = (harness == AgentId::CODEX)
+                    .then(|| reads.codex_frontmatter(rt, &deployment.path));
                 let field = |key: &str| match &deployment.frontmatter {
                     _ if codex.is_some() => {
                         codex
@@ -624,12 +680,7 @@ pub(crate) fn listed_skills(
                 };
                 let name = field("name").unwrap_or_else(|| skill.name.0.clone());
                 let key = if matches!(harness, AgentId::CODEX | AgentId::CLAUDE_CODE) {
-                    rt.ports
-                        .fs
-                        .canonicalize(&deployment.path)
-                        .unwrap_or_else(|_| deployment.path.clone())
-                        .to_string_lossy()
-                        .into_owned()
+                    reads.canonical(rt, &deployment.path)
                 } else {
                     name.clone()
                 };
@@ -647,7 +698,7 @@ pub(crate) fn listed_skills(
                     project_root: *selected_scope != RootScope::Global,
                     hidden: None,
                     claude_manual: harness != AgentId::CLAUDE_CODE
-                        && manual_only(rt, deployment, AgentId::CLAUDE_CODE)?,
+                        && manual_only_in_frontmatter(deployment, AgentId::CLAUDE_CODE),
                 };
                 let filtered = if deployment.root.kind == RootKind::Parked {
                     // A parked copy is listed only when the harness reads it.
@@ -680,7 +731,7 @@ pub(crate) fn listed_skills(
                     });
                     continue;
                 }
-                if manual_only(rt, deployment, harness)? {
+                if reads.manual_only(rt, deployment, harness)? {
                     entries.insert(
                         key,
                         ListedSkill {
@@ -1000,6 +1051,7 @@ pub(crate) fn listing_cost(
     );
     let mut rows = Vec::new();
     let mut recordings = crate::listing_visibility::ClaudeRecordings::default();
+    let mut reads = DeploymentReads::default();
     for scope in scopes {
         for facts in &rt.ports.catalog.facts {
             let harness = facts.id.as_str();
@@ -1020,6 +1072,7 @@ pub(crate) fn listing_cost(
                     facts,
                     &scope,
                     &mut recordings,
+                    &mut reads,
                 )?;
                 coverage_note = listing.coverage_note;
                 let budget = listing.budget;
@@ -1045,7 +1098,7 @@ pub(crate) fn listing_cost(
                         CodexLimit::Chars(chars) => chars / 4,
                     });
                 }
-                listed_skills(rt, inventory, facts, &scope, None)?
+                listed_skills_reusing(&mut reads, rt, inventory, facts, &scope, None)?
                     .into_values()
                     .filter(|e| e.hidden.is_none())
                     .map(|e| {
