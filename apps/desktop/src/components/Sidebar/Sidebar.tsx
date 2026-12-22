@@ -34,7 +34,7 @@ import {
 } from "../../lib/sidebar-nav";
 import { useDelayElapsed } from "../../hooks/useDelayedCall";
 import { useNow } from "../../hooks/useNow";
-import { useAppStore } from "../../store/appStore";
+import { openSkills, useAppStore } from "../../store/appStore";
 import { useWindowFullscreen } from "../../hooks/useWindowFullscreen";
 import type { ActiveView } from "../../store/appStore";
 import { TooltipControl } from "../ui/TooltipControl";
@@ -91,9 +91,7 @@ interface SidebarNavItemsProps {
   skillsActive: boolean;
   skillsCount: number;
   pluginCount: number;
-  inParked: boolean;
   setActiveView: (view: ActiveView) => void;
-  replaceSkillListFilter: (patch: Partial<SkillListFilter>) => void;
 }
 
 /** The places: Home, Skills (with an optional Plugins place beside it), Packs, Agents, Activity. */
@@ -102,9 +100,7 @@ function SidebarNavItems({
   skillsActive,
   skillsCount,
   pluginCount,
-  inParked,
   setActiveView,
-  replaceSkillListFilter,
 }: SidebarNavItemsProps) {
   // Agents is one place with two tabs: what each agent sees and what it used.
   const agentsActive = anchorView.kind === "listing" || anchorView.kind === "sessions";
@@ -123,10 +119,7 @@ function SidebarNavItems({
         variant="ghost"
         className={itemClass(skillsActive)}
         aria-current={skillsActive ? "page" : undefined}
-        onClick={() => {
-          if (inParked) replaceSkillListFilter({});
-          setActiveView({ kind: "skills" });
-        }}
+        onClick={openSkills}
       >
         <Layers size={14} />
         <span className="min-w-0 truncate">Skills</span>
@@ -505,9 +498,7 @@ export function Sidebar({
           skillsActive={skillsActive}
           skillsCount={skillsCount}
           pluginCount={pluginCount}
-          inParked={inParked}
           setActiveView={setActiveView}
-          replaceSkillListFilter={replaceSkillListFilter}
         />
         <SidebarParkedSection
           anchorView={anchorView}

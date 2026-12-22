@@ -3,6 +3,7 @@
 // Toasts, the shell's route state, and the user-added project list
 // ============================================================================
 
+import type { ReviewGroup } from "../hooks/useUsageReview";
 import { create } from "zustand";
 import {
   defaultSharedInstallAgents,
@@ -84,7 +85,7 @@ import type { SkillCommands } from "./skillCommands";
  */
 export type ActiveView =
   | { kind: "home" }
-  | { kind: "skills" }
+  | { kind: "skills"; review?: ReviewGroup }
   | { kind: "plugins" }
   | { kind: "packs" }
   | { kind: "listing"; harness?: string; scope?: string }
@@ -781,6 +782,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (rowActs !== get().rowActs) set({ rowActs });
   },
 }));
+
+/** Enter Skills from either navigation surface, leaving Parked or a Home review. */
+export function openSkills() {
+  const { activeView, skillListFilter, resetSkillListFilter, setActiveView } =
+    useAppStore.getState();
+  const origin = activeView.kind === "skill" ? activeView.from : activeView;
+  if (
+    skillListFilter.scope === "parked" ||
+    (skillListFilter.usage === "unused-30d" && origin.kind === "skills" && origin.review)
+  )
+    resetSkillListFilter();
+  setActiveView({ kind: "skills" });
+}
 
 // Wires the live OS-follow listener when the stored preference is "system".
 // main.tsx's pre-paint stamp already painted the initial frame, so this

@@ -131,21 +131,19 @@ filtered to exactly those skills.
 
 Home says whether your skills need you, and which ones. It has three blocks:
 
-- **Needs attention**, the lead card. Its counts (broken, warnings, updates,
-  unused) are the largest text on the page, each opens Skills filtered to
-  exactly those skills, and Copy prompt hands all of it to an agent. Under
-  them it names at most six skills, Broken first, then Warnings, then
-  Updates, each once: its state as the Skills table's mark in that state's
-  color, its name, and what is wrong in a few words. The footer counts the
-  rest ("9 more") and opens Skills filtered to Needs attention; the update
-  check sits there too. When unused is the only count, Review skills leads
-  and the prompt is secondary. Keep the MCP setup beside Copy prompt when needed.
-
-  The unused count and Review skills open the same filtered Skills view.
-  The selected agents determine membership. The all-agent comparison that
-  also powers skill detail and the CLI supplies each recommendation and reason.
-  Opening a review never changes a skill. Open a row for the individual skill,
-  or switch to List for the usual selection and bulk actions.
+- **Needs attention** shows Broken, Warnings and Updates first. Each count opens
+  Skills filtered to exactly those skills. Show up to six names, or three when
+  there is also a usage review. Show Copy prompt and MCP setup together, in
+  Agent options when the review stands alone. Keep safety warnings on each
+  affected prompt line.
+- **Usage review** lives inside the same card. Selected agents determine the
+  unused count. The all-agent comparison shared with skill detail and the CLI
+  supplies the reasons. The total opens every unused skill. Review opens only
+  the suggestions, and a row opens just its group. Distinguish a reason to keep
+  a skill from too little evidence to decide. Keep known uses visible while
+  reading history. Withhold Park when the comparison is incomplete.
+  Search across the whole group, ten rows per page. Opening a review changes
+  nothing. Parking a skill requires confirmation.
 
 - **This week**: the uses of the last seven days as one number and a bar per
   day, then the six skills used most in those days, each with a bar of its
@@ -159,8 +157,7 @@ numbers agree with the Skills filter. None of them counts or names a parked
 skill. A row opens its skill's page.
 
 With nothing broken, Home says so once. With no count and nothing to copy,
-the card is one line: "Nothing needs you". When unused is the only count, the
-footer explains whose use was checked and over what period. For a skill list
+the card is one line: "Nothing needs you". The review says whose use was checked and over what period. For a skill list
 that cuts skills and no other counts, it says "Nothing broken, no warnings". It never says "no updates": a check that came
 back can still have failed to resolve one skill. When a cut skill list is the only thing to hand
 over, the headline names it ("Codex lists 2 skills by name only"), so the

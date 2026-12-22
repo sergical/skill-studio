@@ -4,11 +4,9 @@
 // not in the sidebar - see the design rule in spec-ux-1.md section C.
 // ============================================================================
 
-import { useEffect, useRef } from "react";
-import type { KeyboardEvent } from "react";
 import { ClipboardList, ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { Button, Input, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
+import { Button, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
 import {
   ATTENTION_ANY_LABEL,
   ATTENTION_LABEL,
@@ -43,7 +41,7 @@ import { TooltipControl } from "../ui/TooltipControl";
 import { SORT_ITEMS, isSortMode } from "../../lib/skill-list-sort";
 import type { SortMode } from "../../lib/skill-list-sort";
 import { singleSelectToggleValue } from "../../lib/single-select-toggle-group";
-import { useAppStore } from "../../store/appStore";
+import { SkillSearch } from "./SkillSearch";
 
 // No "plugin" here: plugin-shipped skills have their own place (PluginSkillsView).
 const SOURCE_KINDS: SkillSourceKind[] = ["dotagents", "skills-sh", "in-repo", "manual", "fork"];
@@ -207,19 +205,6 @@ export function SkillListFilterBar({
   }
 
   const selectedProject = isProjectScope(filter.scope) ? filter.scope.project : undefined;
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchFocusRequest = useAppStore((state) => state.skillSearchFocusRequest);
-  useEffect(() => {
-    if (searchFocusRequest > 0) searchInputRef.current?.focus();
-  }, [searchFocusRequest]);
-
-  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape") {
-      onChange({ ...filter, query: "" });
-      searchInputRef.current?.blur();
-    }
-  }
-
   return (
     // At the narrowest window (900px) the search box shrinks, the project name truncates and the
     // count is read only by screen readers, so Sort and the view toggles stay on screen.
@@ -227,14 +212,11 @@ export function SkillListFilterBar({
       <div className="flex min-w-0 items-center gap-2">
         <div className="relative flex w-48 min-w-20 items-center text-text-tertiary">
           <Search size={12} className="pointer-events-none absolute left-2.5" />
-          <Input
-            ref={searchInputRef}
+          <SkillSearch
             className="h-(--control-height) w-full pr-2 pl-7"
             value={filter.query}
-            onChange={(e) => onChange({ ...filter, query: e.target.value })}
-            onKeyDown={handleSearchKeyDown}
+            onChange={(query) => onChange({ ...filter, query })}
             placeholder={review ? "Filter…" : "Filter skills…"}
-            aria-label="Filter skills"
           />
         </div>
 

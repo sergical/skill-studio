@@ -34,7 +34,7 @@ import {
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { SHORTCUTS } from "../../lib/app-shortcuts";
 import { groupSkillRows } from "../../lib/skill-list-model";
-import { useAppStore } from "../../store/appStore";
+import { openSkills, useAppStore } from "../../store/appStore";
 import { RowGlyph } from "../SkillList/SkillRowCells";
 import { ROW_GROUP_LABEL, rowGroup, rowState } from "../SkillList/skill-row-state";
 import { gotoItems, skillItems } from "./command-palette-items";
@@ -56,7 +56,6 @@ export function usePaletteItems(
   const addToast = useAppStore((state) => state.addToast);
   const setTheme = useAppStore((state) => state.setTheme);
   const goBack = useAppStore((state) => state.goBack);
-  const skillListFilter = useAppStore((state) => state.skillListFilter);
   const replaceSkillListFilter = useAppStore((state) => state.replaceSkillListFilter);
   const goForward = useAppStore((state) => state.goForward);
 
@@ -143,10 +142,7 @@ export function usePaletteItems(
       id: "skills",
       label: "Skills",
       icon: <Layers size={14} />,
-      run: () => {
-        if (skillListFilter.scope === "parked") replaceSkillListFilter({});
-        setActiveView({ kind: "skills" });
-      },
+      run: openSkills,
     },
     ...(pluginCount > 0
       ? [

@@ -13,14 +13,20 @@ import {
   CircleAlert,
   CircleArrowDown,
   Copy,
+  Ellipsis,
+  Plug,
+  Text,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
 import { ATTENTION_ANY_LABEL, ATTENTION_ROW_LABEL, formatCount } from "@skill-studio/lib";
-import type { AttentionCategory } from "@skill-studio/lib";
+import type { AttentionCategory, SkillSnapshot } from "@skill-studio/lib";
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from "@skill-studio/ui";
 import { useDelayedCall } from "../../hooks/useDelayedCall";
 import { addToast } from "../../lib/toast";
+import type { ReviewGroup } from "../../hooks/useUsageReview";
+import { MenuControl, MenuItem } from "../ui/MenuControl";
+import { HomeUsage } from "./HomeUsage";
 import { TooltipControl } from "../ui/TooltipControl";
 import { PROMPT_CLOSING, PROMPT_OPENING, promptFor } from "./home-asks";
 import type { HomeCount, HomeNeed, HomeTask } from "./home-asks";
@@ -101,6 +107,7 @@ function NeedRow({
 }
 
 interface HomeNeedsProps {
+  usage: { snapshot: SkillSnapshot; names: string[]; agents: string[]; active: boolean };
   needs: HomeNeed[];
   tasks: HomeTask[];
   counts: HomeCount[];
@@ -111,13 +118,14 @@ interface HomeNeedsProps {
   updateCheck: UpdateCheck;
   /** The skill whose page was just closed, when this list opened it; its row takes focus back. */
   returnTo: string | null;
-  openCount: (count: HomeCount) => void;
+  openCount: (count: HomeCount, group?: ReviewGroup) => void;
   openSkill: (name: string) => void;
   openNeeds: () => void;
   openSettings: () => void;
 }
 
 export function HomeNeeds({
+  usage,
   needs,
   tasks,
   counts,
@@ -135,15 +143,17 @@ export function HomeNeeds({
   const previewId = useId();
   const prompt = tasks.length ? promptFor(tasks) : "";
   const many = tasks.length > 1;
-  const named = needs.slice(0, ROWS);
+  const unused = counts.find((c) => c.id === "unused");
+  const mixed = unused && counts.length > 1;
+  const named = needs.slice(0, mixed ? 3 : ROWS);
   const more = needs.length - named.length;
-  const review = counts.length === 1 && counts[0].id === "unused" ? counts[0] : null;
+
   // Not "no updates": a check that came back can still have failed to resolve one skill.
   const nothingBroken = "Nothing broken, no warnings";
 
   // The check sits in the footer; a card with nothing to copy and no rows is one line, and the
   // check ends that line.
-  const footer = prompt !== "" || named.length > 0;
+  const footer = !unused && (prompt !== "" || named.length > 0);
   const check = (
     <span className="flex min-w-0 items-center gap-1 text-caption text-text-tertiary">
       {updateCheck.checkError ? (
@@ -192,146 +202,195 @@ export function HomeNeeds({
     </span>
   );
 
+  const preview = prompt && open && (
+    <div
+      id={previewId}
+      className="mx-4 mb-4 flex flex-col gap-1 rounded-md border border-border-subtle bg-bg-primary py-2.5 pr-1.5 pl-3 font-mono text-small leading-relaxed select-text"
+    >
+      {many && <p>{PROMPT_OPENING}</p>}
+      <ul aria-label="Prompt lines" className="flex flex-col gap-1">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex items-start gap-2">
+            <span className={cn("min-w-0 flex-1", many && "pl-[2ch] -indent-[2ch]")}>
+              {many ? `- ${task.line}` : promptFor([task])}
+            </span>
+            {many && (
+              <TooltipControl content="Copy this line as a prompt">
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className="text-text-tertiary"
+                  aria-label={
+                    copied === task.id ? "Copied" : `Copy only this line as a prompt: ${task.line}`
+                  }
+                  onClick={() => copy(task.id, promptFor([task]))}
+                >
+                  {copied === task.id ? <Check aria-hidden /> : <Copy aria-hidden />}
+                </Button>
+              </TooltipControl>
+            )}
+          </li>
+        ))}
+      </ul>
+      {many && <p>{PROMPT_CLOSING}</p>}
+    </div>
+  );
   return (
     <section
       aria-label={ATTENTION_ANY_LABEL}
       className="rounded-lg border border-border-subtle bg-bg-secondary"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
-        {counts.length > 0 ? (
-          // -mx-2 and each count's px-2 put the first number on the card's text edge.
-          <div className="-mx-2 flex flex-wrap items-baseline gap-x-2">
-            {counts.map((count) => (
-              <Button
-                key={count.id}
-                variant="ghost"
-                className="h-auto items-baseline gap-1.5 px-2 py-0.5 font-normal"
-                onClick={() => openCount(count)}
-              >
-                <span
-                  className={cn(
-                    "text-display leading-8 font-semibold tabular-nums",
-                    COUNT_TONE[count.tone],
-                  )}
-                >
-                  {formatCount(count.count)}
-                </span>{" "}
-                <span className="text-body text-text-secondary">{count.word}</span>
-              </Button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-heading leading-8 font-semibold">{headline ?? "Nothing needs you"}</p>
-        )}
-        {!footer && check}
-        {prompt && (
-          <div className="flex flex-wrap items-center gap-2">
-            {review && (
-              <Button size="sm" onClick={() => openCount(review)}>
-                Review {formatCount(review.count)} {review.count === 1 ? "skill" : "skills"}
-              </Button>
+      {(!unused || mixed) && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
+            {counts.length > 0 ? (
+              // -mx-2 and each count's px-2 put the first number on the card's text edge.
+              <div className="-mx-2 flex flex-wrap items-baseline gap-x-2">
+                {counts.map(
+                  (count) =>
+                    count.id !== "unused" && (
+                      <Button
+                        key={count.id}
+                        variant="ghost"
+                        className="h-auto items-baseline gap-1.5 px-2 py-0.5 font-normal"
+                        onClick={() => openCount(count)}
+                      >
+                        <span
+                          className={cn(
+                            "text-display leading-8 font-semibold tabular-nums",
+                            COUNT_TONE[count.tone],
+                          )}
+                        >
+                          {formatCount(count.count)}
+                        </span>{" "}
+                        <span className="text-body text-text-secondary">{count.word}</span>
+                      </Button>
+                    ),
+                )}
+              </div>
+            ) : (
+              <p className="text-heading leading-8 font-semibold">
+                {headline ?? "Nothing needs you"}
+              </p>
             )}
-            <span className="flex">
-              <Button
-                size="sm"
-                variant={review ? "outline" : "default"}
-                className="rounded-r-none"
-                onClick={() => copy("all", prompt)}
-                aria-label={copied === "all" ? "Prompt copied" : "Copy prompt for your agent"}
-              >
-                {copied === "all" ? <Check aria-hidden /> : <Copy aria-hidden />}
-                {/* Both labels share one cell, so the button keeps its width and nothing moves. */}
-                <span className="grid">
-                  <span className={cn("col-start-1 row-start-1", copied === "all" && "invisible")}>
-                    Copy prompt
-                  </span>
-                  <span className={cn("col-start-1 row-start-1", copied !== "all" && "invisible")}>
-                    Copied
-                  </span>
+            {!unused && !footer && check}
+            {prompt && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex">
+                  <Button
+                    size="sm"
+                    variant={mixed ? "outline" : "default"}
+                    className="rounded-r-none"
+                    onClick={() => copy("all", prompt)}
+                    aria-label={copied === "all" ? "Prompt copied" : "Copy prompt for your agent"}
+                  >
+                    {copied === "all" ? <Check aria-hidden /> : <Copy aria-hidden />}
+                    {/* Both labels share one cell, so the button keeps its width and nothing moves. */}
+                    <span className="grid">
+                      <span
+                        className={cn("col-start-1 row-start-1", copied === "all" && "invisible")}
+                      >
+                        Copy prompt
+                      </span>
+                      <span
+                        className={cn("col-start-1 row-start-1", copied !== "all" && "invisible")}
+                      >
+                        Copied
+                      </span>
+                    </span>
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant={mixed ? "outline" : "default"}
+                    className="rounded-l-none border-l border-l-black/20"
+                    aria-label="Show the prompt"
+                    aria-expanded={open}
+                    aria-controls={previewId}
+                    onClick={() => setOpen((v) => !v)}
+                  >
+                    <ChevronDown
+                      aria-hidden
+                      className={cn(
+                        "transition-transform duration-150 ease-out motion-reduce:transition-none",
+                        open && "rotate-180",
+                      )}
+                    />
+                  </Button>
                 </span>
-              </Button>
-              <Button
-                size="icon-sm"
-                variant={review ? "outline" : "default"}
-                className="rounded-l-none border-l border-l-black/20"
-                aria-label="Show the prompt"
-                aria-expanded={open}
-                aria-controls={previewId}
-                onClick={() => setOpen((v) => !v)}
-              >
-                <ChevronDown
-                  aria-hidden
-                  className={cn(
-                    "transition-transform duration-150 ease-out motion-reduce:transition-none",
-                    open && "rotate-180",
-                  )}
-                />
-              </Button>
-            </span>
-            {noServer && (
-              <TooltipControl content="The prompt needs it, and no agent has it yet.">
-                <Button size="sm" variant="outline" onClick={openSettings}>
-                  Connect the MCP server
-                </Button>
-              </TooltipControl>
-            )}
-          </div>
-        )}
-      </div>
-
-      {prompt && open && (
-        <div
-          id={previewId}
-          className="mx-4 mb-4 flex flex-col gap-1 rounded-md border border-border-subtle bg-bg-primary py-2.5 pr-1.5 pl-3 font-mono text-small leading-relaxed select-text"
-        >
-          {many && <p>{PROMPT_OPENING}</p>}
-          <ul aria-label="Prompt lines" className="flex flex-col gap-1">
-            {tasks.map((task) => (
-              <li key={task.id} className="flex items-start gap-2">
-                <span className={cn("min-w-0 flex-1", many && "pl-[2ch] -indent-[2ch]")}>
-                  {many ? `- ${task.line}` : promptFor([task])}
-                </span>
-                {many && (
-                  <TooltipControl content="Copy this line as a prompt">
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      className="text-text-tertiary"
-                      aria-label={
-                        copied === task.id
-                          ? "Copied"
-                          : `Copy only this line as a prompt: ${task.line}`
-                      }
-                      onClick={() => copy(task.id, promptFor([task]))}
-                    >
-                      {copied === task.id ? <Check aria-hidden /> : <Copy aria-hidden />}
+                {noServer && (
+                  <TooltipControl content="The prompt needs it, and no agent has it yet.">
+                    <Button size="sm" variant="outline" onClick={openSettings}>
+                      Connect the MCP server
                     </Button>
                   </TooltipControl>
                 )}
-              </li>
-            ))}
-          </ul>
-          {many && <p>{PROMPT_CLOSING}</p>}
-        </div>
+              </div>
+            )}
+          </div>
+          {preview}
+          {named.length > 0 && (
+            // One grid for every row: marks, names and reasons each start on one shared edge. The
+            // list's p-2 and a row's px-2 put the marks on the card's text edge.
+            <HomeTipScope place="row">
+              <ul className="grid grid-cols-[auto_fit-content(45%)_minmax(0,1fr)] gap-x-3 border-t border-border-subtle p-2">
+                {named.map((need) => (
+                  <NeedRow
+                    key={need.name}
+                    need={need}
+                    takeFocus={returnTo === need.name}
+                    open={() => openSkill(need.name)}
+                  />
+                ))}
+              </ul>
+            </HomeTipScope>
+          )}
+          {mixed && more > 0 && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="mb-1 ml-2 text-text-secondary"
+              onClick={openNeeds}
+            >
+              {formatCount(more)} more
+              <ChevronRight />
+            </Button>
+          )}
+        </>
       )}
-
-      {named.length > 0 && (
-        // One grid for every row: marks, names and reasons each start on one shared edge. The
-        // list's p-2 and a row's px-2 put the marks on the card's text edge.
-        <HomeTipScope place="row">
-          <ul className="grid grid-cols-[auto_fit-content(45%)_minmax(0,1fr)] gap-x-3 border-t border-border-subtle p-2">
-            {named.map((need) => (
-              <NeedRow
-                key={need.name}
-                need={need}
-                takeFocus={returnTo === need.name}
-                open={() => openSkill(need.name)}
-              />
-            ))}
-          </ul>
-        </HomeTipScope>
+      {unused && (
+        <HomeUsage
+          {...usage}
+          mixed={!!mixed}
+          open={(group) => openCount(unused, group)}
+          check={check}
+          preview={!mixed && preview}
+          options={
+            !mixed && (
+              <MenuControl
+                trigger={copied === "all" ? <Check size={16} /> : <Ellipsis size={16} />}
+                triggerClassName="grid size-8 place-items-center rounded-md border border-border bg-bg-tertiary hover:bg-bg-hover"
+                triggerAriaLabel="Agent options"
+                align="end"
+              >
+                <MenuItem onClick={() => copy("all", prompt)}>
+                  <Copy />
+                  Copy prompt
+                </MenuItem>
+                <MenuItem onClick={() => setOpen(!open)}>
+                  <Text />
+                  {open ? "Hide prompt" : "Show the prompt"}
+                </MenuItem>
+                {noServer && (
+                  <MenuItem onClick={openSettings}>
+                    <Plug />
+                    Connect the MCP server
+                  </MenuItem>
+                )}
+              </MenuControl>
+            )
+          }
+        />
       )}
-
       {footer && (
         <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 border-t border-border-subtle px-4 py-1">
           {more > 0 ? (
@@ -347,11 +406,7 @@ export function HomeNeeds({
             </Button>
           ) : (
             <span className="text-small text-text-secondary">
-              {review
-                ? "No recorded use by your selected agents in 30 days."
-                : named.length === 0
-                  ? `${nothingBroken}.`
-                  : ""}
+              {named.length === 0 ? nothingBroken + "." : ""}
             </span>
           )}
           {check}
