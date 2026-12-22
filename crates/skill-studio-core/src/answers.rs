@@ -12,6 +12,10 @@ use std::collections::BTreeSet;
 pub struct InvocationMismatches {
     /// Skills in name order.
     pub skills: Vec<InvocationMismatch>,
+    /// As [`InvocationReport::completeness`].
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub completeness: crate::dto::Completeness,
 }
 
 /// One skill in [`InvocationMismatches`].
@@ -28,6 +32,10 @@ pub struct InvocationMismatch {
 
 impl Outcome for InvocationMismatches {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/skill"])];
+
+    fn status(&self) -> crate::ops::OpStatus {
+        self.completeness.into()
+    }
 }
 
 /// Keeps only the skills whose agents disagree on invocation.
@@ -53,5 +61,8 @@ pub fn invocation_mismatches(report: &InvocationReport) -> InvocationMismatches 
         })
         .collect();
     skills.sort_by(|a, b| a.skill.cmp(&b.skill));
-    InvocationMismatches { skills }
+    InvocationMismatches {
+        skills,
+        completeness: report.completeness,
+    }
 }

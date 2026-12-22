@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `diagnose`, `conflicts`, `outdated` and `links` print a short answer: the counts, then what needs you in ten rows, then the command for the rest. `--limit` now works in text too.
 - `conflicts`, `outdated` and `links` exit 4 with status `partial` when a skill folder could not be read, as `scan` and `diagnose` do. They used to report a clean result. In JSON, the `conflicts` and `links` answers have a new `completeness` field.
 - `conflicts <skill>` shows one skill, with the copies that have the same content in one group.
+- `scan`, `library`, `usage`, `usage --compare`, `listing`, `sessions`, `extras`, `events`, `invocation` and `pack list` print short answers too: totals first, one row per skill, agent or pack, and ten rows of each list. Name one skill to see its copies: `scan --skill <name>` for folders and ids, `library --skill <name>` for each agent's copy, `invocation <name>` for who picks it. `events` prints ten changes and the command for older ones.
+- `invocation`, `listing`, `sessions`, `pack list` and `pack show` exit 4 with status `partial` when a skill folder could not be read. `extras` does when it could not read a settings file.
 
 ### Fixed
 

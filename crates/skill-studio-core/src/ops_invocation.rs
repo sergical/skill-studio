@@ -44,6 +44,22 @@ pub struct InvocationDeployment {
     pub path: PathBuf,
     /// Mode this harness reads.
     pub mode: InvocationMode,
+    /// Why the harness cannot use this copy now, whatever its mode says. Not
+    /// in the JSON; `scan` has it.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub off: Option<CopyOff>,
+}
+
+/// Why an installed copy is out of reach of a harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOff {
+    /// Parked for every harness.
+    Parked,
+    /// Turned off for this harness.
+    TurnedOff,
+    /// A link whose target is missing.
+    BrokenLink,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 /// Invocation agreement across a skill's copies.
@@ -62,9 +78,18 @@ pub struct InvocationReport {
     pub skills: Vec<SkillInvocationReport>,
     /// Changes that can be undone through `restore_event`.
     pub event_ids: Vec<EventId>,
+    /// Whether the check read every skill folder. Not in the JSON, which
+    /// says `partial` as its status. A change is never partial.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub completeness: crate::dto::Completeness,
 }
 impl Outcome for InvocationReport {
     const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/skill"])];
+
+    fn status(&self) -> crate::ops::OpStatus {
+        self.completeness.into()
+    }
 
     fn event_ids(&self) -> Vec<EventId> {
         self.event_ids.clone()
@@ -305,6 +330,11 @@ pub fn invocation(
                 ..Default::default()
             },
         )?;
+        let completeness = if req.policy.is_some() {
+            crate::dto::Completeness::Complete
+        } else {
+            inventory.completeness
+        };
         let mut skills = Vec::new();
         for skill in inventory.skills {
             let mut rows = Vec::new();
@@ -323,6 +353,7 @@ pub fn invocation(
         Ok(InvocationReport {
             skills,
             event_ids: std::mem::take(&mut event_ids),
+            completeness,
         })
     })
     .map_err(|error| error.with_completed_events(event_ids))
@@ -401,7 +432,17 @@ fn invocation_for_reader(
         Some(false) => InvocationMode::Auto,
         None => InvocationMode::Unsupported,
     };
+    let off = if d.root.kind == crate::identity::RootKind::Parked {
+        Some(CopyOff::Parked)
+    } else if d.symlink_is_broken {
+        Some(CopyOff::BrokenLink)
+    } else if d.disabled_by.is_some() || d.disabled_readers.contains(&harness) {
+        Some(CopyOff::TurnedOff)
+    } else {
+        None
+    };
     Ok(InvocationDeployment {
+        off,
         deployment_id: d.id.clone(),
         harness,
         path: d.path.clone(),

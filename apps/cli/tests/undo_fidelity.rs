@@ -229,7 +229,7 @@ fn cli_history_and_restore_report_backup_expired_or_offer_a_missing_backup() {
         .find(|row| row["id"] == expired.0)
         .unwrap();
     assert_eq!(row["restore"]["restorable"], "backup_expired");
-    for arguments in [vec!["history"], vec!["restore", "--event-id", &expired.0]] {
+    let text = |arguments: &[&str]| {
         let output = test_home::command(undo_fixtures::cli_binary(), home.path())
             .args(arguments)
             .args(["--home", home.path().to_str().unwrap()])
@@ -237,13 +237,17 @@ fn cli_history_and_restore_report_backup_expired_or_offer_a_missing_backup() {
             .env("SKILL_STUDIO_TELEMETRY", "0")
             .output()
             .unwrap();
-        let text = format!(
+        format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(text.contains("Backup expired"), "{text}");
-    }
+        )
+    };
+    let history = text(&["history", "--limit", "200"]);
+    assert!(history.contains("too old to undo"), "{history}");
+    assert!(!history.contains(&expired.0), "{history}");
+    let refused = text(&["restore", "--event-id", &expired.0]);
+    assert!(refused.contains("Backup expired"), "{refused}");
     let restored = cli(home.path(), &["restore", "--event-id", &expired.0]);
     assert_eq!(restored["status"], "error", "{restored}");
     assert_eq!(

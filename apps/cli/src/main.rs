@@ -40,6 +40,7 @@ macro_rules! eprintln {
 
 mod doctor_text;
 mod findings_text;
+mod lists_text;
 mod output;
 mod scope;
 mod text;
@@ -201,7 +202,7 @@ enum Command {
         #[arg(long, hide = true)]
         timings: bool,
         #[command(flatten)]
-        view: TextViewArgs,
+        view: ViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -213,7 +214,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        view: TextViewArgs,
+        view: ViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -446,7 +447,7 @@ enum Command {
         /// Only show changes to this skill.
         #[arg(long)]
         skill: Option<String>,
-        /// Most changes to show. 0 shows the default number.
+        /// Most changes to show. 0 shows the default number: 10 as text, 200 as JSON.
         #[arg(long, default_value_t = 0)]
         limit: u32,
         /// Only show changes older than this one. Use an id from this list.
@@ -519,7 +520,7 @@ enum Command {
         #[arg(long = "skill")]
         skills: Vec<String>,
         #[command(flatten)]
-        view: TextViewArgs,
+        view: ViewArgs,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -570,7 +571,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        view: TextViewArgs,
+        view: ViewArgs,
         #[arg(long)]
         json: bool,
     },
@@ -1046,27 +1047,10 @@ struct PackArgs {
     json: bool,
 }
 
-/// Which rows of a JSON answer to print. Without these, the lists keep
-/// rows until the answer is 32 KB and `page.next_cursor` gets the rest.
+/// Which rows to print. JSON lists keep rows until the answer is 32 KB and
+/// `page.next_cursor` gets the rest; text lists stop after 10 rows.
 #[derive(clap::Args)]
 struct ViewArgs {
-    /// Print at most N rows of the main list; 0 prints only the totals.
-    #[arg(long, value_name = "N", requires = "json")]
-    limit: Option<usize>,
-    /// Continue with an opaque `next_cursor`. Repeat the same scope and filters.
-    #[arg(long, requires = "json")]
-    cursor: Option<String>,
-    /// Keep only these row fields, comma-separated.
-    #[arg(long, value_delimiter = ',', requires = "json")]
-    fields: Vec<String>,
-    /// Count all rows by this field, in page.counts.
-    #[arg(long, value_name = "FIELD", requires = "json")]
-    count_by: Option<String>,
-}
-
-/// [`ViewArgs`] for a command whose text output also honors `--limit`.
-#[derive(clap::Args)]
-struct TextViewArgs {
     /// Print at most N rows of each list; 0 prints only the totals.
     #[arg(long, value_name = "N")]
     limit: Option<usize>,
@@ -1079,17 +1063,6 @@ struct TextViewArgs {
     /// Count all rows by this field, in page.counts.
     #[arg(long, value_name = "FIELD", requires = "json")]
     count_by: Option<String>,
-}
-
-impl From<TextViewArgs> for ViewRequest {
-    fn from(args: TextViewArgs) -> Self {
-        Self {
-            limit: args.limit,
-            cursor: args.cursor,
-            fields: args.fields,
-            count_by: args.count_by,
-        }
-    }
 }
 
 impl From<ViewArgs> for ViewRequest {
@@ -1846,7 +1819,12 @@ fn run_scan(
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = ops::scan(&rt, &ctx, req);
     let envelope = ResultEnvelope::from_result(Operation::Scan, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, req, json, time, output::print_scan_table)
+    finish_view(&envelope, view, req, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |data, view| {
+            eprint!("{}", lists_text::scan_notes(&data.observations, view));
+            lists_text::scan_text(data, !req.skills.is_empty(), view)
+        });
+    })
 }
 
 fn run_diagnose(
@@ -2271,7 +2249,20 @@ fn run_diagnose_conflict(
     })
 }
 
+/// Refuses `--limit` for a command whose text prints every row.
+fn limit_needs_json(command: &str, limit: Option<usize>, json: bool) {
+    if limit.is_some() && !json {
+        <Cli as clap::CommandFactory>::command()
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                format!("{command} takes --limit only with --json"),
+            )
+            .exit();
+    }
+}
+
 fn run_doctor(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
+    limit_needs_json("doctor", view.limit, json);
     let rt =
         match build_runtime::<skill_studio_core::dto::DoctorReport>(scope, Operation::Doctor, json)
         {
@@ -2444,6 +2435,9 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
     )
 }
 
+/// Changes `events` prints as text when the user gives no `--limit`.
+const TEXT_EVENTS: u32 = 10;
+
 fn run_events(
     scope: &ScopeArgs,
     skill: Option<String>,
@@ -2465,15 +2459,26 @@ fn run_events(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    // Text shows a short list, and reads one row more to know if there are
+    // older changes. JSON keeps the core's default number.
+    let rows = match (json, limit) {
+        (false, 0) => TEXT_EVENTS,
+        _ => limit,
+    };
+    let is_older = after.is_some();
     let req = ListEventsRequest {
         skill: skill.map(SkillName),
-        limit,
+        limit: if json { limit } else { rows.saturating_add(1) },
         after: after.map(EventId),
         check_drift,
     };
     let result = ops::list_events(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::ListEvents, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_events_table)
+    finish(&envelope, json, time, |envelope| {
+        output::print_data(envelope, usize::try_from(rows).ok(), |data, view| {
+            lists_text::events_text(data, is_older, check_drift, view)
+        });
+    })
 }
 
 fn run_restore(
@@ -2918,14 +2923,11 @@ fn run_usage(
         steps,
     ));
     let envelope = ResultEnvelope::from_result(Operation::SkillUsage, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &(days, filter),
-        json,
-        time,
-        output::print_usage_table,
-    )
+    finish_view(&envelope, view, &(days, filter), json, time, |envelope| {
+        output::print_data(envelope, view.limit, |data, view| {
+            lists_text::usage_text(data, days, filter.top.is_some(), view)
+        });
+    })
 }
 
 /// Compares each skill across agents, via
@@ -2971,14 +2973,11 @@ fn run_usage_compare(
         Err(error) => (UsageRequest::default(), Err(error)),
     };
     let envelope = ResultEnvelope::from_result(Operation::SkillUsage, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &request,
-        json,
-        time,
-        output::print_usage_compare,
-    )
+    finish_view(&envelope, view, &request, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |data, view| {
+            lists_text::compare_text(data, request.skill.is_some(), view)
+        });
+    })
 }
 
 /// Reports per-skill currency, via `ops::outdated`. Resolves `gh` off
@@ -3548,7 +3547,9 @@ fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> 
         &skill_studio_core::extras::ExtrasRequest::default(),
     );
     let envelope = ResultEnvelope::from_result(Operation::Extras, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, &(), json, time, output::print_extras_table)
+    finish_view(&envelope, view, &(), json, time, |envelope| {
+        output::print_data(envelope, view.limit, lists_text::extras_text);
+    })
 }
 
 fn run_links(
@@ -3601,14 +3602,9 @@ fn run_skill_sessions(
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = skill_studio_core::skill_sessions::skill_sessions(&rt, &ctx, request);
     let envelope = ResultEnvelope::from_result(Operation::SkillSessions, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        request,
-        json,
-        time,
-        output::print_sessions_table,
-    )
+    finish_view(&envelope, view, request, json, time, |envelope| {
+        output::print_data(envelope, view.limit, lists_text::sessions_text);
+    })
 }
 
 fn run_listing(
@@ -3629,14 +3625,9 @@ fn run_listing(
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = skill_studio_core::listing_visibility::listing(&rt, &ctx, request);
     let envelope = ResultEnvelope::from_result(Operation::Listing, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        request,
-        json,
-        time,
-        output::print_listing_table,
-    )
+    finish_view(&envelope, view, request, json, time, |envelope| {
+        output::print_data(envelope, view.limit, lists_text::listing_text);
+    })
 }
 
 fn run_invocation(
@@ -3672,14 +3663,12 @@ fn run_invocation(
     };
     let result = invocation(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Invocation, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &req,
-        json,
-        time,
-        output::print_invocation_table,
-    )
+    finish_view(&envelope, view, &req, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |data, view| {
+            let asked = req.skill.as_ref().map(|skill| skill.0.as_str());
+            lists_text::invocation_text(data, asked, view)
+        });
+    })
 }
 
 fn run_invocation_mismatches(
@@ -3695,17 +3684,16 @@ fn run_invocation_mismatches(
             Err(code) => return code,
         };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = invocation(&rt, &ctx, &InvocationRequest::default())
-        .map(|report| answers::invocation_mismatches(&report));
-    let envelope = ResultEnvelope::from_result(Operation::Invocation, &rt.scope, &ctx, result);
-    finish_view(
-        &envelope,
-        view,
-        &(),
-        json,
-        time,
-        output::print_invocation_mismatches,
-    )
+    let result = invocation(&rt, &ctx, &InvocationRequest::default());
+    if !json {
+        let envelope = ResultEnvelope::from_result(Operation::Invocation, &rt.scope, &ctx, result);
+        return finish_view(&envelope, view, &(), json, time, |envelope| {
+            output::print_data(envelope, view.limit, lists_text::mismatches_text);
+        });
+    }
+    let answer = result.map(|report| answers::invocation_mismatches(&report));
+    let envelope = ResultEnvelope::from_result(Operation::Invocation, &rt.scope, &ctx, answer);
+    finish_view(&envelope, view, &(), json, time, |_| {})
 }
 
 fn run_fork_job<T: ops::Outcome + serde::Serialize>(
@@ -3781,14 +3769,11 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     let view = args.view.into();
     let finish_pack = |result, request: &serde_json::Value| {
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-        finish_view(
-            &envelope,
-            &view,
-            request,
-            args.json,
-            time,
-            output::print_packs,
-        )
+        finish_view(&envelope, &view, request, args.json, time, |envelope| {
+            output::print_data(envelope, view.limit, |data, view| {
+                lists_text::packs_text(data, operation == Operation::PackShow, view)
+            });
+        })
     };
     if let Some(source) = source {
         let request = PackShowRequest {
@@ -3984,6 +3969,7 @@ fn run_recovery(action: RecoveryCommand, time: bool) -> ExitCode {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     match action {
         RecoveryCommand::List { scope, view, json } => {
+            limit_needs_json("recovery list", view.limit, json);
             let rt = match build_runtime::<RecoveryReport>(&scope, Operation::RecoveryList, json) {
                 Ok(rt) => rt,
                 Err(code) => return code,
@@ -4083,5 +4069,9 @@ fn run_library(
         scope.desktop_usage_cache().as_deref(),
     );
     let envelope = ResultEnvelope::from_result(Operation::Library, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, request, json, time, output::print_library)
+    finish_view(&envelope, view, request, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |data, view| {
+            lists_text::library_text(data, request, view)
+        });
+    })
 }

@@ -324,7 +324,7 @@ impl Outcome for PackReport {
         {
             OpStatus::Partial
         } else {
-            OpStatus::Ok
+            self.completeness.into()
         }
     }
 }

@@ -5,8 +5,8 @@
     "live_owner": "manual",
     "project_matches_original": true,
     "watch_matches_scan": true,
-    "human": "Skill folders on this Mac. Skills that MCP servers serve are not included.\nfoo  [manual]  (1 copy)\n  - $PARKED  id $ID\n    parked from project $PROJECT; dotagents\n",
-    "physical_git_location_matches": true
+    "physical_git_location_matches": true,
+    "text_names_the_project": true
   },
   {
     "owner": "wildcard_dotagents",
@@ -14,8 +14,8 @@
     "live_owner": "manual",
     "project_matches_original": true,
     "watch_matches_scan": true,
-    "human": "Skill folders on this Mac. Skills that MCP servers serve are not included.\nfoo  [manual]  (1 copy)\n  - $PARKED  id $ID\n    parked from project $PROJECT; dotagents wildcard\n",
-    "physical_git_location_matches": true
+    "physical_git_location_matches": true,
+    "text_names_the_project": true
   },
   {
     "owner": "in_repo",
@@ -23,7 +23,7 @@
     "live_owner": "manual",
     "project_matches_original": true,
     "watch_matches_scan": true,
-    "human": "Skill folders on this Mac. Skills that MCP servers serve are not included.\nfoo  [manual]  (1 copy)\n  - $PARKED  id $ID\n    parked from project $PROJECT; in repo\n",
-    "physical_git_location_matches": true
+    "physical_git_location_matches": true,
+    "text_names_the_project": true
   }
 ]

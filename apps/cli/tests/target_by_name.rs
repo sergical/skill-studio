@@ -98,19 +98,19 @@ fn park_by_name_moves_a_copy_that_only_exists_in_the_codex_folder() {
         .exists());
 }
 
-/// Flow: `scan`, human output.
-/// Expectation: each copy's line carries `id <id>`.
+/// Flow: `scan --skill solo`, human output.
+/// Expectation: the id of the copy, in the words `park` takes it.
 /// A failure means a user has no way to find the id `--id` needs.
 #[test]
 fn scan_prints_an_id_for_each_copy() {
     let (_dir, home, _project) = home_and_project();
-    let scan = run(&home, &["scan"]);
-    let stdout = text(&scan.stdout);
-    let solo_line = stdout
-        .lines()
-        .find(|line| line.contains(".agents/skills/solo"))
-        .unwrap_or_else(|| panic!("no line for solo:\n{stdout}"));
-    assert!(solo_line.contains("  id "), "{solo_line}");
+    let json: serde_json::Value =
+        serde_json::from_slice(&run(&home, &["scan", "--skill", "solo", "--json"]).stdout).unwrap();
+    let id = json["data"]["skills"][0]["deployments"][0]["id"]
+        .as_str()
+        .unwrap();
+    let stdout = text(&run(&home, &["scan", "--skill", "solo"]).stdout);
+    assert!(stdout.contains(&format!("--id {id}")), "{stdout}");
 }
 
 /// Flow: `park gamma` when the home and a project both have `gamma`.
