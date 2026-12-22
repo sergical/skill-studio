@@ -162,7 +162,7 @@ export function HomeNeeds({
               role="region"
               aria-label="Error details"
               tabIndex={0}
-              className="max-h-40 select-text overflow-y-auto break-words text-text-secondary focus-visible:outline-2 focus-visible:outline-accent"
+              className="max-h-40 select-text overflow-y-auto whitespace-pre-line break-words text-text-secondary focus-visible:outline-2 focus-visible:outline-accent"
             >
               {updateCheck.checkError}
             </div>
