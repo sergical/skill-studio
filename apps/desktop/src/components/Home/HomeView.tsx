@@ -94,8 +94,16 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
   const openSkill = useAppStore((s) => s.openSkill);
   const lastClosedSkill = useAppStore((s) => s.lastClosedSkillName);
   const kept = useClientIds();
+  const keptSet = kept && new Set(kept);
+  const reading: string[] = [];
+  for (const [id, status] of Object.entries(snapshot?.history_status ?? {})) {
+    if (status === "indexing" && (!keptSet || keptSet.has(id))) {
+      reading.push(agentDisplayName(id));
+    }
+  }
+  // Read the agent lists on first paint and completion, not for each batch of uses.
   const { load, retry } = useHomeListing(
-    snapshot?.revision ?? 0,
+    reading.length ? -1 : (snapshot?.revision ?? 0),
     active && snapshot !== undefined && Boolean(kept?.length),
   );
   const { connected } = useMcpConnections();
@@ -131,7 +139,6 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
       </PageShell>
     );
 
-  const keptSet = kept && new Set(kept);
   const listings = (load?.data?.listings ?? []).filter(
     (row) => row.scope.scope === "global" && (!keptSet || keptSet.has(row.harness)),
   );
@@ -159,6 +166,11 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
       incomplete.push(agentDisplayName(id));
     }
   }
+  const usageHeadline = incomplete.length
+    ? "Usage history is incomplete"
+    : reading.length
+      ? "Checking for unused skills…"
+      : null;
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);
@@ -182,9 +194,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
               needs={needs}
               tasks={tasks}
               counts={chips}
-              headline={
-                cutHeadline(agents) ?? (incomplete.length ? "Usage history is incomplete" : null)
-              }
+              headline={cutHeadline(agents) ?? usageHeadline}
               noServer={noServer}
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
@@ -207,6 +217,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
             )}
           </div>
           <HomeWeek
+            reading={reading}
             days={hasHistory ? days : null}
             used={used}
             agentLabels={setUp.map((row) => agentDisplayName(row.id))}

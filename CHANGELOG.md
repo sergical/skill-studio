@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.3
+
+### Changed
+
+- Home shows saved activity while it checks for changes. On a first scan, Skill Studio reads recently changed sessions first and shows uses as it finds them. Skills with history still being checked stay out of the unused count.
+- Settings takes feedback in one message, even with telemetry off. With telemetry on, agents can send feedback from the CLI or MCP without a separate confirmation.
+- Repeated MCP reads reuse the session history already indexed on this Mac.
+
+### Fixed
+
+- Home and Activity show when history is loading instead of reporting an empty week. Large histories no longer wait five seconds between batches.
+
 ## v0.5.2
 
 ### Fixed

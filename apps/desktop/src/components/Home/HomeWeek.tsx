@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { useRef } from "react";
-import { formatCount } from "@skill-studio/lib";
+import { formatCount, joinNames } from "@skill-studio/lib";
 import { Button, cn } from "@skill-studio/ui";
 import { PageSection } from "../Shell/PageSection";
 import { plural } from "./home-asks";
@@ -106,6 +106,7 @@ interface HomeWeekProps {
   /** The skills used most in `days`, most used first. */
   used: { name: string; uses: number }[];
   agentLabels: string[];
+  reading: string[];
   /** The skill whose page was just closed, when this list opened it; its row takes focus back. */
   returnTo: string | null;
   openActivity: () => void;
@@ -116,10 +117,17 @@ export function HomeWeek({
   days,
   used,
   agentLabels,
+  reading,
   returnTo,
   openActivity,
   openSkill,
 }: HomeWeekProps) {
+  const progress = reading.length > 0 && (
+    <span role="status" aria-label="Activity progress" className="text-small text-text-secondary">
+      {days ? "Updating…" : `Reading ${joinNames(reading)} history…`}
+    </span>
+  );
+  if (!days && progress) return <PageSection title="This week">{progress}</PageSection>;
   if (!days)
     return (
       <PageSection title="This week">
@@ -132,7 +140,7 @@ export function HomeWeek({
   const total = days.total.reduce((a, b) => a + b, 0);
   const most = used[0]?.uses ?? 1;
   return (
-    <PageSection title="This week">
+    <PageSection title="This week" meta={progress}>
       {/* -mx-2 and px-2: the number sits on the title's left edge, the bars end on the right. The
           width is spelled out because a button does not stretch to its container, even as a
           block.

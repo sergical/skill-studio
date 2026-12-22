@@ -64,12 +64,14 @@ export function SkillActivityView({
     );
   }
 
+  const reading = Object.values(snapshot.history_status ?? {}).includes("indexing");
+  const refreshing = usageRefreshing && !reading;
   if (!hasAnyInvocations) {
     return (
-      <PageShell title="Activity" refreshing={usageRefreshing}>
+      <PageShell title="Activity" refreshing={refreshing}>
         <div className="flex flex-col gap-8">
-          <ActivityScope />
-          {!usageRefreshing && (
+          <ActivityScope reading={reading} />
+          {!reading && !usageRefreshing && (
             <p className="text-body text-pretty text-text-secondary">
               No skill uses recorded for installed skills in the last 30 days.
               {lens.agents.map(
@@ -91,7 +93,7 @@ export function SkillActivityView({
   return (
     <PageShell
       title="Activity"
-      refreshing={usageRefreshing}
+      refreshing={refreshing}
       actions={
         <ActivityFilters
           stats={stats}
@@ -106,10 +108,10 @@ export function SkillActivityView({
       }
     >
       <div
-        className={`@container flex flex-col gap-8 ${usageRefreshing ? "opacity-50" : ""}`}
-        aria-busy={usageRefreshing}
+        className={`@container flex flex-col gap-8 ${refreshing ? "opacity-50" : ""}`}
+        aria-busy={refreshing}
       >
-        <ActivityScope />
+        <ActivityScope reading={reading} />
         {/* One column: calendar, skills, then sources, so a picked day opens right under the
             calendar. Two columns: calendar over sources on the left; the skills or the day span
             both rows on the right, and the `1fr` row takes any extra height. */}
@@ -151,13 +153,26 @@ export function SkillActivityView({
   );
 }
 
-/** What Activity reads, beside every result, so a user who has used only
- * skills an MCP server serves knows why they are missing. */
-function ActivityScope() {
+interface ActivityScopeProps {
+  reading: boolean;
+}
+
+/** Keep the calendar in place even when the scope note wraps on narrow windows. */
+function ActivityScope({ reading }: ActivityScopeProps) {
   return (
-    <p className="m-0 text-small text-text-tertiary">
-      From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the skills
-      they serve.
+    <p className="m-0 grid text-small">
+      <span
+        aria-hidden={reading}
+        className={`col-start-1 row-start-1 text-text-tertiary ${reading ? "invisible" : ""}`}
+      >
+        From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the
+        skills they serve.
+      </span>
+      {reading && (
+        <span role="status" className="col-start-1 row-start-1 text-text-secondary">
+          Reading skill history from agent sessions on this Mac…
+        </span>
+      )}
     </p>
   );
 }

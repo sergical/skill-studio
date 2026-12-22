@@ -521,6 +521,23 @@ fn lock_timing_file(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(lock)
 }
 
+/// Elapsed time from app launch to a published snapshot. Local diagnostics only.
+pub(crate) fn record_launch_milestone(
+    app: &AppHandle,
+    name: &'static str,
+    elapsed: std::time::Duration,
+) {
+    record_local(
+        app,
+        name,
+        elapsed.as_millis() as u64,
+        &[],
+        "worker",
+        "ok",
+        None,
+    );
+}
+
 /// A task that already reports to telemetry keeps the diagnostic in the local log.
 pub(crate) fn record_local_background_failure(
     app: &AppHandle,
