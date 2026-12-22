@@ -869,7 +869,10 @@ export function installMockTauri(
       earlier.reverted_by = event.id;
     }
     const landed = new Set<string>();
-    for (const copy of copiesOf()) if (!before.has(copy.id)) landed.add(copy.id);
+    // A link follows its folder, so only the folder is a copy that Undo moves.
+    for (const copy of copiesOf()) {
+      if (!before.has(copy.id) && copy.backing.kind !== "linked-to") landed.add(copy.id);
+    }
     movedCopies.set(event.id, landed);
     return event;
   }
