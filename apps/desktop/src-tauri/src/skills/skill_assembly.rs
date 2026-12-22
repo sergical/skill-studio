@@ -558,6 +558,7 @@ mod tests {
             content_hash: String::new(),
             modified_at: None,
             folder_truncated: false,
+            hidden_code: None,
             in_git_repo: false,
             studio_disabled: false,
             source_kind: SourceKind::Manual,

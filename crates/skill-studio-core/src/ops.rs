@@ -1616,6 +1616,7 @@ fn scan_one_plugin_target(
                     content_hash: facts.content_hash,
                     modified_at: facts.modified_at,
                     folder_truncated: facts.folder_truncated,
+                    hidden_code: facts.hidden_code,
                     // A plugin cache root is never walked through the
                     // `.skill-studio-disabled/` move-aside directory.
                     in_git_repo: in_git_repo(sc.fs, &sc.rt.scope, &plugin_skill.skill_dir),
@@ -2156,6 +2157,7 @@ fn process_entries(
             content_hash: facts.content_hash,
             modified_at: facts.modified_at,
             folder_truncated: facts.folder_truncated,
+            hidden_code: facts.hidden_code,
             in_git_repo,
             studio_disabled,
             source_kind,
@@ -3720,12 +3722,15 @@ fn walk_folder_for_facts(
 /// folder of many small files; cancellation surfaces as an error rather
 /// than a digest over a prefix of `files`, for the same reason
 /// [`walk_folder_for_facts`] never returns a partial `walk` as a success.
+/// Every file's bytes pass through here once, so this is also where the
+/// first script that hides its code is noted in `hidden_code`.
 fn content_hash_from_walk(
     mut files: Vec<HashableFile>,
     fs: &dyn ScopeFs,
     ctx: &OpContext,
     max_bytes: u64,
     skill_md: &SkillMdBytes,
+    hidden_code: &mut Option<String>,
 ) -> Result<String, CoreError> {
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let mut hasher = Sha256::new();
@@ -3743,6 +3748,9 @@ fn content_hash_from_walk(
             Ok(bytes) => {
                 remaining = remaining.saturating_sub(bytes.len() as u64);
                 hasher.update(&bytes);
+                if hidden_code.is_none() && crate::hidden_code::hides_code(&file.rel_path, &bytes) {
+                    *hidden_code = Some(file.rel_path.to_string_lossy().into_owned());
+                }
             }
             Err(_) => remaining = 0,
         }
@@ -3774,6 +3782,7 @@ struct ContentFacts {
     content_fingerprint: Fingerprint,
     modified_at: Option<DateTime<Utc>>,
     folder_truncated: bool,
+    hidden_code: Option<String>,
 }
 
 impl Default for ContentFacts {
@@ -3793,6 +3802,7 @@ impl Default for ContentFacts {
             content_fingerprint: Fingerprint::of_bytes(&[]),
             modified_at: None,
             folder_truncated: false,
+            hidden_code: None,
         }
     }
 }
@@ -3859,9 +3869,16 @@ fn compute_content_facts(
                 file.rel_path == *rel && file.abs_path == *abs && file.len == *len
             });
     let hash_start = clock.monotonic();
+    let mut hidden_code = None;
     let hash_work = (|| -> Result<(String, Fingerprint), CoreError> {
-        let content_hash =
-            content_hash_from_walk(walk.hashable, fs, ctx, MAX_FOLDER_BYTES, &skill_md)?;
+        let content_hash = content_hash_from_walk(
+            walk.hashable,
+            fs,
+            ctx,
+            MAX_FOLDER_BYTES,
+            &skill_md,
+            &mut hidden_code,
+        )?;
         let content_fingerprint = if same_files {
             Fingerprint::parse(&content_hash)?
         } else {
@@ -3894,6 +3911,7 @@ fn compute_content_facts(
         content_hash,
         modified_at: walk.newest,
         folder_truncated: walk.truncated || skill_md_truncated,
+        hidden_code,
         frontmatter,
     })
 }
@@ -3983,7 +4001,14 @@ pub fn skill_content_hash(
         bytes: &bytes,
         truncated,
     };
-    content_hash_from_walk(walk.hashable, fs, ctx, MAX_FOLDER_BYTES, &skill_md)
+    content_hash_from_walk(
+        walk.hashable,
+        fs,
+        ctx,
+        MAX_FOLDER_BYTES,
+        &skill_md,
+        &mut None,
+    )
 }
 
 /// Runs `scan` and derives issues from the inventory.
@@ -4824,6 +4849,14 @@ fn health_warning_issues(
                     format!(
                         "{} links the whole Universal folder, so its skills cannot be turned off one at a time",
                         problem.message
+                    ),
+                ),
+                ProblemCode::HiddenCode => (
+                    IssueKind::HiddenCode,
+                    format!(
+                        "{} {}",
+                        Path::new(&path(problem.copy.as_ref())).join(&problem.message).display(),
+                        crate::skill_health::HIDDEN_CODE_ADVICE
                     ),
                 ),
                 _ => return None,
@@ -10012,6 +10045,7 @@ mod tests {
             content_hash: "hash".to_string(),
             modified_at: None,
             folder_truncated: false,
+            hidden_code: None,
             in_git_repo: false,
             studio_disabled: false,
             source_kind,

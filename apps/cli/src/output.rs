@@ -250,6 +250,7 @@ fn issue_kind_words(kind: IssueKind) -> &'static str {
         IssueKind::ParkedCopyLeftBehind => "parked copy left behind",
         IssueKind::LinkedRoot => "agent reads a linked folder",
         IssueKind::NoFolder => "folder missing",
+        IssueKind::HiddenCode => "script hides its code",
     }
 }
 

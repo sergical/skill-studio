@@ -7,6 +7,7 @@
     "aaa",
     "both",
     "drift",
+    "hides-code",
     "left-behind"
   ],
   "skills": [
@@ -108,6 +109,61 @@
             "message": ""
           }
         ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "hides-code",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/hides-code/-/%24HOME%2F.claude%2Fskills%2Fhides-code",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/hides-code/-/%24HOME%2F.agents%2Fskills%2Fhides-code",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [
+          {
+            "level": "warning",
+            "code": "hidden_code",
+            "copy": "dep:v1/global/claude-code/universal/hides-code/-/%24HOME%2F.claude%2Fskills%2Fhides-code",
+            "message": "node_modules/helper/index.js"
+          }
+        ],
+        "readers": [
+          "claude-code",
+          "codex",
+          "cursor",
+          "grok-build",
+          "opencode",
+          "pi"
+        ]
+      }
+    },
+    {
+      "name": "honest",
+      "deployments": [
+        {
+          "id": "dep:v1/global/claude-code/universal/honest/-/%24HOME%2F.claude%2Fskills%2Fhonest",
+          "scope": "global"
+        },
+        {
+          "id": "dep:v1/global/universal/universal/honest/-/%24HOME%2F.agents%2Fskills%2Fhonest",
+          "scope": "global"
+        }
+      ],
+      "health": {
+        "problems": [],
         "readers": [
           "claude-code",
           "codex",

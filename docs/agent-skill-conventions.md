@@ -464,7 +464,8 @@ Health issues (`collectDashboardIssues`, `packages/lib/src/skill-health.ts`) are
 surfaced on Home's "Needs attention" card and reachable from the Skills view
 via `filter.issue`. The kinds are: `parked-but-reinstalled`, `duplicate`,
 `broken-symlink`, `linked-root`, `spec-violation` (error-severity agentskills.io violations, see
-`specViolationSeverity`), `spec-warning`, and `lock-only`. Two things that look like
+`specViolationSeverity`), `spec-warning`, `lock-only`, and `hidden-code` (a script that unpacks
+hidden text and runs it as code, see `crates/skill-studio-core/src/hidden_code.rs`). Two things that look like
 issues deliberately are not: a skill that has never been invoked (noise, not
 something worth fixing for every skill) and a skill with an update available
 (that's the "Updates" section on Home, a routine action, not a health

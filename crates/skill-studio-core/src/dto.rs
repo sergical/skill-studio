@@ -63,6 +63,8 @@ pub enum IssueKind {
     LinkedRoot,
     /// A lock file lists the skill, but no folder of it was found.
     NoFolder,
+    /// A script in the skill unpacks hidden text and runs it as code.
+    HiddenCode,
 }
 
 /// What the user can do about an issue.
@@ -238,6 +240,11 @@ pub struct DeploymentDto {
     /// True when the folder walk hit the file-count or byte cap and stopped
     /// early - `folder_bytes`/`file_count`/`content_hash` are partial.
     pub folder_truncated: bool,
+    /// The first script in the folder that unpacks hidden text and runs it
+    /// as code, relative to the folder. `None` means no such script was
+    /// found, not that the skill is safe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_code: Option<String>,
     /// True when the skill's directory sits inside a git working tree (a
     /// `.git` file or directory on some ancestor). Distinguishes a
     /// version-controlled directory from a genuinely unmanaged one - see

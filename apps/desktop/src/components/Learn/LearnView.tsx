@@ -49,6 +49,8 @@ const ISSUE_MEANING = {
   duplicate: "Two copies have different content, so two agents behave differently.",
   "spec-warning": "The frontmatter works for some agents and not for others.",
   "lock-only": ".skill-lock.json lists the skill, but it has no folder on disk.",
+  "hidden-code":
+    "A script in the skill unpacks hidden text and runs it, so you can’t read what it does. Malicious skills do this.",
 } as const satisfies Record<HealthIssueKind, string>;
 
 const EXAMPLE_SKILL = "pdf-tools";

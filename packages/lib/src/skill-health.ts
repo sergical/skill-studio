@@ -27,7 +27,8 @@ export type HealthIssueKind =
   | "parked-but-reinstalled"
   | "spec-violation"
   | "spec-warning"
-  | "lock-only";
+  | "lock-only"
+  | "hidden-code";
 
 /** One flagged condition for one skill, with a short human-readable reason. */
 export interface HealthIssue {
@@ -59,6 +60,8 @@ export interface HealthIssue {
  * summary and the Skills list's issue filter.
  */
 export const HEALTH_ISSUE_KIND_ORDER: HealthIssueKind[] = [
+  // The only kind about safety, so nothing outranks it.
+  "hidden-code",
   "parked-but-reinstalled",
   // A root link outranks the per-skill issues below it: it is one structural
   // fault that blocks per-skill control for a whole harness, and Home only
@@ -84,6 +87,8 @@ export const HEALTH_ISSUE_SEVERITY = {
   "spec-violation": "error",
   "spec-warning": "warning",
   "lock-only": "warning",
+  // Agents load the skill; the script needs a person to look at it.
+  "hidden-code": "warning",
 } as const satisfies Record<HealthIssueKind, "error" | "warning">;
 
 /** Singular/plural copy for one issue kind, for chip and row labels. */
@@ -107,6 +112,10 @@ export const HEALTH_ISSUE_KIND_LABEL = {
     plural: "skills that load differently per agent",
   },
   "lock-only": { singular: "skill only in the lock file", plural: "skills only in the lock file" },
+  "hidden-code": {
+    singular: "skill with a script that hides its code",
+    plural: "skills with a script that hides its code",
+  },
 } as const satisfies Record<HealthIssueKind, { singular: string; plural: string }>;
 
 /** The first-class agents: the harness chip list in `SkillListFilterBar`. */
@@ -286,6 +295,13 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
     const level = rows.some((row) => row.level === "broken") ? "broken" : "warning";
     issues.push({ kind, level, skill, detail, problems: rows, ...extra });
   };
+
+  const hidden = problemsWith(skill, ["hidden_code"]);
+  add(
+    "hidden-code",
+    hidden,
+    `${hidden.map((problem) => problem.message).join(", ")} unpacks hidden text and runs it as code. Malicious skills do this. Do not run it. Check where the skill came from, or remove the skill.`,
+  );
 
   const [pair] = leftBehindPairs(skill);
   add(

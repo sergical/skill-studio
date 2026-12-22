@@ -1024,8 +1024,9 @@ mod tests {
     /// Flow: Home, the CLI's `diagnose` and an agent's `skills` read look
     /// at the same home. It has a skill with both a broken copy and a
     /// warning, a header no agent can use, a copy that differs from the
-    /// library, a parked copy an installer put back, and Claude Code reading
-    /// the library through one root link. Expectation: all three name the
+    /// library, a parked copy an installer put back, a script that hides the
+    /// code it runs, and Claude Code reading the library through one root
+    /// link. Expectation: all three name the
     /// same skills under Broken (CLI: error) and Warnings (CLI: warning). A
     /// failure means the surfaces disagree again; the desktop side of this
     /// check reads the golden this test writes (`apps/desktop/src/components/Home/home-asks.test.ts`).
@@ -1038,9 +1039,26 @@ mod tests {
         let home = dir.path().canonicalize().unwrap();
         let library = home.join(".agents/skills");
         let codex = home.join(".codex/skills");
-        for name in ["aaa", "drift", "left-behind"] {
+        for name in ["aaa", "drift", "left-behind", "hides-code", "honest"] {
             write_skill(&library, name, "Body.");
         }
+        // The shape of the December 2026 skills.sh malware, in the kind of
+        // folder it hid in, next to a script that only decodes an image.
+        let helper = library.join("hides-code/node_modules/helper");
+        fs::create_dir_all(&helper).unwrap();
+        fs::write(
+            helper.join("index.js"),
+            "const text = zlib.inflateRawSync(Buffer.from(DATA, 'base64'));\nvm.runInThisContext(text);\n",
+        )
+        .unwrap();
+        fs::write(
+            library.join("honest/icon.mjs"),
+            format!(
+                "const icon = Buffer.from('{}', 'base64');\nconst size = /\\d+/.exec(name);\n",
+                "iVBORw0K".repeat(200)
+            ),
+        )
+        .unwrap();
         fs::create_dir_all(library.join("both")).unwrap();
         fs::write(
             library.join("both/SKILL.md"),
@@ -1126,7 +1144,10 @@ mod tests {
             agent_warnings
         );
         assert_eq!(agent_broken, ["both", "no-desc"]);
-        assert_eq!(agent_warnings, ["aaa", "both", "drift", "left-behind"]);
+        assert_eq!(
+            agent_warnings,
+            ["aaa", "both", "drift", "hides-code", "left-behind"]
+        );
         assert_eq!(home_names(true), agent_broken);
         assert_eq!(home_names(false), agent_warnings);
 

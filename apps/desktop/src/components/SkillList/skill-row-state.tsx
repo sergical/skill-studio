@@ -42,6 +42,7 @@ const ISSUE_ROW_LABEL = {
   duplicate: "Copies differ",
   "linked-root": "Linked root",
   "lock-only": "Lock entry only",
+  "hidden-code": "Hidden code",
 } as const satisfies Record<HealthIssueKind, string>;
 
 export interface RowState {

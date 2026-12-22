@@ -94,6 +94,14 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
         text: "Loads differently per agent",
         more: sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
       };
+    case "hidden-code":
+      return {
+        text: "Script hides its code",
+        more: [
+          { text: "Malicious skills do this. Do not run it" },
+          { text: issue.problems[0]?.message ?? "", mono: true },
+        ],
+      };
     case "lock-only":
       return {
         text:

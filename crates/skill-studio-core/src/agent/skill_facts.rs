@@ -265,6 +265,11 @@ pub(crate) fn problem_message(problem: &HealthProblem) -> String {
             problem.message
         ),
         ProblemCode::NoFolder => NO_FOLDER.to_owned(),
+        ProblemCode::HiddenCode => format!(
+            "{} {}",
+            problem.message,
+            crate::skill_health::HIDDEN_CODE_ADVICE
+        ),
         ProblemCode::NoDescription | ProblemCode::UnreadableHeader | ProblemCode::HeaderWarning => {
             problem.message.clone()
         }

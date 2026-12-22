@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- Skill Studio warns about a skill with a script that unpacks hidden text and runs it as code, as the malicious skills on skills.sh did in December 2026. The app, `skill-studio diagnose` and MCP name the script. No warning does not mean a skill is safe.
+
 ### Fixed
 
 - Update checks no longer show plugin skills as unknown because other checks used up the plugin time limit. The limit now starts at the first plugin request.

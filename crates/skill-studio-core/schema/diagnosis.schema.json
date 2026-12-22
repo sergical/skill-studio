@@ -390,6 +390,13 @@
           "description": "True when the folder walk hit the file-count or byte cap and stopped\nearly - `folder_bytes`/`file_count`/`content_hash` are partial.",
           "type": "boolean"
         },
+        "hidden_code": {
+          "description": "The first script in the folder that unpacks hidden text and runs it\nas code, relative to the folder. `None` means no such script was\nfound, not that the skill is safe.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "in_git_repo": {
           "description": "True when the skill's directory sits inside a git working tree (a\n`.git` file or directory on some ancestor). Distinguishes a\nversion-controlled directory from a genuinely unmanaged one - see\n[`SourceKind::InRepo`].",
           "type": "boolean"
@@ -1037,6 +1044,11 @@
           "description": "A lock file lists the skill, but no folder of it was found.",
           "type": "string",
           "const": "no_folder"
+        },
+        {
+          "description": "A script in the skill unpacks hidden text and runs it as code.",
+          "type": "string",
+          "const": "hidden_code"
         }
       ]
     },
