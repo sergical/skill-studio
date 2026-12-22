@@ -2,7 +2,9 @@
 //! each agent that has a copy of the linking skill
 //! (`docs/spec-skill-links.md` sections 3 and 4).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -246,6 +248,54 @@ pub fn skill_links_by_name(
     })
 }
 
+/// Paths one [`skill_links`] call has already resolved. The same global
+/// copies are checked for every agent in every project, so without this the
+/// number of `realpath` calls grows with agents times projects.
+struct ResolvedPaths<'a> {
+    fs: &'a dyn ScopeFs,
+    real: RefCell<HashMap<PathBuf, Result<PathBuf, ErrorKind>>>,
+    files: RefCell<HashMap<PathBuf, Result<Option<PathBuf>, ErrorKind>>>,
+}
+
+impl<'a> ResolvedPaths<'a> {
+    fn new(fs: &'a dyn ScopeFs) -> Self {
+        Self {
+            fs,
+            real: RefCell::default(),
+            files: RefCell::default(),
+        }
+    }
+
+    fn real(&self, path: &Path) -> Result<PathBuf, ErrorKind> {
+        if let Some(known) = self.real.borrow().get(path) {
+            return known.clone();
+        }
+        let real = self.fs.canonicalize(path).map_err(|err| err.kind());
+        self.real
+            .borrow_mut()
+            .insert(path.to_path_buf(), real.clone());
+        real
+    }
+
+    /// The real path of the file at `path`, `None` when no file is there.
+    fn file(&self, path: PathBuf) -> Result<Option<PathBuf>, ErrorKind> {
+        if let Some(known) = self.files.borrow().get(&path) {
+            return known.clone();
+        }
+        let file = match self.fs.canonicalize(&path) {
+            Ok(file) => match self.fs.symlink_metadata(&file) {
+                Ok(meta) if meta.kind == FileKind::File => Ok(Some(file)),
+                Ok(_) => Ok(None),
+                Err(err) => Err(err.kind()),
+            },
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err.kind()),
+        };
+        self.files.borrow_mut().insert(path, file.clone());
+        file
+    }
+}
+
 /// [`skill_links`] over an inventory the caller already scanned.
 fn skill_links_in_inventory(
     rt: &Runtime,
@@ -260,6 +310,7 @@ fn skill_links_in_inventory(
         indexes,
         by_copy,
     } = detect_links_in_inventory(rt, ctx, inventory, &fs)?;
+    let paths = ResolvedPaths::new(&fs);
     let agents: Vec<&HarnessFacts> = rt
         .ports
         .catalog
@@ -292,7 +343,7 @@ fn skill_links_in_inventory(
                     .collect();
                 for copy in &copies {
                     let real = copy.resolved_path.as_ref().unwrap_or(&copy.path);
-                    let real = fs.canonicalize(real).unwrap_or_else(|_| real.clone());
+                    let real = paths.real(real).unwrap_or_else(|_| real.clone());
                     for (unverified, link) in by_copy
                         .get(&(from.name.0.clone(), real))
                         .into_iter()
@@ -308,7 +359,15 @@ fn skill_links_in_inventory(
                         let state = if *unverified || files.len() > 1 {
                             LinkState::NotKnown
                         } else {
-                            resolve(&fs, copy, link, &inventory.skills, facts, &records, scope)
+                            resolve(
+                                &paths,
+                                copy,
+                                link,
+                                &inventory.skills,
+                                facts,
+                                &records,
+                                scope,
+                            )
                         };
                         let state = if inventory.completeness == Completeness::Partial
                             && state != LinkState::Ok
@@ -426,7 +485,7 @@ fn same_scope(target: &RootScope, from: &RootScope) -> bool {
 }
 
 fn resolve(
-    fs: &dyn ScopeFs,
+    paths: &ResolvedPaths<'_>,
     from: &DeploymentDto,
     link: &SkillLink,
     skills: &[InstalledSkillDto],
@@ -437,22 +496,11 @@ fn resolve(
     if let Some(path) = &link.path {
         // Extraction admits only a sibling path relative to the linking file.
         let sibling = path.trim_start_matches("../");
-        let lookup = |base: &Path| -> std::io::Result<Option<PathBuf>> {
-            let Some(parent) = base.parent() else {
-                return Ok(None);
-            };
-            let path = parent.join(sibling);
-            match fs.canonicalize(&path) {
-                Ok(file) => match fs.symlink_metadata(&file) {
-                    Ok(meta) if meta.kind == FileKind::File => Ok(Some(file)),
-                    Ok(_) => Ok(None),
-                    Err(err) => Err(err),
-                },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(err) => Err(err),
-            }
+        let lookup = |base: &Path| match base.parent() {
+            Some(parent) => paths.file(parent.join(sibling)),
+            None => Ok(None),
         };
-        let physical = || fs.canonicalize(&from.path).and_then(|p| lookup(&p));
+        let physical = || paths.real(&from.path).and_then(|p| lookup(&p));
         let opened = match facts.id.as_str() {
             "claude-code" => lookup(&from.path),
             "codex" => physical(),

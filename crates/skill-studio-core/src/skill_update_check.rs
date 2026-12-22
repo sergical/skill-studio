@@ -14,7 +14,7 @@
 //! comparison: that file used to shell one `gh api` commits lookup per
 //! skill; this reads the tree once per source repo instead.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -175,6 +175,20 @@ pub trait CommitLookup: Send + Sync {
         path: &str,
         at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError>;
+
+    /// [`latest_commit`](Self::latest_commit) for several paths of one `repo`
+    /// in one request. A path left out of the answer is not known to have no
+    /// commits: the caller asks for it with `latest_commit`. The default
+    /// leaves out every path.
+    fn latest_commits(
+        &self,
+        repo: &str,
+        paths: &[String],
+        at: Option<&str>,
+    ) -> HashMap<String, CommitInfo> {
+        let _ = (repo, paths, at);
+        HashMap::new()
+    }
 
     /// Whether `commit` is `ancestor` or has it in its history. The default
     /// answers `false`, so a pin that differs from the newest commit reads as
@@ -351,60 +365,127 @@ pub(crate) fn currency_per_target(
                 dotagents_ledger::read_dotagents_ledger(fs, &dir).unwrap_or_default()
             });
     }
-    let pending = Mutex::new(targets.iter().enumerate());
-    let records = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..LOOKUP_POOL_SIZE.min(targets.len()))
+    seed_commits(&repositories, cancel, commit_lookup, |wanted| {
+        for target in targets {
+            match target.source_kind {
+                SourceKind::Dotagents => {
+                    let ledger = &dotagents_ledgers[&target.project_path];
+                    dotagents_currency(&target.name, ledger, wanted);
+                }
+                SourceKind::Fork => {
+                    fork_currency(&target.name, &home_registry, wanted);
+                }
+                _ => {}
+            }
+        }
+    });
+    run_pooled(
+        targets.iter().collect(),
+        cancel,
+        |target: &OutdatedTarget| {
+            let lookup_failed = std::cell::Cell::new(false);
+            let note = |result: Result<OutdatedRecord, String>| {
+                lookup_failed.set(lookup_failed.get() || result.is_err());
+                result
+            };
+            let trees =
+                |repo: &str, path: &str, installed: &str| note(trees(repo, path, installed));
+            let commits = |repo: &str, path: &str, at: Option<&str>, installed: &str| {
+                note(commits(repo, path, at, installed))
+            };
+            let record = match target.source_kind {
+                SourceKind::SkillsSh => skills_sh_currency(
+                    fs,
+                    &target.name,
+                    &locks[&target.project_path],
+                    target.project_path.as_deref(),
+                    &trees,
+                ),
+                SourceKind::Dotagents => dotagents_currency(
+                    &target.name,
+                    &dotagents_ledgers[&target.project_path],
+                    &commits,
+                ),
+                SourceKind::Plugin => plugin_currency(target, &plugins),
+                SourceKind::Fork => fork_currency(&target.name, &home_registry, &commits),
+                SourceKind::InRepo | SourceKind::Manual => {
+                    OutdatedRecord::bare(Currency::NotTracked)
+                }
+            };
+            TargetCurrency {
+                record,
+                lookup_failed: lookup_failed.get(),
+            }
+        },
+    )
+}
+
+const LOOKUP_POOL_SIZE: usize = 4;
+
+/// Paths one [`CommitLookup::latest_commits`] request asks for. GitHub walks
+/// history for each path, so one request for a whole large repo could time out.
+const COMMIT_BATCH_SIZE: usize = 30;
+
+/// Asks for the newest commits of paths that share a repo and ref together,
+/// before the per-skill checks run: one `gh` process per path took most of an
+/// update check. `collect` runs the currency rules with a lookup that only
+/// notes what they ask for. A path without an answer here is looked up on its
+/// own by the check that needs it.
+fn seed_commits(
+    repositories: &RepositoryCheck,
+    cancel: &dyn crate::ports::CancelToken,
+    commit_lookup: &dyn CommitLookup,
+    collect: impl FnOnce(&dyn Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String>),
+) {
+    let wanted = std::cell::RefCell::new(BTreeMap::<_, BTreeSet<String>>::new());
+    collect(&|repo, path, at, _| {
+        wanted
+            .borrow_mut()
+            .entry((normalize_repo_key(repo), at.map(str::to_owned)))
+            .or_default()
+            .insert(path.to_owned());
+        Err(String::new())
+    });
+    let mut batches = Vec::new();
+    for (source, paths) in wanted.into_inner() {
+        let paths: Vec<String> = paths.into_iter().collect();
+        for batch in paths.chunks(COMMIT_BATCH_SIZE).filter(|b| b.len() > 1) {
+            batches.push((source.clone(), batch.to_vec()));
+        }
+    }
+    run_pooled(batches, cancel, |((repo, at), paths)| {
+        for (path, latest) in commit_lookup.latest_commits(&repo, &paths, at.as_deref()) {
+            let key = (repo.clone(), path, at.clone());
+            let _ = repositories.commits.get(key, || Ok(Some(latest)));
+        }
+    });
+}
+
+/// Runs `work` on every item, at most [`LOOKUP_POOL_SIZE`] at a time, and
+/// returns the results in item order. `None` marks an item that a cancel
+/// kept from starting.
+pub(crate) fn run_pooled<T: Send, R: Send>(
+    items: Vec<T>,
+    cancel: &dyn crate::ports::CancelToken,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<Option<R>> {
+    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    let workers = LOOKUP_POOL_SIZE.min(items.len());
+    let pending = Mutex::new(items.into_iter().enumerate());
+    let done = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
-                    let mut records = Vec::new();
+                    let mut done = Vec::new();
                     while !cancel.is_cancelled() {
                         let next = pending
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .next();
-                        let Some((index, target)) = next else { break };
-                        let lookup_failed = std::cell::Cell::new(false);
-                        let note = |result: Result<OutdatedRecord, String>| {
-                            lookup_failed.set(lookup_failed.get() || result.is_err());
-                            result
-                        };
-                        let trees = |repo: &str, path: &str, installed: &str| {
-                            note(trees(repo, path, installed))
-                        };
-                        let commits =
-                            |repo: &str, path: &str, at: Option<&str>, installed: &str| {
-                                note(commits(repo, path, at, installed))
-                            };
-                        let record = match target.source_kind {
-                            SourceKind::SkillsSh => skills_sh_currency(
-                                fs,
-                                &target.name,
-                                &locks[&target.project_path],
-                                target.project_path.as_deref(),
-                                &trees,
-                            ),
-                            SourceKind::Dotagents => dotagents_currency(
-                                &target.name,
-                                &dotagents_ledgers[&target.project_path],
-                                &commits,
-                            ),
-                            SourceKind::Plugin => plugin_currency(target, &plugins),
-                            SourceKind::Fork => {
-                                fork_currency(&target.name, &home_registry, &commits)
-                            }
-                            SourceKind::InRepo | SourceKind::Manual => {
-                                OutdatedRecord::bare(Currency::NotTracked)
-                            }
-                        };
-                        records.push((
-                            index,
-                            TargetCurrency {
-                                record,
-                                lookup_failed: lookup_failed.get(),
-                            },
-                        ));
+                        let Some((index, item)) = next else { break };
+                        done.push((index, work(item)));
                     }
-                    records
+                    done
                 })
             })
             .collect();
@@ -417,14 +498,11 @@ pub(crate) fn currency_per_target(
             })
             .collect::<Vec<_>>()
     });
-    let mut result: Vec<Option<TargetCurrency>> = targets.iter().map(|_| None).collect();
-    for (index, record) in records {
-        result[index] = Some(record);
+    for (index, result) in done {
+        results[index] = Some(result);
     }
-    result
+    results
 }
-
-const LOOKUP_POOL_SIZE: usize = 4;
 
 pub(crate) struct LookupCache<K, V> {
     entries: Mutex<HashMap<K, Arc<OnceLock<V>>>>,
@@ -618,7 +696,7 @@ fn skills_sh_currency(
 fn dotagents_currency(
     name: &str,
     ledger: &[DotagentsSkill],
-    commit_lookup: &impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String>,
+    commit_lookup: &(impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String> + ?Sized),
 ) -> OutdatedRecord {
     let Some(entry) = ledger.iter().find(|skill| skill.name == name) else {
         return OutdatedRecord::bare(Currency::Unknown);
@@ -650,7 +728,7 @@ fn dotagents_currency(
 fn fork_currency(
     name: &str,
     home_registry: &Result<crate::ownership::HomeRegistry, CoreError>,
-    commit_lookup: &impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String>,
+    commit_lookup: &(impl Fn(&str, &str, Option<&str>, &str) -> Result<OutdatedRecord, String> + ?Sized),
 ) -> OutdatedRecord {
     let home_registry = match home_registry {
         Ok(registry) => registry,
@@ -1005,6 +1083,85 @@ resolved_commit = "new"
         assert_eq!(results["second"].currency, Currency::UpToDate);
         assert_eq!(results["plugin-old"].currency, Currency::UpdateAvailable);
         assert_eq!(results["plugin-new"].currency, Currency::UpToDate);
+    }
+
+    /// Flow: three skills of one repo are checked for updates, and GitHub's
+    /// answer for the group leaves one path out.
+    /// Expectation: one request for the group and one for the path it left
+    /// out, and each skill gets the verdict of its own path.
+    #[test]
+    fn skills_of_one_repo_share_one_commit_request_and_a_left_out_path_is_asked_alone() {
+        #[derive(Default)]
+        struct Batched {
+            batches: Mutex<Vec<Vec<String>>>,
+            singles: Mutex<Vec<String>>,
+        }
+        impl CommitLookup for Batched {
+            fn latest_commit(
+                &self,
+                _repo: &str,
+                path: &str,
+                _at: Option<&str>,
+            ) -> Result<Option<CommitInfo>, CoreError> {
+                self.singles.lock().unwrap().push(path.to_owned());
+                Ok(Some(CommitInfo {
+                    sha: format!("new-{path}"),
+                    committed_at: None,
+                }))
+            }
+            fn latest_commits(
+                &self,
+                repo: &str,
+                paths: &[String],
+                at: Option<&str>,
+            ) -> HashMap<String, CommitInfo> {
+                assert_eq!((repo, at), ("o/r", None));
+                self.batches.lock().unwrap().push(paths.to_vec());
+                [("s/a", "pin"), ("s/b", "new-b")]
+                    .into_iter()
+                    .map(|(path, sha)| {
+                        let committed_at = Some("2026-02-01T00:00:00Z".to_owned());
+                        (
+                            path.to_owned(),
+                            CommitInfo {
+                                sha: sha.into(),
+                                committed_at,
+                            },
+                        )
+                    })
+                    .collect()
+            }
+        }
+        let lock: String = ["a", "b", "c"]
+            .map(|name| {
+                format!("[skills.{name}]\nsource = \"o/r\"\nresolved_path = \"s/{name}\"\nresolved_commit = \"pin\"\n")
+            })
+            .concat();
+        let fs = FixtureBuilder::new()
+            .dir("/home/.agents")
+            .file("/home/.agents/agents.lock", lock.as_bytes())
+            .build_fs();
+        let targets = ["a", "b", "c"].map(|name| OutdatedTarget {
+            name: name.into(),
+            source_kind: SourceKind::Dotagents,
+            plugins: Vec::new(),
+            project_path: None,
+        });
+        let lookup = Batched::default();
+        let results = outdated(
+            &fs,
+            Path::new("/home"),
+            &targets,
+            &FakeTreeLookup::default(),
+            &lookup,
+            &NoPlugins,
+        );
+        assert_eq!(*lookup.batches.lock().unwrap(), [["s/a", "s/b", "s/c"]]);
+        assert_eq!(*lookup.singles.lock().unwrap(), ["s/c"]);
+        assert_eq!(results["a"].currency, Currency::UpToDate);
+        assert_eq!(results["b"].currency, Currency::UpdateAvailable);
+        assert_eq!(results["b"].latest_commit.as_deref(), Some("new-b"));
+        assert_eq!(results["c"].latest_commit.as_deref(), Some("new-s/c"));
     }
 
     fn write_skill_lock(fs_builder: FixtureBuilder, name: &str, hash: &str) -> FixtureBuilder {

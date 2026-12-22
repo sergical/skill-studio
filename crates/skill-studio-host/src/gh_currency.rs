@@ -151,7 +151,9 @@ struct GhUpdateLookup<'a> {
     binary: &'a std::path::Path,
     rt: &'a Runtime,
     ctx: &'a OpContext,
-    deadline: std::time::Instant,
+    /// When plugin release checks stop. The first one sets it, so other
+    /// lookups that run before it do not use up its time.
+    plugin_deadline: std::sync::OnceLock<std::time::Duration>,
     /// The first "not logged in" answer. Later lookups return it without running `gh`.
     signed_out: std::sync::OnceLock<String>,
 }
@@ -162,15 +164,17 @@ impl<'a> GhUpdateLookup<'a> {
             binary,
             rt,
             ctx,
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            plugin_deadline: std::sync::OnceLock::new(),
             signed_out: std::sync::OnceLock::new(),
         }
     }
 
     fn plugin_query(&self, path: &str, field: &str) -> Result<String, String> {
+        let now = self.rt.ports.clock.monotonic();
         let left = self
-            .deadline
-            .saturating_duration_since(std::time::Instant::now());
+            .plugin_deadline
+            .get_or_init(|| now + std::time::Duration::from_secs(30))
+            .saturating_sub(now);
         if left.is_zero() {
             return Err("GitHub check timed out".into());
         }
@@ -383,6 +387,19 @@ impl CommitLookup for GhUpdateLookup<'_> {
         })
     }
 
+    fn latest_commits(
+        &self,
+        repo: &str,
+        paths: &[String],
+        at: Option<&str>,
+    ) -> HashMap<String, CommitInfo> {
+        // Each path of a failed request is asked for on its own.
+        read_commits(repo, paths, at, |args| {
+            self.query(args, COMMIT_BATCH_TIMEOUT)
+        })
+        .unwrap_or_default()
+    }
+
     fn contains(&self, repo: &str, commit: &str, ancestor: &str) -> Result<bool, CoreError> {
         read_contains(repo, commit, ancestor, |args| {
             self.query(args, std::time::Duration::MAX)
@@ -412,6 +429,76 @@ fn read_contains(
         String::from_utf8_lossy(&stdout).trim(),
         "ahead" | "identical"
     ))
+}
+
+const COMMIT_BATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`read_commit`] for many paths in one `gh api graphql` call. The answer
+/// holds only the paths GitHub named a commit for. `at` is asked for as a full
+/// commit sha or a branch, so a tag gives no answer here.
+fn read_commits(
+    repo: &str,
+    paths: &[String],
+    at: Option<&str>,
+    fetch: impl FnOnce(&[&str]) -> Result<String, CoreError>,
+) -> Result<HashMap<String, CommitInfo>, CoreError> {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return Ok(HashMap::new());
+    };
+    let histories = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            // A JSON string is also a valid GraphQL string.
+            let path = serde_json::Value::from(path.as_str());
+            format!("p{index}:history(first:1,path:{path}){{nodes{{oid committedDate}}}}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let query = format!(
+        "query=query($owner:String!,$name:String!,$at:String!){{repository(owner:$owner,name:$name)\
+         {{object(expression:$at){{...on Commit{{{histories}}}}}}}}}"
+    );
+    let at = match at {
+        None => "HEAD".to_owned(),
+        Some(sha) if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            sha.to_owned()
+        }
+        Some(branch) => format!("refs/heads/{branch}"),
+    };
+    let stdout = fetch(&[
+        "api",
+        "graphql",
+        "-f",
+        &query,
+        "-f",
+        &format!("owner={owner}"),
+        "-f",
+        &format!("name={name}"),
+        "-f",
+        &format!("at={at}"),
+    ])?;
+    let answer: serde_json::Value = serde_json::from_str(&stdout).map_err(|e| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            format!("{repo}: could not parse commit listing: {e}"),
+        )
+    })?;
+    let commits = &answer["data"]["repository"]["object"];
+    Ok(paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            let newest = &commits[format!("p{index}")]["nodes"][0];
+            Some((
+                path.clone(),
+                CommitInfo {
+                    sha: newest["oid"].as_str()?.to_owned(),
+                    committed_at: newest["committedDate"].as_str().map(str::to_owned),
+                },
+            ))
+        })
+        .collect())
 }
 
 fn read_commit(
@@ -471,6 +558,48 @@ mod tests {
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
         }
+    }
+
+    /// Flow: skills from many repos take 31 seconds to look up, and only
+    /// then does the same check ask for its first plugin release.
+    /// Expectation: the plugin check still gets its own 30 seconds, and only
+    /// a plugin check that starts after those stops without an answer.
+    /// A failure here means a slow run reports every plugin as unknown.
+    #[test]
+    fn plugin_checks_get_their_full_time_after_slow_skill_lookups() {
+        use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpawner, ProcessSpec};
+        use skill_studio_core::testing::{golden, FakeClock, FakeLease};
+        struct SlowGh(Arc<FakeClock>);
+        impl ProcessSpawner for SlowGh {
+            fn run(
+                &self,
+                _: &ProcessSpec,
+                _: &dyn CancelToken,
+            ) -> Result<ProcessOutput, CoreError> {
+                self.0.advance(std::time::Duration::from_secs(31));
+                Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "abc123".into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                })
+            }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::at(0));
+        let mut ports =
+            golden::materialized_ports(Arc::new(crate::RealFs), Arc::new(FakeLease::default()));
+        ports.clock = clock.clone();
+        ports.spawner = Some(Arc::new(SlowGh(clock)));
+        let rt = Runtime::new(&golden::scope_for("home", home.path()), ports).unwrap();
+        let ctx = golden::ctx();
+        let lookup = GhUpdateLookup::new(std::path::Path::new("gh"), &rt, &ctx);
+        let release = || lookup.plugin_query("repos/o/r/commits/main", ".sha");
+
+        lookup.latest_commit("o/skills", "a", None).unwrap();
+
+        assert_eq!(release().as_deref(), Ok("abc123"));
+        assert_eq!(release().unwrap_err(), "GitHub check timed out");
     }
 
     /// Scripted `GhRunner`: one queued `Output` per call, in order, and a
@@ -618,6 +747,30 @@ mod tests {
         assert!(calls[0][1].contains("path=skills%2Fx"), "{:?}", calls[0]);
         assert!(calls[0][1].contains("sha=feature%2Fx"), "{:?}", calls[0]);
         assert!(calls[1][1].contains("compare/new...head"), "{:?}", calls[1]);
+    }
+
+    /// Flow: two skills of one repo follow `main`; GitHub names a commit for
+    /// one path and none for the other.
+    /// Expectation: one `gh` call that asks for the branch, and an answer
+    /// that leaves out the path with no commit, so it is not read as current.
+    #[test]
+    fn a_batched_commit_lookup_answers_only_the_paths_github_names_a_commit_for() {
+        let calls = Mutex::new(Vec::new());
+        let paths = ["skills/x".to_owned(), "skills/\"y".to_owned()];
+        let found = read_commits("o/r", &paths, Some("main"), |args| {
+            calls.lock().unwrap().push(args.join(" "));
+            Ok(r#"{"data":{"repository":{"object":{
+                "p0":{"nodes":[{"oid":"abc","committedDate":"2026-02-01T00:00:00Z"}]},
+                "p1":{"nodes":[]}}}}}"#
+                .to_owned())
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["skills/x"].sha, "abc");
+        let calls = calls.into_inner().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("at=refs/heads/main"), "{}", calls[0]);
+        assert!(calls[0].contains(r#"path:"skills/\"y""#), "{}", calls[0]);
     }
 
     /// Flow: the tree endpoint's real JSON shape, `tree[]` entries plus a

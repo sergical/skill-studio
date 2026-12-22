@@ -3747,7 +3747,13 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     let remote = remote
         .as_ref()
         .map(|r| r as &dyn skill_studio_core::pack::PackRemote);
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let correlation = CorrelationId(ulid::Ulid::generate().to_string());
+    // A remote check runs git; Ctrl-C must stop it and remove its clones.
+    let ctx = if args.remote {
+        OpContext::with_cancel(correlation, interrupt_flag())
+    } else {
+        OpContext::uncancellable(correlation)
+    };
     let view = args.view.into();
     let finish_pack = |result, request: &serde_json::Value| {
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
