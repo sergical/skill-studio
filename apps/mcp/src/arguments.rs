@@ -110,37 +110,97 @@ fn unknown_inside<'a>(
 /// The refusal of a call whose known arguments did not parse. The parser's
 /// own message names no argument for a wrong type, so this adds it.
 pub(crate) fn unreadable_argument(tool: &Tool, args: &Args, parser: &str) -> CallToolResult {
-    let known = properties(tool);
-    let missing: Vec<&str> = tool
-        .input_schema
-        .get("required")
-        .and_then(Value::as_array)
+    let schema = Value::Object((*tool.input_schema).clone());
+    let args = Value::Object(args.clone());
+    let need = wrong_part("", &[&schema], &args, &|shape, value| {
+        has_type(shape, value)
+    })
+    .or_else(|| {
+        // The parser accepts old spellings the schema does not list, so
+        // only a word it complains about is a wrong one.
+        wrong_part("", &[&schema], &args, &|shape, value| {
+            let word = value.as_str().unwrap_or_default();
+            has_type(shape, value)
+                && (shape.get("const").is_none_or(|only| only == value)
+                    || !parser.contains(&format!("`{word}`")))
+        })
+    });
+    let message = match need {
+        Some(need) => format!("{} needs {need}.", tool.name),
+        None => format!("{} could not read its arguments: {parser}", tool.name),
+    };
+    refusal(CoreError::new(ErrorCode::InvalidRequest, message))
+}
+
+/// What the first part of `value` that no shape `fits` should be, or the
+/// first required field that is missing, with where it is
+/// (`requests[0].scope`).
+fn wrong_part(
+    path: &str,
+    shapes: &[&Value],
+    value: &Value,
+    fits: &dyn Fn(&Value, &Value) -> bool,
+) -> Option<String> {
+    let shapes: Vec<&Value> = shapes.iter().copied().flat_map(alternatives).collect();
+    if !shapes.iter().any(|shape| fits(shape, value)) {
+        let mut takes: Vec<String> = shapes.iter().filter_map(|shape| wording(shape)).collect();
+        takes.dedup();
+        return Some(format!("`{path}` to be {}", takes.join(" or ")));
+    }
+    match value {
+        Value::Array(items) => {
+            let shapes: Vec<&Value> = shapes
+                .iter()
+                .filter_map(|shape| shape.get("items"))
+                .collect();
+            if shapes.is_empty() {
+                return None;
+            }
+            items.iter().enumerate().find_map(|(index, item)| {
+                wrong_part(&format!("{path}[{index}]"), &shapes, item, fits)
+            })
+        }
+        Value::Object(fields) => {
+            // With several shapes, each can require different fields.
+            if let [shape] = shapes.as_slice() {
+                let missing: Vec<&str> = required(shape.get("required"))
+                    .filter(|name| !fields.contains_key(*name))
+                    .collect();
+                if !missing.is_empty() {
+                    let inside = if path.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" in `{path}`")
+                    };
+                    return Some(format!("{}{inside}", names(missing)));
+                }
+            }
+            fields.iter().find_map(|(name, field)| {
+                let shapes: Vec<&Value> = shapes
+                    .iter()
+                    .filter_map(|shape| shape.get("properties")?.get(name))
+                    .collect();
+                if shapes.is_empty() {
+                    return None;
+                }
+                let path = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}.{name}")
+                };
+                wrong_part(&path, &shapes, field, fits)
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The names in a schema's `required` list.
+fn required(list: Option<&Value>) -> impl Iterator<Item = &str> {
+    list.and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| !args.contains_key(*name))
-        .collect();
-    let mistyped = args.iter().find_map(|(name, value)| {
-        let shapes = alternatives(known.get(name)?);
-        if shapes.iter().any(|shape| matches(shape, value)) {
-            return None;
-        }
-        let mut takes: Vec<String> = shapes.iter().filter_map(|shape| wording(shape)).collect();
-        takes.dedup();
-        Some(format!(
-            "{} needs `{name}` to be {}.",
-            tool.name,
-            takes.join(" or ")
-        ))
-    });
-    let message = if !missing.is_empty() {
-        format!("{} needs {}.", tool.name, names(missing))
-    } else if let Some(mistyped) = mistyped {
-        mistyped
-    } else {
-        format!("{} could not read its arguments: {parser}", tool.name)
-    };
-    refusal(CoreError::new(ErrorCode::InvalidRequest, message))
 }
 
 fn refusal(error: CoreError) -> CallToolResult {
@@ -180,7 +240,9 @@ fn renamed(tool: &Tool, args: &Args, unknown: &[&String]) -> Option<Args> {
     let mut fixed = args.clone();
     fixed.remove(old.as_str());
     fixed.insert(new.to_owned(), value);
-    Some(fixed)
+    // Without a required argument the suggested call would fail too.
+    let runs = required(tool.input_schema.get("required")).all(|name| fixed.contains_key(name));
+    runs.then_some(fixed)
 }
 
 fn properties(tool: &Tool) -> &Args {
@@ -212,10 +274,7 @@ fn types(shape: &Value) -> Vec<&str> {
     }
 }
 
-fn matches(shape: &Value, value: &Value) -> bool {
-    if let Some(only) = shape.get("const") {
-        return only == value;
-    }
+fn has_type(shape: &Value, value: &Value) -> bool {
     let types = types(shape);
     types.is_empty()
         || types.iter().any(|kind| match *kind {

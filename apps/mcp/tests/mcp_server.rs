@@ -3897,6 +3897,16 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
             serde_json::json!({"cursor": null, "limit": "ten"}),
             "`limit`",
         ),
+        (
+            "update_all",
+            serde_json::json!({"requests": [{
+                "skill": "gamma",
+                "method": "copy",
+                "scope": {"scope": "global"},
+                "files": [{"relative_path": "SKILL.md", "contents": "text"}],
+            }]}),
+            "`requests[0].files[0].contents`",
+        ),
         ("remove", serde_json::json!({}), "`deployment_id`"),
         ("skill", serde_json::json!({}), "`name`"),
     ] {
