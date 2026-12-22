@@ -448,3 +448,44 @@ test("a failed first scan offers a single retry through background attempts", as
   await expect(main.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
+
+test("Review keeps the unused selection separate from parking advice and opens the evidence", async ({
+  page,
+}) => {
+  const home = await openHome(page, "unused-pile");
+  await home.getByRole("button", { name: /^Review \d+ skills$/ }).click();
+  const grid = page.getByRole("grid", { name: "Skills" });
+  const linked = grid
+    .getByRole("rowgroup", { name: "Keep" })
+    .getByRole("row")
+    .filter({ hasText: "dependency-upgrade-plan" });
+  await expect(linked).toContainText("code-review");
+  const usedElsewhere = grid
+    .getByRole("rowgroup", { name: "Keep" })
+    .getByRole("row")
+    .filter({ hasText: "test-flake-hunt" });
+  await expect(usedElsewhere).toContainText("Codex");
+  const park = grid.getByRole("rowgroup", { name: "Park", exact: true });
+  await expect(park).toContainText("changelog-draft");
+  await expect(park).not.toContainText("internal-runbook");
+  await expect(grid.getByRole("rowgroup", { name: "Not enough evidence" })).toContainText(
+    "internal-runbook",
+  );
+  await expect(grid.getByRole("rowgroup", { name: /Make visible in Codex/ })).toContainText(
+    "schema-migration-check",
+  );
+
+  await linked.press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "dependency-upgrade-plan" }).first(),
+  ).toBeVisible();
+  await expect(page.getByRole("group", { name: "Advice" })).toContainText("code-review");
+  await page.keyboard.press("Escape");
+  await expect(linked).toBeFocused();
+
+  await page.getByRole("textbox", { name: "Filter skills" }).fill("changelog-draft");
+  await expect(park).toBeVisible();
+  await expect(linked).toHaveCount(0);
+  await page.getByRole("button", { name: "List view" }).click();
+  await expect(page.getByRole("gridcell", { name: "changelog-draft", exact: true })).toBeVisible();
+});

@@ -1471,7 +1471,10 @@ export function installMockTauri(
           return;
         }
         case "skill_usage_compare":
-          return mockUsageCompare(currentSnapshot);
+          return mockUsageCompare(
+            currentSnapshot,
+            new URLSearchParams(location.search).get("persona") === "unused-pile",
+          );
         case "skill_sessions":
           return mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {

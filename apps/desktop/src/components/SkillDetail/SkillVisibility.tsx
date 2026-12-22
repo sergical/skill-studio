@@ -284,7 +284,7 @@ export function SkillVisibility({
       uses > 0 && !listedHarnesses.has(harness) ? [{ harness, row: null, entry: null }] : [],
   );
   const agents = [...listed, ...usedOnly];
-  if (agents.length === 0 && !compare)
+  if (agents.length === 0 && !compare && !usage?.error)
     return error ? (
       <p role="alert" className="text-small text-text-secondary">
         {error}
@@ -392,7 +392,9 @@ export function SkillVisibility({
       </ul>
       {compare && <SkillAdvice compare={compare} showAge={!skill.installed_at} />}
       {usage?.error && (
-        <p className="mt-2 text-caption text-text-tertiary">No advice: {usage.error}</p>
+        <p className="mt-2 text-caption text-text-tertiary">
+          Couldn’t compare usage. {usage.error}
+        </p>
       )}
       {error && <p className="mt-2 text-caption text-text-tertiary">{error}</p>}
     </PageSection>

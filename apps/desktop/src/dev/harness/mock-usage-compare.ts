@@ -1,9 +1,41 @@
 // The harness answer for `skill_usage_compare`: the fixture's own use counts, with advice that
 // names an agent for a skill Codex ignores. Enough for the skill page's flow.
 
-import type { SkillSnapshot, UsageAnswer } from "@skill-studio/lib";
+import type { SkillCompare, SkillSnapshot, UsageAnswer } from "@skill-studio/lib";
 
-export function mockUsageCompare(snapshot: SkillSnapshot): UsageAnswer {
+// Sample all-agent answers for the unused review. A skill can be used outside
+// the agents selected for Home, or referenced even without a recorded use.
+const examples = new Map<string, SkillCompare>(
+  Object.entries<SkillCompare>({
+    "changelog-draft": {
+      advice: "park",
+      why: "No agent used it in 30 days, and no skill points to it.",
+      agents: {},
+      days_here: 45,
+    },
+    "dependency-upgrade-plan": {
+      advice: "keep",
+      why: "No uses, but code-review points to it.",
+      agents: {},
+      linked_from: ["code-review"],
+    },
+    "internal-runbook": {
+      advice: "not_enough_evidence",
+      why: "No uses, but it is only 6 days old here.",
+      agents: {},
+      days_here: 6,
+    },
+    "schema-migration-check": {
+      advice: "make_visible",
+      advice_agent: "codex",
+      why: "Codex never used it, but lists only its name.",
+      agents: { codex: { uses: 0, listed_as: "name_only" } },
+      linked_from: ["code-review"],
+    },
+  }),
+);
+
+export function mockUsageCompare(snapshot: SkillSnapshot, review: boolean): UsageAnswer {
   const rows = snapshot.skills.map((skill): UsageAnswer["rows"][number] => {
     const stats = snapshot.invocations.find((s) => s.skill === skill.name);
     const uses = stats?.by_harness_30_days ?? {};
@@ -11,12 +43,14 @@ export function mockUsageCompare(snapshot: SkillSnapshot): UsageAnswer {
     return {
       skill: skill.name,
       uses: stats?.last_30_days ?? 0,
-      compare: {
-        advice: ignored ? "turn_off" : "keep",
+      compare: (review && !stats?.last_30_days && examples.get(skill.name)) || {
+        advice: ignored ? "turn_off" : stats?.last_30_days ? "keep" : "not_enough_evidence",
         advice_agent: ignored ? "codex" : null,
         why: ignored
           ? `Codex shows it in full and never used it; other agents used it ${stats?.last_30_days} times.`
-          : "Used in 30 days.",
+          : stats?.last_30_days
+            ? "Used in 30 days."
+            : "No skill activity recorded for the agents that can use it.",
         agents: Object.fromEntries(
           Object.entries(uses).map(([agent, count]) => [agent, { uses: count, chose: count }]),
         ),

@@ -138,7 +138,15 @@ Home says whether your skills need you, and which ones. It has three blocks:
   Updates, each once: its state as the Skills table's mark in that state's
   color, its name, and what is wrong in a few words. The footer counts the
   rest ("9 more") and opens Skills filtered to Needs attention; the update
-  check sits there too. Unused stays a count.
+  check sits there too. When unused is the only count, Review skills leads
+  and the prompt is secondary. Its preview also offers the MCP connection.
+
+  The unused count and Review skills open the same filtered Skills view.
+  The selected agents determine membership. The all-agent comparison that
+  also powers skill detail and the CLI supplies each recommendation and reason.
+  Opening a review never changes a skill. Open a row for the individual skill,
+  or switch to List for the usual selection and bulk actions.
+
 - **This week**: the uses of the last seven days as one number and a bar per
   day, then the six skills used most in those days, each with a bar of its
   share and its count.
@@ -151,9 +159,9 @@ numbers agree with the Skills filter. None of them counts or names a parked
 skill. A row opens its skill's page.
 
 With nothing broken, Home says so once. With no count and nothing to copy,
-the card is one line: "Nothing needs you". With something to copy and no skill
-to name (unused skills, or a skill list that cuts skills), the footer says
-"Nothing broken, no warnings". It never says "no updates": a check that came
+the card is one line: "Nothing needs you". When unused is the only count, the
+footer explains whose use was checked and over what period. For a skill list
+that cuts skills and no other counts, it says "Nothing broken, no warnings". It never says "no updates": a check that came
 back can still have failed to resolve one skill. When a cut skill list is the only thing to hand
 over, the headline names it ("Codex lists 2 skills by name only"), so the
 prompt never stands beside a line that says nothing is wrong. With no uses

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { PageShell } from "../Shell/PageShell";
 import { SkillCoverageMatrix } from "../Coverage/SkillCoverageMatrix";
 import { ScanPartialBanner } from "./ScanPartialBanner";
+import { UsageReview } from "./UsageReview";
 import { SkillListTable } from "./SkillListTable";
 import { deploymentForScope } from "./skill-list-deployment";
 import type { SortMode } from "../../lib/skill-list-sort";
@@ -51,6 +52,11 @@ export function SkillsView({
   const showCoverage = useAppStore((state) => state.showCoverage);
   const setShowCoverage = useAppStore((state) => state.setShowCoverage);
   const [sort, setSort] = useState<SortMode>("name");
+  const [reviewing, setReviewing] = useState(true);
+  const review =
+    filter.usage === "unused-30d" && filter.scope !== "parked"
+      ? { active: reviewing, select: setReviewing }
+      : undefined;
   const selectedSkillName = useAppStore((state) =>
     state.activeView.kind === "skill" ? state.activeView.name : null,
   );
@@ -125,6 +131,7 @@ export function SkillsView({
           projects={projects}
           onAddProject={handleAddProject}
           onRemoveProject={stopTracking}
+          review={review}
           showCoverage={showCoverage}
           onToggleCoverage={setShowCoverage}
           resultCount={matches.length}
@@ -151,6 +158,16 @@ export function SkillsView({
           skills={matches.map((skill) => skillForCoverageScope(readerOf(skill), filter.scope))}
           onSelectSkill={onSelectSkill}
           deploymentPathForSkill={deploymentPathForSkill}
+        />
+      ) : review?.active && matches.length > 0 ? (
+        <UsageReview
+          skills={matches}
+          snapshot={snapshot}
+          agents={kept}
+          sort={sort}
+          active={active}
+          initialKey={lastClosedSkillName}
+          onOpen={(skill) => onSelectSkill(skill.name, deploymentPathForSkill(skill))}
         />
       ) : (
         <SkillListTable

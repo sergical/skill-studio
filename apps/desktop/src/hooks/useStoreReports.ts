@@ -48,6 +48,12 @@ export function useListingReport(projectPath: string | null, contentHash = "", e
 const USAGE_COMPARE_FRESH_MS = 5 * 60_000;
 let usageCompareReadAt = 0;
 
+/** A review is an explicit request for current advice. Share it with any skill opened from it. */
+export function requestUsageComparison() {
+  usageCompareReadAt = Date.now();
+  useAppStore.getState().refreshUsageCompare();
+}
+
 /** The cached comparison of how agents use skills. A new `skillState` while the caller is on
  * screen, as after a switch, reads it again. */
 export function useUsageCompare(skillState: string) {
@@ -56,14 +62,18 @@ export function useUsageCompare(skillState: string) {
   useEffect(() => {
     const changed = lastState.current !== skillState;
     lastState.current = skillState;
-    const { usageCompare, refreshUsageCompare } = useAppStore.getState();
-    const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
-    if (fresh && !changed) return;
-    usageCompareReadAt = Date.now();
-    refreshUsageCompare();
+    const { usageCompare } = useAppStore.getState();
+    const fresh =
+      usageCompare?.data &&
+      !usageCompare.error &&
+      Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
+    if (!changed && (fresh || usageCompare?.refreshing)) return;
+    requestUsageComparison();
   }, [skillState]);
 
-  return useAppStore((state) => state.usageCompare);
+  const report = useAppStore((state) => state.usageCompare);
+  // A refresh failure keeps old data in the cache. Never recommend a change from it.
+  return report?.refreshing || report?.error ? { ...report, data: undefined } : report;
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */

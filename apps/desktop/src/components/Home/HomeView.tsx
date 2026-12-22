@@ -16,6 +16,7 @@ import {
 } from "@skill-studio/lib";
 import type { BackgroundTaskStatus, SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
+import { requestUsageComparison } from "../../hooks/useStoreReports";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
 import { useAppStore } from "../../store/appStore";
@@ -209,6 +210,10 @@ export function HomeView({
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
               openCount={(count) => {
+                if (count.id === "unused") {
+                  useAppStore.getState().setShowCoverage(false);
+                  requestUsageComparison();
+                }
                 replaceFilter(count.filter);
                 navigate({ kind: "skills" });
               }}
