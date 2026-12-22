@@ -1043,7 +1043,8 @@ mod tests {
             write_skill(&library, name, "Body.");
         }
         // The shape of the December 2026 skills.sh malware, in the kind of
-        // folder it hid in, next to a script that only decodes an image.
+        // folder it hid in, next to a script that inflates an image and, far
+        // from that, compiles a function, as Playwright's bundle does.
         let helper = library.join("hides-code/node_modules/helper");
         fs::create_dir_all(&helper).unwrap();
         fs::write(
@@ -1054,8 +1055,9 @@ mod tests {
         fs::write(
             library.join("honest/icon.mjs"),
             format!(
-                "const icon = Buffer.from('{}', 'base64');\nconst size = /\\d+/.exec(name);\n",
-                "iVBORw0K".repeat(200)
+                "const icon = inflateSync(Buffer.from('{}', 'base64'));\n{}const check = new Function('value', body);\n",
+                "iVBORw0K".repeat(200),
+                "draw(icon);\n".repeat(100)
             ),
         )
         .unwrap();

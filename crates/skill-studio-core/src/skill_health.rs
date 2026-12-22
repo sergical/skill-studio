@@ -66,7 +66,7 @@ pub enum ProblemCode {
 
 /// What to say after the path of a script flagged [`ProblemCode::HiddenCode`].
 /// It tells an agent not to run the script, since agents read this too.
-pub(crate) const HIDDEN_CODE_ADVICE: &str = "unpacks hidden text and runs it as code. Malicious skills do this. Do not run it. Check where the skill came from, or remove the skill.";
+pub(crate) const HIDDEN_CODE_ADVICE: &str = "unpacks hidden text and runs it as code, as malicious skills do. Do not run it. Check where the skill came from, or remove the skill.";
 
 impl ProblemCode {
     /// The codes of Broken problems: the ones that stop an agent loading
@@ -272,6 +272,9 @@ pub fn left_behind_pairs(skill: &InstalledSkillDto) -> Vec<(&DeploymentDto, &Dep
 pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> SkillHealth {
     let live = live_copies(skill);
     let mut problems: Vec<HealthProblem> = Vec::new();
+    // A link and the folder it points to are one script, reported once. Two
+    // folders are two scripts to remove.
+    let mut hidden_in: BTreeSet<&Path> = BTreeSet::new();
     for copy in &live {
         if copy.symlink_is_broken {
             problems.push(HealthProblem {
@@ -301,10 +304,7 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
             }
         }
         if let Some(script) = &copy.hidden_code {
-            if !problems
-                .iter()
-                .any(|p| p.code == ProblemCode::HiddenCode && p.message == *script)
-            {
+            if hidden_in.insert(copy.resolved_path.as_deref().unwrap_or(&copy.path)) {
                 problems.push(HealthProblem {
                     level: ProblemLevel::Warning,
                     code: ProblemCode::HiddenCode,

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import removedUsage from "../../../fixtures/removed-skill-usage.json" with { type: "json" };
 import { deployment, HARNESS_HOME, skill } from "../src/dev/harness/skill-fixture";
-import { openSkillsPage } from "./app-harness";
+import { openSkillsPage, skillRow } from "./app-harness";
 
 /** The clipboard keeps what was copied on the page, where the test can read it. */
 async function catchClipboard(page: Page) {
@@ -495,4 +495,37 @@ test("Review keeps the unused selection separate from parking advice and opens t
   await expect(linked).toHaveCount(0);
   await page.getByRole("button", { name: "List view" }).click();
   await expect(page.getByRole("gridcell", { name: "changelog-draft", exact: true })).toBeVisible();
+});
+
+test("a skill whose script hides its code is named on Home and Skills, and the copied prompt says not to run it", async ({
+  page,
+}) => {
+  await catchClipboard(page);
+  const home = await openHome(page, "everything-wrong");
+  const script = "node_modules/helper/index.js";
+  // A skill that is broken too: the safety warning must not hide behind the broken link.
+  const name = await page.evaluate(async (message) => {
+    const harness = window.__harness!;
+    const broken = harness
+      .snapshot()
+      .skills.find((s) => s.health.problems.some((p) => p.level === "broken"))!;
+    await harness.updateSkill(broken.name, (s) => ({
+      ...s,
+      health: {
+        ...s.health,
+        problems: [
+          { level: "warning", code: "hidden_code", copy: s.deployments[0].id, message },
+          ...s.health.problems,
+        ],
+      },
+    }));
+    return broken.name;
+  }, script);
+
+  await expect(home.getByText("Script hides its code")).toBeVisible();
+  await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
+  await expect.poll(() => copiedText(page)).toContain(`Do not run any script from ${name}`);
+
+  await openSkillsPage(page, "Skills", name);
+  await expect(skillRow(page, name).getByText(script)).toBeVisible();
 });

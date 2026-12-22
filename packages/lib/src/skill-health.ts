@@ -282,6 +282,19 @@ export function leftBehindPairs(skill: HealthView): LeftBehindPair[] {
   });
 }
 
+/** What a script flagged `hidden_code` does, after its path. */
+export const HIDDEN_CODE_WHAT = "unpacks hidden text and runs it as code, as malicious skills do.";
+export const HIDDEN_CODE_FIX =
+  "Do not run it. Check where the skill came from, or remove the skill.";
+
+/** The scripts of `skill` that hide the code they run, each with the copy it is in. */
+export function hiddenCodeScripts(skill: HealthView): { script: string; copy: string | null }[] {
+  return problemsWith(skill, ["hidden_code"]).map((problem) => ({
+    script: problem.message,
+    copy: problem.copy ?? null,
+  }));
+}
+
 /** The issue rows of one skill, one per kind (one per copy for broken links). */
 function skillIssues(skill: InstalledSkill): HealthIssue[] {
   const issues: HealthIssue[] = [];
@@ -300,7 +313,7 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
   add(
     "hidden-code",
     hidden,
-    `${hidden.map((problem) => problem.message).join(", ")} unpacks hidden text and runs it as code. Malicious skills do this. Do not run it. Check where the skill came from, or remove the skill.`,
+    `${[...new Set(hidden.map((problem) => problem.message))].join(", ")} ${HIDDEN_CODE_WHAT} ${HIDDEN_CODE_FIX}`,
   );
 
   const [pair] = leftBehindPairs(skill);

@@ -41,6 +41,8 @@ export interface HomeCounts {
   warnings: string[];
   updates: string[];
   unused: string[];
+  /** Skills, also in `broken` or `warnings`, with a script that hides the code it runs. */
+  hiddenCode: string[];
   /** What is wrong with a broken, warnings or updates skill, by name: its most serious issue in
    * a few words, or that an update is available. */
   why: Record<string, IssueBrief>;
@@ -63,13 +65,17 @@ export function homeCounts(
   const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
   const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
   const why: Record<string, IssueBrief> = {};
-  for (const issue of [...broken, ...warnings]) why[issue.skill.name] ??= issueBrief(issue);
+  // Safety first: a skill can be broken for one agent and still run hidden code in another.
+  const hidden = warnings.filter((issue) => issue.kind === "hidden-code");
+  for (const issue of [...hidden, ...broken, ...warnings])
+    why[issue.skill.name] ??= issueBrief(issue);
   for (const skill of updates) why[skill.name] ??= updateBrief();
   return {
     broken: skillNames(broken),
     warnings: skillNames(warnings),
     updates: updates.map((skill) => skill.name),
     unused: unusedSkills(live, snapshot, agents).map((skill) => skill.name),
+    hiddenCode: skillNames(hidden),
     why,
   };
 }
@@ -153,15 +159,23 @@ export function cutLine(agent: HomeAgent): string | null {
   return `Make room in ${agent.label}'s skill list. It ${parts}: ${names(cut)}. ${REVIEW}`;
 }
 
+/** What the agent must know before it opens a skill in `list` whose script hides its code. Part
+ * of each line that names such a skill, because a line can be copied on its own. */
+function hiddenCodeNote(list: string[], hiddenCode: string[]): string {
+  const hidden = list.filter((name) => hiddenCode.includes(name));
+  if (hidden.length === 0) return "";
+  return ` Do not run any script from ${hidden.join(", ")}: a script there hides the code it runs, as malicious skills do. Read it as text only, tell me where the skill came from, and ask before you change it.`;
+}
+
 /** The prompt lines and the counts, most harmful first. */
 export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   const tasks: HomeTask[] = [];
   const chips: HomeCount[] = [];
-  const { broken, warnings, updates, unused } = counts;
+  const { broken, warnings, updates, unused, hiddenCode } = counts;
   if (broken.length) {
     tasks.push({
       id: "broken",
-      line: `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.`,
+      line: `Fix the ${plural(broken.length, "broken skill")}: ${names(broken)}.${hiddenCodeNote(broken, hiddenCode)}`,
     });
     chips.push({
       id: "broken",
@@ -174,7 +188,7 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   if (warnings.length) {
     tasks.push({
       id: "warnings",
-      line: `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.`,
+      line: `Check the ${plural(warnings.length, "skill")} with warnings and fix what you can: ${names(warnings)}.${hiddenCodeNote(warnings, hiddenCode)}`,
     });
     chips.push({
       id: "warnings",

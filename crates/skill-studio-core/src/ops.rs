@@ -3723,14 +3723,14 @@ fn walk_folder_for_facts(
 /// than a digest over a prefix of `files`, for the same reason
 /// [`walk_folder_for_facts`] never returns a partial `walk` as a success.
 /// Every file's bytes pass through here once, so this is also where the
-/// first script that hides its code is noted in `hidden_code`.
+/// first script that hides its code is noted, when the caller asks for it.
 fn content_hash_from_walk(
     mut files: Vec<HashableFile>,
     fs: &dyn ScopeFs,
     ctx: &OpContext,
     max_bytes: u64,
     skill_md: &SkillMdBytes,
-    hidden_code: &mut Option<String>,
+    mut hidden_code: Option<&mut Option<String>>,
 ) -> Result<String, CoreError> {
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let mut hasher = Sha256::new();
@@ -3748,8 +3748,10 @@ fn content_hash_from_walk(
             Ok(bytes) => {
                 remaining = remaining.saturating_sub(bytes.len() as u64);
                 hasher.update(&bytes);
-                if hidden_code.is_none() && crate::hidden_code::hides_code(&file.rel_path, &bytes) {
-                    *hidden_code = Some(file.rel_path.to_string_lossy().into_owned());
+                if let Some(found) = hidden_code.as_deref_mut().filter(|found| found.is_none()) {
+                    if crate::hidden_code::hides_code(&file.rel_path, &bytes) {
+                        *found = Some(file.rel_path.to_string_lossy().into_owned());
+                    }
                 }
             }
             Err(_) => remaining = 0,
@@ -3877,7 +3879,7 @@ fn compute_content_facts(
             ctx,
             MAX_FOLDER_BYTES,
             &skill_md,
-            &mut hidden_code,
+            Some(&mut hidden_code),
         )?;
         let content_fingerprint = if same_files {
             Fingerprint::parse(&content_hash)?
@@ -4001,14 +4003,7 @@ pub fn skill_content_hash(
         bytes: &bytes,
         truncated,
     };
-    content_hash_from_walk(
-        walk.hashable,
-        fs,
-        ctx,
-        MAX_FOLDER_BYTES,
-        &skill_md,
-        &mut None,
-    )
+    content_hash_from_walk(walk.hashable, fs, ctx, MAX_FOLDER_BYTES, &skill_md, None)
 }
 
 /// Runs `scan` and derives issues from the inventory.

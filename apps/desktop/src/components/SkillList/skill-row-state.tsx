@@ -13,6 +13,7 @@ import {
   copiesThatDiffer,
   describeSpecViolations,
   headerProblemMessages,
+  hiddenCodeScripts,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
 import type {
@@ -62,11 +63,23 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
   return `Parked · ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
 }
 
-/** The one thing this row most needs to say, in ladder order: blocking spec
+/** The one thing this row most needs to say, in ladder order: a script that hides its code (the
+ * one problem about safety), then blocking spec
  * violation, then an unquoted colon in the YAML (most agents still load it, Fix quotes it),
  * then the folder rollup, then an update or parked.
  * `null` when the skill is unremarkable. */
 export function rowState(skill: InstalledSkill): RowState | null {
+  const [hidden] = hiddenCodeScripts(skill);
+  if (hidden) {
+    return {
+      kind: "violation",
+      level: "warning",
+      label: ISSUE_ROW_LABEL["hidden-code"],
+      detail: `Do not run ${hidden.script}: it hides its code`,
+      // What to do depends on where the skill came from, which its page shows.
+      action: null,
+    };
+  }
   const blocking = headerProblemMessages(skill, "broken");
   if (blocking.length > 0) {
     return {
